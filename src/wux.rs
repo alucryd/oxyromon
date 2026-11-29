@@ -16,6 +16,7 @@
 //! Nintendo's servers deliver without one, so the ticket a downloader made
 //! is kept apart, in a store of tickets in the data directory, by title ID.
 
+use super::archive::read_rom;
 use super::common::*;
 use super::config::*;
 use super::database::{
@@ -551,8 +552,19 @@ async fn find_update_and_dlc(
     let mut found: HashMap<u64, (u16, String, TitleSource)> = HashMap::new();
     let mut tickets: HashMap<u64, Vec<u8>> = HashMap::new();
     let mut indexes = HashMap::new();
-    for tmd in tmds {
-        let path = tmd.as_common(connection).await?.path;
+    let mut rom_directories: HashMap<i64, PathBuf> = HashMap::new();
+    for (path, system_id) in tmds {
+        // import stores a romfile's path relative to its system's ROM directory
+        let rom_directory = match rom_directories.entry(system_id) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(
+                match get_directory(connection, "ROM_DIRECTORY", Some(system_id)).await {
+                    Some(directory) => directory,
+                    None => get_rom_directory(connection).await,
+                },
+            ),
+        };
+        let path = rom_directory.join(path);
         if has_extension(&path, ORE_EXTENSION) {
             let Ok(reader) = ore_rs::Reader::inspect(&path) else {
                 continue;
@@ -949,19 +961,43 @@ fn ore_title_file(
     Ok(bytes)
 }
 
+/// The signature type a Wii U or 3DS TMD opens with, RSA-2048 over SHA-256.
+const TMD_SIGNATURE_RSA_2048_SHA_256: u32 = 0x0001_0004;
+/// The signature type a Wii or DSi TMD opens with, RSA-2048 over SHA-1; its
+/// content records are laid out otherwise.
+const TMD_SIGNATURE_RSA_2048_SHA_1: u32 = 0x0001_0001;
+
+/// Parse a Wii U or 3DS TMD; `None` for a Wii or DSi TMD.
+fn parse_wiiu_tmd(bytes: &[u8]) -> Result<Option<wux_rs::Tmd>> {
+    let signature = bytes
+        .first_chunk::<4>()
+        .map(|signature| u32::from_be_bytes(*signature));
+    match signature {
+        Some(TMD_SIGNATURE_RSA_2048_SHA_256) => Ok(Some(wux_rs::parse_tmd(bytes)?)),
+        Some(TMD_SIGNATURE_RSA_2048_SHA_1) => Ok(None),
+        _ => bail!("Not a TMD"),
+    }
+}
+
 /// Recompute the completion of a system's NUS titles whose DAT entry spans
 /// several versions, as No-Intro's CDN DAT lists them: each version's TMD, and
 /// every content any of them used. Nintendo's servers deliver the newest
 /// version, whose TMD lists only the contents it uses, so such a title is
 /// complete when its newest TMD and ticket, and the files that TMD lists, are;
 /// older TMDs and tickets, and contents only older versions use, are ignored.
-/// A title whose newest TMD is missing keeps the completion computed from all
-/// its ROMs.
+/// The newest TMD is read from its file, or from the ORE or archive holding
+/// it. A title whose newest TMD is missing, or is a Wii or DSi TMD, keeps the
+/// completion computed from all its ROMs.
 pub async fn update_nus_games_completion(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     system_id: i64,
 ) -> Result<()> {
+    // import stores a romfile's path relative to its system's ROM directory
+    let rom_directory = match get_directory(connection, "ROM_DIRECTORY", Some(system_id)).await {
+        Some(directory) => directory,
+        None => get_rom_directory(connection).await,
+    };
     let mut indexes = HashMap::new();
     for game_id in find_multi_version_nus_game_ids_by_system_id(connection, system_id).await {
         let roms = find_roms_by_game_id_no_parents(connection, game_id).await;
@@ -982,18 +1018,18 @@ pub async fn update_nus_games_completion(
         let Some(romfile_id) = newest.romfile_id else {
             continue;
         };
-        let path = find_romfile_by_id(connection, romfile_id)
-            .await
-            .as_common(connection)
-            .await?
-            .path;
-        // A title converted to ORE holds its TMD among its files
-        let bytes = match has_extension(&path, ORE_EXTENSION) {
-            true => ore_title_file(&path, &newest.name, &mut indexes),
-            false => tokio::fs::read(&path).await.map_err(anyhow::Error::from),
+        let path = rom_directory.join(find_romfile_by_id(connection, romfile_id).await.path);
+        // A title converted to ORE, or archived, holds its TMD among its files
+        let bytes = if has_extension(&path, ORE_EXTENSION) {
+            ore_title_file(&path, &newest.name, &mut indexes)
+        } else if has_extension(&path, SEVENZIP_EXTENSION) || has_extension(&path, ZIP_EXTENSION) {
+            read_rom(&path, newest).await
+        } else {
+            tokio::fs::read(&path).await.map_err(anyhow::Error::from)
         };
-        let tmd = match bytes.and_then(|bytes| Ok(wux_rs::parse_tmd(&bytes)?)) {
-            Ok(tmd) => tmd,
+        let tmd = match bytes.and_then(|bytes| parse_wiiu_tmd(&bytes)) {
+            Ok(Some(tmd)) => tmd,
+            Ok(None) => continue,
             Err(e) => {
                 print_warning(
                     progress_bar,

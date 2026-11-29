@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT DISTINCT romfiles.path, games.system_id\n        FROM romfiles\n        JOIN roms ON roms.romfile_id = romfiles.id\n        JOIN games ON games.id = roms.game_id\n        WHERE roms.name = 'title.tmd'\n        OR roms.name = 'tmd'\n        OR roms.name LIKE 'tmd.%'\n        ORDER BY romfiles.path\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "path",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "romfiles",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "system_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "system_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "7ee3ba92d2215215efc6bf735dc9837b5563549df8412d65206fc397e6e98852"
+}

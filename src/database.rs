@@ -3097,14 +3097,14 @@ pub async fn find_romfiles(connection: &mut SqliteConnection) -> Vec<Romfile> {
 }
 
 /// The files holding a NUS title's TMD, under either naming: one per update
-/// or DLC in the library, in any system.
-pub async fn find_romfiles_of_tmds(connection: &mut SqliteConnection) -> Vec<Romfile> {
-    sqlx::query_as!(
-        Romfile,
+/// or DLC in the library, in any system: each its path and its system.
+pub async fn find_romfiles_of_tmds(connection: &mut SqliteConnection) -> Vec<(String, i64)> {
+    sqlx::query!(
         "
-        SELECT DISTINCT romfiles.*
+        SELECT DISTINCT romfiles.path, games.system_id
         FROM romfiles
         JOIN roms ON roms.romfile_id = romfiles.id
+        JOIN games ON games.id = roms.game_id
         WHERE roms.name = 'title.tmd'
         OR roms.name = 'tmd'
         OR roms.name LIKE 'tmd.%'
@@ -3114,6 +3114,9 @@ pub async fn find_romfiles_of_tmds(connection: &mut SqliteConnection) -> Vec<Rom
     .fetch_all(connection)
     .await
     .expect("Error while finding the romfiles of TMDs")
+    .into_iter()
+    .map(|row| (row.path, row.system_id))
+    .collect()
 }
 
 /// The files holding one game: what its ROMs point at, deduplicated, a

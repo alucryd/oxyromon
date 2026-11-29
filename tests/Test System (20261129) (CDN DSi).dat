@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<!DOCTYPE datafile PUBLIC "-//Logiqx//DTD ROM Management Datafile//EN" "http://www.logiqx.com/Dats/datafile.dtd">
+<datafile>
+	<header>
+		<name>Test System (CDN DSi)</name>
+		<description>Test System (CDN DSi)</description>
+		<version>20261129</version>
+		<date>20261129</date>
+		<author>Maxime Gauduin</author>
+	</header>
+	<game name="Test Game (USA) (DSiWare)">
+		<description>Test Game (USA) (DSiWare)</description>
+		<game_id>0003000454455354</game_id>
+		<rom name="00000000" size="4096" crc="aca53a2f" md5="ace71d747e99b056832e4e74c5cdabdb" sha1="4c5083b3f224edf39555298147ac86c592a20f5b"/>
+		<rom name="00000001" size="4096" crc="898e3cb0" md5="4649642f7ed948deab20c99dfe291289" sha1="9eaa25a2d62941f6aadb1c234643fed88bf5f37b"/>
+		<rom name="tmd.256" size="520" crc="e6614615" md5="f09ba66f9cabc118a7c28fa2f59848cb" sha1="0fd9193607a6c36185f48294fd02a53dbb6b9964"/>
+		<rom name="tmd.512" size="520" crc="e82f7165" md5="b45c26d9b9e2a025b4ec442613155c03" sha1="3f7c7dd808372071f9e5af7d30b8d18adc058110"/>
+	</game>
+</datafile>
