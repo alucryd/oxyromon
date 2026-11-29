@@ -47,9 +47,15 @@ async fn test() {
     std::fs::create_dir_all(deep_path.parent().unwrap()).unwrap();
     std::fs::write(&deep_path, old_content).unwrap();
     std::fs::write(&root_path, b"root").unwrap();
+    let system_id = env.system().await.id;
     let romfile_id = CommonRomfile::from_path(&deep_path)
         .unwrap()
-        .create(&mut env.connection, &env.progress_bar, RomfileType::Romfile)
+        .create(
+            &mut env.connection,
+            &env.progress_bar,
+            RomfileType::Romfile,
+            Some(system_id),
+        )
         .await
         .unwrap();
     update_rom_romfile(&mut env.connection, deep_rom.id, Some(romfile_id)).await;

@@ -212,6 +212,7 @@ pub struct Romfile {
     pub size: i64,
     pub parent_id: Option<i64>,
     pub romfile_type: i64,
+    pub system_id: Option<i64>,
 }
 
 #[derive(FromRow)]

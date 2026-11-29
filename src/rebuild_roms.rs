@@ -443,7 +443,12 @@ async fn add_rom(
             .await?
             .rename(progress_bar, &destination_directory.join(&rom.name), true)
             .await?
-            .create(connection, progress_bar, RomfileType::Romfile)
+            .create(
+                connection,
+                progress_bar,
+                RomfileType::Romfile,
+                Some(game.system_id),
+            )
             .await?;
         update_rom_romfile(connection, rom.id, Some(romfile_id)).await;
     } else {
@@ -451,7 +456,12 @@ async fn add_rom(
         let destination_path = destination_directory.join(&rom.name);
         copy_file(progress_bar, &source_romfile.path, &destination_path, false).await?;
         let romfile_id = CommonRomfile::from_path(&destination_path)?
-            .create(connection, progress_bar, RomfileType::Romfile)
+            .create(
+                connection,
+                progress_bar,
+                RomfileType::Romfile,
+                Some(game.system_id),
+            )
             .await?;
         update_rom_romfile(connection, rom.id, Some(romfile_id)).await;
     }
@@ -480,10 +490,11 @@ async fn find_or_create_archive_romfile(
     progress_bar: &ProgressBar,
     path: &PathBuf,
     romfile: &mut Option<Romfile>,
+    system_id: Option<i64>,
 ) -> Result<i64> {
     if romfile.is_none() {
         let id = CommonRomfile::from_path(path)?
-            .create(connection, progress_bar, RomfileType::Romfile)
+            .create(connection, progress_bar, RomfileType::Romfile, system_id)
             .await?;
         *romfile = Some(find_romfile_by_id(connection, id).await);
     }
@@ -592,6 +603,7 @@ async fn merge_game(
             progress_bar,
             &parent_path,
             &mut parent_romfile,
+            Some(game.system_id),
         )
         .await?;
         update_rom_romfile(&mut transaction, rom.id, Some(romfile_id)).await;
@@ -657,6 +669,7 @@ async fn unmerge_game(
             progress_bar,
             &game_path,
             &mut game_romfile,
+            Some(game.system_id),
         )
         .await?;
         update_rom_romfile(&mut transaction, rom.id, Some(romfile_id)).await;

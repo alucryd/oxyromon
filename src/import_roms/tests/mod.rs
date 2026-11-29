@@ -38,6 +38,8 @@ mod test_original_shared;
 mod test_original_trash;
 mod test_per_system_rom_directory;
 mod test_prefer_format;
+mod test_records_system;
+mod test_relink_records_system;
 mod test_rvz;
 mod test_rvz_as_is;
 mod test_sevenzip_multiple_files_full_game;

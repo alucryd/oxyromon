@@ -3576,7 +3576,7 @@ pub(crate) async fn create_or_update_romfile<P: AsRef<Path>>(
         }
         None => {
             romfile
-                .create(connection, progress_bar, RomfileType::Romfile)
+                .create(connection, progress_bar, RomfileType::Romfile, system_id)
                 .await?
         }
     };
@@ -3639,7 +3639,7 @@ async fn trash_or_delete_romfile(
                 }
                 None => {
                     new_romfile
-                        .create(connection, progress_bar, RomfileType::Romfile)
+                        .create(connection, progress_bar, RomfileType::Romfile, system_id)
                         .await?;
                 }
             }

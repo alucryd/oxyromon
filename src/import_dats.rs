@@ -986,7 +986,12 @@ pub async fn reimport_orphan_romfiles(
                     romfile
                         .rename(progress_bar, &new_path, false)
                         .await?
-                        .create(connection, progress_bar, RomfileType::Romfile)
+                        .create(
+                            connection,
+                            progress_bar,
+                            RomfileType::Romfile,
+                            Some(system.id),
+                        )
                         .await?;
                 }
             }

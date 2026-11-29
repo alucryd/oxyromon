@@ -6,4 +6,5 @@ mod test_bps;
 mod test_bps_by_rom_id;
 mod test_bps_ips;
 mod test_ips;
+mod test_records_system;
 mod test_xdelta;

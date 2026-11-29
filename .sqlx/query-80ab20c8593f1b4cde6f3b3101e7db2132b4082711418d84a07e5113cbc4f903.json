@@ -57,6 +57,17 @@
             "name": "romfile_type"
           }
         }
+      },
+      {
+        "name": "system_id",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "romfiles",
+            "name": "system_id"
+          }
+        }
       }
     ],
     "parameters": {
@@ -67,7 +78,8 @@
       false,
       false,
       true,
-      false
+      false,
+      true
     ]
   },
   "hash": "80ab20c8593f1b4cde6f3b3101e7db2132b4082711418d84a07e5113cbc4f903"

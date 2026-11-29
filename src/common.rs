@@ -383,6 +383,7 @@ pub trait Persist {
         connection: &mut SqliteConnection,
         progress_bar: &ProgressBar,
         romfile_type: RomfileType,
+        system_id: Option<i64>,
     ) -> Result<i64>;
 
     async fn update(
@@ -814,14 +815,17 @@ impl Persist for CommonRomfile {
         connection: &mut SqliteConnection,
         progress_bar: &ProgressBar,
         romfile_type: RomfileType,
+        system_id: Option<i64>,
     ) -> Result<i64> {
-        let path = &self.get_relative_path(connection).await?;
-        let size = self.get_size(connection, progress_bar).await?;
+        let romfile = self.clone().with_system(system_id);
+        let path = romfile.get_relative_path(connection).await?;
+        let size = romfile.get_size(connection, progress_bar).await?;
         Ok(create_romfile(
             connection,
             path.as_os_str().to_str().unwrap(),
             size,
             romfile_type,
+            system_id,
         )
         .await)
     }
@@ -832,9 +836,21 @@ impl Persist for CommonRomfile {
         progress_bar: &ProgressBar,
         id: i64,
     ) -> Result<()> {
-        let path = &self.get_relative_path(connection).await?;
-        let size = self.get_size(connection, progress_bar).await?;
-        update_romfile(connection, id, path.as_os_str().to_str().unwrap(), size).await;
+        let system_id = find_romfile_by_id(connection, id)
+            .await
+            .system_id
+            .or(self.system_id);
+        let romfile = self.clone().with_system(system_id);
+        let path = romfile.get_relative_path(connection).await?;
+        let size = romfile.get_size(connection, progress_bar).await?;
+        update_romfile(
+            connection,
+            id,
+            path.as_os_str().to_str().unwrap(),
+            size,
+            system_id,
+        )
+        .await;
         Ok(())
     }
 }

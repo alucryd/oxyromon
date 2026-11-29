@@ -433,7 +433,12 @@ async fn create_missing_empty_files(
                         false,
                     )
                     .await?
-                    .create(connection, progress_bar, RomfileType::Romfile)
+                    .create(
+                        connection,
+                        progress_bar,
+                        RomfileType::Romfile,
+                        Some(system.id),
+                    )
                     .await?;
             }
         }

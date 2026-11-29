@@ -223,7 +223,12 @@ async fn do_import_patch<P: AsRef<Path>>(
         let romfile_id = CommonRomfile::from_path(patch_path)?
             .rename(progress_bar, &romfile_path, false)
             .await?
-            .create(&mut transaction, progress_bar, RomfileType::Romfile)
+            .create(
+                &mut transaction,
+                progress_bar,
+                RomfileType::Romfile,
+                Some(system.id),
+            )
             .await?;
         create_patch(
             &mut transaction,

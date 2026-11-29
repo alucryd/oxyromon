@@ -3028,17 +3028,19 @@ pub async fn create_romfile(
     path: &str,
     size: u64,
     romfile_type: RomfileType,
+    system_id: Option<i64>,
 ) -> i64 {
     let size = i64::try_from(size).unwrap();
     let romfile_type = romfile_type as i8;
     sqlx::query!(
         "
-        INSERT INTO romfiles (path, size, romfile_type)
-        VALUES (?, ?, ?)
+        INSERT INTO romfiles (path, size, romfile_type, system_id)
+        VALUES (?, ?, ?, ?)
         ",
         path,
         size,
         romfile_type,
+        system_id,
     )
     .execute(connection)
     .await
@@ -3046,16 +3048,23 @@ pub async fn create_romfile(
     .last_insert_rowid()
 }
 
-pub async fn update_romfile(connection: &mut SqliteConnection, id: i64, path: &str, size: u64) {
+pub async fn update_romfile(
+    connection: &mut SqliteConnection,
+    id: i64,
+    path: &str,
+    size: u64,
+    system_id: Option<i64>,
+) {
     let size = i64::try_from(size).unwrap();
     sqlx::query!(
         "
         UPDATE romfiles
-        SET path = ?, size = ?
+        SET path = ?, size = ?, system_id = ?
         WHERE id = ?
         ",
         path,
         size,
+        system_id,
         id,
     )
     .execute(connection)
