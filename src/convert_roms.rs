@@ -10,8 +10,8 @@ use super::model::*;
 use super::nsz::{AsNsp, AsNsz, ToNsp, ToNsz};
 use super::ore::{
     AsOre, OreCompressionAlgorithm, OreProfile, OreRomfile, StoreSink, ToOre, by_ore,
-    cartridge_platform, recount_store, rom_set_to_ore, store_settings_system_id, sync_store,
-    system_store, wiiu_to_ore,
+    cartridge_platform, psn_to_ore, recount_store, rom_set_to_ore, store_settings_system_id,
+    sync_store, system_store, wiiu_to_ore,
 };
 use super::progress::*;
 use super::prompt::*;
@@ -2767,6 +2767,10 @@ async fn to_ore(
         .into_iter()
         .partition(|(_, roms)| roms.iter().any(|rom| is_tmd_name(&rom.name)));
 
+    // partition PlayStation Network packages: a DAT entry's PKG, its
+    // licence riding with it when the DAT lists one and it is there
+    let (psns, others) = partition_games_by_extensions(others, &romfiles_by_id, &[PKG_EXTENSION]);
+
     // partition cartridges' ROMs: every other game's, of a system ore-rs
     // knows as a cartridge
     let (cartridges, others) = if platform.is_some() {
@@ -2855,6 +2859,80 @@ async fn to_ore(
             ore,
             path,
             folder: own_folder.then_some(directory),
+        };
+        if let Some(sink) = sink.as_deref_mut() {
+            pending.push(set);
+            if sink.per_game {
+                persist_pending(connection, progress_bar, sink, &mut pending, check, diff).await?;
+            }
+            continue;
+        }
+        let mut transaction = begin_transaction(connection).await;
+        if persist_set(&mut transaction, progress_bar, set, check, diff).await? {
+            commit_transaction(transaction).await;
+        }
+    }
+
+    // convert PlayStation Network packages: the DAT entry's PKG, its
+    // licence as its second member when the DAT lists one and the library
+    // has it; one without its licence converts on its own
+    for (game_id, roms) in &psns {
+        // an entry holding more than the package and its licence is not
+        // one ore-rs can take whole
+        if roms.iter().any(|rom| {
+            let path = Path::new(&romfiles_by_id[&rom.romfile_id.unwrap()].path);
+            !has_extension(path, PKG_EXTENSION) && !has_extension(path, RAP_EXTENSION)
+        }) {
+            continue;
+        }
+        let game = find_game_by_id(connection, *game_id).await;
+        let tmp_directory = create_tmp_directory(connection).await?;
+        let mut transaction = begin_transaction(connection).await;
+        // the entry's files under the names the DAT gives them, in a
+        // folder named after the entry
+        let mut folder = tmp_directory.path().join(&game.name);
+        create_directory(progress_bar, &folder, true).await?;
+        let mut sources: Vec<(i64, CommonRomfile)> = Vec::new();
+        for rom in roms {
+            let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+            let source = romfile.as_common(&mut transaction).await?;
+            copy_file(progress_bar, &source.path, &folder.join(&rom.name), true).await?;
+            if !sources.iter().any(|(id, _)| *id == romfile.id) {
+                sources.push((romfile.id, source));
+            }
+        }
+        drop(transaction);
+        // the ORE beside the files it was made from
+        let directory = sources[0].1.path.parent().unwrap().to_path_buf();
+        let path = directory.join(format!("{}.{ORE_EXTENSION}", game.name));
+        // a file already under the entry's name, which a failed run may
+        // have left, is replaced once the entry is in
+        if path.exists() {
+            let renamed = tmp_directory.path().join(format!("{}.psn", game.name));
+            tokio::fs::rename(&folder, &renamed).await?;
+            folder = renamed;
+        }
+        let Some(ore) = skip_unsupported(
+            progress_bar,
+            psn_to_ore(
+                progress_bar,
+                &folder,
+                &directory,
+                compression_algorithm,
+                profile,
+                sink.as_deref_mut(),
+            )
+            .await,
+        )?
+        else {
+            continue;
+        };
+        let set = Pending::Set {
+            roms: roms.iter().collect(),
+            sources,
+            ore,
+            path,
+            folder: None,
         };
         if let Some(sink) = sink.as_deref_mut() {
             pending.push(set);
@@ -4455,8 +4533,9 @@ async fn to_original(
             continue;
         }
         if !ore_romfile.is_cd()? {
-            // a cartridge's ROM under its name, a disc image as an ISO
-            let original = if ore_romfile.is_rom()? {
+            // a cartridge's ROM under its name, a package as the CDN
+            // served it, a disc image as an ISO
+            let original = if ore_romfile.is_rom()? || ore_romfile.is_package()? {
                 ore_romfile
                     .to_rom(progress_bar, &directory, &rom.name)
                     .await?

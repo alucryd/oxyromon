@@ -259,6 +259,12 @@ impl OreRomfile {
         Ok(Reader::inspect(&self.romfile.path)?.is_title())
     }
 
+    /// Whether it holds a PlayStation Network package, its licence beside
+    /// it when it has one.
+    pub fn is_package(&self) -> Result<bool> {
+        Ok(Reader::inspect(&self.romfile.path)?.is_package())
+    }
+
     /// Whether it holds a game's ROMs, several, a floppy's disks or a
     /// cartridge's chips, each a file of its own.
     pub fn is_set(&self) -> Result<bool> {
@@ -725,6 +731,38 @@ pub async fn wiiu_to_ore(
     compress(
         progress_bar,
         source,
+        destination_directory,
+        compression_algorithm,
+        profile,
+        size,
+        None,
+        sink,
+        Vec::new(),
+    )
+    .await
+}
+
+/// A PlayStation Network entry, its staged folder holding the PKG and its
+/// licence when the library has one, into an ORE in
+/// `destination_directory`, named after it; into `sink`'s store when
+/// there is one. ore-rs recognises the folder by its package.
+pub async fn psn_to_ore(
+    progress_bar: &ProgressBar,
+    folder: &Path,
+    destination_directory: &Path,
+    compression_algorithm: &OreCompressionAlgorithm,
+    profile: &OreProfile,
+    sink: Option<&mut StoreSink>,
+) -> Result<OreRomfile> {
+    // files only, as orers counts them
+    let size = std::fs::read_dir(folder)?
+        .map(|entry| entry.and_then(|entry| entry.metadata()))
+        .filter(|metadata| metadata.as_ref().map_or(true, |m| m.is_file()))
+        .map(|metadata| metadata.map(|m| m.len()))
+        .sum::<std::io::Result<u64>>()?;
+    compress(
+        progress_bar,
+        folder,
         destination_directory,
         compression_algorithm,
         profile,

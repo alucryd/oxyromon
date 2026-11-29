@@ -328,7 +328,7 @@ media = {
 area = {
   len:          uint,                     ; bytes of the logical stream it covers, > 0
   ? file:       text,                     ; the file it is, or part of, §10
-  kind:         "raw" / "wii-partition" / "cd-data" / "cd-audio" / "wiiu" / "repeat" / "ps3",
+  kind:         "raw" / "wii-partition" / "cd-data" / "cd-audio" / "wiiu" / "repeat" / "ps3" / "ctr",
   ? wiiu:       { ? outer: layer, ? pieces: [ { len: uint, layer: layer, offset: uint } ] },
   ? codec:      codec name,               ; what its groups were meant for, informational
   ? frame:      uint,                     ; a CD track's first sector, frames from 00:00:00
@@ -337,6 +337,8 @@ area = {
   records:      uint,                     ; the index records it takes
   ? sectors:    bytes,                    ; a CD data track's sector map, §8.4
   ? title_key:  bytes(16),                ; a Wii partition's, decrypted, or a PS3 region's disc key
+  ? iv:         bytes(16),                ; a `ctr` region's counter, §8.9
+  ? keyreq:     text,                     ; a `ctr` region's key by name, never carried, §8.9
   ? exceptions: [ { block: uint, hashes: bytes(1024) } ],   ; a Wii partition's, §8.5
 }
 
@@ -346,14 +348,15 @@ layer = { ? ivs: bytes, key: bytes(16), mode: "chain" / "blocks" / "hashed",
 step       = { id: text, ? bytes: uint, verified: bool }
 identity   = { algo: text, view: text, value: bytes }
 provenance = { tool: text, params: { codec: codec name, group: uint, level: uint,
-               chunker: { max: uint, min: uint, name: text } } }
+               chunker: { max: uint, min: uint, name: text } },
+               ? decrypt_policy: "stored-encrypted" / "stored-decrypted" }
 ```
 
 `ledger` and `provenance` are informational: what the writer did to the
 input, and with what. A reader MUST NOT depend on either but to parse them;
 ore-rs's steps are `wii-decrypt`, `wii-hashes`, `gc-wii-filler-prng`, `zero`,
-`fill`, `mincdc-dedup`, `cd-sectors`, `wiiu-decrypt`, `wiiu-repeat` and
-`ps3-decrypt`, each
+`fill`, `mincdc-dedup`, `cd-sectors`, `wiiu-decrypt`, `wiiu-repeat`,
+`ps3-decrypt` and `psn-decrypt`, each
 with the bytes it accounts for. `identity` is §10's.
 
 ## 8. Areas and how they read
@@ -375,10 +378,13 @@ and its bytes of logical stream are made from it as its kind says:
 | `wiiu` | `len` bytes | the stored stream encrypted by its layers (§8.6) |
 | `repeat` | none | the logical stream `period` bytes before (§8.7) |
 | `ps3` | `len` bytes | the stored stream encrypted sector by sector (§8.8) |
+| `ctr` | `len` bytes | the stored stream encrypted as one AES-128-CTR stream (§8.9) |
 
 A reader MUST refuse an area missing what its kind needs: `cd-data` its
 `sectors` and `frame`, `cd-audio` its `frame`, `wii-partition` its
-`title_key`, `wiiu` its `wiiu`, `repeat` its `period`, `ps3` its `title_key`.
+`title_key`, `wiiu` its `wiiu`, `repeat` its `period`, `ps3` its
+`title_key`, `ctr` its `iv` and `keyreq` — and one carrying what its kind
+must not: a `ctr` area carries no key, `title_key` or else.
 
 ### 8.1 `raw`
 
@@ -522,6 +528,18 @@ such a region stored decrypted: its logical bytes are its stored stream,
 each whole sector encrypted so. `start` and `len` MUST be multiples of
 2,048. A writer without the disc key stores the region as `raw`, as it is.
 
+### 8.9 `ctr`
+
+A region stored decrypted and encrypted back on read as one AES-128-CTR
+stream: the counter at offset *o* of the area is `iv` plus *o*/16, a
+128-bit big-endian integer, and the key is the one `keyreq` names, which
+the object never carries. A reader resolves a `keyreq` from its built-in
+constants of the format before any keyring; `ps3-pkg-retail`, the key of
+every retail PlayStation 3 package, is one. The keystream follows from
+the key, the `iv` and the offset alone, so a read may start at any byte.
+What a writer without the key stores instead is `raw`, and
+`provenance.decrypt_policy` says `stored-encrypted`.
+
 ## 9. Generators
 
 A `GENERATED` record names its generator with a byte, then what it takes:
@@ -579,7 +597,10 @@ that matters recomputes it.
   sheet with the extension `.sbi`;
 - an eShop title, of class 97: a folder of its files, each the areas, by
   `start`, that run on with the same `file`, from the first's `start` for
-  their lengths together; and its `ticket`, `bytes` under `name`.
+  their lengths together; and its `ticket`, `bytes` under `name`;
+- a PlayStation Network package, of class 98: its files, each the areas
+  that run on with the same `file`, as a set's are — one file, the
+  package, when it has no licence, a folder of the two when it has.
 
 A reader MUST refuse to write a file whose name is not a bare file name,
 holding no directory, or that another file of the same output takes.
@@ -595,6 +616,7 @@ holding no directory, or that another file of the same output takes.
 | 48 | `gd-rom` | a GD-ROM: a CD's single-density area and its high-density area | `gd-rom` | `cd-data`, `cd-audio` |
 | 64 | `dvd-2048` | a disc image of 2,048-byte sectors, or a Wii U disc's of 32 KiB | `gamecube`, `wii`, `ps2`, `ps3`, `psp`, `wiiu`, `xbox`, `xbox360` | `raw`, `wii-partition`, `wiiu`, `repeat`, `ps3` |
 | 97 | `cdn-title` | an eShop title as its CDN delivers it: a Wii U NUS folder | `wiiu` | `raw`, `wiiu` |
+| 98 | `psn-package` | a PlayStation Network entry as its CDN delivers it: a PKG, its licence beside it when there is one | `ps3` | `raw`, `ctr` |
 
 The class tells a reader what an emulator is handed: sectors of 2,352 bytes
 with a cue sheet's tracks, an image, a ROM, or a folder of files. Ids the

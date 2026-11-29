@@ -24,6 +24,7 @@
 - `import-roms` imports a PS3 system update, `PS3UPDAT.PUP`, loose or in a JB folder, once a system under `PS3_UPDATE/<version>/`, for every JB folder whose IRD lists it
 - `import-keys` imports PS3 disc keys from Redump's `.dkey` files, for ISOs with no IRD
 - PS3 ISOs convert to and from ORE, decrypted with the disc key their IRD or a `.dkey` gives, and JB folders to ORE, through the ISO they rebuild
+- PS3 PlayStation Network entries, a PKG and its RAP when the DAT lists one, convert to and from ORE: the package's data region is stored decrypted with the retail PKG key, a constant of the format the reader ships and never the object, encrypted back from wherever a read starts, and a package of an unknown revision is kept as served
 - `import-irds` adds each IRD's disc key to `ps3_keys.txt`, beside the `.dkey` keys
 
 ## Changes

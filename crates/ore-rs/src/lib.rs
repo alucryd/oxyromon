@@ -100,7 +100,7 @@ use gcwii::{disc, fst, keys};
 
 pub use crypto::Key;
 pub use error::{Error, Result};
-pub use format::{Codec, Profile};
+pub use format::{Codec, DecryptPolicy, Profile};
 #[cfg(feature = "write")]
 pub use keys::{is_bootmii, load_keys, parse_key_file, parse_keys, parse_otp};
 pub use precache::Progress;

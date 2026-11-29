@@ -22,6 +22,7 @@ use super::lfg::{Lfg, SEED_BYTES};
 use super::pack::{Cache, decode_group, read_group};
 use super::precache::{BATCH_BYTES, BATCH_PAUSE, Progress, Run as PrecacheRun, Warm};
 use super::ps3::disc::{Crypt, Region};
+use super::ps3::pkg;
 use super::store::{Index, NOWHERE, StoreReader, find_store, hex};
 use super::wii::{
     self, BLOCK_DATA_SIZE, BLOCK_TOTAL_SIZE, BLOCKS_PER_GROUP, BlockData, GROUP_DATA_SIZE,
@@ -32,6 +33,12 @@ use super::xbox::{Filler, STATE_BYTES};
 
 /// A PS3 disc's sector, which its encryption counts in.
 const PS3_SECTOR: u64 = super::ps3::disc::SECTOR as u64;
+
+/// The constant a `keyreq` name resolves to, from the built-in constants of
+/// the format, before any keyring: what the code ships and nothing else.
+fn built_in_key(name: &str) -> Result<[u8; 16]> {
+    pkg::built_in(name).map_err(|_| Error::Unsupported(format!("no built-in key named {name}")))
+}
 
 /// What a core decodes at a time when writing a disc out: four Wii groups.
 const SLICE: u64 = 4 * GROUP_TOTAL_SIZE;
@@ -68,6 +75,9 @@ struct AreaIndex {
     /// A CD data track's sectors.
     map: Option<Arc<SectorMap>>,
     key: Option<Key>,
+    /// A `ctr` region's outer layer: its IV and the key its request named,
+    /// resolved from the constants of the format.
+    ctr: Option<Arc<pkg::Crypt>>,
     exceptions: HashMap<u64, HashBlock>,
     /// A Wii U region's encryption.
     wiiu: Option<Arc<Layers>>,
@@ -642,8 +652,43 @@ impl Reader {
             {
                 return Err(corrupt("a PS3 region of partial sectors"));
             }
+            // A ctr region needs the IV its counter starts from and the
+            // name of its key, and never the key itself: it is a constant
+            // of the format, which the reader resolves for itself. A key
+            // request on any other area means the writer lied.
+            let ctr = match (area.kind, &area.iv, &area.keyreq, &area.title_key) {
+                (AreaKind::Ctr, Some(iv), Some(name), None) if iv.len() == 16 => {
+                    let key = built_in_key(name)?;
+                    Some(Arc::new(pkg::Crypt::new(
+                        &key,
+                        iv.as_slice().try_into().unwrap(),
+                    )))
+                }
+                (AreaKind::Ctr, Some(iv), Some(_), None) => {
+                    return Err(corrupt(&format!(
+                        "a ctr region keyed by {} bytes",
+                        iv.len()
+                    )));
+                }
+                (AreaKind::Ctr, _, _, Some(_)) => {
+                    return Err(corrupt("a ctr region carrying a key"));
+                }
+                (AreaKind::Ctr, _, _, _) => {
+                    return Err(corrupt("a ctr region without its IV and key request"));
+                }
+                (_, None, None, _) => None,
+                _ => {
+                    return Err(corrupt(
+                        "an IV or key request on an area that reads no cipher",
+                    ));
+                }
+            };
             let stored_len = match area.kind {
-                AreaKind::Raw | AreaKind::CdAudio | AreaKind::Wiiu | AreaKind::Ps3 => area.len,
+                AreaKind::Raw
+                | AreaKind::CdAudio
+                | AreaKind::Wiiu
+                | AreaKind::Ps3
+                | AreaKind::Ctr => area.len,
                 AreaKind::Repeat => 0,
                 AreaKind::CdData => map.as_ref().unwrap().stored_len(),
                 AreaKind::WiiPartition => {
@@ -659,7 +704,8 @@ impl Reader {
                     | AreaKind::CdData
                     | AreaKind::CdAudio
                     | AreaKind::Wiiu
-                    | AreaKind::Repeat,
+                    | AreaKind::Repeat
+                    | AreaKind::Ctr,
                     _,
                 ) => None,
                 (AreaKind::WiiPartition | AreaKind::Ps3, Some(key)) => Some(
@@ -740,6 +786,7 @@ impl Reader {
                 frame: area.frame.unwrap_or(0) as u32,
                 map,
                 key,
+                ctr,
                 exceptions,
                 wiiu,
                 period,
@@ -1032,9 +1079,10 @@ impl Reader {
 
     /// Whether it holds the ROMs of a game of several, a floppy's disks or
     /// a cartridge's chips, each a file of its own, which [`decompress`]
-    /// writes into its output, a folder.
+    /// writes into its output, a folder. A PSN package with its license is
+    /// such a game: the package and the license, two files.
     pub fn is_set(&self) -> bool {
-        self.is_rom()
+        (self.is_rom() || self.meta.media.class == MEDIA_PSN_PACKAGE)
             && self
                 .meta
                 .media
@@ -1059,6 +1107,20 @@ impl Reader {
     /// which [`decompress`] writes into its output, a folder.
     pub fn is_title(&self) -> bool {
         self.meta.media.class == MEDIA_CDN_TITLE
+    }
+
+    /// Whether it holds a PlayStation Network package, and its licence
+    /// when it has one, which [`decompress`] writes as one file when
+    /// there is none and as a folder of the two when there is.
+    pub fn is_package(&self) -> bool {
+        self.meta.media.class == MEDIA_PSN_PACKAGE
+    }
+
+    /// What the writer said about the stored stream: ciphertext, or
+    /// plaintext a key made, or nothing to say when the object holds
+    /// nothing that was decrypted.
+    pub fn decrypt_policy(&self) -> Option<DecryptPolicy> {
+        self.meta.provenance.decrypt_policy
     }
 
     /// A title's files but its ticket, or a set's, in the order the byte
@@ -1282,6 +1344,16 @@ impl Reader {
                 }
                 AreaKind::CdData => self.read_sectors(index, within, &mut buf[..length])?,
                 AreaKind::Ps3 => self.read_ps3(index, within, &mut buf[..length])?,
+                AreaKind::Ctr => {
+                    // stored decrypted, encrypted back as it is read: the
+                    // counter follows from the IV and the offset, so a read
+                    // may start anywhere
+                    self.read_stored(index, within, &mut buf[..length])?;
+                    match &self.areas[index].ctr {
+                        Some(crypt) => crypt.crypt(within, &mut buf[..length]),
+                        None => return Err(corrupt("a ctr region without its key")),
+                    }
+                }
                 AreaKind::Wiiu => {
                     let to = within + length as u64;
                     if !matches!(&self.wiiu, Some((a, lo, bytes))
@@ -1495,7 +1567,8 @@ impl Reader {
             | AreaKind::CdAudio
             | AreaKind::Wiiu
             | AreaKind::Repeat
-            | AreaKind::Ps3 => 0,
+            | AreaKind::Ps3
+            | AreaKind::Ctr => 0,
         }
     }
 
@@ -1770,7 +1843,7 @@ impl Reader {
             .partition_point(|&i| self.areas[i].start + self.areas[i].len <= end)];
         let within = end - self.areas[index].start;
         match self.areas[index].kind {
-            AreaKind::Raw | AreaKind::CdAudio | AreaKind::Wiiu | AreaKind::Ps3 => {
+            AreaKind::Raw | AreaKind::CdAudio | AreaKind::Wiiu | AreaKind::Ps3 | AreaKind::Ctr => {
                 self.guess_stored(index, within, &mut seen, &mut out)
             }
             AreaKind::CdData => {

@@ -30,6 +30,7 @@ pub use error::{Error, Result};
 pub use ird::{Ird, MAX_INFLATED};
 pub use ps3::disc;
 pub use ps3::disc::{File, Region, SECTOR, disc_key};
+pub use ps3::pkg;
 
 use std::collections::HashMap;
 use std::fs;

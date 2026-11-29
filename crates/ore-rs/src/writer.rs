@@ -476,6 +476,8 @@ impl<'a> Encoder<'a> {
         meta.provenance = Provenance {
             tool: concat!("ore-rs ", env!("CARGO_PKG_VERSION")).into(),
             params,
+            // what the writer said about the stored stream survives
+            decrypt_policy: meta.provenance.decrypt_policy,
         };
 
         let mut file = self.file;
@@ -892,6 +894,7 @@ impl Drop for StoreBatch {
 
 // A Wii U disc, laid out by wiiu's plan, or eShop title
 mod ps3_disc;
+mod psn_package;
 mod wiiu_disc;
 pub use wiiu_disc::is_title_folder;
 
@@ -908,6 +911,9 @@ fn encode(
     }
     if wiiu_disc::is_title_folder(input) {
         return wiiu_disc::encode_title(input, part, options, keys, store, progress);
+    }
+    if input.is_dir() && psn_package::is_psn_folder(input) {
+        return psn_package::encode_package(input, part, options, store, progress);
     }
     if input.is_dir()
         && let Some(platform) = options.platform
@@ -1059,18 +1065,21 @@ fn encode(
                 | AreaKind::CdAudio
                 | AreaKind::Wiiu
                 | AreaKind::Repeat
-                | AreaKind::Ps3 => {
+                | AreaKind::Ps3
+                | AreaKind::Ctr => {
                     unreachable!("a disc image's plan has no CD track, Wii U nor PS3 region")
                 }
             }
             exception_count += exceptions.len() as u64;
             areas.push(Area {
+                iv: None,
                 len: plan.len,
                 // A ROM comes back under its name
                 file: cartridge.map(|_| file_name(input)),
                 kind: plan.kind,
                 frame: None,
                 start: plan.start,
+                keyreq: None,
                 records: encoder.records - records,
                 sectors: None,
                 title_key: plan.key.map(|key| key.to_vec()),
@@ -1440,11 +1449,13 @@ fn encode_set(
         } = hashes;
         identity.extend(file_identity(&name, crc32, md5, sha1));
         areas.push(Area {
+            iv: None,
             len,
             file: Some(name),
             kind: AreaKind::Raw,
             frame: None,
             start,
+            keyreq: None,
             records: encoder.records - records,
             sectors: None,
             title_key: None,
@@ -1633,6 +1644,7 @@ fn encode_cd(
             } = hashes;
             identity.extend(file_identity(&name, crc32, md5, sha1));
             areas.push(Area {
+                iv: None,
                 len,
                 file: Some(name),
                 kind: if audio {
@@ -1642,6 +1654,7 @@ fn encode_cd(
                 },
                 frame: Some(frame as u64),
                 start,
+                keyreq: None,
                 records: encoder.records - records,
                 sectors: (!audio).then(|| map.finish()),
                 title_key: None,
@@ -1795,6 +1808,7 @@ fn placeholder_provenance(codec: Codec) -> Provenance {
                 name: String::new(),
             },
         },
+        decrypt_policy: None,
     }
 }
 
