@@ -552,8 +552,19 @@ async fn find_update_and_dlc(
     let mut found: HashMap<u64, (u16, String, TitleSource)> = HashMap::new();
     let mut tickets: HashMap<u64, Vec<u8>> = HashMap::new();
     let mut indexes = HashMap::new();
-    for tmd in tmds {
-        let path = tmd.as_common(connection).await?.path;
+    let mut rom_directories: HashMap<i64, PathBuf> = HashMap::new();
+    for (path, system_id) in tmds {
+        // import stores a romfile's path relative to its system's ROM directory
+        let rom_directory = match rom_directories.entry(system_id) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(
+                match get_directory(connection, "ROM_DIRECTORY", Some(system_id)).await {
+                    Some(directory) => directory,
+                    None => get_rom_directory(connection).await,
+                },
+            ),
+        };
+        let path = rom_directory.join(path);
         if has_extension(&path, ORE_EXTENSION) {
             let Ok(reader) = ore_rs::Reader::inspect(&path) else {
                 continue;
