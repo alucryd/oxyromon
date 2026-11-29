@@ -9,6 +9,7 @@
 
 ## Features
 
+- `Reader::set_decrypted` reads a PS3 disc as a decrypted ISO, its encrypted regions as the ORE stores them rather than encrypted back, for an emulator that would decrypt them again; a disc written without its key, and every other ORE, read as before
 - Added PlayStation 3 discs, by their sector 1: each region sector 0 lists an area, the encrypted ones stored decrypted with the disc key found among the keys by what EBOOT.BIN decrypts to, which the ORE keeps to encrypt them back, a new `ps3` area kind (SPEC.md §8.8), and as they are without it; Disgaea 3 (USA) is 66% of its ISO, 94% of it without its key
 - Added PlayStation Network packages, class 98 `psn-package`: a PKG's header and trailer raw, its data region stored decrypted as a new `ctr` area (SPEC.md §8.9) and encrypted back from wherever a read starts under the key its `keyreq` names, `ps3-pkg-retail`, which the reader resolves from the constants of the format before any keyring, its RAP a second member when there is one, and a package of an unknown revision, a debug one, stored as served with `provenance.decrypt_policy` saying so
 - Added `Index::open`, opening an ORE, a thin one through an index already loaded, for a caller opening many OREs of one store

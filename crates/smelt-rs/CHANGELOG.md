@@ -2,6 +2,7 @@
 
 ## Features
 
+- `SMELT_OPEN_DECRYPTED`, a bit of `smelt_open_opts.flags`, which was `reserved`, reads a PS3 disc as a decrypted ISO, so an emulator such as RPCS3 reads it with no key and no AES; an unknown bit still fails the open, and `smelt.hpp`'s `ingot` takes the options
 - `smelt_file_count` and `smelt_file_at` list a set's files too, a game's several ROMs in one ORE, a floppy game's disks or a cartridge's chips, each where it lies in the byte view, so an emulator picks a disk as it picks a title's file; `smelt_file_name` names none for a set
 - Added floppies' images, ORE's media class 16, the Amiga's and the Atari ST's IPFs and the Famicom Disk System's disks, read through the byte view as a cartridge's ROM is; and `smelt_file_name`, the name of the file a ROM's or a floppy's ORE was written from, for an emulator that picks its loader by extension, `file_name()` in `smelt.hpp`
 - Added a Wii U eShop title's files: `smelt_file_count` and `smelt_file_at`, each file's name and where it lies in the byte view, so an emulator reads the ORE as the title's NUS folder, and `smelt_ticket`, its ticket, kept apart from the byte view; `smelt.hpp` has them as `files()` and `ticket()`

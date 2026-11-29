@@ -117,12 +117,20 @@ pub struct OpenOptions {
     /// and no others. Poll it with `smelt_precache_progress`. 0, the
     /// default, starts nothing.
     pub precache: u32,
-    /// Reserved: 0.
-    pub reserved: u32,
+    /// `SMELT_OPEN_*` bits; 0 for none. A bit this build does not know
+    /// fails the open with SMELT_ERR_ARGUMENT.
+    pub flags: u32,
 }
 
 /// An `OpenOptions.read_ahead` that starts no worker.
 pub const SMELT_READ_AHEAD_OFF: u32 = u32::MAX;
+
+/// An `OpenOptions.flags` bit: a PS3 disc reads as a decrypted ISO, its
+/// encrypted regions as the ORE stores them, decrypted with the disc key
+/// it carries, so an emulator needs no key and spends no AES. A disc
+/// written without its key reads encrypted all the same, as does any other
+/// ORE; `smelt_identity` stays the encrypted disc's.
+pub const SMELT_OPEN_DECRYPTED: u32 = 1;
 
 /// A sector's frame from 00:00:00, and the 10 bytes of Q its SBI gives it.
 type Replacement = (u64, [u8; 10]);
@@ -259,34 +267,37 @@ pub unsafe extern "C" fn smelt_open(
         if path.is_null() || out.is_null() {
             return fail(SmeltErrArgument, "a NULL argument");
         }
-        let (cache_bytes, read_ahead, precache) = if opts.is_null() {
-            (0, 0, 0)
+        let (cache_bytes, read_ahead, precache, flags) = if opts.is_null() {
+            (0, 0, 0, 0)
         } else {
-            if unsafe { (*opts).reserved } != 0 {
+            let flags = unsafe { (*opts).flags };
+            if flags & !SMELT_OPEN_DECRYPTED != 0 {
                 return fail(SmeltErrArgument, "options this build does not know");
             }
             (
                 unsafe { (*opts).cache_bytes },
                 unsafe { (*opts).read_ahead },
                 unsafe { (*opts).precache },
+                flags,
             )
         };
         let Ok(path) = unsafe { CStr::from_ptr(path) }.to_str() else {
             return fail(SmeltErrArgument, "a path not UTF-8");
         };
         let path = Path::new(path);
-        let reader = match Reader::open_opts(path, cache_bytes as usize, read_ahead, precache != 0)
-        {
-            Ok(reader) => reader,
-            // The ORE reads, but not the store it needs
-            Err(Error::Io(error))
-                if error.kind() == std::io::ErrorKind::NotFound
-                    && Reader::inspect(path).is_ok_and(|ore| ore.store_uuid().is_some()) =>
-            {
-                return fail(SmeltErrMissingStore, error.to_string());
-            }
-            Err(error) => return fail_with(error),
-        };
+        let mut reader =
+            match Reader::open_opts(path, cache_bytes as usize, read_ahead, precache != 0) {
+                Ok(reader) => reader,
+                // The ORE reads, but not the store it needs
+                Err(Error::Io(error))
+                    if error.kind() == std::io::ErrorKind::NotFound
+                        && Reader::inspect(path).is_ok_and(|ore| ore.store_uuid().is_some()) =>
+                {
+                    return fail(SmeltErrMissingStore, error.to_string());
+                }
+                Err(error) => return fail_with(error),
+            };
+        reader.set_decrypted(flags & SMELT_OPEN_DECRYPTED != 0);
         match Ingot::new(reader) {
             Ok(ingot) => {
                 unsafe { *out = Box::into_raw(Box::new(ingot)) };
