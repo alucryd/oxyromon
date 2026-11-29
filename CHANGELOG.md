@@ -47,6 +47,8 @@
 - Fixed Wii U updates and DLC with contents of a size off the AES block failing to convert to WUA
 - Fixed Wii U updates whose DAT lists an older version's ticket staying incomplete
 - Fixed Wii U updates and DLC listing several versions turning partial once converted to ORE, warning that their TMD was cut short
+- Fixed Wii U updates and DLC listing several versions turning partial in a 7z or a ZIP, or in a system with a ROM directory of its own, warning that their TMD could not be read
+- Fixed DSi titles listing several versions in No-Intro's CDN DAT warning that their TMD could not be read: they count as complete with every ROM the DAT lists
 - Fixed `import-dats` moving a cue sheet to `Trash` when an update renames its tracks
 - Fixed converting a CHD before its clones, which left them unreadable
 - Fixed progress bars stalling in `check-roms`, `compact-roms`, store commits and ORE extraction
