@@ -20,7 +20,7 @@ on:
         description: "Core to build"
         type: choice
         default: all
-        options: [all, beetle-psx, parallel-ps2, pcee2, dolphin, mesen, mesen-s, sameboy, mgba, melonds-ds, azahar, parallel-n64, cemu, beetle-vb, pokemini, genesis-plus-gx, picodrive, beetle-saturn, flycast, ppsspp]
+        options: [all, beetle-psx, parallel-ps2, pcee2, dolphin, mesen, mesen-s, sameboy, mgba, melonds-ds, azahar, parallel-n64, cemu, beetle-vb, pokemini, genesis-plus-gx, picodrive, beetle-saturn, flycast, ppsspp, rpcs3]
 
 concurrency:
   group: ore-cores-${{ github.ref }}
@@ -750,3 +750,41 @@ jobs:
         with:
           name: ppsspp_libretro-ore-linux-x86_64
           path: core/libretro/ppsspp_libretro.so
+
+  rpcs3:
+    name: RPCS3
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'rpcs3' }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/rpcs3-libretro
+          ref: ${{ env.CORE_REF }}
+          path: core
+          fetch-depth: 0
+      # As the core's own Linux build runs, in RPCS3's CI image, with its
+      # toolchain and LLVM; libsmelt is built in there too, against the
+      # image's glibc. Its symbols are kept, for the check below
+      - name: Build libsmelt and core
+        run: |
+          mkdir -p artifacts
+          docker run --rm \
+            -v "$PWD/core:/rpcs3" -v "$PWD/oxyromon:/oxyromon" -v "$PWD/artifacts:/root/artifacts" \
+            -e ARTDIR=/root/artifacts -e COMPILER=clang -e KEEP_SYMBOLS=1 \
+            -e CMAKE_EXTRA_ARGS="-DORE=ON -DSMELT_DIR=/oxyromon/crates/smelt-rs" \
+            rpcs3/rpcs3-ci-jammy:2.1 sh -exc '
+              curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+              . "$HOME/.cargo/env"
+              cargo build --release --manifest-path /oxyromon/crates/smelt-rs/Cargo.toml
+              /rpcs3/.ci/build-libretro.sh'
+      # No test suite in the core: at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm -C artifacts/rpcs3_libretro.so | grep -q 'libretro_ore::open_disc'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rpcs3_libretro-ore-linux-x86_64
+          path: artifacts/rpcs3_libretro.so
