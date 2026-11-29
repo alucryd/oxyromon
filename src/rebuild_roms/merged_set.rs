@@ -44,11 +44,29 @@ pub const MERGED_ENTRIES: [&str; 4] = [
 
 /// Imports the set as split ZIPs and returns its system.
 pub async fn import_split_set(env: &mut TestEnv) -> System {
+    let system = import_merged_dat(env).await;
+    import_split_zips(env, &system).await
+}
+
+/// Gives the set's system the `ROM_DIRECTORY` `name` beneath the global one,
+/// then imports the set as split ZIPs into it; returns the system and its
+/// directory.
+pub async fn import_split_set_beneath(env: &mut TestEnv, name: &str) -> (System, PathBuf) {
+    let system = import_merged_dat(env).await;
+    let system_rom_directory = env.rom_directory.join(name);
+    env.set_system_rom_directory(&system, &system_rom_directory)
+        .await;
+    (import_split_zips(env, &system).await, system_rom_directory)
+}
+
+async fn import_merged_dat(env: &mut TestEnv) -> System {
     env.import_dats(&["Test System (20200721) (MAME Merged).dat"])
         .await;
+    find_arcade_systems(&mut env.connection).await.remove(0)
+}
 
-    let system = find_arcade_systems(&mut env.connection).await.remove(0);
-    let system_directory = env.system_directory(&system).await;
+async fn import_split_zips(env: &mut TestEnv, system: &System) -> System {
+    let system_directory = env.system_directory(system).await;
 
     for (game, entries) in [
         (
@@ -98,6 +116,16 @@ pub async fn rebuild(
 /// Asserts the set is merged: one ZIP, every file in it, every game full.
 pub async fn assert_merged(connection: &mut SqliteConnection, system: &System) {
     let system_directory = get_system_directory(connection, system).await.unwrap();
+    assert_merged_in(connection, system, &system_directory).await;
+}
+
+/// Asserts the set is merged in `system_directory`, which need not be where
+/// the system's files go now: one ZIP, every file in it, every game full.
+pub async fn assert_merged_in(
+    connection: &mut SqliteConnection,
+    system: &System,
+    system_directory: &Path,
+) {
     assert_eq!(system.merging, Merging::Merged as i64);
     assert_eq!(
         entry_names(&system_directory.join("Test Parent.zip")),

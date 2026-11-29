@@ -1,6 +1,5 @@
 use super::archive::*;
 use super::common::*;
-use super::config::*;
 use super::database::*;
 use super::import_roms::{UnattendedMode, import_other};
 use super::mimetype::*;
@@ -278,21 +277,10 @@ async fn expand_game(
     compression: &ArchiveCompression,
 ) -> Result<()> {
     print_subheader(progress_bar, &format!("Processing \"{}\"", game.name));
-    let rom_directory = get_rom_directory(connection).await;
     let game_directory = get_system_directory(connection, system)
         .await?
         .join(&game.name);
-    let game_archive_path = get_system_directory(connection, system)
-        .await?
-        .join(format!("{}.{}", game.name, ZIP_EXTENSION));
-    let relative_game_archive_path = game_archive_path
-        .strip_prefix(rom_directory)
-        .context("Failed to retrieve relative path")?;
-    let archive_romfile = find_romfile_by_path(
-        connection,
-        relative_game_archive_path.as_os_str().to_str().unwrap(),
-    )
-    .await;
+    let (_, archive_romfile) = find_game_archive(connection, system, game).await?;
     let mut roms = match merging {
         Merging::NonMerged => {
             find_roms_by_game_id_parents_no_parent_bioses(connection, game.id).await
@@ -351,15 +339,7 @@ async fn trim_game(
     merging: Merging,
 ) -> Result<()> {
     print_subheader(progress_bar, &format!("Processing \"{}\"", game.name));
-    let rom_directory = get_rom_directory(connection).await;
-    let romfile_path = get_system_directory(connection, system)
-        .await?
-        .join(format!("{}.{}", game.name, ZIP_EXTENSION));
-    let relative_path = romfile_path
-        .strip_prefix(rom_directory)
-        .context("Failed to retrieve relative path")?;
-    let romfile =
-        find_romfile_by_path(connection, relative_path.as_os_str().to_str().unwrap()).await;
+    let (_, romfile) = find_game_archive(connection, system, game).await?;
     let roms = match merging {
         Merging::Split => find_roms_by_game_id_parents_only(connection, game.id).await,
         Merging::NonMerged => find_roms_by_game_id_parent_bioses_only(connection, game.id).await,
@@ -443,7 +423,12 @@ async fn add_rom(
             .await?
             .rename(progress_bar, &destination_directory.join(&rom.name), true)
             .await?
-            .create(connection, progress_bar, RomfileType::Romfile)
+            .create(
+                connection,
+                progress_bar,
+                RomfileType::Romfile,
+                Some(game.system_id),
+            )
             .await?;
         update_rom_romfile(connection, rom.id, Some(romfile_id)).await;
     } else {
@@ -451,28 +436,33 @@ async fn add_rom(
         let destination_path = destination_directory.join(&rom.name);
         copy_file(progress_bar, &source_romfile.path, &destination_path, false).await?;
         let romfile_id = CommonRomfile::from_path(&destination_path)?
-            .create(connection, progress_bar, RomfileType::Romfile)
+            .create(
+                connection,
+                progress_bar,
+                RomfileType::Romfile,
+                Some(game.system_id),
+            )
             .await?;
         update_rom_romfile(connection, rom.id, Some(romfile_id)).await;
     }
     Ok(())
 }
 
+/// A game's ZIP and the romfile tracking it, if one does: the file is where
+/// that romfile resolves, which can be the global directory, else where the
+/// system's files go.
 async fn find_game_archive(
     connection: &mut SqliteConnection,
     system: &System,
     game: &Game,
 ) -> Result<(PathBuf, Option<Romfile>)> {
-    let rom_directory = get_rom_directory(connection).await;
     let path = get_system_directory(connection, system)
         .await?
         .join(format!("{}.{}", game.name, ZIP_EXTENSION));
-    let relative_path = path
-        .strip_prefix(&rom_directory)
-        .context("Failed to retrieve relative path")?;
-    let romfile =
-        find_romfile_by_path(connection, relative_path.as_os_str().to_str().unwrap()).await;
-    Ok((path, romfile))
+    match find_romfile_by_file(connection, Some(system.id), &path).await? {
+        Some(romfile) => Ok((romfile.as_common(connection).await?.path, Some(romfile))),
+        None => Ok((path, None)),
+    }
 }
 
 async fn find_or_create_archive_romfile(
@@ -480,10 +470,11 @@ async fn find_or_create_archive_romfile(
     progress_bar: &ProgressBar,
     path: &PathBuf,
     romfile: &mut Option<Romfile>,
+    system_id: Option<i64>,
 ) -> Result<i64> {
     if romfile.is_none() {
         let id = CommonRomfile::from_path(path)?
-            .create(connection, progress_bar, RomfileType::Romfile)
+            .create(connection, progress_bar, RomfileType::Romfile, system_id)
             .await?;
         *romfile = Some(find_romfile_by_id(connection, id).await);
     }
@@ -592,6 +583,7 @@ async fn merge_game(
             progress_bar,
             &parent_path,
             &mut parent_romfile,
+            Some(game.system_id),
         )
         .await?;
         update_rom_romfile(&mut transaction, rom.id, Some(romfile_id)).await;
@@ -657,6 +649,7 @@ async fn unmerge_game(
             progress_bar,
             &game_path,
             &mut game_romfile,
+            Some(game.system_id),
         )
         .await?;
         update_rom_romfile(&mut transaction, rom.id, Some(romfile_id)).await;

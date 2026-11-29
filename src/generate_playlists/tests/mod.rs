@@ -5,3 +5,4 @@ pub use super::*;
 mod test_iso_complete;
 mod test_iso_complete_game_subfolders;
 mod test_iso_incomplete;
+mod test_records_system;

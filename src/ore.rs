@@ -1057,11 +1057,15 @@ where
     F: Fn(PathBuf) -> Fut,
     Fut: Future<Output = Option<Arc<ore_rs::Index>>>,
 {
-    let rom_directory = get_rom_directory(connection).await;
-    let paths: Vec<PathBuf> = romfiles
-        .iter()
-        .map(|romfile| rom_directory.join(&romfile.path))
-        .collect();
+    let mut rom_directories = RomDirectories::default();
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for romfile in romfiles {
+        paths.push(
+            rom_directories
+                .resolve(connection, romfile.system_id, &romfile.path)
+                .await,
+        );
+    }
     // the thin OREs, grouped by the store holding their chunks: what is
     // not an ORE, and what no store lies above, saves and pays nothing
     let ores = spawn_blocking(move || {
@@ -1155,17 +1159,22 @@ where
     F: Fn(PathBuf) -> Fut,
     Fut: Future<Output = Option<Arc<ore_rs::Index>>>,
 {
-    let rom_directory = get_rom_directory(connection).await;
-    let romfiles: Vec<(PathBuf, u64)> = romfiles
-        .iter()
-        .map(|romfile| (rom_directory.join(&romfile.path), romfile.size as u64))
-        .collect();
+    let mut rom_directories = RomDirectories::default();
+    let mut weighed: Vec<(PathBuf, u64)> = Vec::new();
+    for romfile in romfiles {
+        weighed.push((
+            rom_directories
+                .resolve(connection, romfile.system_id, &romfile.path)
+                .await,
+            romfile.size as u64,
+        ));
+    }
     // what weighs alone and what shares a store: the thin OREs grouped by the
     // store holding their chunks
     let (alone, ores) = spawn_blocking(move || {
         let mut alone = 0;
         let mut ores: HashMap<PathBuf, Vec<(PathBuf, u64)>> = HashMap::new();
-        for (path, file_size) in romfiles {
+        for (path, file_size) in weighed {
             let extension = path.extension().and_then(|extension| extension.to_str());
             if extension == Some(ORE_EXTENSION)
                 && let Some(store) = ore_rs::find_store(&path)

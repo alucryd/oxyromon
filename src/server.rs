@@ -1,3 +1,4 @@
+use super::common::resolve_romfile_path;
 use super::database::*;
 use super::import_dats::{ImportDatResult, process_dat_upload};
 use super::import_irds;
@@ -28,7 +29,6 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::sqlite::SqlitePool;
 use std::convert::Infallible;
-use std::path::PathBuf;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
@@ -847,26 +847,8 @@ async fn download_romfile(Path(id): Path<i64>, State(state): State<AppState>) ->
         Err(e) => return unavailable(e),
     };
 
-    let rom_directory = match find_setting_by_key(&mut connection, "ROM_DIRECTORY", None).await {
-        Some(setting) => match setting.value {
-            Some(value) => value,
-            None => {
-                return Response::builder()
-                    .status(StatusCode::INTERNAL_SERVER_ERROR)
-                    .body(Body::empty())
-                    .unwrap();
-            }
-        },
-        None => {
-            return Response::builder()
-                .status(StatusCode::INTERNAL_SERVER_ERROR)
-                .body(Body::empty())
-                .unwrap();
-        }
-    };
-
     let romfile = find_romfile_by_id(&mut connection, id).await;
-    let file_path = PathBuf::from(&rom_directory).join(&romfile.path);
+    let file_path = resolve_romfile_path(&mut connection, romfile.system_id, &romfile.path).await;
 
     let file = match tokio::fs::File::open(&file_path).await {
         Ok(f) => f,

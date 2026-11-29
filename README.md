@@ -119,6 +119,8 @@ cargo build --release --no-default-features --features use-native-tls
 Settings are stored in the database and managed with the `config` subcommand.
 They are global by default.
 Pass `-n/--system` to override one for a single system, which then falls back to the global value when unset.
+ROM file paths are stored relative to their system's `ROM_DIRECTORY`.
+Changing it moves no files: oxyromon looks for them under the new directory, and still finds those left in the global one until `sort-roms` moves them.
 
 The database lives in the platform's data directory, under `oxyromon`.
 These environment variables change where things go:

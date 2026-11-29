@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO romfiles (path, size, romfile_type, system_id)\n        VALUES (?, ?, ?, ?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "ad29cbfb6a6a68894b273a297c554700bfcbcd8eea4f3b79cb34d3f74a6de791"
+}

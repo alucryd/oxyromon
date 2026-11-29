@@ -3,3 +3,4 @@
 pub use super::*;
 
 mod test_pragmas_on_every_connection;
+mod test_romfiles_system_id_migration;

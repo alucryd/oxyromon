@@ -129,16 +129,21 @@ async fn game_ore_sizes(
     romfiles: &[Romfile],
 ) -> Result<Option<(i64, i64, i64)>> {
     let pool = ctx.data_unchecked::<SqlitePool>();
-    let rom_directory = crate::config::get_rom_directory(&mut pool.acquire().await.unwrap()).await;
-    let paths: Vec<PathBuf> = romfiles
-        .iter()
-        .filter(|romfile| {
-            Path::new(&romfile.path)
-                .extension()
-                .is_some_and(|extension| extension == ORE_EXTENSION)
-        })
-        .map(|romfile| rom_directory.join(&romfile.path))
-        .collect();
+    let mut connection = pool.acquire().await?;
+    let mut rom_directories = crate::common::RomDirectories::default();
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for romfile in romfiles.iter().filter(|romfile| {
+        Path::new(&romfile.path)
+            .extension()
+            .is_some_and(|extension| extension == ORE_EXTENSION)
+    }) {
+        paths.push(
+            rom_directories
+                .resolve(&mut connection, romfile.system_id, &romfile.path)
+                .await,
+        );
+    }
+    drop(connection);
     if paths.is_empty() {
         return Ok(None);
     }

@@ -29,8 +29,10 @@ async fn test() {
         romfile.id,
         &stored,
         romfile.size as u64,
+        romfile.system_id,
     )
-    .await;
+    .await
+    .unwrap();
 
     // when
     env.run(&["convert-roms", "-f", "ORE", "-a", "-c"])

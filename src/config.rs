@@ -652,6 +652,31 @@ pub async fn get_rom_directory(connection: &mut SqliteConnection) -> PathBuf {
     }
 }
 
+/// The `ROM_DIRECTORY` of the system `system_id`, or the global one when it
+/// has none, or for no system.
+/// A system's own `ROM_DIRECTORY` when it is set but is not a directory, as
+/// an unmounted disk's is: its rows would resolve under the global directory,
+/// where its files are not.
+pub async fn unreachable_rom_directory(
+    connection: &mut SqliteConnection,
+    system_id: i64,
+) -> Option<String> {
+    find_setting_by_key(connection, "ROM_DIRECTORY", Some(system_id))
+        .await
+        .and_then(|setting| setting.value)
+        .filter(|directory| !Path::new(directory).is_dir())
+}
+
+pub async fn get_system_rom_directory(
+    connection: &mut SqliteConnection,
+    system_id: Option<i64>,
+) -> PathBuf {
+    match get_directory(connection, "ROM_DIRECTORY", system_id).await {
+        Some(rom_directory) => rom_directory,
+        None => get_rom_directory(connection).await,
+    }
+}
+
 pub async fn get_tmp_directory(connection: &mut SqliteConnection) -> PathBuf {
     match get_directory(connection, "TMP_DIRECTORY", None).await {
         Some(tmp_directory) => tmp_directory,

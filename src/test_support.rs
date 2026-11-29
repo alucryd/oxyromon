@@ -3,13 +3,14 @@ use super::common::{CommonRomfile, FromPath};
 use super::compact_roms;
 use super::config;
 use super::config::{
-    TestDatabase, add_to_list, set_bool, set_rom_directory, set_string, set_tmp_directory,
+    TestDatabase, add_to_list, set_bool, set_directory, set_rom_directory, set_string,
+    set_tmp_directory,
 };
 use super::convert_roms;
 use super::create_dats;
 use super::database::{
     establish_connection, find_romfiles, find_romfiles_by_system_id,
-    find_roms_with_romfile_by_system_id, find_systems,
+    find_roms_with_romfile_by_system_id, find_systems, update_romfile,
 };
 use super::download_dats;
 use super::export_roms;
@@ -164,6 +165,25 @@ fn copy_tree_owned(from: PathBuf, to: PathBuf) -> Pin<Box<dyn Future<Output = ()
     })
 }
 
+/// One romfile for each way a system whose `ROM_DIRECTORY` lies inside the
+/// global one can store a row after an upgrade from a release whose romfiles
+/// did not record their system, as [`TestEnv::legacy_rows`] builds them.
+pub struct LegacyRows {
+    /// The system's `ROM_DIRECTORY`, beneath the global one.
+    pub system_rom_directory: PathBuf,
+    /// Stored relative to the system's directory, as import writes it, the
+    /// file there.
+    pub system_relative: Romfile,
+    /// Stored relative to the global directory, as sort, convert or check
+    /// wrote it after the system had a directory of its own: the path begins
+    /// with the system's directory, and the file is in the system's directory.
+    pub global_relative: Romfile,
+    /// Stored relative to the global directory, as written before the system
+    /// had a directory of its own, and not moved since: the file is still in
+    /// the global directory.
+    pub unmoved: Romfile,
+}
+
 /// A test's whole world: its own database, its own ROM and temporary
 /// directories under one scratch root outside the fixtures, its hidden
 /// progress bar, and the settings pointing at them.
@@ -179,7 +199,7 @@ pub struct TestEnv {
     pub rom_directory: PathBuf,
     pub tmp_directory: PathBuf,
     pub progress_bar: ProgressBar,
-    _root: TempDir,
+    root: TempDir,
     // Dropped last, after the connection closed on its database.
     _db: TestDatabase,
 }
@@ -215,7 +235,7 @@ impl TestEnv {
             rom_directory,
             tmp_directory,
             progress_bar: ProgressBar::hidden(),
-            _root: root,
+            root,
             _db: db,
         }
     }
@@ -424,6 +444,109 @@ impl TestEnv {
                 .unwrap();
             assert_eq!(bytes, rom, "{name}");
         }
+    }
+
+    /// Gives `system` a `ROM_DIRECTORY` of its own, creating the directory
+    /// first: `get_directory` falls back to the global one for a directory
+    /// that does not exist.
+    pub async fn set_system_rom_directory(&mut self, system: &System, directory: &Path) {
+        tokio::fs::create_dir_all(directory).await.unwrap();
+        set_directory(
+            &mut self.connection,
+            "ROM_DIRECTORY",
+            &directory,
+            Some(system.id),
+        )
+        .await;
+    }
+
+    /// A new directory named `name` beside the ROM directory, under the
+    /// scratch root: a system `ROM_DIRECTORY` outside the global one.
+    pub fn sibling_directory(&self, name: &str) -> PathBuf {
+        let directory = self.root.path().join(name);
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    /// Gives the dat's system the `ROM_DIRECTORY` `name` beneath the global
+    /// one, imports three ROMs into it, and leaves one row of each way
+    /// [`LegacyRows`] describes: `Test Game (USA, Europe) (ISO).iso` stays
+    /// system-relative; `Test Game (USA, Europe).rom` becomes
+    /// global-relative, its path prefixed with `name` in the database only;
+    /// `Test Game (Japan).rom` becomes unmoved, its file moved to the same
+    /// path under the global directory. The dat is `Test System (20200721).dat`.
+    pub async fn legacy_rows(&mut self, name: &str) -> LegacyRows {
+        let system = self.system().await;
+        let system_rom_directory = self.rom_directory.join(name);
+        self.set_system_rom_directory(&system, &system_rom_directory)
+            .await;
+        let mut fixtures = vec![];
+        for fixture in [
+            "Test Game (USA, Europe).iso",
+            "Test Game (USA, Europe).rom",
+            "Test Game (Japan).rom",
+        ] {
+            fixtures.push(self.fixture(fixture).await);
+        }
+        let paths: Vec<&Path> = fixtures.iter().map(PathBuf::as_path).collect();
+        self.import_roms(&paths).await;
+
+        let mut romfiles = self.romfiles().await;
+        let mut take = |file_name: &str| {
+            let index = romfiles
+                .iter()
+                .position(|romfile| romfile.path.ends_with(file_name))
+                .unwrap_or_else(|| panic!("no romfile \"{file_name}\""));
+            romfiles.remove(index)
+        };
+        let system_relative = take("Test Game (USA, Europe) (ISO).iso");
+        let global_relative = take("Test Game (USA, Europe).rom");
+        let unmoved = take("Test Game (Japan).rom");
+
+        let global_relative = self.store_relative_to_global(global_relative, name).await;
+        self.move_to_global_directory(&unmoved, &system_rom_directory)
+            .await;
+
+        LegacyRows {
+            system_rom_directory,
+            system_relative,
+            global_relative,
+            unmoved,
+        }
+    }
+
+    /// Rewrites a system-relative row as a global-relative one
+    /// ([`LegacyRows::global_relative`]), in the database only: its path prefixed with `name`, the system's
+    /// `ROM_DIRECTORY` beneath the global one. Returns the row rewritten.
+    pub async fn store_relative_to_global(&mut self, mut romfile: Romfile, name: &str) -> Romfile {
+        romfile.path = Path::new(name)
+            .join(&romfile.path)
+            .to_str()
+            .unwrap()
+            .to_owned();
+        update_romfile(
+            &mut self.connection,
+            romfile.id,
+            &romfile.path,
+            u64::try_from(romfile.size).unwrap(),
+            romfile.system_id,
+        )
+        .await
+        .unwrap();
+        romfile
+    }
+
+    /// Makes a system-relative row an unmoved one
+    /// ([`LegacyRows::unmoved`]), on disk only: its file moved from `system_rom_directory` to the same path
+    /// under the global directory.
+    pub async fn move_to_global_directory(&self, romfile: &Romfile, system_rom_directory: &Path) {
+        let global_path = self.rom_directory.join(&romfile.path);
+        tokio::fs::create_dir_all(global_path.parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::rename(system_rom_directory.join(&romfile.path), &global_path)
+            .await
+            .unwrap();
     }
 
     /// The relative path a romfile under a system directory is stored as:

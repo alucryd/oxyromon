@@ -552,19 +552,11 @@ async fn find_update_and_dlc(
     let mut found: HashMap<u64, (u16, String, TitleSource)> = HashMap::new();
     let mut tickets: HashMap<u64, Vec<u8>> = HashMap::new();
     let mut indexes = HashMap::new();
-    let mut rom_directories: HashMap<i64, PathBuf> = HashMap::new();
+    let mut rom_directories = RomDirectories::default();
     for (path, system_id) in tmds {
-        // import stores a romfile's path relative to its system's ROM directory
-        let rom_directory = match rom_directories.entry(system_id) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(
-                match get_directory(connection, "ROM_DIRECTORY", Some(system_id)).await {
-                    Some(directory) => directory,
-                    None => get_rom_directory(connection).await,
-                },
-            ),
-        };
-        let path = rom_directory.join(path);
+        let path = rom_directories
+            .resolve(connection, Some(system_id), &path)
+            .await;
         if has_extension(&path, ORE_EXTENSION) {
             let Ok(reader) = ore_rs::Reader::inspect(&path) else {
                 continue;
@@ -993,11 +985,6 @@ pub async fn update_nus_games_completion(
     progress_bar: &ProgressBar,
     system_id: i64,
 ) -> Result<()> {
-    // import stores a romfile's path relative to its system's ROM directory
-    let rom_directory = match get_directory(connection, "ROM_DIRECTORY", Some(system_id)).await {
-        Some(directory) => directory,
-        None => get_rom_directory(connection).await,
-    };
     let mut indexes = HashMap::new();
     for game_id in find_multi_version_nus_game_ids_by_system_id(connection, system_id).await {
         let roms = find_roms_by_game_id_no_parents(connection, game_id).await;
@@ -1018,7 +1005,11 @@ pub async fn update_nus_games_completion(
         let Some(romfile_id) = newest.romfile_id else {
             continue;
         };
-        let path = rom_directory.join(find_romfile_by_id(connection, romfile_id).await.path);
+        let path = find_romfile_by_id(connection, romfile_id)
+            .await
+            .as_common(connection)
+            .await?
+            .path;
         // A title converted to ORE, or archived, holds its TMD among its files
         let bytes = if has_extension(&path, ORE_EXTENSION) {
             ore_title_file(&path, &newest.name, &mut indexes)

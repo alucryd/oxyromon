@@ -383,6 +383,7 @@ pub trait Persist {
         connection: &mut SqliteConnection,
         progress_bar: &ProgressBar,
         romfile_type: RomfileType,
+        system_id: Option<i64>,
     ) -> Result<i64>;
 
     async fn update(
@@ -411,10 +412,13 @@ impl fmt::Display for CommonRomfile {
 
 impl CommonFile for CommonRomfile {
     async fn get_relative_path(&self, connection: &mut SqliteConnection) -> Result<&Path> {
-        let rom_directory = match get_directory(connection, "ROM_DIRECTORY", self.system_id).await {
-            Some(dir) => dir,
-            None => get_rom_directory(connection).await,
-        };
+        // relative to the system's directory when the file lies beneath it,
+        // else to the global one, as a file not yet moved out of it
+        let system_rom_directory = get_system_rom_directory(connection, self.system_id).await;
+        if let Ok(relative_path) = self.path.strip_prefix(system_rom_directory) {
+            return Ok(relative_path);
+        }
+        let rom_directory = get_rom_directory(connection).await;
         let relative_path = self.path.strip_prefix(rom_directory).with_context(|| {
             format!(
                 "Failed to convert \"{}\"to relative path",
@@ -814,16 +818,15 @@ impl Persist for CommonRomfile {
         connection: &mut SqliteConnection,
         progress_bar: &ProgressBar,
         romfile_type: RomfileType,
+        system_id: Option<i64>,
     ) -> Result<i64> {
-        let path = &self.get_relative_path(connection).await?;
-        let size = self.get_size(connection, progress_bar).await?;
-        Ok(create_romfile(
-            connection,
-            path.as_os_str().to_str().unwrap(),
-            size,
-            romfile_type,
-        )
-        .await)
+        let romfile = self.clone().with_system(system_id);
+        let path = romfile.get_relative_path(connection).await?;
+        let size = romfile.get_size(connection, progress_bar).await?;
+        let path = path.as_os_str().to_str().unwrap();
+        create_romfile(connection, path, size, romfile_type, system_id)
+            .await
+            .with_context(|| format!("Failed to store \"{path}\""))
     }
 
     async fn update(
@@ -832,18 +835,123 @@ impl Persist for CommonRomfile {
         progress_bar: &ProgressBar,
         id: i64,
     ) -> Result<()> {
-        let path = &self.get_relative_path(connection).await?;
-        let size = self.get_size(connection, progress_bar).await?;
-        update_romfile(connection, id, path.as_os_str().to_str().unwrap(), size).await;
-        Ok(())
+        // the system the file is now stored for, else the one it was
+        let system_id = match self.system_id {
+            Some(system_id) => Some(system_id),
+            None => find_romfile_by_id(connection, id).await.system_id,
+        };
+        let romfile = self.clone().with_system(system_id);
+        let path = romfile.get_relative_path(connection).await?;
+        let size = romfile.get_size(connection, progress_bar).await?;
+        let path = path.as_os_str().to_str().unwrap();
+        update_romfile(connection, id, path, size, system_id)
+            .await
+            .with_context(|| format!("Failed to store \"{path}\""))
     }
+}
+
+/// Where the romfile stored at `path` for the system `system_id` is: under
+/// the system's `ROM_DIRECTORY`, unless the file is missing there and present
+/// under the global one. That fallback reads the rows stored relative to the
+/// global directory: those written before the system had a directory of its
+/// own, the file still in the global directory, and those written after, the
+/// file under the system's directory beneath it. An absolute `path` is itself.
+pub async fn resolve_romfile_path(
+    connection: &mut SqliteConnection,
+    system_id: Option<i64>,
+    path: &str,
+) -> PathBuf {
+    RomDirectories::default()
+        .resolve(connection, system_id, path)
+        .await
+}
+
+/// The ROM directories romfiles resolve under, each looked up once: what a
+/// loop over many romfiles resolves them with, where
+/// [`resolve_romfile_path`] would read the settings again for each.
+#[derive(Default)]
+pub struct RomDirectories {
+    global: Option<PathBuf>,
+    systems: HashMap<i64, PathBuf>,
+}
+
+impl RomDirectories {
+    /// Where the romfile stored at `path` for the system `system_id` is, as
+    /// [`resolve_romfile_path`] describes.
+    pub async fn resolve(
+        &mut self,
+        connection: &mut SqliteConnection,
+        system_id: Option<i64>,
+        path: &str,
+    ) -> PathBuf {
+        let rom_directory = match &self.global {
+            Some(rom_directory) => rom_directory.clone(),
+            None => self
+                .global
+                .insert(get_rom_directory(connection).await)
+                .clone(),
+        };
+        let Some(system_id) = system_id else {
+            return rom_directory.join(path);
+        };
+        let system_rom_directory = match self.systems.get(&system_id) {
+            Some(system_rom_directory) => system_rom_directory.clone(),
+            None => {
+                let system_rom_directory =
+                    get_system_rom_directory(connection, Some(system_id)).await;
+                self.systems.insert(system_id, system_rom_directory.clone());
+                system_rom_directory
+            }
+        };
+        let system_path = system_rom_directory.join(path);
+        if system_rom_directory != rom_directory
+            && !tokio::fs::try_exists(&system_path).await.unwrap_or(false)
+        {
+            let global_path = rom_directory.join(path);
+            if tokio::fs::try_exists(&global_path).await.unwrap_or(false) {
+                return global_path;
+            }
+        }
+        system_path
+    }
+}
+
+/// The romfile tracking the file at `path`, whichever system it belongs to:
+/// `system_id` only chooses the directory `path` is made relative to. The
+/// row stored relative to the system's `ROM_DIRECTORY`, as every writer
+/// stores a file beneath it, else relative to the global one, as rows written
+/// before romfiles recorded their system may be. Each is looked for only when
+/// `path` lies beneath that directory.
+pub async fn find_romfile_by_file(
+    connection: &mut SqliteConnection,
+    system_id: Option<i64>,
+    path: &Path,
+) -> Result<Option<Romfile>> {
+    let mut directories = vec![get_system_rom_directory(connection, system_id).await];
+    let rom_directory = get_rom_directory(connection).await;
+    if directories[0] != rom_directory {
+        directories.push(rom_directory);
+    }
+    for directory in directories {
+        if let Ok(relative_path) = path.strip_prefix(&directory) {
+            let relative_path = relative_path
+                .to_str()
+                .with_context(|| format!("Failed to convert \"{}\" to UTF-8", path.display()))?;
+            if let Some(romfile) = find_romfile_by_path(connection, relative_path).await {
+                return Ok(Some(romfile));
+            }
+        }
+    }
+    Ok(None)
 }
 
 // === CONVERSION IMPLEMENTATIONS ===
 impl AsCommon for Romfile {
     async fn as_common(&self, connection: &mut SqliteConnection) -> Result<CommonRomfile> {
-        let rom_directory = get_rom_directory(connection).await;
-        CommonRomfile::from_path(&rom_directory.join(&self.path))
+        Ok(CommonRomfile {
+            path: resolve_romfile_path(connection, self.system_id, &self.path).await,
+            system_id: self.system_id,
+        })
     }
 }
 

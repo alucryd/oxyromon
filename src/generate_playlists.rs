@@ -167,7 +167,12 @@ async fn process_system(
                 }
                 None => {
                     CommonRomfile::from_path(&playlist_path)?
-                        .create(connection, progress_bar, RomfileType::Playlist)
+                        .create(
+                            connection,
+                            progress_bar,
+                            RomfileType::Playlist,
+                            Some(system.id),
+                        )
                         .await?
                 }
             };

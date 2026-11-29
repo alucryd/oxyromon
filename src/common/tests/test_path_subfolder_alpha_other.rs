@@ -58,6 +58,7 @@ async fn test() {
         size: 0,
         parent_id: None,
         romfile_type: RomfileType::Romfile as i64,
+        system_id: None,
     };
 
     // when

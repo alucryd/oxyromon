@@ -24,8 +24,10 @@ async fn test() {
             romfile.id,
             &stored,
             romfile.size as u64,
+            romfile.system_id,
         )
-        .await;
+        .await
+        .unwrap();
     }
     let before = env.romfiles().await;
     assert_eq!(before.len(), 2);

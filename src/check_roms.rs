@@ -1,5 +1,6 @@
 use super::archive::{AsArchive, crc_matches, entry_matches};
 use super::common::*;
+use super::config::*;
 use super::database::*;
 use super::mimetype::*;
 use super::model::*;
@@ -67,6 +68,18 @@ pub async fn main(
     let mut checked_stores = HashSet::new();
     for system in systems {
         print_header(progress_bar, &format!("Checking \"{}\"", system.name));
+        // its rows would resolve where its files are not, and be trashed
+        if let Some(directory) = unreachable_rom_directory(connection, system.id).await {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "\"{}\" is not a directory, skipping \"{}\"",
+                    directory, system.name
+                ),
+            );
+            print_separator(progress_bar);
+            continue;
+        }
         let games = select_games(connection, matches, system.id).await?;
 
         if games.is_empty() {

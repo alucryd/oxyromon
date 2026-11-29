@@ -12,7 +12,8 @@ use anyhow::{Context, Result};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use indicatif::ProgressBar;
 use sqlx::sqlite::SqliteConnection;
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
@@ -99,12 +100,35 @@ async fn purge_missing_romfiles(
 ) -> Result<()> {
     print_subheader(progress_bar, "Processing missing ROM files");
 
+    // a system whose own ROM_DIRECTORY is gone, as an unmounted disk is,
+    // resolves its rows under the global directory, where its files are not:
+    // they are kept until the directory is back
+    let mut unreachable_systems = HashSet::new();
+    for system in find_systems(connection).await {
+        if let Some(directory) = unreachable_rom_directory(connection, system.id).await {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "\"{}\" is not a directory, keeping the ROM files of \"{}\"",
+                    directory, system.name
+                ),
+            );
+            unreachable_systems.insert(system.id);
+        }
+    }
+
     let romfiles = find_romfiles(connection).await;
     let kept_directories = get_kept_directories(connection).await?;
     let mut stores = HashSet::new();
     let mut count = 0;
 
     for romfile in romfiles {
+        if romfile
+            .system_id
+            .is_some_and(|system_id| unreachable_systems.contains(&system_id))
+        {
+            continue;
+        }
         let path = romfile.as_common(connection).await?.path;
         if !path.is_file() {
             if let Some(store) = store_of_ore(&path) {
@@ -189,23 +213,13 @@ async fn purge_foreign_romfiles(
 ) -> Result<()> {
     print_subheader(progress_bar, "Processing foreign ROM files");
     let rom_directory = get_rom_directory(connection).await;
+    let known = find_known_paths(connection, &rom_directory).await;
     let mut files = Vec::new();
-    let mut known = HashSet::new();
     for entry in WalkDir::new(&rom_directory)
         .into_iter()
         .filter_map(|e| e.ok())
     {
         if entry.path().is_file() {
-            let relative_path = entry
-                .path()
-                .strip_prefix(&rom_directory)
-                .context("Failed to retrieve relative path")?;
-            if find_romfile_by_path(connection, relative_path.as_os_str().to_str().unwrap())
-                .await
-                .is_some()
-            {
-                known.insert(entry.path().to_path_buf());
-            }
             files.push(entry.path().to_path_buf());
         }
     }
@@ -264,6 +278,44 @@ async fn purge_foreign_romfiles(
     purge_unused_update_partitions(connection, progress_bar, answer_yes).await
 }
 
+/// Every file some row could refer to, whether it exists or not: each row's
+/// path under the global `ROM_DIRECTORY`, which a system's rows written
+/// before it had a directory of its own are relative to, as are some written
+/// since; and under its system's, or for a row with no system, under every
+/// system's, as import stored the rows it trashed before they recorded one.
+async fn find_known_paths(
+    connection: &mut SqliteConnection,
+    rom_directory: &Path,
+) -> HashSet<PathBuf> {
+    let mut system_rom_directories: HashMap<i64, PathBuf> = HashMap::new();
+    for system in find_systems(connection).await {
+        let system_rom_directory = get_system_rom_directory(connection, Some(system.id)).await;
+        system_rom_directories.insert(system.id, system_rom_directory);
+    }
+    let all_rom_directories: HashSet<PathBuf> = system_rom_directories.values().cloned().collect();
+    let mut known = HashSet::new();
+    for romfile in find_romfiles(connection).await {
+        known.insert(rom_directory.join(&romfile.path));
+        match romfile.system_id {
+            Some(system_id) => {
+                let system_rom_directory = match system_rom_directories.entry(system_id) {
+                    Entry::Occupied(entry) => entry.into_mut(),
+                    Entry::Vacant(entry) => {
+                        entry.insert(get_system_rom_directory(connection, Some(system_id)).await)
+                    }
+                };
+                known.insert(system_rom_directory.join(&romfile.path));
+            }
+            None => {
+                for system_rom_directory in &all_rom_directories {
+                    known.insert(system_rom_directory.join(&romfile.path));
+                }
+            }
+        }
+    }
+    known
+}
+
 /// Delete legacy `.update-partitions` entries that no WUA in the database
 /// names any more, and remove the store directory once empty. Fails closed:
 /// if any WUA in the database cannot be read, all entries are kept.
@@ -286,11 +338,14 @@ async fn purge_unused_update_partitions(
     // Collect every entry named by any WUA in the database. Fail closed if
     // any WUA cannot be opened or parsed so its entries stay intact.
     let mut referenced: HashSet<String> = HashSet::new();
+    let mut rom_directories = RomDirectories::default();
     for romfile in find_romfiles(connection).await {
-        let path = rom_directory.join(&romfile.path);
-        if !has_extension(&path, WUA_EXTENSION) {
+        if !has_extension(Path::new(&romfile.path), WUA_EXTENSION) {
             continue;
         }
+        let path = rom_directories
+            .resolve(connection, romfile.system_id, &romfile.path)
+            .await;
         match wux_rs::store_entries(&path) {
             Ok(entries) => referenced.extend(entries),
             Err(error) => {

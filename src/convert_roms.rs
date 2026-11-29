@@ -1475,7 +1475,12 @@ async fn to_archive(
                         .first()
                         .unwrap()
                         .romfile
-                        .create(&mut transaction, progress_bar, RomfileType::Romfile)
+                        .create(
+                            &mut transaction,
+                            progress_bar,
+                            RomfileType::Romfile,
+                            Some(system.id),
+                        )
                         .await?
                 }
             };
@@ -1758,7 +1763,12 @@ async fn to_chd(
                     false,
                 )
                 .await?
-                .create(&mut transaction, progress_bar, RomfileType::Romfile)
+                .create(
+                    &mut transaction,
+                    progress_bar,
+                    RomfileType::Romfile,
+                    Some(game.system_id),
+                )
                 .await?;
             update_rom_romfile(&mut transaction, cue_rom.id, Some(cue_romfile_id)).await;
             chd_romfile
@@ -1833,7 +1843,12 @@ async fn to_chd(
 
         let chd_romfile_id = chd_romfile
             .romfile
-            .create(&mut transaction, progress_bar, RomfileType::Romfile)
+            .create(
+                &mut transaction,
+                progress_bar,
+                RomfileType::Romfile,
+                Some(game.system_id),
+            )
             .await?;
         update_romfile_parent(
             &mut transaction,
@@ -3146,9 +3161,17 @@ async fn to_ore(
             .await?;
         }
 
+        let ore_system_id = find_game_by_id(&mut transaction, roms[0].game_id)
+            .await
+            .system_id;
         let ore_romfile_id = ore_romfile
             .romfile
-            .create(&mut transaction, progress_bar, RomfileType::Romfile)
+            .create(
+                &mut transaction,
+                progress_bar,
+                RomfileType::Romfile,
+                Some(ore_system_id),
+            )
             .await?;
         for rom in roms {
             let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
@@ -3854,6 +3877,10 @@ async fn persist_title(
     check: bool,
     diff: bool,
 ) -> Result<Option<i64>> {
+    let system_id = match roms.first() {
+        Some(rom) => Some(find_game_by_id(transaction, rom.game_id).await.system_id),
+        None => None,
+    };
     if check
         && ore_romfile
             .check(transaction, progress_bar, &None, roms)
@@ -3876,7 +3903,7 @@ async fn persist_title(
     }
     let ore_romfile_id = ore_romfile
         .romfile
-        .create(transaction, progress_bar, RomfileType::Romfile)
+        .create(transaction, progress_bar, RomfileType::Romfile, system_id)
         .await?;
     for rom in roms {
         update_rom_romfile(transaction, rom.id, Some(ore_romfile_id)).await;
@@ -4227,7 +4254,12 @@ async fn to_original(
             .collect::<Vec<(&CommonRomfile, &&Rom)>>()
         {
             let romfile_id = common_romfile
-                .create(&mut transaction, progress_bar, RomfileType::Romfile)
+                .create(
+                    &mut transaction,
+                    progress_bar,
+                    RomfileType::Romfile,
+                    Some(system.id),
+                )
                 .await?;
             update_rom_romfile(&mut transaction, rom.id, Some(romfile_id)).await;
         }
@@ -4333,7 +4365,12 @@ async fn to_original(
                     .collect::<Vec<(&CommonRomfile, &&Rom)>>()
                 {
                     let romfile_id = bin_romfile
-                        .create(&mut transaction, progress_bar, RomfileType::Romfile)
+                        .create(
+                            &mut transaction,
+                            progress_bar,
+                            RomfileType::Romfile,
+                            Some(system.id),
+                        )
                         .await?;
                     update_rom_romfile(&mut transaction, bin_rom.id, Some(romfile_id)).await;
                 }
@@ -4523,7 +4560,12 @@ async fn to_original(
             }
             for (file, rom) in files.iter().zip(&roms) {
                 let romfile_id = file
-                    .create(&mut transaction, progress_bar, RomfileType::Romfile)
+                    .create(
+                        &mut transaction,
+                        progress_bar,
+                        RomfileType::Romfile,
+                        Some(system.id),
+                    )
                     .await?;
                 update_rom_romfile(&mut transaction, rom.id, Some(romfile_id)).await;
             }
@@ -4598,7 +4640,12 @@ async fn to_original(
         }
         for (file, rom) in &files {
             let romfile_id = file
-                .create(&mut transaction, progress_bar, RomfileType::Romfile)
+                .create(
+                    &mut transaction,
+                    progress_bar,
+                    RomfileType::Romfile,
+                    Some(system.id),
+                )
                 .await?;
             update_rom_romfile(&mut transaction, rom.id, Some(romfile_id)).await;
         }

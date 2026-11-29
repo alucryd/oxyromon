@@ -1,7 +1,6 @@
 use super::archive::AsArchive;
 use super::chd::{AsChd, ChdRomfile, ChdType};
 use super::common::*;
-use super::config::get_rom_directory;
 use super::database::find_romfile_by_id;
 use super::mimetype::CHD_EXTENSION;
 use super::model::{Rom, Romfile};
@@ -135,7 +134,7 @@ impl ChdLineage {
         games: &IndexMap<i64, Vec<Rom>>,
         romfiles_by_id: &HashMap<i64, Romfile>,
     ) -> Result<Self> {
-        let rom_directory = get_rom_directory(connection).await;
+        let mut rom_directories = RomDirectories::default();
         let mut parsed: Vec<ParsedChd> = Vec::new();
         let mut seen: HashSet<i64> = HashSet::new();
         for (game_id, roms) in games {
@@ -149,7 +148,9 @@ impl ChdLineage {
                 if !romfile.path.ends_with(CHD_EXTENSION) {
                     continue;
                 }
-                let path = rom_directory.join(&romfile.path);
+                let path = rom_directories
+                    .resolve(connection, romfile.system_id, &romfile.path)
+                    .await;
                 let common_romfile = CommonRomfile {
                     path: path.clone(),
                     system_id: None,
