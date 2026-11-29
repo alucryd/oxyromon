@@ -518,11 +518,11 @@ impl StoreReader {
         // Taken before the load: a clear after it leaves this reader
         // behind again, never ahead.
         let generation = self.cache.generation();
-        let index = Index::load(&self.dir)?;
+        let index = Index::load_shared(&self.dir)?;
         if index.uuid != self.index.uuid || id as usize >= index.chunks.len() {
             return Ok(false);
         }
-        self.index = Arc::new(index);
+        self.index = index;
         self.files.clear();
         self.generation = generation;
         Ok(true)
