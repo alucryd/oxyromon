@@ -30,4 +30,5 @@ mod test_wux_to_wua;
 mod test_wux_to_wux_should_copy;
 mod test_wux_with_stored_ticket_update_to_wua;
 mod test_wux_with_ticketless_update_to_wua;
+mod test_wux_with_update_in_per_system_rom_directory_to_wua;
 mod test_wux_with_update_to_wua;

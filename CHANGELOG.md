@@ -24,6 +24,7 @@
 - `import-roms` imports a PS3 system update, `PS3UPDAT.PUP`, loose or in a JB folder, once a system under `PS3_UPDATE/<version>/`, for every JB folder whose IRD lists it
 - `import-keys` imports PS3 disc keys from Redump's `.dkey` files, for ISOs with no IRD
 - PS3 ISOs convert to and from ORE, decrypted with the disc key their IRD or a `.dkey` gives, and JB folders to ORE, through the ISO they rebuild
+- PS3 PlayStation Network entries, a PKG and its RAP when the DAT lists one, convert to and from ORE: the package's data region is stored decrypted with the retail PKG key, a constant of the format the reader ships and never the object, encrypted back from wherever a read starts, and a package of an unknown revision is kept as served
 - `import-irds` adds each IRD's disc key to `ps3_keys.txt`, beside the `.dkey` keys
 
 ## Changes
@@ -47,6 +48,9 @@
 - Fixed Wii U updates and DLC with contents of a size off the AES block failing to convert to WUA
 - Fixed Wii U updates whose DAT lists an older version's ticket staying incomplete
 - Fixed Wii U updates and DLC listing several versions turning partial once converted to ORE, warning that their TMD was cut short
+- Fixed Wii U updates and DLC listing several versions turning partial in a 7z or a ZIP, or in a system with a ROM directory of its own, warning that their TMD could not be read
+- Fixed DSi titles listing several versions in No-Intro's CDN DAT warning that their TMD could not be read: they count as complete with every ROM the DAT lists
+- Fixed exporting a Wii U game to WUA leaving out its update and DLC when their system has a ROM directory of its own
 - Fixed `import-dats` moving a cue sheet to `Trash` when an update renames its tracks
 - Fixed `check-roms`, `convert-roms`, `sort-roms`, `rebuild-roms`, `export-roms`, the purges and ROM downloads not finding or storing ROM files under a system's own `ROM_DIRECTORY`, which only `import-roms` honoured; ROM files now record their system, `purge-roms --missing` keeps those of a system whose `ROM_DIRECTORY` is gone, as an unmounted disk is, and `check-roms` skips such a system rather than trashing its files
 - Fixed converting a CHD before its clones, which left them unreadable

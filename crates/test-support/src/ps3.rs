@@ -346,3 +346,134 @@ pub fn disc() -> Disc {
         files: contents,
     }
 }
+
+/// The IV of the synthetic packages: their counter starts at it.
+pub const PKG_IV: [u8; 16] = [0x5C, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x2A];
+/// A synthetic licence: a RAP, which is sixteen bytes.
+pub const RAP: [u8; 16] = [0x55; 16];
+/// The content ID of the synthetic packages: the canonical 36 characters,
+/// zero-padded in a 48-byte field.
+pub const PKG_CONTENT_ID: &str = "BLES00-VEC000000_00-VECTORTESTPKG000";
+
+/// A synthetic package: as the CDN serves it, and its data region
+/// decrypted.
+pub struct Package {
+    /// Encrypted with the retail key the code ships, trailer and filler
+    /// included: what a DAT hashes.
+    pub bytes: Vec<u8>,
+    /// The data region in the clear: what an ORE stores for it.
+    pub plaintext: Vec<u8>,
+}
+
+/// Where a synthetic package's data region starts: its header is a fixed
+/// shape, so this is. Header, three entries, three values, to 16.
+pub const PKG_DATA_OFFSET: usize = 0xE0;
+
+/// A package with three items, one of them an NPD file, plain metadata,
+/// and a trailer after 8 KiB of filler, laid out as the design measured
+/// the library's and encrypted under the retail key. Of any revision:
+/// 0x8000 retail opens, anything else the ORE keeps as served.
+pub fn package(revision: u16) -> Package {
+    let items: [(&str, Vec<u8>); 3] = [
+        ("USRDIR/EBOOT.BIN", {
+            let mut v = b"SCE\0".to_vec();
+            v.extend(noise(296, 21));
+            v
+        }),
+        ("PARAM.SFO", {
+            let mut v = b"\0PSF".to_vec();
+            v.extend(noise(116, 22));
+            v
+        }),
+        ("USRDIR/SOUND.NPD", {
+            let mut v = b"NPD\0".to_vec();
+            v.extend(noise(200, 23));
+            v
+        }),
+    ];
+
+    // the data region: the item table, the names, the items' bytes, the
+    // offsets relative to the region as the format counts them
+    let table = 32 * items.len();
+    let mut names = Vec::new();
+    let mut name_at = Vec::new();
+    for (name, _) in &items {
+        name_at.push(table + names.len());
+        names.extend_from_slice(name.as_bytes());
+        names.push(0);
+    }
+    let mut plaintext = vec![0; table + names.len()];
+    plaintext[table..].copy_from_slice(&names);
+    let mut at = plaintext.len();
+    let mut offsets = Vec::new();
+    for (_, bytes) in &items {
+        offsets.push(at);
+        at += bytes.len();
+    }
+    for (_, bytes) in &items {
+        plaintext.extend(bytes);
+    }
+    for (i, (name_at, (offset, (name, bytes)))) in
+        name_at.iter().zip(offsets.iter().zip(&items)).enumerate()
+    {
+        let entry = &mut plaintext[i * 32..(i + 1) * 32];
+        entry[0..4].copy_from_slice(&(*name_at as u32).to_be_bytes());
+        entry[4..8].copy_from_slice(&(name.len() as u32 + 1).to_be_bytes());
+        entry[8..16].copy_from_slice(&(*offset as u64).to_be_bytes());
+        entry[16..24].copy_from_slice(&(bytes.len() as u64).to_be_bytes());
+        entry[24..28].copy_from_slice(&0x4000_0000u32.to_be_bytes());
+    }
+    assemble_package(revision, items.len() as u32, plaintext)
+}
+
+/// A package of the same fixed header shape wrapping any data region:
+/// for tests that want to say what lies under the encryption, and how
+/// many items its table counts, none for a region that holds no table.
+pub fn assemble_package(revision: u16, items: u32, plaintext: Vec<u8>) -> Package {
+    use ps3::pkg::{Crypt, MAGIC, RETAIL_KEY, TYPE_PS3};
+
+    // the header region: the header, three TLV metadata entries with
+    // their values inline, and zeros up to the data
+    let mut head = vec![0; 0x80];
+    head[..4].copy_from_slice(&MAGIC);
+    head[4..6].copy_from_slice(&revision.to_be_bytes());
+    head[6..8].copy_from_slice(&TYPE_PS3.to_be_bytes());
+    head[0x14..0x18].copy_from_slice(&items.to_be_bytes());
+    let metadata_at = 0x80usize;
+    let data_offset = PKG_DATA_OFFSET;
+    head[0x08..0x0C].copy_from_slice(&(metadata_at as u32).to_be_bytes());
+    head[0x0C..0x10].copy_from_slice(&3u32.to_be_bytes());
+    head[0x10..0x14].copy_from_slice(&(3 * 12u32).to_be_bytes());
+    head[0x20..0x28].copy_from_slice(&(data_offset as u64).to_be_bytes());
+    head[0x28..0x30].copy_from_slice(&(plaintext.len() as u64).to_be_bytes());
+    let id = PKG_CONTENT_ID.as_bytes();
+    head[0x30..0x30 + id.len()].copy_from_slice(id);
+    head[0x70..0x80].copy_from_slice(&PKG_IV);
+    head.resize(data_offset, 0);
+    // the DRM type, the content type and the flags: plain, each entry
+    // its id, a size and four bytes of value inline
+    for (i, (id, value)) in [(1u32, [0u8; 4]), (2, [0, 0, 0, 3]), (3, [0, 0, 0, 0])]
+        .iter()
+        .enumerate()
+    {
+        let entry = &mut head[metadata_at + i * 12..metadata_at + (i + 1) * 12];
+        entry[0..4].copy_from_slice(&id.to_be_bytes());
+        entry[4..8].copy_from_slice(&4u32.to_be_bytes());
+        entry[8..12].copy_from_slice(value);
+    }
+
+    // the trailer, after its filler, and the total
+    let filler = vec![0xA5; 8 << 10];
+    let trailer = noise(96, 24);
+    let total = data_offset + plaintext.len() + filler.len() + trailer.len();
+    head[0x18..0x20].copy_from_slice(&(total as u64).to_be_bytes());
+    head[0x60..0x70].copy_from_slice(&Md5::digest(&plaintext));
+
+    let mut crypted = plaintext.clone();
+    Crypt::new(&RETAIL_KEY, &PKG_IV).crypt(0, &mut crypted);
+    let mut bytes = head;
+    bytes.extend(&crypted);
+    bytes.extend(&filler);
+    bytes.extend(&trailer);
+    Package { bytes, plaintext }
+}

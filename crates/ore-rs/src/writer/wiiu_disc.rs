@@ -64,11 +64,13 @@ struct Disc<'a, 'b> {
 
 fn area(kind: AreaKind, start: u64, len: u64, records: u64) -> Area {
     Area {
+        iv: None,
         len,
         file: None,
         kind,
         frame: None,
         start,
+        keyreq: None,
         records,
         sectors: None,
         title_key: None,

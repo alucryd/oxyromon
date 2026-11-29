@@ -250,7 +250,7 @@ WBFS files are those `wit copy --wbfs` writes: only what the disc points to is k
 Exporting an RVZ to WBFS needs no key and decodes no ISO on the way; exporting a Wii ISO needs the Wii common key, as compressing it to RVZ does.
 
 ORE is oxyROMon's own format, specified as ORE 1.0 in [crates/ore-rs/SPEC.md](crates/ore-rs/SPEC.md) with conformance vectors: an ORE this version writes opens in every later one.
-An ORE holds a GameCube, Wii, PlayStation 2, PlayStation 3, PSP, Xbox or Xbox 360 disc, a cartridge's ROM, a floppy's image, or a CD or a Dreamcast GD-ROM as its cue sheet and tracks, an ORE a disc: the cue sheet is inside it, so a CD is one file, which every ROM of the game points to.
+An ORE holds a GameCube, Wii, PlayStation 2, PlayStation 3, PSP, Xbox or Xbox 360 disc, a PlayStation Network package with its license when it has one, a cartridge's ROM, a floppy's image, or a CD or a Dreamcast GD-ROM as its cue sheet and tracks, an ORE a disc: the cue sheet is inside it, so a CD is one file, which every ROM of the game points to.
 Importing a CD ORE needs every track it holds to match the DAT; when its cue sheet is not the DAT's, import the DAT's, and it goes into the ORE in its place, its metadata alone written again.
 Like RVZ, compressing a Wii ISO needs the Wii common key, and reading an ORE needs none.
 No emulator reads ORE yet.
@@ -703,6 +703,7 @@ Converts ROM files between lossless formats and back to their originals:
 - NSP to and from NSZ.
 - Wii U discs between ISO and WUX, and Wii U discs and eShop titles to and from ORE (legacy lossless WUAs also convert out to ISO, WUX, ORE, 7Z or ZIP).
 - PS3 JB folders to their Redump ISO with `ORIGINAL`, from their IRD, checked against the DAT, and the ISO back to its JB folder with `JB`; a JB folder needs its system update, `PS3_UPDATE/PS3UPDAT.PUP`, which `import-roms` imports. A JB folder converts to `ORE` the same way, as the ISO it rebuilds.
+- PS3 PlayStation Network entries, a PKG and its RAP when the DAT lists one, to and from ORE: the package's data region is stored decrypted under the retail PKG key, a constant of the format the reader ships, so it compresses, 84.1% of what the CDN serves across a measured library; the RAP, when there is one, rides as the package's second member. No key file is needed to open or export one.
 
 Games and systems are selected by case-insensitive name, with SQL wildcards, and both flags can be repeated.
 `--save` also stores the format as each processed system's `PREFER_FORMAT`, so future imports follow it.

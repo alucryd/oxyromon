@@ -30,14 +30,17 @@ use super::rebuild_roms;
 use super::sort_roms;
 use super::util::get_system_directory;
 use anyhow::Result;
-use indicatif::ProgressBar;
+use indicatif::{ProgressBar, ProgressDrawTarget, TermLike};
 #[cfg(feature = "server")]
 use sqlx::SqlitePool;
 use sqlx::pool::PoolConnection;
 use sqlx::sqlite::Sqlite;
 use std::collections::HashSet;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 
@@ -65,6 +68,87 @@ pub(crate) use test_cases;
 /// resolved from the crate root so a test never depends on the cwd.
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")
+}
+
+/// A terminal keeping all that is written to it. A progress bar drawing to it
+/// keeps the lines printed above it, which a hidden bar drops, for a test to
+/// read back.
+#[derive(Clone, Debug, Default)]
+pub struct RecordingTerm(Arc<Mutex<String>>);
+
+impl RecordingTerm {
+    /// A progress bar drawing to a new recording terminal, and the terminal.
+    pub fn progress_bar() -> (ProgressBar, Self) {
+        let term = Self::default();
+        let target = ProgressDrawTarget::term_like(Box::new(term.clone()));
+        (ProgressBar::with_draw_target(None, target), term)
+    }
+
+    /// Everything written so far.
+    pub fn contents(&self) -> String {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl TermLike for RecordingTerm {
+    fn width(&self) -> u16 {
+        200
+    }
+
+    fn move_cursor_up(&self, _: usize) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn move_cursor_down(&self, _: usize) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn move_cursor_right(&self, _: usize) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn move_cursor_left(&self, _: usize) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn write_line(&self, s: &str) -> io::Result<()> {
+        let mut contents = self.0.lock().unwrap();
+        contents.push_str(s);
+        contents.push('\n');
+        Ok(())
+    }
+
+    fn write_str(&self, s: &str) -> io::Result<()> {
+        self.0.lock().unwrap().push_str(s);
+        Ok(())
+    }
+
+    fn clear_line(&self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn flush(&self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Every file and folder under `directory`, with its size and modification
+/// time: what a test compares to show a step left the files alone.
+pub fn snapshot(directory: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
+    let mut entries = Vec::new();
+    let mut directories = vec![directory.to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(&directory).unwrap() {
+            let entry = entry.unwrap();
+            let metadata = entry.metadata().unwrap();
+            if metadata.is_dir() {
+                directories.push(entry.path());
+            }
+            entries.push((entry.path(), metadata.len(), metadata.modified().unwrap()));
+        }
+    }
+    entries.sort();
+    entries
 }
 
 fn copy_tree_owned(from: PathBuf, to: PathBuf) -> Pin<Box<dyn Future<Output = ()> + Send>> {
