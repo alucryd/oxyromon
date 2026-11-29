@@ -110,7 +110,8 @@ impl Header {
             || header
                 .data_offset
                 .checked_add(header.data_size)
-                .filter(|end| *end + TRAILER as u64 <= header.total_size)
+                .and_then(|end| end.checked_add(TRAILER as u64))
+                .filter(|end| *end <= header.total_size)
                 .is_none()
         {
             return Err(invalid(
@@ -154,7 +155,9 @@ pub struct Metadata<'a> {
 pub fn metadata<'a>(header: &Header, region: &'a [u8]) -> Result<Vec<Metadata<'a>>> {
     let be32 = |bytes: &[u8], at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
     let mut at = header.metadata_offset as usize;
-    let mut out = Vec::with_capacity(header.metadata_count as usize);
+    // each entry takes 8 bytes at least: a count the region cannot hold
+    // fails at its first missing entry, not at the allocation
+    let mut out = Vec::with_capacity((header.metadata_count as usize).min(region.len() / 8));
     for i in 0..header.metadata_count as usize {
         if at + 8 > region.len() {
             return Err(invalid(format!(
@@ -218,6 +221,32 @@ pub fn items(header: &Header, region: &[u8]) -> Result<Vec<Item>> {
             })
         })
         .collect()
+}
+
+/// Whether `key` opens the data region whose first bytes, as served, are
+/// `served`: its first item, decrypted, names itself after the item table
+/// and lies within the region, which another key's keystream leaves it
+/// doing but by chance. Decrypting and encrypting back proves nothing, CTR
+/// being its own inverse under any key: the item table is what tells. A
+/// region of no items has nothing to tell by and is taken as opened.
+pub fn opens(header: &Header, key: &[u8; 16], served: &[u8]) -> bool {
+    if header.item_count == 0 {
+        return true;
+    }
+    let Some(entry) = served.first_chunk::<32>() else {
+        return false;
+    };
+    let mut entry = *entry;
+    Crypt::new(key, &header.iv).crypt(0, &mut entry);
+    let be32 = |at: usize| u64::from(u32::from_be_bytes(entry[at..at + 4].try_into().unwrap()));
+    let be64 = |at: usize| u64::from_be_bytes(entry[at..at + 8].try_into().unwrap());
+    let within = |at: u64, len: u64| {
+        at.checked_add(len)
+            .is_some_and(|end| end <= header.data_size)
+    };
+    be32(0) >= u64::from(header.item_count) * 32
+        && within(be32(0), be32(4))
+        && within(be64(8), be64(16))
 }
 
 /// The outer layer of a retail package: AES-128-CTR, the counter at offset
@@ -462,5 +491,41 @@ mod tests {
         head[0x84..0x88].copy_from_slice(&8u32.to_be_bytes());
         let header = Header::parse(&head).unwrap();
         assert!(metadata(&header, &head).is_err());
+    }
+
+    #[test]
+    fn a_region_ending_near_the_top_of_u64_is_refused_not_wrapped() {
+        // offset and size add up without overflowing, the trailer after
+        // them would not
+        let mut bytes = header_bytes(REVISION_RETAIL, TYPE_PS3);
+        bytes[0x18..0x20].copy_from_slice(&u64::MAX.to_be_bytes());
+        bytes[0x28..0x30].copy_from_slice(&(u64::MAX - 0x80 - 10).to_be_bytes());
+        assert!(Header::parse(&bytes).is_err());
+    }
+
+    #[test]
+    fn a_metadata_count_the_region_cannot_hold_fails_without_allocating_it() {
+        let mut head = header_bytes(REVISION_RETAIL, TYPE_PS3);
+        head[0x08..0x0C].copy_from_slice(&0x80u32.to_be_bytes());
+        head[0x0C..0x10].copy_from_slice(&u32::MAX.to_be_bytes());
+        let header = Header::parse(&head).unwrap();
+        assert!(metadata(&header, &head).is_err());
+    }
+
+    #[test]
+    fn only_the_right_key_opens_a_region() {
+        let header = Header::parse(&header_bytes(REVISION_RETAIL, TYPE_PS3)).unwrap();
+        // a first item named right after the table of three, lying inside
+        // the 848 bytes of the region
+        let mut region = vec![0; 32];
+        region[0..4].copy_from_slice(&96u32.to_be_bytes());
+        region[4..8].copy_from_slice(&10u32.to_be_bytes());
+        region[8..16].copy_from_slice(&128u64.to_be_bytes());
+        region[16..24].copy_from_slice(&64u64.to_be_bytes());
+        Crypt::new(&RETAIL_KEY, &header.iv).crypt(0, &mut region);
+        assert!(opens(&header, &RETAIL_KEY, &region));
+        assert!(!opens(&header, &[0x11; 16], &region));
+        // too few bytes to tell by
+        assert!(!opens(&header, &RETAIL_KEY, &region[..31]));
     }
 }

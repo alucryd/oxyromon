@@ -103,9 +103,18 @@ pub(super) fn encode_package(
             files[package].1, header.total_size
         )));
     }
-    // a package the reader cannot open, a debug one among them, is stored
-    // as it is served
-    let opened = header.as_ref().is_some_and(|header| header.retail());
+    // a package the retail key does not open, a debug one or one under
+    // another key with a retail header, is stored as it is served: its
+    // first item, decrypted, is what tells
+    let opened = match &header {
+        Some(header) if header.retail() => {
+            let mut served = [0; 32];
+            let served = &mut served[..header.data_size.min(32) as usize];
+            io::read_exact_at(&files[package].2, served, header.data_offset)?;
+            pkg::opens(header, &pkg::RETAIL_KEY, served)
+        }
+        _ => false,
+    };
     let crypt = match &header {
         Some(header) if opened => Some(Crypt::new(&pkg::RETAIL_KEY, &header.iv)),
         _ => None,

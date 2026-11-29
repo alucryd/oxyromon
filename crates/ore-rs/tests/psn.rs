@@ -143,13 +143,46 @@ fn a_package_of_an_unknown_revision_stays_as_served() {
 }
 
 #[test]
+fn a_package_the_retail_key_does_not_open_stays_as_served() {
+    let dir = TempDir::new().unwrap();
+    // a retail header over a region under another key, as an IDU package
+    // is: its first item entry, as served, is another keystream's
+    let mut package = ps3::package(0x8000);
+    for byte in &mut package.bytes[ps3::PKG_DATA_OFFSET..ps3::PKG_DATA_OFFSET + 32] {
+        *byte ^= 0xFF;
+    }
+    let ore = round_trip(&dir, &package, false);
+    let reader = Reader::inspect(&ore).unwrap();
+    assert_eq!(
+        reader.decrypt_policy(),
+        Some(DecryptPolicy::StoredEncrypted)
+    );
+}
+
+#[test]
+fn a_package_shorter_than_its_header_promises_is_refused() {
+    let dir = TempDir::new().unwrap();
+    // a download cut short: the header still counts the whole package
+    let mut package = ps3::package(0x8000);
+    package.bytes.truncate(package.bytes.len() - 1);
+    let folder = stage(&dir, &package, false);
+    let ore = dir.path().join("Vector Test.ore");
+    let result = ore_rs::compress(&folder, &ore, &Options::default(), &[], &mut |_| {});
+    assert!(
+        matches!(result, Err(ore_rs::Error::Corrupt(_))),
+        "{result:?}"
+    );
+    assert!(!ore.exists());
+}
+
+#[test]
 fn the_decrypted_region_compresses_where_the_encrypted_one_does_not() {
     let dir = TempDir::new().unwrap();
     // the same region length twice: a letter repeated, which stored in
     // the clear costs nothing, and noise, which under its encryption is
     // incompressible and stays its own weight
-    let flat = ps3::assemble_package(0x8000, vec![0x41; 1 << 20]);
-    let solid = ps3::assemble_package(0x8000, test_support::ps3::noise(1 << 20, 33));
+    let flat = ps3::assemble_package(0x8000, 0, vec![0x41; 1 << 20]);
+    let solid = ps3::assemble_package(0x8000, 0, test_support::ps3::noise(1 << 20, 33));
     let mut ores = Vec::new();
     for (i, package) in [&flat, &solid].iter().enumerate() {
         let folder = dir.path().join(format!("Entry {i}"));

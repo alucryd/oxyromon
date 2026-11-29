@@ -423,12 +423,13 @@ pub fn package(revision: u16) -> Package {
         entry[16..24].copy_from_slice(&(bytes.len() as u64).to_be_bytes());
         entry[24..28].copy_from_slice(&0x4000_0000u32.to_be_bytes());
     }
-    assemble_package(revision, plaintext)
+    assemble_package(revision, items.len() as u32, plaintext)
 }
 
 /// A package of the same fixed header shape wrapping any data region:
-/// for tests that want to say what lies under the encryption.
-pub fn assemble_package(revision: u16, plaintext: Vec<u8>) -> Package {
+/// for tests that want to say what lies under the encryption, and how
+/// many items its table counts, none for a region that holds no table.
+pub fn assemble_package(revision: u16, items: u32, plaintext: Vec<u8>) -> Package {
     use ps3::pkg::{Crypt, MAGIC, RETAIL_KEY, TYPE_PS3};
 
     // the header region: the header, three TLV metadata entries with
@@ -437,7 +438,7 @@ pub fn assemble_package(revision: u16, plaintext: Vec<u8>) -> Package {
     head[..4].copy_from_slice(&MAGIC);
     head[4..6].copy_from_slice(&revision.to_be_bytes());
     head[6..8].copy_from_slice(&TYPE_PS3.to_be_bytes());
-    head[0x14..0x18].copy_from_slice(&3u32.to_be_bytes());
+    head[0x14..0x18].copy_from_slice(&items.to_be_bytes());
     let metadata_at = 0x80usize;
     let data_offset = PKG_DATA_OFFSET;
     head[0x08..0x0C].copy_from_slice(&(metadata_at as u32).to_be_bytes());
