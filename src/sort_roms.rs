@@ -633,6 +633,7 @@ async fn sort_system(
     }
 
     let system_directory = get_system_directory(connection, system).await?;
+    let rom_directory = get_rom_directory(connection).await;
 
     let mut transaction = begin_transaction(connection).await;
 
@@ -769,30 +770,25 @@ async fn sort_system(
         // prompt user for confirmation
         if answer_yes || confirm(true)? {
             for romfile_move in romfile_moves {
-                romfile_move
-                    .0
-                    .as_common(&mut transaction)
-                    .await?
+                let common_romfile = romfile_move.0.as_common(&mut transaction).await?;
+                // the directory it leaves, taken before the move: a file still
+                // in the global ROM directory only resolves there until then
+                let mut directory = common_romfile.path.parent().unwrap().to_path_buf();
+                common_romfile
                     .rename(progress_bar, &romfile_move.1, true)
                     .await?
                     .update(&mut transaction, progress_bar, romfile_move.0.id)
                     .await?;
-                // delete empty directories
-                let mut directory = romfile_move
-                    .0
-                    .as_common(&mut transaction)
-                    .await?
-                    .path
-                    .parent()
-                    .unwrap()
-                    .to_path_buf();
-                while directory.read_dir().unwrap().next().is_none() {
-                    if directory == system_directory {
-                        break;
-                    } else {
-                        remove_directory(progress_bar, &directory, true).await?;
-                        directory = directory.parent().unwrap().to_path_buf();
-                    }
+                // delete empty directories, up to the system directory, or the
+                // global ROM directory for a file moved out of it
+                while directory != system_directory
+                    && directory != rom_directory
+                    && directory
+                        .read_dir()
+                        .is_ok_and(|mut entries| entries.next().is_none())
+                {
+                    remove_directory(progress_bar, &directory, true).await?;
+                    directory = directory.parent().unwrap().to_path_buf();
                 }
             }
             commit_transaction(transaction).await;

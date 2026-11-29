@@ -3072,6 +3072,23 @@ pub async fn update_romfile(
     .unwrap_or_else(|_| panic!("Error while updating romfile with id {}", id));
 }
 
+/// Unlinks a romfile from its system, storing `path` in its place: what
+/// keeps the row readable once the system and its settings are gone.
+pub async fn detach_romfile(connection: &mut SqliteConnection, id: i64, path: &str) {
+    sqlx::query!(
+        "
+        UPDATE romfiles
+        SET path = ?, system_id = NULL
+        WHERE id = ?
+        ",
+        path,
+        id,
+    )
+    .execute(connection)
+    .await
+    .unwrap_or_else(|_| panic!("Error while detaching romfile with id {}", id));
+}
+
 pub async fn update_romfile_parent(
     connection: &mut SqliteConnection,
     id: i64,
@@ -3213,6 +3230,32 @@ pub async fn find_romfiles_by_system_id(
     .fetch_all(connection)
     .await
     .unwrap_or_else(|_| panic!("Error while finding romfiles with system id {}", system_id))
+}
+
+/// Every romfile recorded as the system's, linked to one of its games or not:
+/// those trashed or orphaned since included.
+pub async fn find_romfiles_owned_by_system_id(
+    connection: &mut SqliteConnection,
+    system_id: i64,
+) -> Vec<Romfile> {
+    sqlx::query_as!(
+        Romfile,
+        "
+        SELECT *
+        FROM romfiles
+        WHERE system_id = ?
+        ORDER BY path
+        ",
+        system_id,
+    )
+    .fetch_all(connection)
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "Error while finding romfiles owned by system id {}",
+            system_id
+        )
+    })
 }
 
 pub async fn find_romfiles_by_system_id_and_extension_and_no_parent_id(

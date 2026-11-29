@@ -3564,9 +3564,7 @@ pub(crate) async fn create_or_update_romfile<P: AsRef<Path>>(
     system_id: Option<i64>,
 ) -> Result<()> {
     let romfile = CommonRomfile::from_path(&romfile_path)?.with_system(system_id);
-    let relative_path = romfile.get_relative_path(connection).await?;
-    let existing_romfile =
-        find_romfile_by_path(connection, relative_path.as_os_str().to_str().unwrap()).await;
+    let existing_romfile = find_romfile_by_file(connection, system_id, &romfile.path).await?;
     let romfile_id = match existing_romfile {
         Some(existing_romfile) => {
             romfile

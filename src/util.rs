@@ -257,11 +257,9 @@ pub async fn get_system_directory(
             }
         }
     };
-    let rom_directory = match get_directory(connection, "ROM_DIRECTORY", Some(system.id)).await {
-        Some(dir) => dir,
-        None => get_rom_directory(connection).await,
-    };
-    let system_directory = rom_directory.join(system_name);
+    let system_directory = get_system_rom_directory(connection, Some(system.id))
+        .await
+        .join(system_name);
     Ok(system_directory)
 }
 

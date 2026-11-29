@@ -1,10 +1,11 @@
 use super::common::*;
+use super::config::*;
 use super::database::*;
 use super::model::*;
 use super::progress::*;
 use super::prompt::*;
 use super::util::*;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use indicatif::ProgressBar;
 use sqlx::sqlite::SqliteConnection;
@@ -76,10 +77,34 @@ pub async fn purge_system(
             .await?;
     }
 
+    // the system's settings go with it, its ROM_DIRECTORY included: store
+    // every row it owns, trashed earlier or not, where it resolves without
+    // them, relative to the global directory, or absolute outside it, in the
+    // same transaction as the deletion so that neither happens without the other
+    let mut transaction = begin_transaction(connection).await;
+    let rom_directory = get_rom_directory(&mut transaction).await;
+    let mut rom_directories = RomDirectories::default();
+    for romfile in find_romfiles_owned_by_system_id(&mut transaction, system.id).await {
+        let resolved_path = rom_directories
+            .resolve(&mut transaction, romfile.system_id, &romfile.path)
+            .await;
+        let path = resolved_path
+            .strip_prefix(&rom_directory)
+            .unwrap_or(&resolved_path);
+        let path = path.to_str().with_context(|| {
+            format!(
+                "Failed to convert \"{}\" to a string",
+                resolved_path.display()
+            )
+        })?;
+        detach_romfile(&mut transaction, romfile.id, path).await;
+    }
+
     print_action(progress_bar, "Deleting system");
     progress_bar.enable_steady_tick(Duration::from_millis(100));
 
-    delete_system_by_id(connection, system.id).await;
+    delete_system_by_id(&mut transaction, system.id).await;
+    commit_transaction(transaction).await;
 
     progress_bar.disable_steady_tick();
 

@@ -39,6 +39,7 @@ mod test_original_trash;
 mod test_per_system_rom_directory;
 mod test_prefer_format;
 mod test_records_system;
+mod test_relink_global_relative_row;
 mod test_relink_records_system;
 mod test_rvz;
 mod test_rvz_as_is;

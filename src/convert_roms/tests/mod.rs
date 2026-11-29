@@ -41,6 +41,7 @@ mod test_original_to_zip_multiple_roms;
 mod test_original_to_zip_with_correct_name;
 mod test_original_to_zip_with_incorrect_name;
 mod test_original_to_zip_zstd;
+mod test_per_system_rom_directory;
 mod test_records_system;
 mod test_sevenzip_amiga_disks_to_ore;
 mod test_sevenzip_amiga_disks_to_ore_store;

@@ -2,6 +2,7 @@
 //! file's `use super::*;` pointing at the subcommand's namespace.
 pub use super::*;
 
+mod test_legacy_rows;
 mod test_path_archive_custom_extension;
 mod test_path_archive_multiple_files;
 mod test_path_archive_single_file;
@@ -22,3 +23,5 @@ mod test_path_rvz;
 mod test_path_subfolder_alpha_letter;
 mod test_path_subfolder_alpha_other;
 mod test_ps3_update_directory;
+mod test_system_directory_equal_to_global;
+mod test_system_directory_wins;
