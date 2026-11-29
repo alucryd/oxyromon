@@ -31,6 +31,14 @@ pub fn subcommand() -> Command {
                 .required(false)
                 .action(ArgAction::Append),
         )
+        .arg(
+            Arg::new("INCOMPLETE")
+                .short('i')
+                .long("incomplete")
+                .help("Select the games missing some of their files")
+                .required(false)
+                .action(ArgAction::SetTrue),
+        )
 }
 
 pub async fn main(
@@ -44,6 +52,7 @@ pub async fn main(
     };
     let game_names: Option<Vec<&String>> =
         matches.get_many::<String>("GAME").map(Iterator::collect);
+    let incomplete = matches.get_flag("INCOMPLETE");
     for system in systems {
         print_header(
             progress_bar,
@@ -59,11 +68,15 @@ pub async fn main(
         }
         // only games with files have anything to purge
         games.retain(|game| game.completion > 0);
+        if incomplete {
+            games.retain(|game| game.completion == 1);
+        }
         let games = match &game_names {
             Some(game_names) => {
                 games.retain(|game| game_names.contains(&&game.name));
                 games
             }
+            None if incomplete => games,
             None => prompt_for_games(games, false)?,
         };
         if !games.is_empty() {

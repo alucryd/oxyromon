@@ -167,7 +167,7 @@ impl OxyromonMcp {
     }
 
     #[tool(
-        description = "Games of a system, ordered by name, paged (offset/limit; defaults: limit 100). An optional `search` filters on name substring.",
+        description = "Games of a system, ordered by name, paged (offset/limit; defaults: limit 100). An optional `search` filters on name substring, an optional `completion` (missing, partial, complete) on completion; `total` counts the games matching both.",
         annotations(read_only_hint = true)
     )]
     async fn list_games(
@@ -190,33 +190,26 @@ impl OxyromonMcp {
             .limit
             .unwrap_or(DEFAULT_GAMES_LIMIT)
             .clamp(1, MAX_GAMES_LIMIT);
-        let games: Vec<Game> = match &params.search {
-            Some(search) => {
-                sqlx::query_as::<_, Game>(
-                    "SELECT * FROM games WHERE system_id = ? AND name LIKE ? ORDER BY name LIMIT ? OFFSET ?",
-                )
-                .bind(params.system_id)
-                .bind(format!("%{search}%"))
-                .bind(limit)
-                .bind(offset)
-                .fetch_all(&mut *connection)
-                .await
-                .map_err(internal)?
-            }
-            None => {
-                sqlx::query_as::<_, Game>(
-                    "SELECT * FROM games WHERE system_id = ? ORDER BY name LIMIT ? OFFSET ?",
-                )
-                .bind(params.system_id)
-                .bind(limit)
-                .bind(offset)
-                .fetch_all(&mut *connection)
-                .await
-                .map_err(internal)?
-            }
-        };
-        let total: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM games WHERE system_id = ?")
+        let search = params.search.as_ref().map(|search| format!("%{search}%"));
+        let completion = params.completion.map(|completion| completion as i64);
+        // one filter for the page and its total; ?2 and ?3 are null when not asked for
+        const FILTER: &str = "FROM games WHERE system_id = ?1 AND (?2 IS NULL OR name LIKE ?2) \
+                              AND (?3 IS NULL OR completion = ?3)";
+        let games: Vec<Game> = sqlx::query_as::<_, Game>(AssertSqlSafe(format!(
+            "SELECT * {FILTER} ORDER BY name LIMIT ?4 OFFSET ?5"
+        )))
+        .bind(params.system_id)
+        .bind(&search)
+        .bind(completion)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(internal)?;
+        let total: (i64,) = sqlx::query_as(AssertSqlSafe(format!("SELECT COUNT(*) {FILTER}")))
             .bind(params.system_id)
+            .bind(&search)
+            .bind(completion)
             .fetch_one(&mut *connection)
             .await
             .map_err(internal)?;

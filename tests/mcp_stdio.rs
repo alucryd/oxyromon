@@ -219,6 +219,19 @@ fn import_dats_then_read_the_catalog_back() {
     let result = client.call("list_games", json!({"system_id": 1, "limit": 2}));
     assert_eq!(result["structuredContent"]["returned"].as_i64(), Some(2));
     assert_eq!(result["structuredContent"]["total"].as_i64(), Some(6));
+
+    // nothing imported: every game is missing, none partial
+    for (completion, total) in [("missing", 6), ("partial", 0)] {
+        let result = client.call(
+            "list_games",
+            json!({"system_id": 1, "completion": completion, "search": "test"}),
+        );
+        assert_eq!(
+            result["structuredContent"]["total"].as_i64(),
+            Some(total),
+            "{completion}"
+        );
+    }
     client.close();
 }
 

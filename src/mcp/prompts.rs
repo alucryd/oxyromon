@@ -98,7 +98,7 @@ impl OxyromonMcp {
              catalog; mismatches get trashed — review the list before accepting.\n\
              2. `get_system` (system_id {id}) afterwards: compare completion and sizes, note \
              expected-vs-actual size gaps that hint at wrong-format files.\n\
-             3. List incomplete games with `list_games` (system_id {id}) and dig into a few with \
+             3. List incomplete games with `list_games` (system_id {id}, completion \"partial\") and dig into a few with \
              `get_game` to characterize what is missing (which disks, which region).\n\
              4. If files sit in Trash or orphans accumulated, propose the matching \
              `purge_roms` flags — they need confirm: true, so ask me first.\n\
