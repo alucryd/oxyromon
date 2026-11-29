@@ -905,8 +905,8 @@ impl Reader {
     /// Read a PS3 disc's encrypted regions as they are stored, decrypted
     /// with the disc key the ORE carries, rather than encrypted back: the
     /// disc as a decrypted ISO, which an emulator reads with no key and no
-    /// AES. A region written without its key is stored as served and still
-    /// reads encrypted, as does everything but a PS3 disc. The identity
+    /// AES. A disc written without its key stores its regions as served and
+    /// reads encrypted, as does every other ORE. The identity
     /// hashes are the encrypted disc's, which this view no longer matches.
     pub fn set_decrypted(&mut self, decrypted: bool) {
         self.decrypted = decrypted;
