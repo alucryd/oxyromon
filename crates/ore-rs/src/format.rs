@@ -38,6 +38,9 @@ pub const MEDIA_DVD_2048: u16 = 64;
 /// A title as a CDN delivers it, its files: a Wii U eShop game, update or
 /// DLC as a NUS folder.
 pub const MEDIA_CDN_TITLE: u16 = 97;
+/// A PlayStation Network package: a PKG with its data region stored
+/// decrypted, and its license as a second member when there is one.
+pub const MEDIA_PSN_PACKAGE: u16 = 98;
 
 /// Index record kinds.
 pub const KIND_ZERO: u8 = 2;
@@ -262,6 +265,7 @@ impl Header {
             MEDIA_GD_ROM,
             MEDIA_DVD_2048,
             MEDIA_CDN_TITLE,
+            MEDIA_PSN_PACKAGE,
         ]
         .contains(&header.media_class)
         {
@@ -435,6 +439,11 @@ pub struct Sidecar {
 /// records come: a PlayStation 2 DVD's audio after the rest.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Area {
+    /// The IV of a `ctr` area, 16 bytes, the one its package header
+    /// carries: the counter at offset *o* of the stored stream is this plus
+    /// *o*/16, a 128-bit big-endian integer.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
+    pub iv: Option<Vec<u8>>,
     /// Bytes of disc it covers.
     pub len: u64,
     /// A CD track's file, as the cue sheet names it.
@@ -452,6 +461,11 @@ pub struct Area {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<u64>,
     pub start: u64,
+    /// The name of a key this area needs and does not carry: a `ctr` area
+    /// names `ps3-pkg-retail`, which every reader resolves from its
+    /// built-in constants before any keyring.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyreq: Option<String>,
     /// A repeat's period: the disc as it is this many bytes before, a
     /// whole number of Wii U sectors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -539,6 +553,10 @@ pub enum AreaKind {
     /// AES-128-CBC under its `title_key`, the disc key, IV the sector's
     /// number, big-endian.
     Ps3,
+    /// A region stored decrypted and encrypted back on read, one
+    /// AES-128-CTR stream: the counter at offset *o* the area's `iv` plus
+    /// *o*/16, and the key its `keyreq` names, never carried.
+    Ctr,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -570,6 +588,23 @@ pub struct Identity {
 pub struct Provenance {
     pub tool: String,
     pub params: Params,
+    /// Whether the stored stream is ciphertext (`stored-encrypted`), or
+    /// plaintext the writer made with a key (`stored-decrypted`), when it
+    /// differs from the plain answer: a PSN package that opened is the
+    /// latter, one stored as served the former.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decrypt_policy: Option<DecryptPolicy>,
+}
+
+/// What `provenance.decrypt_policy` records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DecryptPolicy {
+    /// The stored stream is ciphertext: it neither compresses nor dedups.
+    StoredEncrypted,
+    /// The stored stream is plaintext, which the key named in the areas'
+    /// `keyreq` encrypts back.
+    StoredDecrypted,
 }
 
 /// What an encode was asked for, which `params_digest` digests.
@@ -639,6 +674,7 @@ mod canonical {
 
     fn area(kind: AreaKind) -> Area {
         Area {
+            iv: Some(vec![0x22; 16]),
             len: 0x8000,
             file: Some("Vector (Track 1).bin".into()),
             kind,
@@ -653,6 +689,7 @@ mod canonical {
             codec: Some(Codec::Flac),
             frame: Some(45_000),
             start: 0,
+            keyreq: Some("ps3-pkg-retail".into()),
             period: Some(WIIU_SECTOR * 4),
             records: 4,
             sectors: Some(vec![0x01; 8]),
@@ -708,6 +745,7 @@ mod canonical {
                     AreaKind::Wiiu,
                     AreaKind::Repeat,
                     AreaKind::Ps3,
+                    AreaKind::Ctr,
                 ]
                 .into_iter()
                 .map(area)
@@ -744,6 +782,7 @@ mod canonical {
                         name: "mincdc".into(),
                     },
                 },
+                decrypt_policy: Some(DecryptPolicy::StoredDecrypted),
             },
         };
         let bytes = to_cbor(&meta);

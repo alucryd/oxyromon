@@ -17,6 +17,7 @@ aes = "0.9"
 crc32fast = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
 md-5 = { workspace = true, optional = true }
+ps3 = { path = "../ps3", optional = true }
 sha1 = { workspace = true, optional = true }
 
 [features]
@@ -28,4 +29,4 @@ gcwii = ["dep:sha1"]
 wiiu = ["dep:sha1"]
 # The synthetic PlayStation 3 disc and its IRD, as ps3-rs and oxyromon are
 # tested on them
-ps3 = ["dep:crc32fast", "dep:flate2", "dep:md-5"]
+ps3 = ["dep:crc32fast", "dep:flate2", "dep:md-5", "dep:ps3"]

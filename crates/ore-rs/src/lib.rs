@@ -100,7 +100,7 @@ use gcwii::{disc, fst, keys};
 
 pub use crypto::Key;
 pub use error::{Error, Result};
-pub use format::{Codec, Profile};
+pub use format::{Codec, DecryptPolicy, Profile};
 #[cfg(feature = "write")]
 pub use keys::{is_bootmii, load_keys, parse_key_file, parse_keys, parse_otp};
 pub use precache::Progress;
@@ -116,5 +116,6 @@ pub use store::{StoreStats, store_stats};
 #[cfg(feature = "write")]
 pub use writer::{
     CARTRIDGE_PLATFORMS, FLOPPY_PLATFORMS, Options, StoreBatch, attach, cartridge_header_matches,
-    compress, compress_to_store, default_codec, detach, is_title_folder, replace_cue,
+    compress, compress_to_store, default_codec, detach, is_psn_folder, is_title_folder,
+    replace_cue,
 };

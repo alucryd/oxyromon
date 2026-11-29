@@ -127,6 +127,7 @@ pub(super) fn encode(
                 decrypted += len;
             }
             areas.push(Area {
+                iv: None,
                 len,
                 file: None,
                 kind: match crypt {
@@ -135,6 +136,7 @@ pub(super) fn encode(
                 },
                 frame: None,
                 start,
+                keyreq: None,
                 records: encoder.records - records,
                 sectors: None,
                 title_key: crypt.as_ref().and(key).map(|key| key.to_vec()),
