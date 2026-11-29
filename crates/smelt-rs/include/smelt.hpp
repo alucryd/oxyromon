@@ -39,6 +39,10 @@ inline void check(smelt_err code) {
 class ingot {
 public:
     explicit ingot(const std::string &path) { check(smelt_open(path.c_str(), nullptr, &raw_)); }
+    /* With options: a budget, the read-ahead, the precache, SMELT_OPEN_* flags. */
+    ingot(const std::string &path, const smelt_open_opts &opts) {
+        check(smelt_open(path.c_str(), &opts, &raw_));
+    }
     ingot(ingot &&other) noexcept : raw_(other.raw_) { other.raw_ = nullptr; }
     ingot &operator=(ingot &&other) noexcept {
         if (this != &other) {

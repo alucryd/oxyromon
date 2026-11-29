@@ -205,7 +205,7 @@ fn what_is_no_ore_or_no_argument_is_refused() {
         cache_bytes: 0,
         read_ahead: 0,
         precache: 0,
-        reserved: 1,
+        flags: 2,
     };
     assert_eq!(
         unsafe { smelt_open(c(&ore).as_ptr(), &opts, &mut ingot) },
@@ -217,7 +217,7 @@ fn what_is_no_ore_or_no_argument_is_refused() {
         cache_bytes: 0,
         read_ahead: 2,
         precache: 0,
-        reserved: 0,
+        flags: 0,
     };
     assert_eq!(
         unsafe { smelt_open(c(&ore).as_ptr(), &opts, &mut ingot) },
@@ -249,7 +249,7 @@ fn a_cache_budget_smaller_than_a_group_still_reads() {
         cache_bytes: 4 << 10,
         read_ahead: SMELT_READ_AHEAD_OFF,
         precache: 0,
-        reserved: 0,
+        flags: 0,
     };
     let mut ingot = ptr::null_mut();
     assert_eq!(
@@ -275,7 +275,7 @@ fn a_precached_ingot_reports_its_progress_and_reads_from_ram() {
         cache_bytes: 0,
         read_ahead: 0,
         precache: 1,
-        reserved: 0,
+        flags: 0,
     };
     let mut ingot = ptr::null_mut();
     assert_eq!(
@@ -327,7 +327,7 @@ fn a_precached_ingot_reports_its_progress_and_reads_from_ram() {
         cache_bytes: 0,
         read_ahead: 0,
         precache: 0,
-        reserved: 0,
+        flags: 0,
     };
     assert_eq!(
         unsafe { smelt_open(c(&ore).as_ptr(), &opts, &mut ingot) },
@@ -385,4 +385,53 @@ fn a_floppys_image_reads_whole_under_its_name() {
     );
     assert_eq!(&text[..len], b"Game (Europe) (Disk 1).ipf\0");
     unsafe { smelt_close(ingot) };
+}
+
+#[test]
+fn a_ps3_disc_reads_decrypted_with_the_flag() {
+    let dir = TempDir::new().unwrap();
+    let disc = test_support::ps3::disc();
+    let iso = dir.path().join("Test Game (USA).iso");
+    std::fs::write(&iso, &disc.iso).unwrap();
+    let ore = dir.path().join("Test Game (USA).ore");
+    ore_rs::compress(
+        &iso,
+        &ore,
+        &Options::default(),
+        &[test_support::ps3::DISC_KEY],
+        &mut |_| {},
+    )
+    .unwrap();
+    let read_all = |flags: u32| {
+        let opts = OpenOptions {
+            cache_bytes: 0,
+            read_ahead: 0,
+            precache: 0,
+            flags,
+        };
+        let mut ingot = ptr::null_mut();
+        assert_eq!(
+            unsafe { smelt_open(c(&ore).as_ptr(), &opts, &mut ingot) },
+            SmeltErr::SmeltOk
+        );
+        let mut back = vec![0u8; disc.iso.len()];
+        assert_eq!(
+            unsafe { smelt_read(ingot, 0, back.as_mut_ptr(), back.len()) },
+            SmeltErr::SmeltOk
+        );
+        // a clone reads as the ingot it came from
+        let mut clone = ptr::null_mut();
+        assert_eq!(unsafe { smelt_clone(ingot, &mut clone) }, SmeltErr::SmeltOk);
+        let mut piece = vec![0u8; 4096];
+        assert_eq!(
+            unsafe { smelt_read(clone, 98 * 2048, piece.as_mut_ptr(), piece.len()) },
+            SmeltErr::SmeltOk
+        );
+        assert!(piece == back[98 * 2048..98 * 2048 + 4096]);
+        unsafe { smelt_close(clone) };
+        unsafe { smelt_close(ingot) };
+        back
+    };
+    assert!(read_all(SMELT_OPEN_DECRYPTED) == disc.plain);
+    assert!(read_all(0) == disc.iso);
 }

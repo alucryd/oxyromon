@@ -36,6 +36,8 @@ const DATA1_IV: [u8; 16] = [
 pub struct Disc {
     /// The encrypted image, as Redump dumps it.
     pub iso: Vec<u8>,
+    /// The same image decrypted, as a decrypted ISO holds it.
+    pub plain: Vec<u8>,
     /// Its IRD, gzipped as they are shared.
     pub ird: Vec<u8>,
     /// Its files, decrypted, by their Joliet paths: its JB folder.
@@ -342,6 +344,7 @@ pub fn disc() -> Disc {
 
     Disc {
         iso,
+        plain,
         ird: gzip(&ird),
         files: contents,
     }

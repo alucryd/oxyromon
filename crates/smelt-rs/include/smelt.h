@@ -30,6 +30,15 @@
 #define SMELT_READ_AHEAD_OFF UINT32_MAX
 
 /**
+ * An `OpenOptions.flags` bit: a PS3 disc reads as a decrypted ISO, its
+ * encrypted regions as the ORE stores them, decrypted with the disc key
+ * it carries, so an emulator needs no key and spends no AES. A disc
+ * written without its key reads encrypted all the same, as does any other
+ * ORE; `smelt_identity` stays the encrypted disc's.
+ */
+#define SMELT_OPEN_DECRYPTED 1
+
+/**
  * What a call came to.
  */
 typedef enum smelt_err {
@@ -117,9 +126,10 @@ typedef struct smelt_open_opts {
    */
   uint32_t precache;
   /**
-   * Reserved: 0.
+   * `SMELT_OPEN_*` bits; 0 for none. A bit this build does not know
+   * fails the open with SMELT_ERR_ARGUMENT.
    */
-  uint32_t reserved;
+  uint32_t flags;
 } smelt_open_opts;
 
 /**

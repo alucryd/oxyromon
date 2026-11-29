@@ -30,5 +30,5 @@ ore-rs = { path = "../ore-rs", version = "0.1", default-features = false }
 # The tests write the OREs they read
 ore-rs = { path = "../ore-rs", version = "0.1", default-features = false, features = ["write"] }
 tempfile = "3.27.0"
-# The synthetic Wii U NUS folder the title tests write, ore-rs's fixture
-test-support = { path = "../test-support", features = ["wiiu"] }
+# The synthetic Wii U NUS folder and PS3 disc the tests write, ore-rs's fixtures
+test-support = { path = "../test-support", features = ["wiiu", "ps3"] }

@@ -405,6 +405,9 @@ pub struct Reader {
     wii: Option<(usize, u64, Vec<u8>)>,
     /// The Wii U span last encrypted: its area, where it starts, its bytes.
     wiiu: Option<(usize, u64, Vec<u8>)>,
+    /// Whether a PS3 disc's regions read as they are stored, decrypted,
+    /// rather than encrypted back: [`Reader::set_decrypted`].
+    decrypted: bool,
 }
 
 impl Drop for Reader {
@@ -864,6 +867,7 @@ impl Reader {
             store: None,
             wii: None,
             wiiu: None,
+            decrypted: false,
         })
     }
 
@@ -894,7 +898,18 @@ impl Reader {
             store: self.store.as_ref().map(StoreReader::shared),
             wii: None,
             wiiu: None,
+            decrypted: self.decrypted,
         })
+    }
+
+    /// Read a PS3 disc's encrypted regions as they are stored, decrypted
+    /// with the disc key the ORE carries, rather than encrypted back: the
+    /// disc as a decrypted ISO, which an emulator reads with no key and no
+    /// AES. A disc written without its key stores its regions as served and
+    /// reads encrypted, as does every other ORE. The identity
+    /// hashes are the encrypted disc's, which this view no longer matches.
+    pub fn set_decrypted(&mut self, decrypted: bool) {
+        self.decrypted = decrypted;
     }
 
     /// The id of the store a thin ORE's chunks lie in.
@@ -1404,8 +1419,12 @@ impl Reader {
     }
 
     /// Read a PS3 region at `within`: its whole sectors decrypted from the
-    /// stored stream, encrypted back with the disc key.
+    /// stored stream, encrypted back with the disc key, or as they are
+    /// stored when the reader reads decrypted.
     fn read_ps3(&mut self, area: usize, within: u64, buf: &mut [u8]) -> Result<()> {
+        if self.decrypted {
+            return self.read_stored(area, within, buf);
+        }
         let (start, key) = {
             let area = &self.areas[area];
             (area.start, area.key.expect("a PS3 region has its key"))
