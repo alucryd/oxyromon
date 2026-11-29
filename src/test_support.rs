@@ -447,7 +447,8 @@ impl TestEnv {
             u64::try_from(romfile.size).unwrap(),
             romfile.system_id,
         )
-        .await;
+        .await
+        .unwrap();
         romfile
     }
 

@@ -823,14 +823,10 @@ impl Persist for CommonRomfile {
         let romfile = self.clone().with_system(system_id);
         let path = romfile.get_relative_path(connection).await?;
         let size = romfile.get_size(connection, progress_bar).await?;
-        Ok(create_romfile(
-            connection,
-            path.as_os_str().to_str().unwrap(),
-            size,
-            romfile_type,
-            system_id,
-        )
-        .await)
+        let path = path.as_os_str().to_str().unwrap();
+        create_romfile(connection, path, size, romfile_type, system_id)
+            .await
+            .with_context(|| format!("Failed to store \"{path}\""))
     }
 
     async fn update(
@@ -839,22 +835,18 @@ impl Persist for CommonRomfile {
         progress_bar: &ProgressBar,
         id: i64,
     ) -> Result<()> {
-        let system_id = find_romfile_by_id(connection, id)
-            .await
-            .system_id
-            .or(self.system_id);
+        // the system the file is now stored for, else the one it was
+        let system_id = match self.system_id {
+            Some(system_id) => Some(system_id),
+            None => find_romfile_by_id(connection, id).await.system_id,
+        };
         let romfile = self.clone().with_system(system_id);
         let path = romfile.get_relative_path(connection).await?;
         let size = romfile.get_size(connection, progress_bar).await?;
-        update_romfile(
-            connection,
-            id,
-            path.as_os_str().to_str().unwrap(),
-            size,
-            system_id,
-        )
-        .await;
-        Ok(())
+        let path = path.as_os_str().to_str().unwrap();
+        update_romfile(connection, id, path, size, system_id)
+            .await
+            .with_context(|| format!("Failed to store \"{path}\""))
     }
 }
 

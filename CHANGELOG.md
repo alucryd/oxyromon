@@ -48,7 +48,7 @@
 - Fixed Wii U updates whose DAT lists an older version's ticket staying incomplete
 - Fixed Wii U updates and DLC listing several versions turning partial once converted to ORE, warning that their TMD was cut short
 - Fixed `import-dats` moving a cue sheet to `Trash` when an update renames its tracks
-- Fixed `check-roms`, `convert-roms`, `sort-roms`, `rebuild-roms`, `export-roms`, the purges and ROM downloads not finding or storing ROM files under a system's own `ROM_DIRECTORY`, which only `import-roms` honoured; ROM files now record their system, and `purge-roms --missing` keeps those of a system whose `ROM_DIRECTORY` is gone, as an unmounted disk is
+- Fixed `check-roms`, `convert-roms`, `sort-roms`, `rebuild-roms`, `export-roms`, the purges and ROM downloads not finding or storing ROM files under a system's own `ROM_DIRECTORY`, which only `import-roms` honoured; ROM files now record their system, `purge-roms --missing` keeps those of a system whose `ROM_DIRECTORY` is gone, as an unmounted disk is, and `check-roms` skips such a system rather than trashing its files
 - Fixed converting a CHD before its clones, which left them unreadable
 - Fixed progress bars stalling in `check-roms`, `compact-roms`, store commits and ORE extraction
 - Fixed `import-roms` leaving a game incomplete when its disc has the same track more than once

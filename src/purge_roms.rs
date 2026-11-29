@@ -105,11 +105,7 @@ async fn purge_missing_romfiles(
     // they are kept until the directory is back
     let mut unreachable_systems = HashSet::new();
     for system in find_systems(connection).await {
-        if let Some(directory) = find_setting_by_key(connection, "ROM_DIRECTORY", Some(system.id))
-            .await
-            .and_then(|setting| setting.value)
-            && !Path::new(&directory).is_dir()
-        {
+        if let Some(directory) = unreachable_rom_directory(connection, system.id).await {
             print_warning(
                 progress_bar,
                 &format!(

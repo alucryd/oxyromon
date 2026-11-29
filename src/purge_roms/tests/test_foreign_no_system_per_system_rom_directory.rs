@@ -21,7 +21,8 @@ async fn test() {
         u64::try_from(romfile.size).unwrap(),
         None,
     )
-    .await;
+    .await
+    .unwrap();
     assert_eq!(env.single_romfile().await.system_id, None);
     let path = system_rom_directory.join(&romfile.path);
     assert!(path.is_file());

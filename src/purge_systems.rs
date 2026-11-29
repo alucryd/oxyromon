@@ -97,7 +97,9 @@ pub async fn purge_system(
                 resolved_path.display()
             )
         })?;
-        detach_romfile(&mut transaction, romfile.id, path).await;
+        detach_romfile(&mut transaction, romfile.id, path)
+            .await
+            .with_context(|| format!("Failed to store \"{path}\""))?;
     }
 
     print_action(progress_bar, "Deleting system");

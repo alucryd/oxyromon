@@ -3029,7 +3029,7 @@ pub async fn create_romfile(
     size: u64,
     romfile_type: RomfileType,
     system_id: Option<i64>,
-) -> i64 {
+) -> Result<i64, sqlx::Error> {
     let size = i64::try_from(size).unwrap();
     let romfile_type = romfile_type as i8;
     sqlx::query!(
@@ -3044,8 +3044,7 @@ pub async fn create_romfile(
     )
     .execute(connection)
     .await
-    .expect("Error while creating romfile")
-    .last_insert_rowid()
+    .map(|result| result.last_insert_rowid())
 }
 
 pub async fn update_romfile(
@@ -3054,7 +3053,7 @@ pub async fn update_romfile(
     path: &str,
     size: u64,
     system_id: Option<i64>,
-) {
+) -> Result<(), sqlx::Error> {
     let size = i64::try_from(size).unwrap();
     sqlx::query!(
         "
@@ -3069,12 +3068,16 @@ pub async fn update_romfile(
     )
     .execute(connection)
     .await
-    .unwrap_or_else(|_| panic!("Error while updating romfile with id {}", id));
+    .map(|_| ())
 }
 
 /// Unlinks a romfile from its system, storing `path` in its place: what
 /// keeps the row readable once the system and its settings are gone.
-pub async fn detach_romfile(connection: &mut SqliteConnection, id: i64, path: &str) {
+pub async fn detach_romfile(
+    connection: &mut SqliteConnection,
+    id: i64,
+    path: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "
         UPDATE romfiles
@@ -3086,7 +3089,7 @@ pub async fn detach_romfile(connection: &mut SqliteConnection, id: i64, path: &s
     )
     .execute(connection)
     .await
-    .unwrap_or_else(|_| panic!("Error while detaching romfile with id {}", id));
+    .map(|_| ())
 }
 
 pub async fn update_romfile_parent(
