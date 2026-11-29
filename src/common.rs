@@ -21,7 +21,7 @@ use num_traits::FromPrimitive;
 use rayon::prelude::*;
 use sha1::Sha1;
 use sqlx::SqliteConnection;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::io::prelude::*;
 use std::path::{Path, PathBuf};
@@ -75,7 +75,9 @@ pub async fn select_games(
                         .await,
                 );
             }
-            games.dedup_by_key(|game| game.id);
+            // overlapping patterns repeat games, not always adjacently
+            let mut seen = HashSet::new();
+            games.retain(|game| seen.insert(game.id));
             prompt_for_games(games, cfg!(test))?
         }
         None => find_full_games_by_system_id(connection, system_id).await,
