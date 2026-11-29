@@ -1097,6 +1097,28 @@ pub async fn find_full_games_by_system_id(
     .expect("Error while finding complete games")
 }
 
+pub async fn find_games_by_name_and_system_id(
+    connection: &mut SqliteConnection,
+    name: &str,
+    system_id: i64,
+) -> Vec<Game> {
+    sqlx::query_as!(
+        Game,
+        "
+        SELECT *
+        FROM games
+        WHERE name LIKE ?
+        AND system_id = ?
+        ORDER BY name
+        ",
+        name,
+        system_id,
+    )
+    .fetch_all(connection)
+    .await
+    .expect("Error while finding games")
+}
+
 pub async fn find_full_games_by_name_and_system_id(
     connection: &mut SqliteConnection,
     name: &str,

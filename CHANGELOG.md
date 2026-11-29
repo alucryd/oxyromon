@@ -27,6 +27,7 @@
 - PS3 PlayStation Network entries, a PKG and its RAP when the DAT lists one, convert to and from ORE: the package's data region is stored decrypted with the retail PKG key, a constant of the format the reader ships and never the object, encrypted back from wherever a read starts, and a package of an unknown revision is kept as served
 - `import-irds` adds each IRD's disc key to `ps3_keys.txt`, beside the `.dkey` keys
 - `purge-games --incomplete` moves the files of every game missing some of its files to the trash, and MCP's `list_games` filters on completion
+- `purge-games --game` takes SQL LIKE patterns, as the other subcommands' `--game` does, instead of exact names
 
 ## Changes
 
