@@ -140,8 +140,9 @@ fn convert(
 ) -> Result<String, String> {
     let options = options(matches, input);
     // A folder is a store to check, or a Wii U title or, named its
-    // platform, a game's ROMs to compress
+    // platform, a game's ROMs to compress, or a PSN entry
     let title = ore_rs::is_title_folder(input)
+        || ore_rs::is_psn_folder(input)
         || (input.is_dir() && options.platform.is_some() && !input.join("store.index").is_file());
     if input.is_dir() && !title {
         // Checking a store takes its lock, which an open batch holds

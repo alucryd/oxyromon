@@ -116,5 +116,6 @@ pub use store::{StoreStats, store_stats};
 #[cfg(feature = "write")]
 pub use writer::{
     CARTRIDGE_PLATFORMS, FLOPPY_PLATFORMS, Options, StoreBatch, attach, cartridge_header_matches,
-    compress, compress_to_store, default_codec, detach, is_title_folder, replace_cue,
+    compress, compress_to_store, default_codec, detach, is_psn_folder, is_title_folder,
+    replace_cue,
 };

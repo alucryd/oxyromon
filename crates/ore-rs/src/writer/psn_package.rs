@@ -19,7 +19,7 @@ const WINDOW: u64 = 4 << 20;
 /// Whether `input` is a folder holding one PlayStation Network entry: a
 /// single PKG, magic and all, its license beside it when it has one, and
 /// nothing else.
-pub(super) fn is_psn_folder(input: &Path) -> bool {
+pub fn is_psn_folder(input: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(input) else {
         return false;
     };

@@ -896,6 +896,7 @@ impl Drop for StoreBatch {
 mod ps3_disc;
 mod psn_package;
 mod wiiu_disc;
+pub use psn_package::is_psn_folder;
 pub use wiiu_disc::is_title_folder;
 
 fn encode(

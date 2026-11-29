@@ -1061,10 +1061,11 @@ impl Reader {
         &self.meta.media.platform
     }
 
-    /// A cartridge ROM's or a floppy image's file name, as it was written
-    /// from: none for a set of several, whose names [`Reader::files`] gives.
+    /// A cartridge ROM's, a floppy image's or a lone PSN package's file
+    /// name, as it was written from: none for a set of several, whose names
+    /// [`Reader::files`] gives.
     pub fn file_name(&self) -> Option<&str> {
-        (self.is_rom() && !self.is_set())
+        ((self.is_rom() || self.is_package()) && !self.is_set())
             .then(|| self.meta.media.areas.first()?.file.as_deref())
             .flatten()
     }
