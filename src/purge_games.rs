@@ -27,7 +27,7 @@ pub fn subcommand() -> Command {
             Arg::new("GAME")
                 .short('g')
                 .long("game")
-                .help("Select games by exact name")
+                .help("Select games by name")
                 .required(false)
                 .action(ArgAction::Append),
         )
@@ -59,11 +59,16 @@ pub async fn main(
             &format!("Purging games of \"{}\"", system.name),
         );
         let mut games = find_games_by_system_id(connection, system.id).await;
+        let mut named_ids: Option<HashSet<i64>> = None;
         if let Some(game_names) = &game_names {
+            let ids = named_ids.insert(HashSet::new());
             for game_name in game_names {
-                if !games.iter().any(|game| &game.name == *game_name) {
+                let named =
+                    find_games_by_name_and_system_id(connection, game_name, system.id).await;
+                if named.is_empty() {
                     print_warning(progress_bar, &format!("Game \"{}\" not found", game_name));
                 }
+                ids.extend(named.iter().map(|game| game.id));
             }
         }
         // only games with files have anything to purge
@@ -71,9 +76,9 @@ pub async fn main(
         if incomplete {
             games.retain(|game| game.completion == 1);
         }
-        let games = match &game_names {
-            Some(game_names) => {
-                games.retain(|game| game_names.contains(&&game.name));
+        let games = match &named_ids {
+            Some(named_ids) => {
+                games.retain(|game| named_ids.contains(&game.id));
                 games
             }
             None if incomplete => games,

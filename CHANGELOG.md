@@ -27,6 +27,7 @@
 - PS3 PlayStation Network entries, a PKG and its RAP when the DAT lists one, convert to and from ORE: the package's data region is stored decrypted with the retail PKG key, a constant of the format the reader ships and never the object, encrypted back from wherever a read starts, and a package of an unknown revision is kept as served
 - `import-irds` adds each IRD's disc key to `ps3_keys.txt`, beside the `.dkey` keys
 - `purge-games --incomplete` moves the files of every game missing some of its files to the trash, and MCP's `list_games` filters on completion
+- `purge-games --game` takes SQL LIKE patterns, as the other subcommands' `--game` does, instead of exact names
 
 ## Changes
 
@@ -61,6 +62,7 @@
 - Fixed `import-roms --unattended first` picking the least similar ROM
 - Fixed replacing or purging a thin ORE leaving its chunk references in the store (#344)
 - Fixed builds with the `server` or `mcp` feature, such as the Docker image, applying oxyROMon's SQLite settings to only one of their database connections, which made `import-dats` panic with "Error while marking games as complete" in a container with a read-only root filesystem
+- Fixed `check-roms`, `convert-roms` and `export-roms` processing a game twice when it matched non-adjacent `--game` patterns
 
 # 0.25.0
 

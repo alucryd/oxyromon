@@ -810,6 +810,7 @@ Options:
 Moves the files of games to their system's `Trash`, for you to delete afterwards with `purge-roms --trash`.
 The games stay in the database, now missing, and `sort-roms` leaves their files where they are.
 A file that also holds ROMs of a game not being purged, such as a merged arcade set, stays in place, and so does a multi-disc playlist until all its discs are purged.
+`--game` takes SQL LIKE patterns, `%` matching any run of characters and `_` any one, as the other subcommands' do.
 Without `--game`, it prompts for games among those with files.
 `--incomplete` selects the games missing some of their files instead, without prompting: all of them in the systems selected, or those of them `--game` names.
 
@@ -818,7 +819,7 @@ Usage: oxyromon purge-games [OPTIONS]
 
 Options:
   -s, --system <SYSTEM>  Select systems by name
-  -g, --game <GAME>      Select games by exact name
+  -g, --game <GAME>      Select games by name
   -i, --incomplete       Select the games missing some of their files
   -h, --help             Print help
 ```
