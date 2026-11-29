@@ -716,3 +716,17 @@ fn thin_ores_open_through_an_index_loaded_once() {
     // beneath the wrong store
     assert!(index.open(&foreign).is_err());
 }
+
+#[test]
+fn a_game_added_while_another_is_open_reads_through_the_new_index() {
+    let library = Library::new(&StoreOptions::default());
+    let discs = discs();
+    let a = library.add("a.ore", &discs[0], &[]);
+    // Holds the index loaded before b's chunks were added
+    let mut open = Reader::open(&a).unwrap();
+    let b = library.add("b.ore", &discs[1], &[]);
+    check(&b, &discs[1]);
+    let mut out = vec![0; open.size() as usize];
+    open.read_at(0, &mut out).unwrap();
+    assert!(out == discs[0]);
+}

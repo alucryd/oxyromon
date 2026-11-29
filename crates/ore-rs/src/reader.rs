@@ -508,7 +508,7 @@ impl Reader {
         let dir = find_store(path).ok_or_else(|| missing("none found above it".into()))?;
         let index = match index {
             Some(index) => Arc::clone(index),
-            None => Arc::new(Index::load(&dir)?),
+            None => Index::load_shared(&dir)?,
         };
         if index.uuid != uuid {
             return Err(missing(format!("not {}", dir.display())));
