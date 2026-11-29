@@ -192,11 +192,12 @@ impl OxyromonMcp {
             .clamp(1, MAX_GAMES_LIMIT);
         let search = params.search.as_ref().map(|search| format!("%{search}%"));
         let completion = params.completion.map(|completion| completion as i64);
-        // ?2 and ?3 are null when their filter is not asked for
-        let games: Vec<Game> = sqlx::query_as::<_, Game>(
-            "SELECT * FROM games WHERE system_id = ?1 AND (?2 IS NULL OR name LIKE ?2) \
-             AND (?3 IS NULL OR completion = ?3) ORDER BY name LIMIT ?4 OFFSET ?5",
-        )
+        // one filter for the page and its total; ?2 and ?3 are null when not asked for
+        const FILTER: &str = "FROM games WHERE system_id = ?1 AND (?2 IS NULL OR name LIKE ?2) \
+                              AND (?3 IS NULL OR completion = ?3)";
+        let games: Vec<Game> = sqlx::query_as::<_, Game>(AssertSqlSafe(format!(
+            "SELECT * {FILTER} ORDER BY name LIMIT ?4 OFFSET ?5"
+        )))
         .bind(params.system_id)
         .bind(&search)
         .bind(completion)
@@ -205,16 +206,13 @@ impl OxyromonMcp {
         .fetch_all(&mut *connection)
         .await
         .map_err(internal)?;
-        let total: (i64,) = sqlx::query_as(
-            "SELECT COUNT(*) FROM games WHERE system_id = ?1 AND (?2 IS NULL OR name LIKE ?2) \
-             AND (?3 IS NULL OR completion = ?3)",
-        )
-        .bind(params.system_id)
-        .bind(&search)
-        .bind(completion)
-        .fetch_one(&mut *connection)
-        .await
-        .map_err(internal)?;
+        let total: (i64,) = sqlx::query_as(AssertSqlSafe(format!("SELECT COUNT(*) {FILTER}")))
+            .bind(params.system_id)
+            .bind(&search)
+            .bind(completion)
+            .fetch_one(&mut *connection)
+            .await
+            .map_err(internal)?;
         let returned = games.len();
         let out = PagedGamesOut {
             system_id: params.system_id,

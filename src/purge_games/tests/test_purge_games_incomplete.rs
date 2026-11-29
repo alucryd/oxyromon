@@ -18,6 +18,28 @@ async fn test() {
         .unwrap();
     assert_eq!(partial.completion, 1);
 
+    // when naming only the complete game, then -i leaves it be
+    let matches = subcommand()
+        .try_get_matches_from([
+            "purge-games",
+            "-s",
+            &system.name,
+            "-i",
+            "-g",
+            "Test Game (USA, Europe)",
+        ])
+        .unwrap();
+    main(&mut env.connection, &matches, &env.progress_bar)
+        .await
+        .unwrap();
+    let games = find_games_by_system_id(&mut env.connection, system.id).await;
+    assert!(
+        games
+            .iter()
+            .filter(|game| game.id == partial.id || game.name == "Test Game (USA, Europe)")
+            .all(|game| game.completion > 0)
+    );
+
     // when
     let matches = subcommand()
         .try_get_matches_from(["purge-games", "-s", &system.name, "-i"])
