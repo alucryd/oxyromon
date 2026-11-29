@@ -30,6 +30,20 @@ pub(crate) struct ListGamesParams {
     /// Optional case-insensitive substring filter on the game name.
     #[serde(default)]
     pub search: Option<String>,
+    /// Optional filter on the game's completion.
+    #[serde(default)]
+    pub completion: Option<Completion>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Completion {
+    /// No file of the game is imported.
+    Missing = 0,
+    /// Some of the game's files are imported, not all: purge_games can trash them.
+    Partial = 1,
+    /// Every file of the game is imported.
+    Complete = 2,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

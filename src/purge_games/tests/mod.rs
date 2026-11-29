@@ -5,6 +5,7 @@ pub use super::*;
 mod test_purge_games;
 mod test_purge_games_clash;
 mod test_purge_games_folder;
+mod test_purge_games_incomplete;
 mod test_purge_games_missing;
 mod test_purge_games_parent;
 mod test_purge_games_playlist;
