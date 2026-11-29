@@ -8,7 +8,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, Weak, mpsc};
+use std::time::SystemTime;
 
 use rayon::prelude::*;
 
@@ -297,6 +298,34 @@ impl Index {
         read(INDEX).or_else(|error| read(COPY).map_err(|_| error))
     }
 
+    /// [`Self::load`], shared with every reader of the process still
+    /// holding it: a big store's index weighs hundreds of MiB, and an
+    /// emulator opens a disc's ORE and each of its updates' and DLC's. An
+    /// index written since, by its length and mtime, is loaded again.
+    pub(crate) fn load_shared(dir: &Path) -> Result<Arc<Self>> {
+        type Loaded = Vec<(PathBuf, (u64, SystemTime), Weak<Index>)>;
+        static LOADED: Mutex<Loaded> = Mutex::new(Vec::new());
+        // Without its stamp, the index is the copy's: loaded, not shared
+        let Ok(stamp) =
+            std::fs::metadata(dir.join(INDEX)).and_then(|meta| Ok((meta.len(), meta.modified()?)))
+        else {
+            return Ok(Arc::new(Self::load(dir)?));
+        };
+        let mut loaded = LOADED.lock().unwrap_or_else(|poison| poison.into_inner());
+        loaded.retain(|(_, _, index)| index.strong_count() > 0);
+        if let Some(index) = loaded
+            .iter()
+            .find(|(path, at, _)| path == dir && *at == stamp)
+            .and_then(|(_, _, index)| index.upgrade())
+        {
+            return Ok(index);
+        }
+        let index = Arc::new(Self::load(dir)?);
+        loaded.retain(|(path, _, _)| path != dir);
+        loaded.push((dir.to_path_buf(), stamp, Arc::downgrade(&index)));
+        Ok(index)
+    }
+
     /// Write the index, then its copy, each replaced only by a whole one.
     fn save(&self, dir: &Path) -> Result<()> {
         let bytes = self.to_bytes();
@@ -489,11 +518,11 @@ impl StoreReader {
         // Taken before the load: a clear after it leaves this reader
         // behind again, never ahead.
         let generation = self.cache.generation();
-        let index = Index::load(&self.dir)?;
+        let index = Index::load_shared(&self.dir)?;
         if index.uuid != self.index.uuid || id as usize >= index.chunks.len() {
             return Ok(false);
         }
-        self.index = Arc::new(index);
+        self.index = index;
         self.files.clear();
         self.generation = generation;
         Ok(true)
