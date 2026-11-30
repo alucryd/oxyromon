@@ -1,0 +1,10 @@
+Import Retool clone lists into oxyromon
+
+Usage: oxyromon import-clone-lists [OPTIONS] <CLONE_LISTS>...
+
+Arguments:
+  <CLONE_LISTS>...  Set the clone list files to import
+
+Options:
+  -f, --force  Force import of clone lists already imported
+  -h, --help   Print help

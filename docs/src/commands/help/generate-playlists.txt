@@ -1,0 +1,7 @@
+Generate M3U playlists for multi-disc games
+
+Usage: oxyromon generate-playlists [OPTIONS]
+
+Options:
+  -a, --all   Generate playlists for all systems
+  -h, --help  Print help

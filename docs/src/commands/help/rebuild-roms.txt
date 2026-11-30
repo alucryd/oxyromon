@@ -1,0 +1,10 @@
+Rebuild arcade ROM sets according to the selected strategy
+
+Usage: oxyromon rebuild-roms [OPTIONS]
+
+Options:
+  -m, --merging <MERGING>  Set the arcade merging strategy [possible values: SPLIT, NON_MERGED, FULL_NON_MERGED, MERGED]
+  -f, --force              Force rebuild even if merging strategy is unchanged
+  -a, --all                Rebuild all arcade systems
+  -y, --yes                Automatically say yes to prompts
+  -h, --help               Print help

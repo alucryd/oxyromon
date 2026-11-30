@@ -1,0 +1,8 @@
+Purge systems
+
+Usage: oxyromon purge-systems [OPTIONS]
+
+Options:
+  -e, --empty            Only list empty systems for selection
+  -s, --system <SYSTEM>  Select systems by name
+  -h, --help             Print help

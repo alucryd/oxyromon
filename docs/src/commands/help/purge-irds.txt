@@ -1,0 +1,10 @@
+Unassociate games from IRD files
+
+Usage: oxyromon purge-irds [OPTIONS] [GAMES]...
+
+Arguments:
+  [GAMES]...  Set the game names to purge
+
+Options:
+  -s, --system <SYSTEM>  Select the system to purge from, skipping the prompt and purging every IRD game when no names are given
+  -h, --help             Print help

@@ -1,0 +1,9 @@
+Move the files of games to the trash
+
+Usage: oxyromon purge-games [OPTIONS]
+
+Options:
+  -s, --system <SYSTEM>  Select systems by name
+  -g, --game <GAME>      Select games by name
+  -i, --incomplete       Select the games missing some of their files
+  -h, --help             Print help

@@ -54,6 +54,9 @@ reference tools (`mame-tools`, `ffmpeg`, `xdelta3`) are not installed in CI
 at all: the interop tests that compare against them skip themselves without
 the tools, and a separate **Interop** workflow installs the tools and runs
 those tests on PRs touching chd-rs or xdelta-rs, weekly, and on demand.
+A **Docs** workflow builds the mdBook on PRs touching `docs/` and publishes it
+to GitHub Pages with each release, and a **Packages** workflow publishes each
+release to winget, Homebrew and Scoop.
 Jobs that install packages run `apt-get update` first: the runner's package
 lists go stale within days and installs then 404.
 
@@ -324,8 +327,16 @@ and points its window at it; it adds no IPC and needs no change to `server.rs`.
 
 Every new feature or notable change must update:
 
-- **`README.md`**: the relevant command section, keeping its help block in
-  sync with the real `--help` output.
+- **`docs/src/`**: the user documentation, an mdBook published to GitHub
+  Pages with each release. A command's page is in `docs/src/commands/`; its
+  `--help` is included from `docs/src/commands/help/`, which
+  `test_docs_help` keeps in sync: after changing a command's arguments, run
+  `UPDATE_DOCS=1 cargo test --features server test_docs_help`. Concepts
+  (sorting, formats, ORE, Wii U, PS3, keys, arcade) have their own pages:
+  describe a feature once, where it belongs, and link to it. Build with
+  `mdbook build docs`.
+- **`README.md`**: only when the change is worth a line on the front page.
+  Its comparison table is included in the docs between `ANCHOR` comments.
 - **`CHANGELOG.md`**: an entry under the current version's `## Features`,
   `## Changes`, `## Improvements` or `## Fixes`, creating the version's section
   if needed. The version is in `Cargo.toml`.

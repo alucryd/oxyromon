@@ -1,0 +1,7 @@
+Serve the Model Context Protocol on stdin/stdout
+
+Usage: oxyromon mcp [OPTIONS]
+
+Options:
+      --read-only  Expose only non-mutating tools
+  -h, --help       Print help

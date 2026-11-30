@@ -1,0 +1,12 @@
+Download No-Intro and Redump DAT files and import them into oxyromon
+
+Usage: oxyromon download-dats [OPTIONS]
+
+Options:
+  -n, --nointro           Download No-Intro DAT files
+  -r, --redump            Download Redump DAT files
+  -u, --update            Check for system updates
+  -a, --all               Import all systems
+  -f, --force             Force import of outdated DAT files
+  -s, --save <DIRECTORY>  Save downloaded DAT files to the specified directory
+  -h, --help              Print help

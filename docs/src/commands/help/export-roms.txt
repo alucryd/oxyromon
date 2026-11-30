@@ -1,0 +1,11 @@
+Export ROM files to common formats
+
+Usage: oxyromon export-roms [OPTIONS] --directory <DIRECTORY>
+
+Options:
+  -f, --format <FORMAT>        Set the destination format [possible values: ORIGINAL, 7Z, CHD, CSO, GDI, ISO, NSZ, NUS, ORE, RVZ, WBFS, WUA, WUX, ZIP, ZSO]
+  -g, --game <GAME>            Select games by name
+  -s, --system <SYSTEM>        Select systems by name
+  -d, --directory <DIRECTORY>  Set the output directory
+  -o, --1g1r                   Export 1G1R games only
+  -h, --help                   Print help

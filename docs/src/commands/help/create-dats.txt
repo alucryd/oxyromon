@@ -1,0 +1,15 @@
+Create DAT files from directories
+
+Usage: oxyromon create-dats [OPTIONS] <DIRECTORIES>...
+
+Arguments:
+  <DIRECTORIES>...  Set the directories to process
+
+Options:
+  -n, --name <NAME>                Customize the DAT name
+  -d, --description <DESCRIPTION>  Customize the DAT description
+  -v, --version <VERSION>          Customize the DAT version
+  -a, --author <AUTHOR>            Customize the DAT author
+  -u, --url <URL>                  Customize the DAT URL
+  -o, --output <OUTPUT>            Customize the output directory
+  -h, --help                       Print help

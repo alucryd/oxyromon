@@ -1,0 +1,23 @@
+Sort ROM files according to region and version preferences
+
+Usage: oxyromon sort-roms [OPTIONS]
+
+Options:
+  -r, --regions <REGIONS_ALL>...
+          Set the regions to keep (unordered)
+      --subfolders <REGIONS_ALL_SUBFOLDERS>
+          Set the subfolders scheme for games [possible values: none, alpha]
+  -o, --1g1r <REGIONS_ONE>...
+          Set the 1G1R regions to keep (ordered)
+      --1g1r-subfolders <REGIONS_ONE_SUBFOLDERS>
+          Set the subfolders scheme for 1G1R games [possible values: none, alpha]
+  -w, --wanted
+          Show wanted games
+  -a, --all
+          Sort all systems
+  -s, --system <SYSTEM>
+          Select systems by name
+  -y, --yes
+          Automatically say yes to prompts
+  -h, --help
+          Print help
