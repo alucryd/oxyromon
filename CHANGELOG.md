@@ -32,6 +32,9 @@
 ## Changes
 
 - WUA is now an export-only format (`export-roms --format WUA`): it writes standalone plain WUAs from WUD/ISO, WUX, ORE, and NUS titles with no `.update-partitions` store beside them, removes `WUA` from `convert-roms` and `PREFER_FORMAT` while still converting legacy lossless WUAs out, and deletes unused legacy `.update-partitions` entries in `purge-roms` (#347)
+- Released through Homebrew, Scoop and winget, published by a new release workflow
+- Release archives hold the binary at their root, and the Windows ones are ZIPs instead of 7Zs
+- The Docker image's entrypoint is `oxyromon`: pass the subcommand alone, as `docker run alucryd/oxyromon info`
 
 ## Improvements
 

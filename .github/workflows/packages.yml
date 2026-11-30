@@ -1,0 +1,51 @@
+name: Packages
+
+# Publishes a release to winget, Homebrew and Scoop. PACKAGES_TOKEN is a classic
+# token with the public_repo scope: it opens the winget-pkgs pull request from
+# the owner's fork, and pushes to alucryd/homebrew-tap.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish
+        required: true
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  winget:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: alucryd.oxyromon
+          version: ${{ env.TAG }}
+          release-tag: ${{ env.TAG }}
+          installers-regex: 'oxyromon\.x86_64-windows-gnullvm\.zip$'
+          token: ${{ secrets.PACKAGES_TOKEN }}
+
+  homebrew-scoop:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          path: oxyromon
+      - uses: actions/checkout@v4
+        with:
+          repository: alucryd/homebrew-tap
+          token: ${{ secrets.PACKAGES_TOKEN }}
+          path: tap
+      - run: sh oxyromon/.github/scripts/packages.sh "$TAG" tap
+      - working-directory: tap
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || { git commit -m "oxyromon $TAG" && git push; }

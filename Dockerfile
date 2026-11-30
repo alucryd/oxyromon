@@ -26,4 +26,5 @@ ENV OXYROMON_DATA_DIRECTORY=/data \
 
 VOLUME [ "/data", "/roms" ]
 
-CMD ["oxyromon"]
+ENTRYPOINT ["oxyromon"]
+CMD ["--help"]
