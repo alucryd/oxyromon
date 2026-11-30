@@ -12,10 +12,8 @@ async fn test() {
     let system_directory = env.system_directory(&system).await;
     rebuild(&mut env.connection, &env.progress_bar, "MERGED").await;
     env.import_dats(&["Test System (20200721).dat"]).await;
-    let other = find_systems(&mut env.connection)
+    let other = find_system_by_name(&mut env.connection, "Test System")
         .await
-        .into_iter()
-        .find(|found| found.name == "Test System")
         .unwrap();
     let other_path = env.rom_directory.join(
         system_directory
