@@ -315,9 +315,33 @@ fn check_chunk(chunk: &Chunk, group: &StoreGroup) -> Result<()> {
 const READ_MAX: u64 = 4 << 20;
 const PAGE: u64 = 1 << 16;
 
+/// The reads of the records of `size` bytes at `ids`, sorted, of the
+/// table at `at`: for each, its first page, the page past its last, and
+/// how many of the ids it holds. Neighbouring pages are read together, up
+/// to `max` bytes, past which a run of them is split.
+fn runs(at: u64, size: u64, ids: &[u64], page: u64, max: u64) -> Vec<(u64, u64, usize)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < ids.len() {
+        let first = (at + ids[i] * size) / page;
+        let (mut last, mut j) = (first, i);
+        while let Some(&id) = ids.get(j) {
+            let from = at + id * size;
+            let to = (from + size).div_ceil(page);
+            if from / page > last || (j > i && (to - first) * page > max) {
+                break;
+            }
+            last = last.max(to);
+            j += 1;
+        }
+        out.push((first, last, j - i));
+        i = j;
+    }
+    out
+}
+
 /// The records of `size` bytes at `ids`, sorted, of the table at `at` of
-/// a file `len` bytes long: the pages they lie in, neighbours read
-/// together.
+/// a file `len` bytes long, read by [`runs`].
 fn read_records<T>(
     file: &File,
     len: u64,
@@ -326,46 +350,45 @@ fn read_records<T>(
     ids: &[u64],
     parse: impl Fn(&[u8]) -> Result<T>,
 ) -> Result<Vec<T>> {
-    let size = size as u64;
     let mut out = Vec::with_capacity(ids.len());
     let mut buf = Vec::new();
     let mut i = 0;
-    while i < ids.len() {
-        let start = (at + ids[i] * size) / PAGE * PAGE;
-        let (mut end, mut j) = (start, i);
-        while let Some(&id) = ids.get(j) {
-            let from = at + id * size;
-            let to = (from + size).next_multiple_of(PAGE);
-            if from / PAGE * PAGE > end || (j > i && to - start > READ_MAX) {
-                break;
-            }
-            end = end.max(to);
-            j += 1;
-        }
+    for (first, last, n) in runs(at, size as u64, ids, PAGE, READ_MAX) {
+        let start = first * PAGE;
         // The header checked every table lies in the file
-        let end = end.min(len);
+        let end = (last * PAGE).min(len);
         buf.resize((end - start) as usize, 0);
         io::read_exact_at(file, &mut buf, start)?;
-        for &id in &ids[i..j] {
-            let from = (at + id * size - start) as usize;
-            out.push(parse(&buf[from..from + size as usize])?);
+        for &id in &ids[i..i + n] {
+            let from = (at + id * size as u64 - start) as usize;
+            out.push(parse(&buf[from..from + size])?);
         }
-        i = j;
+        i += n;
     }
     Ok(out)
 }
 
+/// What tells two versions of an index file apart: its length, its mtime
+/// and, on Unix, its inode, since a writer replaces the file by a rename.
+/// A same-length rewrite in place within the mtime's granularity (1 s on
+/// some shares), or damage that leaves the mtime alone, goes unseen until
+/// the process restarts.
+type Stamp = (u64, SystemTime, u64);
+
+fn stamp(meta: &std::fs::Metadata) -> Option<Stamp> {
+    #[cfg(unix)]
+    let ino = std::os::unix::fs::MetadataExt::ino(meta);
+    #[cfg(not(unix))]
+    let ino = 0;
+    Some((meta.len(), meta.modified().ok()?, ino))
+}
+
 /// Check the CRC of the index `file` at `path`, unless this process has
 /// checked this version of it already.
-fn verify_once(path: &Path, file: &File, len: u64, mtime: Option<SystemTime>) -> Result<()> {
-    type Verified = Vec<(PathBuf, u64, SystemTime)>;
-    static VERIFIED: Mutex<Verified> = Mutex::new(Vec::new());
+fn verify_once(path: &Path, file: &File, len: u64, stamp: Option<Stamp>) -> Result<()> {
+    static VERIFIED: Mutex<Vec<(PathBuf, Stamp)>> = Mutex::new(Vec::new());
     let verified = || VERIFIED.lock().unwrap_or_else(|poison| poison.into_inner());
-    let seen = |list: &Verified, mtime| {
-        list.iter()
-            .any(|e| e.0 == path && e.1 == len && e.2 == mtime)
-    };
-    if mtime.is_some_and(|mtime| seen(&verified(), mtime)) {
+    if stamp.is_some_and(|stamp| verified().iter().any(|e| e.0 == path && e.1 == stamp)) {
         return Ok(());
     }
     let body = len - 4;
@@ -381,10 +404,10 @@ fn verify_once(path: &Path, file: &File, len: u64, mtime: Option<SystemTime>) ->
     if crc.to_be_bytes() != stored {
         return Err(corrupt("fails its CRC"));
     }
-    if let Some(mtime) = mtime {
+    if let Some(stamp) = stamp {
         let mut list = verified();
         list.retain(|e| e.0 != path);
-        list.push((path.to_path_buf(), len, mtime));
+        list.push((path.to_path_buf(), stamp));
     }
     Ok(())
 }
@@ -469,7 +492,7 @@ impl Index {
     /// reader needs of a store, where the whole index of a big one weighs
     /// hundreds of MiB. Its copy stands in as for [`Self::load`]. The CRC
     /// covers the whole file: it is checked once a process for each
-    /// version of the file, by its length and mtime, streamed through a
+    /// version of the file, by its [`Stamp`], streamed through a
     /// small buffer. Ids past the table are left out, for the caller to
     /// refuse.
     pub(crate) fn load_for(dir: &Path, ids: &[u64]) -> Result<Self> {
@@ -489,7 +512,7 @@ impl Index {
         let mut header = [0; INDEX_HEADER];
         io::read_exact_at(&file, &mut header, 0)?;
         check_magic(&header)?;
-        verify_once(path, &file, len, meta.modified().ok())?;
+        verify_once(path, &file, len, stamp(&meta))?;
         let head = Head::read(&header, len)?;
         let mut segment_table = vec![0; (head.groups_at() - INDEX_HEADER as u64) as usize];
         io::read_exact_at(&file, &mut segment_table, INDEX_HEADER as u64)?;
@@ -575,13 +598,14 @@ impl Index {
     /// [`Self::load`], shared with every reader of the process still
     /// holding it: a big store's index weighs hundreds of MiB, and an
     /// emulator opens a disc's ORE and each of its updates' and DLC's. An
-    /// index written since, by its length and mtime, is loaded again.
+    /// index written since, by its [`Stamp`], is loaded again.
     pub(crate) fn load_shared(dir: &Path) -> Result<Arc<Self>> {
-        type Loaded = Vec<(PathBuf, (u64, SystemTime), Weak<Index>)>;
+        type Loaded = Vec<(PathBuf, Stamp, Weak<Index>)>;
         static LOADED: Mutex<Loaded> = Mutex::new(Vec::new());
         // Without its stamp, the index is the copy's: loaded, not shared
-        let Ok(stamp) =
-            std::fs::metadata(dir.join(INDEX)).and_then(|meta| Ok((meta.len(), meta.modified()?)))
+        let Some(stamp) = std::fs::metadata(dir.join(INDEX))
+            .ok()
+            .and_then(|meta| stamp(&meta))
         else {
             return Ok(Arc::new(Self::load(dir)?));
         };
@@ -1178,4 +1202,26 @@ pub fn check_store(
         })?;
     }
     Ok(checked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::runs;
+
+    #[test]
+    fn records_are_read_by_runs_of_neighbouring_pages_up_to_the_max() {
+        // Pages of 16 bytes, records of 4 from byte 8, 48 bytes a read at most
+        let runs = |ids: &[u64]| runs(8, 4, ids, 16, 48);
+        assert_eq!(runs(&[]), []);
+        // Ids 0 and 1 in page 0, 2 to 5 in page 1, 6 in page 2: one run
+        assert_eq!(runs(&[0, 1, 2, 5, 6]), [(0, 3, 5)]);
+        // Id 14 starts in page 4, past page 3: a gap, two runs
+        assert_eq!(runs(&[0, 14]), [(0, 1, 1), (4, 5, 1)]);
+        // Pages 0 to 3 are 64 bytes, past the max: split before page 3
+        assert_eq!(runs(&[0, 2, 6, 10]), [(0, 3, 3), (3, 4, 1)]);
+        // Id 1 at bytes 12 to 16 ends with page 0
+        assert_eq!(runs(&[1]), [(0, 1, 1)]);
+        // A record at bytes 14 to 18 lies across pages 0 and 1
+        assert_eq!(super::runs(14, 4, &[0], 16, 48), [(0, 2, 1)]);
+    }
 }
