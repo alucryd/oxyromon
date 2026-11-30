@@ -2,9 +2,9 @@
 
 | Platform        | Install with                                                                                   |
 | --------------- | ---------------------------------------------------------------------------------------------- |
-| macOS, Linux    | `brew install alucryd/oxyromon/oxyromon`                                                        |
+| macOS, Linux    | `brew install alucryd/tap/oxyromon`                                                             |
 | Windows         | `winget install alucryd.oxyromon`                                                               |
-| Windows         | `scoop bucket add oxyromon https://github.com/alucryd/homebrew-oxyromon`, then `scoop install oxyromon` |
+| Windows         | `scoop bucket add alucryd https://github.com/alucryd/homebrew-tap`, then `scoop install oxyromon` |
 | Arch Linux      | `pacman -S oxyromon`, from the [official repositories](https://archlinux.org/packages/extra/x86_64/oxyromon/) |
 | Docker          | [`alucryd/oxyromon`](https://hub.docker.com/r/alucryd/oxyromon)                                 |
 | Rust toolchain  | `cargo install oxyromon`, the command-line tool only                                           |
@@ -19,10 +19,17 @@ The release page has it for Linux, as a `.deb`, a `.rpm` and an AppImage.
 
 ## Docker
 
-The images are Alpine-based, with `/data` holding the database and `/roms` the library:
+The images are Alpine-based, with `oxyromon` as their entrypoint, `/data` holding the database and `/roms` the library.
+Pass the command as you would to `oxyromon`:
 
 ```sh
-docker run --rm -v oxyromon:/data -v /path/to/Emulation:/roms alucryd/oxyromon oxyromon info
+docker run --rm -v oxyromon:/data -v /path/to/Emulation:/roms alucryd/oxyromon info
+```
+
+To serve the [web UI](web-ui.md), listen on every address inside the container, and publish the port on the host's loopback only, as the server has no authentication:
+
+```sh
+docker run -d -v oxyromon:/data -v /path/to/Emulation:/roms -p 127.0.0.1:8000:8000 alucryd/oxyromon server --address 0.0.0.0
 ```
 
 ## Building it yourself
