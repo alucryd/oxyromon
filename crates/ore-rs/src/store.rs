@@ -122,10 +122,271 @@ pub struct Index {
     pub(crate) segments: Vec<Segment>,
     pub(crate) groups: Vec<StoreGroup>,
     pub(crate) chunks: Vec<Chunk>,
+    /// Set for an index of some chunks only ([`Index::load_for`]), whose
+    /// `chunks` and `groups` are then those, in the order of their ids;
+    /// a chunk's `group` stays the store's number for it.
+    partial: Option<Partial>,
+}
+
+struct Partial {
+    chunk_ids: Vec<u64>,
+    group_ids: Vec<u32>,
 }
 
 fn corrupt(what: &str) -> Error {
     Error::Corrupt(format!("store index: {what}"))
+}
+
+fn check_magic(bytes: &[u8]) -> Result<()> {
+    if bytes[..4] != INDEX_MAGIC {
+        return Err(Error::BadMagic {
+            expected: "ORSI".into(),
+            found: String::from_utf8_lossy(&bytes[..4]).into_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// An index's header, checked against the length of its file.
+struct Head {
+    version: u16,
+    id_bits: u8,
+    parity: u8,
+    uuid: [u8; 16],
+    segment_size: u64,
+    next_segment: u32,
+    segment_count: u64,
+    group_count: u64,
+    chunk_count: u64,
+}
+
+impl Head {
+    /// From the index's first bytes, its file `len` bytes long.
+    fn read(bytes: &[u8], len: u64) -> Result<Self> {
+        let mut cursor = Cursor::new(&bytes[4..INDEX_HEADER]);
+        let version = u16::from_be_bytes(cursor.be()?);
+        if !matches!(version, 1 | VERSION) {
+            return Err(Error::Unsupported(format!("store version {version}")));
+        }
+        let id_bits = cursor.u8()?;
+        let parity = cursor.u8()?;
+        if parity > 16 {
+            return Err(corrupt("more than 16 parity shards"));
+        }
+        let head = Self {
+            version,
+            id_bits,
+            parity,
+            uuid: cursor.be()?,
+            segment_size: u64::from_be_bytes(cursor.be()?),
+            next_segment: u32::from_be_bytes(cursor.be()?),
+            segment_count: u32::from_be_bytes(cursor.be()?) as u64,
+            group_count: u64::from_be_bytes(cursor.be()?),
+            chunk_count: u64::from_be_bytes(cursor.be()?),
+        };
+        let expected = INDEX_HEADER as u128
+            + head.segment_count as u128 * head.segment_record() as u128
+            + head.group_count as u128 * GROUP_RECORD as u128
+            + head.chunk_count as u128 * CHUNK_RECORD as u128;
+        if len as u128 != expected + 4 {
+            return Err(corrupt("its tables do not add up to it"));
+        }
+        if !matches!(id_bits, 32 | 64)
+            || head.chunk_count as u128 > 1 << id_bits
+            || head.group_count >= NOWHERE as u64
+        {
+            return Err(corrupt("more than it may hold"));
+        }
+        Ok(head)
+    }
+
+    /// Version 1 gave every segment the store's parity.
+    fn segment_record(&self) -> usize {
+        if self.version == 1 {
+            12
+        } else {
+            SEGMENT_RECORD
+        }
+    }
+
+    fn groups_at(&self) -> u64 {
+        INDEX_HEADER as u64 + self.segment_count * self.segment_record() as u64
+    }
+
+    fn chunks_at(&self) -> u64 {
+        self.groups_at() + self.group_count * GROUP_RECORD as u64
+    }
+
+    fn index(
+        &self,
+        segments: Vec<Segment>,
+        groups: Vec<StoreGroup>,
+        chunks: Vec<Chunk>,
+        partial: Option<Partial>,
+    ) -> Index {
+        Index {
+            uuid: self.uuid,
+            id_bits: self.id_bits,
+            parity: self.parity,
+            segment_size: self.segment_size,
+            next_segment: self.next_segment,
+            segments,
+            groups,
+            chunks,
+            partial,
+        }
+    }
+}
+
+/// The segment table, and each segment's length by its number.
+fn read_segments(head: &Head, table: &[u8]) -> Result<(Vec<Segment>, HashMap<u32, u64>)> {
+    let mut lens = HashMap::new();
+    let mut segments = Vec::with_capacity(head.segment_count as usize);
+    for record in table.chunks_exact(head.segment_record()) {
+        let mut cursor = Cursor::new(record);
+        let segment = Segment {
+            number: u32::from_be_bytes(cursor.be()?),
+            len: u64::from_be_bytes(cursor.be()?),
+            parity: if head.version == 1 {
+                head.parity
+            } else {
+                cursor.u8()?
+            },
+        };
+        if segment.parity > 16 {
+            return Err(corrupt("more than 16 parity shards"));
+        }
+        if segment.number >= head.next_segment || lens.insert(segment.number, segment.len).is_some()
+        {
+            return Err(corrupt("a segment's number"));
+        }
+        segments.push(segment);
+    }
+    Ok((segments, lens))
+}
+
+fn parse_group(record: &[u8], lens: &HashMap<u32, u64>) -> Result<StoreGroup> {
+    let mut cursor = Cursor::new(record);
+    let group = StoreGroup {
+        segment: u32::from_be_bytes(cursor.be()?),
+        offset: u64::from_be_bytes(cursor.be()?),
+        group: Group {
+            codec: Codec::from_id(cursor.u8()?)?,
+            chunks: 0,
+            logical_len: u32::from_be_bytes(cursor.be()?) as u64,
+            stored_len: u32::from_be_bytes(cursor.be()?) as u64,
+        },
+    };
+    let end = group
+        .offset
+        .checked_add(group.envelope_len() + group.group.stored_len);
+    if group.group.logical_len > GROUP_MAX
+        || group.group.stored_len < group.group.logical_len / 1024
+        || group.offset < SEGMENT_HEADER
+        || lens
+            .get(&group.segment)
+            .is_none_or(|&len| end.is_none_or(|end| end > len))
+    {
+        return Err(corrupt("a group outside its segment"));
+    }
+    Ok(group)
+}
+
+fn read_chunk(record: &[u8]) -> Chunk {
+    let field = |at: usize| u32::from_be_bytes(record[at..at + 4].try_into().unwrap());
+    Chunk {
+        digest: record[..16].try_into().unwrap(),
+        group: field(16),
+        offset: field(20),
+        len: field(24),
+        refs: field(28),
+    }
+}
+
+fn check_chunk(chunk: &Chunk, group: &StoreGroup) -> Result<()> {
+    if chunk.len == 0 || chunk.offset as u64 + chunk.len as u64 > group.group.logical_len {
+        return Err(corrupt("a chunk outside its group"));
+    }
+    Ok(())
+}
+
+/// What a read of an index's records reads at once at most, and the
+/// pages it reads them in.
+const READ_MAX: u64 = 4 << 20;
+const PAGE: u64 = 1 << 16;
+
+/// The records of `size` bytes at `ids`, sorted, of the table at `at` of
+/// a file `len` bytes long: the pages they lie in, neighbours read
+/// together.
+fn read_records<T>(
+    file: &File,
+    len: u64,
+    at: u64,
+    size: usize,
+    ids: &[u64],
+    parse: impl Fn(&[u8]) -> Result<T>,
+) -> Result<Vec<T>> {
+    let size = size as u64;
+    let mut out = Vec::with_capacity(ids.len());
+    let mut buf = Vec::new();
+    let mut i = 0;
+    while i < ids.len() {
+        let start = (at + ids[i] * size) / PAGE * PAGE;
+        let (mut end, mut j) = (start, i);
+        while let Some(&id) = ids.get(j) {
+            let from = at + id * size;
+            let to = (from + size).next_multiple_of(PAGE);
+            if from / PAGE * PAGE > end || (j > i && to - start > READ_MAX) {
+                break;
+            }
+            end = end.max(to);
+            j += 1;
+        }
+        // The header checked every table lies in the file
+        let end = end.min(len);
+        buf.resize((end - start) as usize, 0);
+        io::read_exact_at(file, &mut buf, start)?;
+        for &id in &ids[i..j] {
+            let from = (at + id * size - start) as usize;
+            out.push(parse(&buf[from..from + size as usize])?);
+        }
+        i = j;
+    }
+    Ok(out)
+}
+
+/// Check the CRC of the index `file` at `path`, unless this process has
+/// checked this version of it already.
+fn verify_once(path: &Path, file: &File, len: u64, mtime: Option<SystemTime>) -> Result<()> {
+    type Verified = Vec<(PathBuf, u64, SystemTime)>;
+    static VERIFIED: Mutex<Verified> = Mutex::new(Vec::new());
+    let verified = || VERIFIED.lock().unwrap_or_else(|poison| poison.into_inner());
+    let seen = |list: &Verified, mtime| {
+        list.iter()
+            .any(|e| e.0 == path && e.1 == len && e.2 == mtime)
+    };
+    if mtime.is_some_and(|mtime| seen(&verified(), mtime)) {
+        return Ok(());
+    }
+    let body = len - 4;
+    let (mut crc, mut buf, mut at) = (0, vec![0; 1 << 20], 0);
+    while at < body {
+        let n = buf.len().min((body - at) as usize);
+        io::read_exact_at(file, &mut buf[..n], at)?;
+        crc = crc32c::crc32c_append(crc, &buf[..n]);
+        at += n as u64;
+    }
+    let mut stored = [0; 4];
+    io::read_exact_at(file, &mut stored, body)?;
+    if crc.to_be_bytes() != stored {
+        return Err(corrupt("fails its CRC"));
+    }
+    if let Some(mtime) = mtime {
+        let mut list = verified();
+        list.retain(|e| e.0 != path);
+        list.push((path.to_path_buf(), len, mtime));
+    }
+    Ok(())
 }
 
 impl Index {
@@ -174,122 +435,135 @@ impl Index {
         if bytes.len() < INDEX_HEADER + 4 {
             return Err(corrupt("cut short"));
         }
-        if bytes[..4] != INDEX_MAGIC {
-            return Err(Error::BadMagic {
-                expected: "ORSI".into(),
-                found: String::from_utf8_lossy(&bytes[..4]).into_owned(),
-            });
-        }
+        check_magic(bytes)?;
         let (body, crc) = bytes.split_at(bytes.len() - 4);
         if crc32c::crc32c(body).to_be_bytes() != crc {
             return Err(corrupt("fails its CRC"));
         }
-        let mut cursor = Cursor::new(&body[4..]);
-        let version = u16::from_be_bytes(cursor.be()?);
-        if !matches!(version, 1 | VERSION) {
-            return Err(Error::Unsupported(format!("store version {version}")));
-        }
-        // Version 1 gave every segment the store's parity
-        let segment_record = if version == 1 { 12 } else { SEGMENT_RECORD };
-        let id_bits = cursor.u8()?;
-        let parity = cursor.u8()?;
-        if parity > 16 {
-            return Err(corrupt("more than 16 parity shards"));
-        }
-        let uuid = cursor.be()?;
-        let segment_size = u64::from_be_bytes(cursor.be()?);
-        let next_segment = u32::from_be_bytes(cursor.be()?);
-        let segment_count = u32::from_be_bytes(cursor.be()?) as u64;
-        let group_count = u64::from_be_bytes(cursor.be()?);
-        let chunk_count = u64::from_be_bytes(cursor.be()?);
-        let expected = INDEX_HEADER as u128
-            + segment_count as u128 * segment_record as u128
-            + group_count as u128 * GROUP_RECORD as u128
-            + chunk_count as u128 * CHUNK_RECORD as u128;
-        if body.len() as u128 != expected {
-            return Err(corrupt("its tables do not add up to it"));
-        }
-        if !matches!(id_bits, 32 | 64)
-            || chunk_count as u128 > 1 << id_bits
-            || group_count >= NOWHERE as u64
-        {
-            return Err(corrupt("more than it may hold"));
-        }
-        let mut lens = HashMap::new();
-        let mut segments = Vec::with_capacity(segment_count as usize);
-        for _ in 0..segment_count {
-            let segment = Segment {
-                number: u32::from_be_bytes(cursor.be()?),
-                len: u64::from_be_bytes(cursor.be()?),
-                parity: if version == 1 { parity } else { cursor.u8()? },
-            };
-            if segment.parity > 16 {
-                return Err(corrupt("more than 16 parity shards"));
-            }
-            if segment.number >= next_segment || lens.insert(segment.number, segment.len).is_some()
-            {
-                return Err(corrupt("a segment's number"));
-            }
-            segments.push(segment);
-        }
-        let mut groups = Vec::with_capacity(group_count as usize);
-        for _ in 0..group_count {
-            let group = StoreGroup {
-                segment: u32::from_be_bytes(cursor.be()?),
-                offset: u64::from_be_bytes(cursor.be()?),
-                group: Group {
-                    codec: Codec::from_id(cursor.u8()?)?,
-                    chunks: 0,
-                    logical_len: u32::from_be_bytes(cursor.be()?) as u64,
-                    stored_len: u32::from_be_bytes(cursor.be()?) as u64,
-                },
-            };
-            let end = group
-                .offset
-                .checked_add(group.envelope_len() + group.group.stored_len);
-            if group.group.logical_len > GROUP_MAX
-                || group.group.stored_len < group.group.logical_len / 1024
-                || group.offset < SEGMENT_HEADER
-                || lens
-                    .get(&group.segment)
-                    .is_none_or(|&len| end.is_none_or(|end| end > len))
-            {
-                return Err(corrupt("a group outside its segment"));
-            }
-            groups.push(group);
-        }
-        let mut chunks = Vec::with_capacity(chunk_count as usize);
-        for _ in 0..chunk_count {
-            let chunk = Chunk {
-                digest: cursor.be()?,
-                group: u32::from_be_bytes(cursor.be()?),
-                offset: u32::from_be_bytes(cursor.be()?),
-                len: u32::from_be_bytes(cursor.be()?),
-                refs: u32::from_be_bytes(cursor.be()?),
-            };
+        let head = Head::read(bytes, bytes.len() as u64)?;
+        let table = |at: u64, count: u64, size: usize| {
+            body[at as usize..(at + count * size as u64) as usize].chunks_exact(size)
+        };
+        let (segments, lens) =
+            read_segments(&head, &body[INDEX_HEADER..head.groups_at() as usize])?;
+        let mut groups = table(head.groups_at(), head.group_count, GROUP_RECORD)
+            .map(|record| parse_group(record, &lens))
+            .collect::<Result<Vec<_>>>()?;
+        let mut chunks = Vec::with_capacity(head.chunk_count as usize);
+        for record in table(head.chunks_at(), head.chunk_count, CHUNK_RECORD) {
+            let chunk = read_chunk(record);
             if chunk.group != NOWHERE {
                 let group = groups
                     .get_mut(chunk.group as usize)
                     .ok_or_else(|| corrupt("a chunk in no group"))?;
-                if chunk.len == 0
-                    || chunk.offset as u64 + chunk.len as u64 > group.group.logical_len
-                {
-                    return Err(corrupt("a chunk outside its group"));
-                }
+                check_chunk(&chunk, group)?;
                 group.group.chunks += 1;
             }
             chunks.push(chunk);
         }
-        Ok(Self {
-            uuid,
-            id_bits,
-            parity,
-            segment_size,
-            next_segment,
-            segments,
-            groups,
-            chunks,
-        })
+        Ok(head.index(segments, groups, chunks, None))
+    }
+
+    /// The index at `dir` with only the chunks at `ids` and the groups
+    /// they lie in, read from its tables where they are: what a thin ORE's
+    /// reader needs of a store, where the whole index of a big one weighs
+    /// hundreds of MiB. Its copy stands in as for [`Self::load`]. The CRC
+    /// covers the whole file: it is checked once a process for each
+    /// version of the file, by its length and mtime, streamed through a
+    /// small buffer. Ids past the table are left out, for the caller to
+    /// refuse.
+    pub(crate) fn load_for(dir: &Path, ids: &[u64]) -> Result<Self> {
+        let read = |name| Self::read_for(&dir.join(name), ids);
+        read(INDEX).or_else(|error| read(COPY).map_err(|_| error))
+    }
+
+    fn read_for(path: &Path, ids: &[u64]) -> Result<Self> {
+        // Everything from one handle: a writer replaces the file whole,
+        // under another inode, and this one keeps reading the old
+        let file = File::open(path)?;
+        let meta = file.metadata()?;
+        let len = meta.len();
+        if len < (INDEX_HEADER + 4) as u64 {
+            return Err(corrupt("cut short"));
+        }
+        let mut header = [0; INDEX_HEADER];
+        io::read_exact_at(&file, &mut header, 0)?;
+        check_magic(&header)?;
+        verify_once(path, &file, len, meta.modified().ok())?;
+        let head = Head::read(&header, len)?;
+        let mut segment_table = vec![0; (head.groups_at() - INDEX_HEADER as u64) as usize];
+        io::read_exact_at(&file, &mut segment_table, INDEX_HEADER as u64)?;
+        let (segments, lens) = read_segments(&head, &segment_table)?;
+
+        let mut chunk_ids = ids.to_vec();
+        chunk_ids.sort_unstable();
+        chunk_ids.dedup();
+        chunk_ids.retain(|&id| id < head.chunk_count);
+        let chunks = read_records(
+            &file,
+            len,
+            head.chunks_at(),
+            CHUNK_RECORD,
+            &chunk_ids,
+            |r| Ok(read_chunk(r)),
+        )?;
+        let mut group_ids: Vec<u64> = chunks
+            .iter()
+            .filter(|chunk| chunk.group != NOWHERE)
+            .map(|chunk| chunk.group as u64)
+            .collect();
+        group_ids.sort_unstable();
+        group_ids.dedup();
+        if group_ids.last().is_some_and(|&g| g >= head.group_count) {
+            return Err(corrupt("a chunk in no group"));
+        }
+        let groups = read_records(
+            &file,
+            len,
+            head.groups_at(),
+            GROUP_RECORD,
+            &group_ids,
+            |r| parse_group(r, &lens),
+        )?;
+        let group_ids: Vec<u32> = group_ids.into_iter().map(|g| g as u32).collect();
+        for chunk in chunks.iter().filter(|chunk| chunk.group != NOWHERE) {
+            let at = group_ids.binary_search(&chunk.group).unwrap_or_default();
+            check_chunk(chunk, &groups[at])?;
+        }
+        let partial = Partial {
+            chunk_ids,
+            group_ids,
+        };
+        Ok(head.index(segments, groups, chunks, Some(partial)))
+    }
+
+    /// The chunk of id `id`, if the index holds it.
+    pub(crate) fn chunk(&self, id: u64) -> Option<&Chunk> {
+        match &self.partial {
+            None => self.chunks.get(id as usize),
+            Some(partial) => partial
+                .chunk_ids
+                .binary_search(&id)
+                .ok()
+                .map(|at| &self.chunks[at]),
+        }
+    }
+
+    /// The group numbered `number`, if the index holds it.
+    pub(crate) fn group(&self, number: u32) -> Option<&StoreGroup> {
+        match &self.partial {
+            None => self.groups.get(number as usize),
+            Some(partial) => partial
+                .group_ids
+                .binary_search(&number)
+                .ok()
+                .map(|at| &self.groups[at]),
+        }
+    }
+
+    /// The ids a partial index was loaded for; `None` for a whole one.
+    fn held_ids(&self) -> Option<&[u64]> {
+        self.partial.as_ref().map(|partial| &partial.chunk_ids[..])
     }
 
     /// Read a store's index, or its copy if it is missing or damaged.
@@ -328,6 +602,10 @@ impl Index {
 
     /// Write the index, then its copy, each replaced only by a whole one.
     fn save(&self, dir: &Path) -> Result<()> {
+        // A partial index holds what one game uses: saved, it would drop the rest
+        if self.partial.is_some() {
+            return Err(Error::Unsupported("saving a partial store index".into()));
+        }
         let bytes = self.to_bytes();
         for name in [INDEX, COPY] {
             let path = dir.join(name);
@@ -343,7 +621,9 @@ impl Index {
     /// What a chunk weighs without the parity of its segment: its part of
     /// its group's stored bytes, in proportion to its length.
     pub(crate) fn data_weight(&self, chunk: &Chunk) -> f64 {
-        let group = &self.groups[chunk.group as usize].group;
+        let Some(StoreGroup { group, .. }) = self.group(chunk.group) else {
+            return 0.0;
+        };
         group.stored_len as f64 * chunk.len as f64 / group.logical_len as f64
     }
 
@@ -351,7 +631,9 @@ impl Index {
     /// proportion to its length, and of its segment's parity, in
     /// proportion to those.
     pub(crate) fn weight(&self, chunk: &Chunk) -> f64 {
-        let at = &self.groups[chunk.group as usize];
+        let Some(at) = self.group(chunk.group) else {
+            return 0.0;
+        };
         // Segments stay in the order of their numbers
         let sealed = self
             .segments
@@ -518,8 +800,11 @@ impl StoreReader {
         // Taken before the load: a clear after it leaves this reader
         // behind again, never ahead.
         let generation = self.cache.generation();
-        let index = Index::load_shared(&self.dir)?;
-        if index.uuid != self.index.uuid || id as usize >= index.chunks.len() {
+        let index = match self.index.held_ids() {
+            Some(ids) => Arc::new(Index::load_for(&self.dir, ids)?),
+            None => Index::load_shared(&self.dir)?,
+        };
+        if index.uuid != self.index.uuid || index.chunk(id).is_none() {
             return Ok(false);
         }
         self.index = index;
@@ -529,8 +814,14 @@ impl StoreReader {
     }
 
     fn chunk_in_index(&mut self, id: u64) -> Result<(Arc<Vec<u8>>, usize)> {
-        let chunk = self.index.chunks[id as usize];
-        let at = &self.index.groups[chunk.group as usize];
+        let chunk = *self
+            .index
+            .chunk(id)
+            .ok_or_else(|| corrupt(&format!("no chunk {id}")))?;
+        let at = self
+            .index
+            .group(chunk.group)
+            .ok_or_else(|| corrupt("a chunk in no group"))?;
         let warm = self.warm.clone();
         if !self.files.contains_key(&at.segment) {
             let file = open_segment(&self.dir, &self.index.uuid, at.segment)?;
@@ -554,8 +845,8 @@ impl StoreReader {
         let mut plan: Vec<(u32, u64, u64)> = ids
             .iter()
             .filter_map(|&id| {
-                let chunk = self.index.chunks.get(id as usize)?;
-                let at = self.index.groups.get(chunk.group as usize)?;
+                let chunk = self.index.chunk(id)?;
+                let at = self.index.group(chunk.group)?;
                 Some((
                     at.segment,
                     at.offset,

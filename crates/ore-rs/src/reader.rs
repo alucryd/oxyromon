@@ -508,7 +508,12 @@ impl Reader {
         let dir = find_store(path).ok_or_else(|| missing("none found above it".into()))?;
         let index = match index {
             Some(index) => Arc::clone(index),
-            None => Index::load_shared(&dir)?,
+            // Only what this game uses: a big store's whole index weighs
+            // hundreds of MiB
+            None => Arc::new(Index::load_for(
+                &dir,
+                &self.store_ids(&uuid).unwrap_or_default(),
+            )?),
         };
         if index.uuid != uuid {
             return Err(missing(format!("not {}", dir.display())));
@@ -520,7 +525,7 @@ impl Reader {
         for area in &self.areas {
             for (record, window) in area.records.iter().zip(area.starts.windows(2)) {
                 if let &Record::Store(id) = record {
-                    let chunk = store.index.chunks.get(id as usize);
+                    let chunk = store.index.chunk(id);
                     if chunk.is_none_or(|chunk| {
                         chunk.group == NOWHERE || chunk.len as u64 != window[1] - window[0]
                     }) {
@@ -951,10 +956,7 @@ impl Reader {
             (file as f64, file as f64, file as f64, 0f64);
         if let Some(index) = index {
             for id in self.store_ids(&index.uuid).unwrap_or_default() {
-                let chunk = index
-                    .chunks
-                    .get(id as usize)
-                    .filter(|chunk| chunk.group != NOWHERE)?;
+                let chunk = index.chunk(id).filter(|chunk| chunk.group != NOWHERE)?;
                 let weight = index.weight(chunk);
                 let refs = chunk.refs.max(1) as f64;
                 if chunk.refs <= 1 {
@@ -1023,9 +1025,9 @@ impl Reader {
                         let (group, at) = store.chunk(id)?;
                         let bytes = &group[at..at + length as usize];
                         // What leaves the store is what went in
-                        if blake3::hash(bytes).as_bytes()[..16]
-                            != store.index.chunks[id as usize].digest
-                        {
+                        if store.index.chunk(id).is_none_or(|chunk| {
+                            blake3::hash(bytes).as_bytes()[..16] != chunk.digest
+                        }) {
                             return Err(Error::Corrupt(format!(
                                 "chunk {id} of the store does not match its hash"
                             )));
@@ -1928,11 +1930,7 @@ impl Reader {
                 }
                 Record::Store(id) => {
                     let id = *id;
-                    let Some(chunk) = self
-                        .store
-                        .as_ref()
-                        .and_then(|s| s.index.chunks.get(id as usize))
-                    else {
+                    let Some(chunk) = self.store.as_ref().and_then(|s| s.index.chunk(id)) else {
                         break;
                     };
                     if chunk.group == NOWHERE {
