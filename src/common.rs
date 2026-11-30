@@ -918,12 +918,14 @@ impl RomDirectories {
     }
 }
 
-/// The romfile tracking the file at `path`, whichever system it belongs to:
-/// `system_id` only chooses the directory `path` is made relative to. The
-/// row stored relative to the system's `ROM_DIRECTORY`, as every writer
+/// The romfile tracking the file at `path`, a file of the system `system_id`:
+/// the row stored relative to the system's `ROM_DIRECTORY`, as every writer
 /// stores a file beneath it, else relative to the global one, as rows written
 /// before romfiles recorded their system may be. Each is looked for only when
-/// `path` lies beneath that directory.
+/// `path` lies beneath that directory. A row of the system matches wherever
+/// it resolves, as one whose file is still in the global directory resolves
+/// there; any other row only when it resolves to `path`, since another system
+/// may store the same relative path for a file of its own directory.
 pub async fn find_romfile_by_file(
     connection: &mut SqliteConnection,
     system_id: Option<i64>,
@@ -939,7 +941,11 @@ pub async fn find_romfile_by_file(
             let relative_path = relative_path
                 .to_str()
                 .with_context(|| format!("Failed to convert \"{}\" to UTF-8", path.display()))?;
-            if let Some(romfile) = find_romfile_by_path(connection, relative_path).await {
+            if let Some(romfile) = find_romfile_by_path(connection, relative_path).await
+                && (romfile.system_id == system_id
+                    || resolve_romfile_path(connection, romfile.system_id, &romfile.path).await
+                        == path)
+            {
                 return Ok(Some(romfile));
             }
         }
