@@ -846,6 +846,30 @@ fn a_version_2_index_still_reads_and_a_write_makes_it_3() {
 }
 
 #[test]
+fn a_version_1_index_still_reads() {
+    let library = Library::new(&StoreOptions::default());
+    let discs = discs();
+    let a = library.add("a.ore", &discs[0], &[]);
+    for name in ["store.index", "store.index.copy"] {
+        let path = library.store.join(name);
+        let (body, _) = index_body(&std::fs::read(&path).unwrap());
+        let segments = u32::from_be_bytes(body[36..40].try_into().unwrap()) as usize;
+        // Version 1's segment records lack the trailing parity byte
+        let mut v1 = body[..56].to_vec();
+        for record in body[56..56 + segments * 13].chunks(13) {
+            v1.extend_from_slice(&record[..12]);
+        }
+        v1.extend_from_slice(&body[56 + segments * 13..]);
+        v1[4..6].copy_from_slice(&1u16.to_be_bytes());
+        let crc = crc32c::crc32c(&v1);
+        v1.extend_from_slice(&crc.to_be_bytes());
+        write(&path, &v1);
+    }
+    check(&a, &discs[0]);
+    assert!(ore_rs::Index::load(&library.store).is_ok());
+}
+
+#[test]
 fn a_game_whose_chunks_were_compacted_away_is_refused() {
     let library = Library::new(&StoreOptions::default());
     let discs = discs();

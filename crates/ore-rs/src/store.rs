@@ -173,6 +173,8 @@ struct Head {
     segment_count: u64,
     group_count: u64,
     chunk_count: u64,
+    /// The header and the tables: what the CRCs cover.
+    body: u64,
 }
 
 impl Head {
@@ -188,7 +190,7 @@ impl Head {
         if parity > 16 {
             return Err(corrupt("more than 16 parity shards"));
         }
-        let head = Self {
+        let mut head = Self {
             version,
             id_bits,
             parity,
@@ -198,6 +200,7 @@ impl Head {
             segment_count: u32::from_be_bytes(cursor.be()?) as u64,
             group_count: u64::from_be_bytes(cursor.be()?),
             chunk_count: u64::from_be_bytes(cursor.be()?),
+            body: 0,
         };
         let body = INDEX_HEADER as u128
             + head.segment_count as u128 * head.segment_record() as u128
@@ -211,6 +214,7 @@ impl Head {
         if len as u128 != body + crcs + 4 {
             return Err(corrupt("its tables do not add up to it"));
         }
+        head.body = body as u64;
         if !matches!(id_bits, 32 | 64)
             || head.chunk_count as u128 > 1 << id_bits
             || head.group_count >= NOWHERE as u64
@@ -227,11 +231,6 @@ impl Head {
         } else {
             SEGMENT_RECORD
         }
-    }
-
-    /// The header and the tables: what the CRCs cover.
-    fn body_len(&self) -> u64 {
-        self.chunks_at() + self.chunk_count * CHUNK_RECORD as u64
     }
 
     fn groups_at(&self) -> u64 {
@@ -510,7 +509,7 @@ impl Index {
         let (body, crc) = bytes.split_at(bytes.len() - 4);
         let head = if version_of(bytes) >= 3 {
             let head = Head::read(bytes, bytes.len() as u64)?;
-            let (body, crcs) = body.split_at(head.body_len() as usize);
+            let (body, crcs) = body.split_at(head.body as usize);
             let crcs = page_crcs(crcs, crc)?;
             for (page, crc) in body.chunks(PAGE as usize).zip(crcs) {
                 if crc32c::crc32c(page).to_be_bytes() != crc {
@@ -576,8 +575,8 @@ impl Index {
         // Version 3 checks the pages read; an older index, whole
         let (head, crcs) = if version_of(&header) >= 3 {
             let head = Head::read(&header, len)?;
-            let mut crcs = vec![0; (len - head.body_len()) as usize];
-            io::read_exact_at(&file, &mut crcs, head.body_len())?;
+            let mut crcs = vec![0; (len - head.body) as usize];
+            io::read_exact_at(&file, &mut crcs, head.body)?;
             let (crcs, crc) = crcs.split_at(crcs.len() - 4);
             (head, Some(page_crcs(crcs, crc)?))
         } else {
@@ -586,7 +585,7 @@ impl Index {
         };
         let pages = IndexFile {
             file: &file,
-            body: head.body_len(),
+            body: head.body,
             crcs,
         };
         // The first pages hold the header, read again checked, and the
