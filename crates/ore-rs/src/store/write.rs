@@ -51,6 +51,7 @@ pub fn create_store(dir: &Path, options: &StoreOptions) -> Result<()> {
         segments: Vec::new(),
         groups: Vec::new(),
         chunks: Vec::new(),
+        partial: None,
     }
     .save(dir)
 }

@@ -730,3 +730,57 @@ fn a_game_added_while_another_is_open_reads_through_the_new_index() {
     open.read_at(0, &mut out).unwrap();
     assert!(out == discs[0]);
 }
+
+#[test]
+fn a_reader_weighs_a_game_as_the_whole_index_does() {
+    let library = Library::new(&StoreOptions::default());
+    let discs = discs();
+    let a = library.add("a.ore", &discs[0], &[]);
+    library.add("b.ore", &discs[1], &[]);
+    // Reader::open loads only a's records, Index::open the whole index
+    let index = std::sync::Arc::new(ore_rs::Index::load(&library.store).unwrap());
+    let (partial, whole) = (
+        Reader::open(&a).unwrap().sizes(),
+        index.open(&a).unwrap().sizes(),
+    );
+    assert_eq!(
+        (
+            partial.own,
+            partial.share,
+            partial.standalone,
+            partial.parity
+        ),
+        (whole.own, whole.share, whole.standalone, whole.parity)
+    );
+}
+
+#[test]
+fn a_damaged_record_another_game_uses_still_fails_the_index() {
+    let library = Library::new(&StoreOptions::default());
+    let discs = discs();
+    let a = library.add("a.ore", &discs[0], &[]);
+    library.add("b.ore", &discs[1], &[]);
+    // The last chunk record is b's own, which a's reader does not read
+    let index = library.store.join("store.index");
+    let mut bytes = std::fs::read(&index).unwrap();
+    let at = bytes.len() - 4 - 32;
+    bytes[at] ^= 1;
+    write(&index, &bytes);
+    std::fs::remove_file(library.store.join("store.index.copy")).unwrap();
+    assert!(Reader::open(&a).is_err());
+}
+
+#[test]
+fn a_game_whose_chunks_were_compacted_away_is_refused() {
+    let library = Library::new(&StoreOptions::default());
+    let discs = discs();
+    let a = library.add("a.ore", &discs[0], &[]);
+    library.add("b.ore", &discs[1], &[]);
+    // Kept out of the library while a compaction drops what only it used
+    let away = TempDir::new().unwrap();
+    let kept = away.path().join("a.ore");
+    std::fs::rename(&a, &kept).unwrap();
+    ore_rs::compact(&library.store, &Options::default(), 0.0, false, &mut |_| {}).unwrap();
+    std::fs::rename(&kept, &a).unwrap();
+    assert!(Reader::open(&a).is_err());
+}
