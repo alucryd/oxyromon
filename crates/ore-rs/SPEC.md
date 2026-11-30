@@ -651,7 +651,7 @@ or unreadable; a writer replaces each whole, the index first.
 
 ```
 4   magic          "ORSI"
-2   version        2, or 1 (below)
+2   version        3, or 2 or 1 (below)
 1   id_bits        32 or 64: chunk ids' width; at most 2^id_bits chunks
 1   parity         parity shards new segments are given, 0 to 16
 16  uuid
@@ -663,12 +663,24 @@ or unreadable; a writer replaces each whole, the index first.
 then segments × 13: number:u32, len:u64, parity:u8
 then groups × 21:   segment:u32, offset:u64, codec:u8, logical_len:u32, stored_len:u32
 then chunks × 32:   digest:16, group:u32, offset:u32, len:u32, refs:u32
-4   CRC-32C of all the bytes before it
+then pages × 4:     CRC-32C of each page
+4   CRC-32C of the page CRCs
 ```
 
-The tables MUST add up to the index's length. Version 1's segment records
-are 12 bytes, without `parity`: each segment takes the header's. A segment's
-number is below `next_segment`, and no two share it. A group lies in its
+A *page* is 65,536 bytes of the header and the tables, from the index's
+first byte, the last one shorter where the chunk table ends; its CRC is
+the CRC-32C of its bytes. A reader MUST check each page it reads against
+its CRC, and the page CRCs against theirs, and MAY read only the pages
+holding the records it needs: a thin ORE's reader needs the segment table
+and its own chunks' and groups' records, not a store's whole index.
+
+The tables and the page CRCs MUST add up to the index's length. Version 2
+has no page CRCs: one CRC-32C of all the bytes before it follows the
+tables, and a reader checks the whole index against it. Version 1 is
+version 2 with 12-byte segment records, without `parity`: each segment
+takes the header's. A writer writes version 3.
+
+A segment's number is below `next_segment`, and no two share it. A group lies in its
 segment from `offset`, at least 32, its envelope and stored bytes ending
 within the segment's `len`, its `logical_len` at most 16 MiB and its
 `stored_len` at least `logical_len / 1024`, as §4's. A chunk is the bytes
@@ -712,6 +724,8 @@ holds, when:
 
 - a region, the index or the metadata, lies past the end of the file, fails
   its CRC, or, for the metadata, is above 16 MiB;
+- a store index's page it reads, or its page CRCs, fail their CRC, or, for
+  version 1 or 2, the index fails its CRC;
 - the metadata's `size` is not `logical_size`, its `class` is not
   `media_class`, a thin ORE names no store or
   a standalone one names one, or a uuid is not 16 bytes;

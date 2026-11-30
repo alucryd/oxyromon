@@ -754,20 +754,119 @@ fn a_reader_weighs_a_game_as_the_whole_index_does() {
     );
 }
 
+/// A store index's tables, without its CRCs, and their chunk count:
+/// the header and the segment, group and chunk records.
+fn index_body(bytes: &[u8]) -> (Vec<u8>, u64) {
+    let count = |at: usize, n: usize| {
+        bytes[at..at + n]
+            .iter()
+            .fold(0u64, |acc, &b| acc << 8 | b as u64)
+    };
+    let (segments, groups, chunks) = (count(36, 4), count(40, 8), count(48, 8));
+    let len = 56 + segments * 13 + groups * 21 + chunks * 32;
+    (bytes[..len as usize].to_vec(), chunks)
+}
+
+/// The tables sealed as a version 3 index: a CRC-32C each 64 KiB page,
+/// then one of those.
+fn seal_v3(mut body: Vec<u8>) -> Vec<u8> {
+    body[4..6].copy_from_slice(&3u16.to_be_bytes());
+    let crcs: Vec<u8> = body
+        .chunks(1 << 16)
+        .flat_map(|page| crc32c::crc32c(page).to_be_bytes())
+        .collect();
+    let crc = crc32c::crc32c(&crcs);
+    body.extend_from_slice(&crcs);
+    body.extend_from_slice(&crc.to_be_bytes());
+    body
+}
+
 #[test]
-fn a_damaged_record_another_game_uses_still_fails_the_index() {
+fn a_damaged_page_fails_only_the_games_that_read_it() {
     let library = Library::new(&StoreOptions::default());
     let discs = discs();
     let a = library.add("a.ore", &discs[0], &[]);
-    library.add("b.ore", &discs[1], &[]);
-    // The last chunk record is b's own, which a's reader does not read
     let index = library.store.join("store.index");
-    let mut bytes = std::fs::read(&index).unwrap();
-    let at = bytes.len() - 4 - 32;
-    bytes[at] ^= 1;
-    write(&index, &bytes);
+    let (mut body, chunks) = index_body(&std::fs::read(&index).unwrap());
+    // Chunks in no group past a's, four pages of them: no game reads them
+    let a_end = body.len();
+    for _ in 0..8192 {
+        body.extend_from_slice(&[0; 16]);
+        body.extend_from_slice(&u32::MAX.to_be_bytes());
+        body.extend_from_slice(&[0; 12]);
+    }
+    body[48..56].copy_from_slice(&(chunks + 8192).to_be_bytes());
     std::fs::remove_file(library.store.join("store.index.copy")).unwrap();
+
+    // Damage in the last page: a's reader never reads it, a whole load does
+    let mut damaged = body.clone();
+    let last = damaged.len() - 100;
+    damaged[last] ^= 1;
+    write(&index, &seal_v3_damaged(damaged, &body));
+    check(&a, &discs[0]);
+    assert!(ore_rs::Index::load(&library.store).is_err());
+
+    // Damage in a page a reads fails it
+    let mut damaged = body.clone();
+    damaged[a_end - 1] ^= 1;
+    write(&index, &seal_v3_damaged(damaged, &body));
     assert!(Reader::open(&a).is_err());
+}
+
+/// `damaged` with the CRCs `intact` seals to, as damage on disk leaves it.
+fn seal_v3_damaged(damaged: Vec<u8>, intact: &[u8]) -> Vec<u8> {
+    let sealed = seal_v3(intact.to_vec());
+    let mut out = damaged;
+    out[4..6].copy_from_slice(&3u16.to_be_bytes());
+    out.extend_from_slice(&sealed[intact.len()..]);
+    out
+}
+
+#[test]
+fn a_version_2_index_still_reads_and_a_write_makes_it_3() {
+    let library = Library::new(&StoreOptions::default());
+    let discs = discs();
+    let a = library.add("a.ore", &discs[0], &[]);
+    for name in ["store.index", "store.index.copy"] {
+        let path = library.store.join(name);
+        let (mut body, _) = index_body(&std::fs::read(&path).unwrap());
+        body[4..6].copy_from_slice(&2u16.to_be_bytes());
+        let crc = crc32c::crc32c(&body);
+        body.extend_from_slice(&crc.to_be_bytes());
+        write(&path, &body);
+    }
+    check(&a, &discs[0]);
+    assert!(ore_rs::Index::load(&library.store).is_ok());
+
+    let b = library.add("b.ore", &discs[1], &[]);
+    let bytes = std::fs::read(library.store.join("store.index")).unwrap();
+    assert_eq!(bytes[4..6], 3u16.to_be_bytes());
+    check(&a, &discs[0]);
+    check(&b, &discs[1]);
+}
+
+#[test]
+fn a_version_1_index_still_reads() {
+    let library = Library::new(&StoreOptions::default());
+    let discs = discs();
+    let a = library.add("a.ore", &discs[0], &[]);
+    for name in ["store.index", "store.index.copy"] {
+        let path = library.store.join(name);
+        let (body, _) = index_body(&std::fs::read(&path).unwrap());
+        let segments = u32::from_be_bytes(body[36..40].try_into().unwrap()) as usize;
+        // Version 1's segment records lack the trailing parity byte
+        let mut v1 = body[..56].to_vec();
+        for record in body[56..56 + segments * 13].chunks(13) {
+            v1.extend_from_slice(&record[..12]);
+        }
+        v1.extend_from_slice(&body[56 + segments * 13..]);
+        v1[4..6].copy_from_slice(&1u16.to_be_bytes());
+        let crc = crc32c::crc32c(&v1);
+        v1.extend_from_slice(&crc.to_be_bytes());
+        write(&path, &v1);
+    }
+    check(&a, &discs[0]);
+    assert!(ore_rs::Index::load(&library.store).is_ok());
 }
 
 #[test]

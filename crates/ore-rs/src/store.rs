@@ -37,8 +37,9 @@ const LOCK: &str = "store.lock";
 
 const INDEX_MAGIC: [u8; 4] = *b"ORSI";
 const SEGMENT_MAGIC: [u8; 4] = *b"ORSS";
-/// The index's version: 2 records each segment's parity, 1 one for all.
-const VERSION: u16 = 2;
+/// The index's version: 3 checks it by pages, 2 whole and records each
+/// segment's parity, 1 one for all.
+const VERSION: u16 = 3;
 /// A segment's header's version, unchanged by the index's.
 const SEGMENT_VERSION: u16 = 1;
 const INDEX_HEADER: usize = 56;
@@ -46,6 +47,8 @@ const SEGMENT_HEADER: u64 = 32;
 const SEGMENT_RECORD: usize = 13;
 const GROUP_RECORD: usize = 21;
 const CHUNK_RECORD: usize = 32;
+/// The pages a version 3 index is checked by, each its own CRC-32C.
+const PAGE: u64 = 1 << 16;
 /// The group of a chunk no segment holds any more.
 pub(super) const NOWHERE: u32 = u32::MAX;
 
@@ -147,6 +150,18 @@ fn check_magic(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+fn version_of(header: &[u8]) -> u16 {
+    u16::from_be_bytes([header[4], header[5]])
+}
+
+/// A version 3 index's page CRCs, checked against their own `crc`.
+fn page_crcs(crcs: &[u8], crc: &[u8]) -> Result<Vec<[u8; 4]>> {
+    if crc32c::crc32c(crcs).to_be_bytes() != crc {
+        return Err(corrupt("its page CRCs fail their CRC"));
+    }
+    Ok(crcs.as_chunks::<4>().0.to_vec())
+}
+
 /// An index's header, checked against the length of its file.
 struct Head {
     version: u16,
@@ -158,6 +173,8 @@ struct Head {
     segment_count: u64,
     group_count: u64,
     chunk_count: u64,
+    /// The header and the tables: what the CRCs cover.
+    body: u64,
 }
 
 impl Head {
@@ -165,7 +182,7 @@ impl Head {
     fn read(bytes: &[u8], len: u64) -> Result<Self> {
         let mut cursor = Cursor::new(&bytes[4..INDEX_HEADER]);
         let version = u16::from_be_bytes(cursor.be()?);
-        if !matches!(version, 1 | VERSION) {
+        if !(1..=VERSION).contains(&version) {
             return Err(Error::Unsupported(format!("store version {version}")));
         }
         let id_bits = cursor.u8()?;
@@ -173,7 +190,7 @@ impl Head {
         if parity > 16 {
             return Err(corrupt("more than 16 parity shards"));
         }
-        let head = Self {
+        let mut head = Self {
             version,
             id_bits,
             parity,
@@ -183,14 +200,21 @@ impl Head {
             segment_count: u32::from_be_bytes(cursor.be()?) as u64,
             group_count: u64::from_be_bytes(cursor.be()?),
             chunk_count: u64::from_be_bytes(cursor.be()?),
+            body: 0,
         };
-        let expected = INDEX_HEADER as u128
+        let body = INDEX_HEADER as u128
             + head.segment_count as u128 * head.segment_record() as u128
             + head.group_count as u128 * GROUP_RECORD as u128
             + head.chunk_count as u128 * CHUNK_RECORD as u128;
-        if len as u128 != expected + 4 {
+        let crcs = if version >= 3 {
+            body.div_ceil(PAGE as u128) * 4
+        } else {
+            0
+        };
+        if len as u128 != body + crcs + 4 {
             return Err(corrupt("its tables do not add up to it"));
         }
+        head.body = body as u64;
         if !matches!(id_bits, 32 | 64)
             || head.chunk_count as u128 > 1 << id_bits
             || head.group_count >= NOWHERE as u64
@@ -310,10 +334,8 @@ fn check_chunk(chunk: &Chunk, group: &StoreGroup) -> Result<()> {
     Ok(())
 }
 
-/// What a read of an index's records reads at once at most, and the
-/// pages it reads them in.
+/// What a read of an index's records reads at once at most.
 const READ_MAX: u64 = 4 << 20;
-const PAGE: u64 = 1 << 16;
 
 /// The reads of the records of `size` bytes at `ids`, sorted, of the
 /// table at `at`: for each, its first page, the page past its last, and
@@ -340,32 +362,53 @@ fn runs(at: u64, size: u64, ids: &[u64], page: u64, max: u64) -> Vec<(u64, u64, 
     out
 }
 
-/// The records of `size` bytes at `ids`, sorted, of the table at `at` of
-/// a file `len` bytes long, read by [`runs`].
-fn read_records<T>(
-    file: &File,
-    len: u64,
-    at: u64,
-    size: usize,
-    ids: &[u64],
-    parse: impl Fn(&[u8]) -> Result<T>,
-) -> Result<Vec<T>> {
-    let mut out = Vec::with_capacity(ids.len());
-    let mut buf = Vec::new();
-    let mut i = 0;
-    for (first, last, n) in runs(at, size as u64, ids, PAGE, READ_MAX) {
+/// An index file read by pages: each checked against its CRC for a
+/// version 3 index, read as they are for an older one, which is checked
+/// whole.
+struct IndexFile<'a> {
+    file: &'a File,
+    body: u64,
+    crcs: Option<Vec<[u8; 4]>>,
+}
+
+impl IndexFile<'_> {
+    /// Pages `first` to `last`, `last` excluded, the last cut at the end
+    /// of the tables.
+    fn read(&self, first: u64, last: u64) -> Result<Vec<u8>> {
         let start = first * PAGE;
-        // The header checked every table lies in the file
-        let end = (last * PAGE).min(len);
-        buf.resize((end - start) as usize, 0);
-        io::read_exact_at(file, &mut buf, start)?;
-        for &id in &ids[i..i + n] {
-            let from = (at + id * size as u64 - start) as usize;
-            out.push(parse(&buf[from..from + size])?);
+        let mut buf = vec![0; ((last * PAGE).min(self.body) - start) as usize];
+        io::read_exact_at(self.file, &mut buf, start)?;
+        if let Some(crcs) = &self.crcs {
+            for (page, bytes) in (first as usize..).zip(buf.chunks(PAGE as usize)) {
+                if crc32c::crc32c(bytes).to_be_bytes() != crcs[page] {
+                    return Err(corrupt("a page fails its CRC"));
+                }
+            }
         }
-        i += n;
+        Ok(buf)
     }
-    Ok(out)
+
+    /// The records of `size` bytes at `ids`, sorted, of the table at
+    /// `at`, read by [`runs`].
+    fn records<T>(
+        &self,
+        at: u64,
+        size: usize,
+        ids: &[u64],
+        parse: impl Fn(&[u8]) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        let mut out = Vec::with_capacity(ids.len());
+        let mut i = 0;
+        for (first, last, n) in runs(at, size as u64, ids, PAGE, READ_MAX) {
+            let buf = self.read(first, last)?;
+            for &id in &ids[i..i + n] {
+                let from = (at + id * size as u64 - first * PAGE) as usize;
+                out.push(parse(&buf[from..from + size])?);
+            }
+            i += n;
+        }
+        Ok(out)
+    }
 }
 
 /// What tells two versions of an index file apart: its length, its mtime
@@ -449,8 +492,12 @@ impl Index {
             out.extend_from_slice(&chunk.len.to_be_bytes());
             out.extend_from_slice(&chunk.refs.to_be_bytes());
         }
-        let crc = crc32c::crc32c(&out);
-        out.extend_from_slice(&crc.to_be_bytes());
+        let crcs: Vec<u8> = out
+            .chunks(PAGE as usize)
+            .flat_map(|page| crc32c::crc32c(page).to_be_bytes())
+            .collect();
+        out.extend_from_slice(&crcs);
+        out.extend_from_slice(&crc32c::crc32c(&crcs).to_be_bytes());
         out
     }
 
@@ -460,10 +507,22 @@ impl Index {
         }
         check_magic(bytes)?;
         let (body, crc) = bytes.split_at(bytes.len() - 4);
-        if crc32c::crc32c(body).to_be_bytes() != crc {
-            return Err(corrupt("fails its CRC"));
-        }
-        let head = Head::read(bytes, bytes.len() as u64)?;
+        let head = if version_of(bytes) >= 3 {
+            let head = Head::read(bytes, bytes.len() as u64)?;
+            let (body, crcs) = body.split_at(head.body as usize);
+            let crcs = page_crcs(crcs, crc)?;
+            for (page, crc) in body.chunks(PAGE as usize).zip(crcs) {
+                if crc32c::crc32c(page).to_be_bytes() != crc {
+                    return Err(corrupt("a page fails its CRC"));
+                }
+            }
+            head
+        } else {
+            if crc32c::crc32c(body).to_be_bytes() != crc {
+                return Err(corrupt("fails its CRC"));
+            }
+            Head::read(bytes, bytes.len() as u64)?
+        };
         let table = |at: u64, count: u64, size: usize| {
             body[at as usize..(at + count * size as u64) as usize].chunks_exact(size)
         };
@@ -490,11 +549,12 @@ impl Index {
     /// The index at `dir` with only the chunks at `ids` and the groups
     /// they lie in, read from its tables where they are: what a thin ORE's
     /// reader needs of a store, where the whole index of a big one weighs
-    /// hundreds of MiB. Its copy stands in as for [`Self::load`]. The CRC
-    /// covers the whole file: it is checked once a process for each
-    /// version of the file, by its [`Stamp`], streamed through a
-    /// small buffer. Ids past the table are left out, for the caller to
-    /// refuse.
+    /// hundreds of MiB. Its copy stands in as for [`Self::load`]. A
+    /// version 3 index has each page read checked against its CRC; an
+    /// older one's CRC covers the whole file, checked once a process for
+    /// each version of the file, by its [`Stamp`], streamed through a
+    /// small buffer. Ids past the table are left out, for the
+    /// caller to refuse.
     pub(crate) fn load_for(dir: &Path, ids: &[u64]) -> Result<Self> {
         let read = |name| Self::read_for(&dir.join(name), ids);
         read(INDEX).or_else(|error| read(COPY).map_err(|_| error))
@@ -512,24 +572,38 @@ impl Index {
         let mut header = [0; INDEX_HEADER];
         io::read_exact_at(&file, &mut header, 0)?;
         check_magic(&header)?;
-        verify_once(path, &file, len, stamp(&meta))?;
-        let head = Head::read(&header, len)?;
-        let mut segment_table = vec![0; (head.groups_at() - INDEX_HEADER as u64) as usize];
-        io::read_exact_at(&file, &mut segment_table, INDEX_HEADER as u64)?;
-        let (segments, lens) = read_segments(&head, &segment_table)?;
+        // Version 3 checks the pages read; an older index, whole
+        let (head, crcs) = if version_of(&header) >= 3 {
+            let head = Head::read(&header, len)?;
+            let mut crcs = vec![0; (len - head.body) as usize];
+            io::read_exact_at(&file, &mut crcs, head.body)?;
+            let (crcs, crc) = crcs.split_at(crcs.len() - 4);
+            (head, Some(page_crcs(crcs, crc)?))
+        } else {
+            verify_once(path, &file, len, stamp(&meta))?;
+            (Head::read(&header, len)?, None)
+        };
+        let pages = IndexFile {
+            file: &file,
+            body: head.body,
+            crcs,
+        };
+        // The first pages hold the header, read again checked, and the
+        // segment table
+        let table = pages.read(0, head.groups_at().div_ceil(PAGE))?;
+        if table[..INDEX_HEADER] != header {
+            return Err(corrupt("its header changed under its reader"));
+        }
+        let (segments, lens) =
+            read_segments(&head, &table[INDEX_HEADER..head.groups_at() as usize])?;
 
         let mut chunk_ids = ids.to_vec();
         chunk_ids.sort_unstable();
         chunk_ids.dedup();
         chunk_ids.retain(|&id| id < head.chunk_count);
-        let chunks = read_records(
-            &file,
-            len,
-            head.chunks_at(),
-            CHUNK_RECORD,
-            &chunk_ids,
-            |r| Ok(read_chunk(r)),
-        )?;
+        let chunks = pages.records(head.chunks_at(), CHUNK_RECORD, &chunk_ids, |r| {
+            Ok(read_chunk(r))
+        })?;
         let mut group_ids: Vec<u64> = chunks
             .iter()
             .filter(|chunk| chunk.group != NOWHERE)
@@ -540,14 +614,9 @@ impl Index {
         if group_ids.last().is_some_and(|&g| g >= head.group_count) {
             return Err(corrupt("a chunk in no group"));
         }
-        let groups = read_records(
-            &file,
-            len,
-            head.groups_at(),
-            GROUP_RECORD,
-            &group_ids,
-            |r| parse_group(r, &lens),
-        )?;
+        let groups = pages.records(head.groups_at(), GROUP_RECORD, &group_ids, |r| {
+            parse_group(r, &lens)
+        })?;
         let group_ids: Vec<u32> = group_ids.into_iter().map(|g| g as u32).collect();
         for chunk in chunks.iter().filter(|chunk| chunk.group != NOWHERE) {
             let at = group_ids.binary_search(&chunk.group).unwrap_or_default();
