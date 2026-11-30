@@ -13,6 +13,7 @@ mod test_non_merged_to_merged;
 mod test_non_merged_to_split;
 mod test_nothing_to_do;
 mod test_per_system_rom_directory;
+mod test_split_beside_another_systems_archive;
 mod test_split_to_full_non_merged;
 mod test_split_to_merged;
 mod test_split_to_non_merged;

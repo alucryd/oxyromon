@@ -55,6 +55,8 @@
 - Fixed exporting a Wii U game to WUA leaving out its update and DLC when their system has a ROM directory of its own
 - Fixed `import-dats` moving a cue sheet to `Trash` when an update renames its tracks
 - Fixed `check-roms`, `convert-roms`, `sort-roms`, `rebuild-roms`, `export-roms`, the purges and ROM downloads not finding or storing ROM files under a system's own `ROM_DIRECTORY`, which only `import-roms` honoured; ROM files now record their system, `purge-roms --missing` keeps those of a system whose `ROM_DIRECTORY` is gone, as an unmounted disk is, and `check-roms` skips such a system rather than trashing its files
+- Fixed `rebuild-roms` writing a set's files into another system's ZIP stored at the same path relative to its ROM directory, and pruning that ZIP's own
+- Fixed `import-roms` skipping a new file as already in the database when another system's `ROM_DIRECTORY` holds a file at the same relative path
 - Fixed converting a CHD before its clones, which left them unreadable
 - Fixed progress bars stalling in `check-roms`, `compact-roms`, store commits and ORE extraction
 - Fixed `import-roms` leaving a game incomplete when its disc has the same track more than once

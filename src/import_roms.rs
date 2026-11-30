@@ -488,15 +488,12 @@ pub async fn import_rom<P: AsRef<Path>>(
         return Ok((system_ids, game_ids));
     }
 
-    // abort if the romfile is already in the database
-    if let Ok(relative_path) = romfile.get_relative_path(&mut transaction).await
-        && !force
-        && find_romfile_by_path(
-            &mut transaction,
-            relative_path.as_os_str().to_str().unwrap(),
-        )
-        .await
-        .is_some()
+    // abort if the romfile is already in the database, not merely another
+    // system's row stored at the same relative path
+    if !force
+        && find_romfile_by_file(&mut transaction, None, &romfile.path)
+            .await?
+            .is_some()
     {
         print_skip(progress_bar, "Already in database");
         return Ok((system_ids, game_ids));
@@ -3564,22 +3561,7 @@ pub(crate) async fn create_or_update_romfile<P: AsRef<Path>>(
     system_id: Option<i64>,
 ) -> Result<()> {
     let romfile = CommonRomfile::from_path(&romfile_path)?.with_system(system_id);
-    // a row is this file's only when it resolves to it: another system's row
-    // may store the same relative path for a file of its own directory
-    let existing_romfile = match find_romfile_by_file(connection, system_id, &romfile.path).await? {
-        Some(existing_romfile)
-            if resolve_romfile_path(
-                connection,
-                existing_romfile.system_id,
-                &existing_romfile.path,
-            )
-            .await
-                == romfile.path =>
-        {
-            Some(existing_romfile)
-        }
-        _ => None,
-    };
+    let existing_romfile = find_romfile_by_file(connection, system_id, &romfile.path).await?;
     let romfile_id = match existing_romfile {
         Some(existing_romfile) => {
             romfile
