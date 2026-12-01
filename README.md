@@ -58,9 +58,30 @@ From there, `convert-roms` switches formats, `check-roms` verifies integrity, an
 ## Installation
 
 - **Binaries** for Linux, macOS and Windows are on the [release page](https://github.com/alucryd/oxyromon/releases), along with the desktop app and the format crates' command-line tools.
+- **Homebrew** (macOS, Linux): `brew install alucryd/tap/oxyromon`.
+- **Scoop** (Windows): `scoop bucket add alucryd https://github.com/alucryd/homebrew-tap`, then `scoop install oxyromon`.
+- **winget** (Windows): `winget install alucryd.oxyromon`.
 - **Arch Linux** has a package in the [official repositories](https://archlinux.org/packages/extra/x86_64/oxyromon/).
-- **Docker** images are on [Docker Hub](https://hub.docker.com/r/alucryd/oxyromon), Alpine-based, with `/data` holding the database and `/roms` the library.
+- **Docker** images are on [Docker Hub](https://hub.docker.com/r/alucryd/oxyromon), Alpine-based, with `oxyromon` as their entrypoint, `/data` holding the database and `/roms` the library.
 - **crates.io**: `cargo install oxyromon` builds the command-line tool.
+
+## How it compares
+
+|                                  | oxyROMon                                | [igir](https://igir.io)        | [RomM](https://romm.app)    | [RomVault](https://www.romvault.com) | [clrmamepro](https://mamedev.emulab.it/clrmamepro/) |
+| -------------------------------- | --------------------------------------- | ------------------------------ | --------------------------- | ------------------------------------ | --------------------------------------------------- |
+| Interface                        | CLI, web UI, desktop app, MCP server    | CLI                            | Web app                     | GUI, CLI                             | GUI, CLI                                            |
+| Platforms                        | Linux, macOS, Windows, Docker           | Wherever Node.js runs          | Docker, self-hosted         | Windows, CLI on Linux                | Windows, Linux through Wine                         |
+| Checks files against DATs        | ✔                                       | ✔                              |                             | ✔                                    | ✔                                                   |
+| 1G1R and region preferences      | ✔, with Retool's clone lists            | ✔                              |                             | With a filtered DAT                  | With a filtered DAT                                 |
+| Writes                           | ZIP, 7Z, CHD, RVZ, CSO, ZSO, NSZ, WUX, ORE | ZIP, TorrentZip            |                             | ZIP, TorrentZip, 7Z, CHD             | ZIP, 7Z                                             |
+| Wii U discs and titles, PS3 from IRDs | ✔                                  |                                |                             |                                      |                                                     |
+| Patches                          | Kept for RetroArch's softpatching       | Applied, 14 formats            | Applied in the browser      |                                      |                                                     |
+| Metadata, box art, play in browser |                                       |                                | ✔                           |                                      |                                                     |
+| Users and sign-in                |                                         |                                | ✔, OIDC                     |                                      |                                                     |
+| License                          | GPL-3.0+                                | GPL-3.0                        | AGPL-3.0                    | Free                                 | Freeware, closed source                             |
+
+Each column is from that project's documentation as of November 2026; corrections are welcome.
+oxyROMon and RomM do different jobs: point RomM at a library oxyROMon sorted, whose multi-disc folders it reads as one game, and you get both the checked library and the box art.
 
 ## Building
 
