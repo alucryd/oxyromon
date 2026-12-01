@@ -89,8 +89,6 @@ The [user documentation](https://alucryd.github.io/oxyromon/) covers configurati
 Each column is from that project's documentation as of November 2026; corrections are welcome.
 <!-- ANCHOR_END: comparison -->
 
-oxyROMon and RomM do different jobs: point RomM at a library oxyROMon sorted, whose multi-disc folders it reads as one game, and you get both the checked library and the box art.
-
 ## TODO
 
 - Add more actions to the web UI
