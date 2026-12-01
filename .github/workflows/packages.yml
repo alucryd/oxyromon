@@ -40,11 +40,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: .github/scripts
           path: oxyromon
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: alucryd/homebrew-tap
           token: ${{ secrets.PACKAGES_TOKEN }}
