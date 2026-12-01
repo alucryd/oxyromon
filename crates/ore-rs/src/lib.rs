@@ -69,7 +69,7 @@ mod parity;
 mod precache;
 #[cfg(feature = "write")]
 mod ps2audio;
-// The PS3 disc specifics, shared with ps3-rs: the ps3 crate's source,
+// The PS3 disc specifics, shared with ird-rs: the ps3 crate's source,
 // MIT OR Apache-2.0, reached outside this crate, which the reader puts a
 // disc's encryption back with
 #[allow(dead_code, unused_imports)]

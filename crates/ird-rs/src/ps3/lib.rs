@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The PlayStation 3 as Redump dumps it and the PlayStation Network serves
-//! it, shared by ps3-rs and ore-rs: discs of 2048-byte sectors, the regions
+//! it, shared by ird-rs and ore-rs: discs of 2048-byte sectors, the regions
 //! sector 0 lists left plain and the ones between them encrypted with the
 //! disc key, an ISO 9660 file system with Joliet names; and PKGs, whose
 //! data region is one AES-128-CTR stream under a constant key of the format

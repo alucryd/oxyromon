@@ -28,20 +28,20 @@ rust-version = "1.94.0"
 repository = "https://github.com/alucryd/oxyromon"
 
 [workspace.dependencies]
-clap = "4.6.7"
+clap = "4.6.10"
 console = "0.16.6"
-crc32fast = "1.5.4"
+crc32fast = "1.5.6"
 md-5 = "0.11.0"
-flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 indicatif = "0.18.6"
-lzma-rust2 = { version = "0.25", default-features = false, features = ["std"] }
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std"] }
 rayon = "1.12.0"
-rusty_flac = { version = "0.5.0", default-features = false, features = ["std", "libm"] }
+rusty_flac = { version = "0.5.2", default-features = false, features = ["std", "libm"] }
 sha1 = "0.11.0"
 sha2 = "0.11"
 tempfile = "3.27.0"
 thiserror = "2"
-zstd = "0.14.3"
+zstd = "0.14.5"
 
 [features]
 default = ["use-rustls"]
@@ -54,7 +54,6 @@ server = [
     "async-graphql-axum",
     "async-stream",
     "axum",
-    "http-types",
     "mcp",
     "percent-encoding",
     "rmcp/transport-streamable-http-server",
@@ -62,7 +61,7 @@ server = [
 ]
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 async-graphql = { version = "7.2.1", features = [
     "dataloader",
 ], default-features = false, optional = true }
@@ -82,7 +81,7 @@ chrono = { version = "0.4.45", default-features = false, features = [
     "now",
     "clock",
 ] }
-chd-rs = { path = "crates/chd-rs", version = "0.1.0", default-features = false }
+chd-rs = { path = "crates/chd-rs", version = "0.1.1", default-features = false }
 cia-rs = { path = "crates/cia-rs", version = "0.1.0", default-features = false }
 clap.workspace = true
 crc32fast.workspace = true
@@ -91,11 +90,10 @@ digest = "0.11.3"
 digest-io = "0.1.0"
 dirs = "7.0.0"
 dotenvy = "0.15.7"
-env_logger = "0.11.11"
+env_logger = "0.11.12"
 flate2.workspace = true
 futures = { version = "0.3.34", optional = true }
 gdi-rs = { path = "crates/gdi-rs", version = "0.1.0", default-features = false }
-http-types = { version = "2.12.0", optional = true }
 indexmap = { version = "2.14.2", default-features = false, features = [
     "std",
     "rayon",
@@ -106,11 +104,11 @@ infer = "0.22.0"
 itertools = "0.15.0"
 log = "0.4.35"
 md-5.workspace = true
-nsz-rs = { path = "crates/nsz-rs", version = "0.3.0", default-features = false }
+nsz-rs = { path = "crates/nsz-rs", version = "0.3.1", default-features = false }
 ore-rs = { path = "crates/ore-rs", version = "0.1.0", default-features = false, features = ["write"] }
-ps3-rs = { path = "crates/ps3-rs", version = "0.1.0", default-features = false }
-rvz-rs = { path = "crates/rvz-rs", version = "0.1.0", default-features = false }
-wbfs-rs = { path = "crates/wbfs-rs", version = "0.1.0", default-features = false }
+ird-rs = { path = "crates/ird-rs", version = "0.1.0", default-features = false }
+rvz-rs = { path = "crates/rvz-rs", version = "0.1.1", default-features = false }
+wbfs-rs = { path = "crates/wbfs-rs", version = "0.1.1", default-features = false }
 wux-rs = { path = "crates/wux-rs", version = "0.1.1", default-features = false }
 xdelta-rs = { path = "crates/xdelta-rs", version = "0.1.0", default-features = false }
 xps-rs = { path = "crates/xps-rs", version = "0.1.0", default-features = false }
@@ -120,22 +118,22 @@ percent-encoding = { version = "2.3.2", optional = true }
 phf = { version = "0.14.0", features = ["macros"] }
 quick-xml = { version = "0.42.0", features = ["serialize"] }
 rayon.workspace = true
-regex = "1.13.1"
+regex = "1.13.2"
 reqwest = { version = "0.13.5", default-features = false }
-rmcp = { version = "3.9", default-features = false, features = [
+rmcp = { version = "3.12", default-features = false, features = [
     "server",
     "macros",
     "transport-io",
     "schemars",
 ], optional = true }
-rust-embed = { version = "8.13.0", features = ["compression"] }
+rust-embed = { version = "8.14.0", features = ["compression", "mime-guess"] }
 schemars = { version = "1.2", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha1.workspace = true
 shiratsu-naming = "1.1.0"
-sevenz-rust2 = { version = "0.24.2", features = ["zstd"] }
-sqlx = { version = "0.9.0", default-features = false, features = [
+sevenz-rust2 = { version = "0.27.0", features = ["zstd"] }
+sqlx = { version = "0.9.1", default-features = false, features = [
     "macros",
     "migrate",
     "runtime-tokio",
@@ -157,9 +155,9 @@ tokio = { version = "1.54.1", features = [
 ] }
 tower-http = { version = "0.7.1", features = ["cors"], optional = true, default-features = false }
 vec-drain-where = "1.0.1"
-walkdir = "2.5.0"
+walkdir = "2.5.1"
 xso-rs = { path = "crates/xso-rs", version = "0.1.0", default-features = false }
-zip = { version = "9.4.0", features = [
+zip = { version = "9.9.0", features = [
     "deflate",
     "zstd",
 ], default-features = false }

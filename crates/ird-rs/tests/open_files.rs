@@ -5,7 +5,7 @@
 
 #![cfg(target_os = "linux")]
 
-use ps3_rs::{Ird, UPDATE_PATH};
+use ird_rs::{Ird, UPDATE_PATH};
 use test_support::ps3;
 
 /// What this process holds open.
@@ -38,7 +38,7 @@ fn a_rebuild_holds_one_file_open_at_a_time() {
     };
     assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &low) }, 0);
 
-    let result = ps3_rs::rebuild(
+    let result = ird_rs::rebuild(
         &ird,
         &mut |path| {
             Some(if path == UPDATE_PATH {

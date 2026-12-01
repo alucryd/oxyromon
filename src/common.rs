@@ -474,8 +474,8 @@ impl CommonFile for CommonRomfile {
         // a PS3 system update, one file for every JB folder built on its firmware
         if game.jbfolder
             && rom.parent_id.is_some()
-            && rom.name == ps3_rs::UPDATE_PATH
-            && let Ok(version) = ps3_rs::pup_version(&self.path)
+            && rom.name == ird_rs::UPDATE_PATH
+            && let Ok(version) = ird_rs::pup_version(&self.path)
         {
             return ps3_update_path(connection, system, &version).await;
         }

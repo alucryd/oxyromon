@@ -27,6 +27,6 @@ gcwii = ["dep:sha1"]
 # The synthetic Wii U disc and its NUS update, as wux-rs, ore-rs and
 # smelt-rs are tested on them
 wiiu = ["dep:sha1"]
-# The synthetic PlayStation 3 disc and its IRD, as ps3-rs and oxyromon are
+# The synthetic PlayStation 3 disc and its IRD, as ird-rs and oxyromon are
 # tested on them
 ps3 = ["dep:crc32fast", "dep:flate2", "dep:md-5", "dep:ps3"]

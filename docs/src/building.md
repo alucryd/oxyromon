@@ -36,7 +36,7 @@ The repository also holds oxyROMon's format crates, under `crates/`.
 Each is a library and a standalone command-line tool:
 
 ```sh
-cargo build --release -p chd-rs -p gdi-rs -p nsz-rs -p ps3-rs -p rvz-rs -p wbfs-rs -p wux-rs -p xdelta-rs -p xps-rs -p xso-rs
+cargo build --release -p chd-rs -p gdi-rs -p nsz-rs -p ird-rs -p rvz-rs -p wbfs-rs -p wux-rs -p xdelta-rs -p xps-rs -p xso-rs
 ```
 
 ## Features

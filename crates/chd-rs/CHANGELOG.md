@@ -1,8 +1,14 @@
+# 0.1.1
+
+## Changes
+
+- Update dependencies to their latest versions
+- The CD-ROM ECC moved to `cd`, a crate embedded in chd-rs's source and shared with ore-rs, as the CD sector model, EDC, cue sheets and ISO 9660; chd-rs's API and output are unchanged
+
 # 0.1.0
 
 ## Features
 
-- The CD sector model's cue sheet parser keeps a track's `FLAGS`, as the Q subchannel's control bits, and refuses one it does not know
 - Added the first slice of a port of `chdman` and MAME's CHD code: reading,
   inspecting and verifying CHD versions 3 to 5, of every media type, through
   `Chd::open`, `Chd::info`, `Chd::verify` and `Chd::read_bytes`

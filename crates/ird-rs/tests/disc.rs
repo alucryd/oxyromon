@@ -3,8 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use ird_rs::{Error, Ird, UPDATE_PATH};
 use md5::{Digest, Md5};
-use ps3_rs::{Error, Ird, UPDATE_PATH};
 use test_support::ps3;
 
 fn setup() -> (tempfile::TempDir, ps3::Disc, Ird) {
@@ -71,7 +71,7 @@ fn a_jb_folder_and_its_ird_rebuild_the_iso() {
     let (jb, update) = jb_and_update(dir.path(), &disc);
     let output = dir.path().join("Test Game.iso");
     let mut read = 0;
-    let md5 = ps3_rs::rebuild(&ird, &mut sources(&jb, &update), &output, &mut |n| {
+    let md5 = ird_rs::rebuild(&ird, &mut sources(&jb, &update), &output, &mut |n| {
         read += n
     })
     .unwrap();
@@ -90,7 +90,7 @@ fn an_iso_extracts_to_its_jb_folder() {
     std::fs::write(&iso, &disc.iso).unwrap();
     let output = dir.path().join("Test Game");
     let mut read = 0;
-    let files = ps3_rs::extract(&iso, &ird.disc_key(), &output, &mut |n| read += n).unwrap();
+    let files = ird_rs::extract(&iso, &ird.disc_key(), &output, &mut |n| read += n).unwrap();
     assert_eq!(read, disc.iso.len() as u64);
     assert_eq!(files.len(), disc.files.len());
     for (file, md5) in &files {
@@ -115,7 +115,7 @@ fn a_wrong_file_fails_the_rebuild_and_leaves_nothing() {
     std::fs::write(&eboot, bytes).unwrap();
     let output = dir.path().join("Test Game.iso");
     let error =
-        ps3_rs::rebuild(&ird, &mut sources(&jb, &update), &output, &mut |_| {}).unwrap_err();
+        ird_rs::rebuild(&ird, &mut sources(&jb, &update), &output, &mut |_| {}).unwrap_err();
     assert!(matches!(error, Error::WrongSource(_)), "{error}");
     assert!(!output.exists());
     assert!(!dir.path().join("Test Game.iso.part").exists());
@@ -129,7 +129,7 @@ fn a_missing_file_fails_before_anything_is_written() {
     let output = dir.path().join("Test Game.iso");
     // the JB folder has no update, and no other is given
     let error =
-        ps3_rs::rebuild(&ird, &mut |path| Some(jb.join(path)), &output, &mut |_| {}).unwrap_err();
+        ird_rs::rebuild(&ird, &mut |path| Some(jb.join(path)), &output, &mut |_| {}).unwrap_err();
     assert!(matches!(error, Error::WrongSource(_)), "{error}");
     assert!(!output.exists());
     assert!(!dir.path().join("Test Game.iso.part").exists());
@@ -143,7 +143,7 @@ fn a_wrong_key_fails_the_extraction_and_leaves_nothing() {
     // garbage, which only their hashes tell, and the folder is still written
     std::fs::write(&iso, &disc.iso).unwrap();
     let output = dir.path().join("Test Game");
-    let files = ps3_rs::extract(&iso, &[0; 16], &output, &mut |_| {}).unwrap();
+    let files = ird_rs::extract(&iso, &[0; 16], &output, &mut |_| {}).unwrap();
     let eboot = files
         .iter()
         .find(|(file, _)| file.path == "PS3_GAME/USRDIR/EBOOT.BIN")
@@ -155,7 +155,7 @@ fn a_wrong_key_fails_the_extraction_and_leaves_nothing() {
     // a truncated disc fails, and leaves no folder behind
     std::fs::write(&iso, &disc.iso[..disc.iso.len() - 20 * ps3::SECTOR]).unwrap();
     std::fs::remove_dir_all(&output).unwrap();
-    assert!(ps3_rs::extract(&iso, &[0; 16], &output, &mut |_| {}).is_err());
+    assert!(ird_rs::extract(&iso, &[0; 16], &output, &mut |_| {}).is_err());
     assert!(!output.exists());
     assert!(!dir.path().join("Test Game.part").exists());
 }
@@ -165,11 +165,11 @@ fn a_pup_names_its_version() {
     let (dir, disc, _ird) = setup();
     let pup = dir.path().join("PS3UPDAT.PUP");
     std::fs::write(&pup, disc.file(UPDATE_PATH)).unwrap();
-    assert_eq!(ps3_rs::pup_version(&pup).unwrap(), ps3::UPDATE_VERSION);
+    assert_eq!(ird_rs::pup_version(&pup).unwrap(), ps3::UPDATE_VERSION);
     let not = dir.path().join("not.pup");
     std::fs::write(&not, [0; 64]).unwrap();
     assert!(matches!(
-        ps3_rs::pup_version(&not),
+        ird_rs::pup_version(&not),
         Err(Error::BadMagic { .. })
     ));
 }
@@ -189,7 +189,7 @@ fn an_ird_inflating_past_its_bound_is_refused() {
     // a gzip bomb: little to read, far more than any IRD to inflate
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
     let zeros = vec![0u8; 1 << 20];
-    for _ in 0..=(ps3_rs::MAX_INFLATED >> 20) {
+    for _ in 0..=(ird_rs::MAX_INFLATED >> 20) {
         encoder.write_all(&zeros).unwrap();
     }
     let bomb = encoder.finish().unwrap();
@@ -211,7 +211,7 @@ fn an_unreadable_file_fails_before_anything_is_written() {
     }
     let output = dir.path().join("Test Game.iso");
     let mut read = 0;
-    let error = ps3_rs::rebuild(&ird, &mut sources(&jb, &update), &output, &mut |n| {
+    let error = ird_rs::rebuild(&ird, &mut sources(&jb, &update), &output, &mut |n| {
         read += n
     })
     .unwrap_err();
@@ -231,7 +231,7 @@ fn a_disc_key_is_told_right_by_what_eboot_decrypts_to() {
         sector.copy_from_slice(&disc.iso[at..at + ps3::SECTOR]);
         Ok(())
     };
-    let probe = ps3_rs::disc::Probe::find(&mut read).unwrap().unwrap();
+    let probe = ird_rs::disc::Probe::find(&mut read).unwrap().unwrap();
     assert!(probe.opens(&ird.disc_key()));
     assert!(!probe.opens(&[0x55; 16]));
 }

@@ -1,6 +1,6 @@
 [package]
 name = "chd-rs"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 description = "CHD (MAME Compressed Hunks of Data) inspection, compression and decompression, interchangeable with chdman"

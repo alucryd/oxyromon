@@ -1,7 +1,7 @@
 //! PlayStation 3 discs, which circulate as JB folders: the disc's files,
 //! decrypted, which the IRD lists. With the IRD kept when it was imported, a
 //! JB folder rebuilds the Redump ISO byte for byte, and the ISO extracts back
-//! to its JB folder, both by the ps3-rs crate.
+//! to its JB folder, both by the ird-rs crate.
 //!
 //! A JB folder's system update, `PS3_UPDATE/PS3UPDAT.PUP`, is the same file
 //! on every disc built on that firmware, so it is kept once a system, in
@@ -18,7 +18,7 @@ use super::progress::*;
 use super::util::*;
 use anyhow::{Context, Result, bail};
 use indicatif::ProgressBar;
-use ps3_rs::{Ird, UPDATE_PATH};
+use ird_rs::{Ird, UPDATE_PATH};
 use sqlx::sqlite::SqliteConnection;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -60,7 +60,7 @@ pub async fn place_update(
             romfile.delete(progress_bar, false).await?;
         }
         None => {
-            let version = ps3_rs::pup_version(path)
+            let version = ird_rs::pup_version(path)
                 .with_context(|| format!("Failed to read \"{}\"", path.display()))?;
             let new_path = ps3_update_path(connection, system, &version).await?;
             if new_path != path && new_path.exists() {
@@ -283,7 +283,7 @@ pub async fn jbfolders_to_isos(
             sources.insert(rom.name.clone(), romfile.as_common(connection).await?.path);
         }
         let size = children.iter().map(|rom| rom.size as u64).sum();
-        // written where it goes, as ps3-rs writes a .part first: a disc is too
+        // written where it goes, as ird-rs writes a .part first: a disc is too
         // large to copy over from another file system
         let output = CommonRomfile::from_path(&PathBuf::from(&iso_rom.name))?
             .get_sorted_path(connection, system, &game, &iso_rom, &None, &None)
@@ -298,7 +298,7 @@ pub async fn jbfolders_to_isos(
         std::fs::create_dir_all(output.parent().unwrap())?;
         let iso_path = output.clone();
         let rebuilt = run_blocking(progress_bar, size, move |progress| {
-            ps3_rs::rebuild(
+            ird_rs::rebuild(
                 &ird,
                 &mut |path| sources.get(path).cloned(),
                 &iso_path,
@@ -406,7 +406,7 @@ pub async fn isos_to_jbfolders(
         let (iso_path, jb_path) = (iso.path.clone(), output.clone());
         let size = std::fs::metadata(&iso.path)?.len();
         let extracted = match run_blocking(progress_bar, size, move |progress| {
-            ps3_rs::extract(&iso_path, &key, &jb_path, progress)
+            ird_rs::extract(&iso_path, &key, &jb_path, progress)
         })
         .await
         {

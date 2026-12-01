@@ -1,7 +1,12 @@
 # 0.1.1
 
+## Features
+
+- Added `to_plain_wua` and `to_plain_wua_with_tickets`, writing a plain WUA as Cemu does, without the lossless disc data, revert data or update store beside the titles
+
 ## Changes
 
+- Update dependencies to their latest versions
 - The Wii U disc model, its crypto, TMDs, tickets, keys and image reading moved to `wiiu`, a crate embedded in wux-rs's source as `gcwii` is in rvz-rs's, so that ore-rs can share it; wux-rs's API is unchanged; with it, how a disc is laid out for a lossless WUA, which ore-rs writes Wii U discs from
 
 ## Fixes

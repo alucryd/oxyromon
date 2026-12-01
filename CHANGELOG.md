@@ -19,7 +19,7 @@
 - Added info modals for systems, games and ROMs to the web UI, with store statistics (#346)
 - `check-roms` reports a store's chunk count, dedup savings and parity cost, also shown in the web UI and MCP
 - Added `LANGUAGE_FIRST` and `PREFERRED_LANGUAGES`, ranking a game's languages above its region in 1G1R (#331)
-- Added PS3 ISOs rebuilt from their JB folder and IRD, byte for byte, with `convert-roms --format ORIGINAL`, checked against the DAT, and extracted back to the JB folder with the new `JB` format, both from the new ps3-rs crate; the disc key comes from the IRD
+- Added PS3 ISOs rebuilt from their JB folder and IRD, byte for byte, with `convert-roms --format ORIGINAL`, checked against the DAT, and extracted back to the JB folder with the new `JB` format, both from the new ird-rs crate; the disc key comes from the IRD
 - `import-irds` keeps each IRD with its game, which an IRD imported before keeps once imported again
 - `import-roms` imports a PS3 system update, `PS3UPDAT.PUP`, loose or in a JB folder, once a system under `PS3_UPDATE/<version>/`, for every JB folder whose IRD lists it
 - `import-keys` imports PS3 disc keys from Redump's `.dkey` files, for ISOs with no IRD
@@ -31,29 +31,23 @@
 
 ## Changes
 
-- WUA is now an export-only format (`export-roms --format WUA`): it writes standalone plain WUAs from WUD/ISO, WUX, ORE, and NUS titles with no `.update-partitions` store beside them, removes `WUA` from `convert-roms` and `PREFER_FORMAT` while still converting legacy lossless WUAs out, and deletes unused legacy `.update-partitions` entries in `purge-roms` (#347)
+- WUA is export-only (`export-roms --format WUA`), writing plain WUAs as Cemu does, without the `.update-partitions` store: `convert-roms` and `PREFER_FORMAT` drop `WUA`, lossless WUAs still convert to other formats, and `purge-roms` deletes leftover `.update-partitions` entries (#347)
 - Released through Homebrew, Scoop and winget, published by a new release workflow
 - The command-line tools' release archives hold the binary at their root, and the Windows ones are ZIPs instead of 7Zs
 - The Docker image's entrypoint is `oxyromon`: pass the subcommand alone, as `docker run alucryd/oxyromon info`
 - Added a user documentation site, published to GitHub Pages with each release, its command reference generated from `--help`
+- Updated dependencies, and dropped `http-types` and the vulnerable `cookie` it pulled in: the web UI's assets take their content type from their extension
 
 ## Improvements
 
-- The web UI reads a store's index once a request rather than once per size
+- `sort-roms` fails before moving anything when two files would move to the same path
 
 ## Fixes
 
 - Fixed building without the `mcp` feature
 - Fixed a PS3 ISO, imported for a game with an IRD, going into a folder of its own and counting as incomplete
-- Fixed importing a PUP that every JB folder lists as its system update, which never matched
-- Fixed importing a CD's, a Wii U title's or a multi-ROM game's ORE replacing an unknown file under the game's name
-- Fixed `sort-roms` naming every ORE of a multi-ROM game after the game, which overwrote one with another; a sort moving two files to one path now fails before moving anything
-- ORE stores no game uses any more are now deleted
-- Fixed systems sharing a store all showing the store-wide dedup savings and parity cost (#345)
-- Fixed `check-roms` overstating a store's dedup savings
 - Fixed Wii U updates and DLC with contents of a size off the AES block failing to convert to WUA
 - Fixed Wii U updates whose DAT lists an older version's ticket staying incomplete
-- Fixed Wii U updates and DLC listing several versions turning partial once converted to ORE, warning that their TMD was cut short
 - Fixed Wii U updates and DLC listing several versions turning partial in a 7z or a ZIP, or in a system with a ROM directory of its own, warning that their TMD could not be read
 - Fixed DSi titles listing several versions in No-Intro's CDN DAT warning that their TMD could not be read: they count as complete with every ROM the DAT lists
 - Fixed exporting a Wii U game to WUA leaving out its update and DLC when their system has a ROM directory of its own
@@ -62,11 +56,9 @@
 - Fixed `rebuild-roms` writing a set's files into another system's ZIP stored at the same path relative to its ROM directory, and pruning that ZIP's own
 - Fixed `import-roms` skipping a new file as already in the database when another system's `ROM_DIRECTORY` holds a file at the same relative path
 - Fixed converting a CHD before its clones, which left them unreadable
-- Fixed progress bars stalling in `check-roms`, `compact-roms`, store commits and ORE extraction
+- Fixed progress bars stalling in `check-roms`
 - Fixed `import-roms` leaving a game incomplete when its disc has the same track more than once
-- Fixed system sizes in the web UI and MCP ignoring thin OREs' share of their store and WUAs' update partitions
 - Fixed `import-roms --unattended first` picking the least similar ROM
-- Fixed replacing or purging a thin ORE leaving its chunk references in the store (#344)
 - Fixed builds with the `server` or `mcp` feature, such as the Docker image, applying oxyROMon's SQLite settings to only one of their database connections, which made `import-dats` panic with "Error while marking games as complete" in a container with a read-only root filesystem
 - Fixed `check-roms`, `convert-roms` and `export-roms` processing a game twice when it matched non-adjacent `--game` patterns
 

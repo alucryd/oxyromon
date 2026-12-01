@@ -1,5 +1,5 @@
 [package]
-name = "ps3-rs"
+name = "ird-rs"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -22,12 +22,12 @@ include = [
 ]
 
 [lib]
-name = "ps3_rs"
+name = "ird_rs"
 path = "src/lib.rs"
 
 [[bin]]
-name = "ps3rs"
-path = "src/bin/ps3rs/main.rs"
+name = "irdrs"
+path = "src/bin/irdrs/main.rs"
 required-features = ["cli"]
 
 [dependencies]

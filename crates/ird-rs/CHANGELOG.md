@@ -11,4 +11,4 @@
 - Added the PKG model, with `ps3` shared with ore-rs: its header, metadata and items, and the AES-128-CTR of its data region, the counter the header's IV plus the offset, under the retail PKG key, a constant of the format in the public domain
 - Added a progress callback to the library API, reporting input bytes consumed
 - Added writing to `<output>.part`, renamed into place once complete, so a failed run leaves an existing output alone and nothing else behind
-- Added the `ps3rs` CLI, which rebuilds each JB folder given and extracts each ISO, as many as given, in oxyROMon's look, refusing to write over another output or an input; it sits behind the default `cli` feature
+- Added the `irdrs` CLI, which rebuilds each JB folder given and extracts each ISO, as many as given, in oxyROMon's look, refusing to write over another output or an input; it sits behind the default `cli` feature
