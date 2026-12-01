@@ -58,13 +58,13 @@ The [quick start](https://alucryd.github.io/oxyromon/quick-start.html) walks thr
 
 ## Installation
 
-- **Binaries** for Linux, macOS and Windows are on the [release page](https://github.com/alucryd/oxyromon/releases), along with the desktop app and the format crates' command-line tools.
+- **Binaries** for Linux, macOS and Windows are on the [release page](https://github.com/alucryd/oxyromon/releases), along with the desktop app.
 - **Homebrew** (macOS, Linux): `brew install alucryd/tap/oxyromon`.
 - **Scoop** (Windows): `scoop bucket add alucryd https://github.com/alucryd/homebrew-tap`, then `scoop install oxyromon`.
 - **winget** (Windows): `winget install alucryd.oxyromon`.
 - **Arch Linux** has a package in the [official repositories](https://archlinux.org/packages/extra/x86_64/oxyromon/).
 - **Docker** images are on [Docker Hub](https://hub.docker.com/r/alucryd/oxyromon), Alpine-based, with `oxyromon` as their entrypoint, `/data` holding the database and `/roms` the library.
-- **crates.io**: `cargo install oxyromon` builds the command-line tool.
+- **crates.io**: `cargo install oxyromon` builds the command-line tool, and `cargo install chd-rs`, for instance, a format crate's.
 
 ## Documentation
 

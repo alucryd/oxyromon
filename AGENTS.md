@@ -167,8 +167,7 @@ Apache-2.0 file by file (SPDX headers), so smelt can be linked anywhere:
 keep GPL code, and code ported from GPL projects, out of those files;
 used by oxyromon for GameCube, Wii, Wii U, PlayStation 2 and PSP discs, Wii U
 eShop titles, CDs, GD-ROMs and cartridge ROMs,
-an ORE a disc, but its CLI not
-shipped by `dist.sh` yet. Every crate follows these, and a new one must too:
+an ORE a disc. Every crate follows these, and a new one must too:
 
 - **Library first, CLI behind a default `cli` feature.** oxyromon depends on a
   crate by `path` and `version` with `default-features = false`.
@@ -201,8 +200,8 @@ shipped by `dist.sh` yet. Every crate follows these, and a new one must too:
   applies.
 - **Releases** are per crate: its own version, a `CHANGELOG.md` in oxyromon's
   format, and tags named `<crate>-<version>`. Publish a crate before an
-  oxyromon release that needs its new version. `dist.sh` builds the CLIs
-  alongside oxyromon.
+  oxyromon release that needs its new version. Their CLIs install with
+  `cargo install <crate>`: `dist.sh` builds oxyromon alone.
 - **Standalone.** A format crate depends on no other crate of this
   repository. What several share goes in an embedded crate, below.
 

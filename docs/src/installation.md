@@ -9,7 +9,8 @@
 | Docker          | [`alucryd/oxyromon`](https://hub.docker.com/r/alucryd/oxyromon)                                 |
 | Rust toolchain  | `cargo install oxyromon`, the command-line tool only                                           |
 
-Binaries for Linux, macOS and Windows are also on the [release page](https://github.com/alucryd/oxyromon/releases), along with the desktop app and the format crates' command-line tools.
+Binaries for Linux, macOS and Windows are also on the [release page](https://github.com/alucryd/oxyromon/releases), along with the desktop app.
+The format crates' command-line tools install from crates.io, as `cargo install chd-rs`, and ORE's as `cargo install oxyromon-rom-enclosure`.
 Each archive holds a single executable: put it anywhere on your `PATH`.
 
 ## Desktop app

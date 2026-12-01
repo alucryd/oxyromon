@@ -33,7 +33,8 @@
 
 - WUA is export-only (`export-roms --format WUA`), writing plain WUAs as Cemu does, without the `.update-partitions` store: `convert-roms` and `PREFER_FORMAT` drop `WUA`, lossless WUAs still convert to other formats, and `purge-roms` deletes leftover `.update-partitions` entries (#347)
 - Released through Homebrew, Scoop and winget, published by a new release workflow
-- The command-line tools' release archives hold the binary at their root, and the Windows ones are ZIPs instead of 7Zs
+- The release archives hold the binary at their root, and the Windows ones are ZIPs instead of 7Zs
+- The format crates' command-line tools are no longer in the release archives: install them with `cargo install`, as `cargo install chd-rs`
 - The Docker image's entrypoint is `oxyromon`: pass the subcommand alone, as `docker run alucryd/oxyromon info`
 - Added a user documentation site, published to GitHub Pages with each release, its command reference generated from `--help`
 - Updated dependencies, and dropped `http-types` and the vulnerable `cookie` it pulled in: the web UI's assets take their content type from their extension
