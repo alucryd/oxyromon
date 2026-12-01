@@ -27,13 +27,26 @@ fn every_cli_shares_one_ui() {
 /// a text file. What the tests share is not copied: it lives in
 /// `crates/test-support`, used as a dev-dependency.
 const EMBEDDED: &[(&str, &[&str])] = &[
-    ("crates/cd", &["crates/chd-rs/src/cd"]),
+    (
+        "crates/cd",
+        &["crates/chd-rs/src/cd", "crates/ore-rs/src/cd"],
+    ),
     (
         "crates/gcwii",
-        &["crates/rvz-rs/src/gcwii", "crates/wbfs-rs/src/gcwii"],
+        &[
+            "crates/ore-rs/src/gcwii",
+            "crates/rvz-rs/src/gcwii",
+            "crates/wbfs-rs/src/gcwii",
+        ],
     ),
-    ("crates/ps3", &["crates/ird-rs/src/ps3"]),
-    ("crates/wiiu", &["crates/wux-rs/src/wiiu"]),
+    (
+        "crates/ps3",
+        &["crates/ird-rs/src/ps3", "crates/ore-rs/src/ps3"],
+    ),
+    (
+        "crates/wiiu",
+        &["crates/ore-rs/src/wiiu", "crates/wux-rs/src/wiiu"],
+    ),
 ];
 
 /// Every file under `dir`, by its path relative to `dir`, and its bytes.

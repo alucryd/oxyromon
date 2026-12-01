@@ -158,6 +158,8 @@ follows wudd and Cemu instead, under wudd's GPL-3.0+, and ships no key. `ird-rs`
 rebuilds Redump's PS3 ISOs from a JB folder and its IRD and extracts them back,
 oxyROMon's own, under GPL-3.0+, and ships no key either. `ore-rs`
 is oxyROMon's own format, ORE 1.0, specified in `crates/ore-rs/SPEC.md`,
+published as `oxyromon-rom-enclosure`, `ore-rs` being taken on crates.io,
+its library still `ore_rs` (`cargo test -p oxyromon-rom-enclosure`),
 its design notes in `formats/design/` (a private repository checked out
 there, ignored by this one), under GPL-3.0+ but
 for its reader, what it builds without its default `write` feature, MIT OR
@@ -240,8 +242,6 @@ holds a copy and stands alone:
   every copy matches, listed in its `EMBEDDED`. What the tests share is not
   copied: the synthetic discs and titles live in `crates/test-support`,
   unpublished, one feature per family, used as a `path` dev-dependency.
-  ore-rs, never published, holds no copies: its `#[path]`s reach
-  `crates/<embedded>` where it is.
 - **`super::`, never `crate::`,** within the embedded crate: embedded, its root
   is the host's. `tests/crates.rs` checks this too.
 - **One error type.** The embedded crate's `error::Error`, following the

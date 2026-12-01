@@ -36,10 +36,10 @@
 // unused rather than gated item by item; gate it if a host needs it smaller
 #![cfg_attr(not(feature = "write"), allow(dead_code))]
 
-// The CD-ROM specifics, shared with chd-rs: the cd crate's source, reached
-// outside this crate, which is never published
+// The CD-ROM specifics, shared with chd-rs: `src/cd` is a copy of the cd
+// crate's source
 #[allow(dead_code, unused_imports)]
-#[path = "../../cd/src/lib.rs"]
+#[path = "cd/lib.rs"]
 mod cd;
 #[cfg(feature = "write")]
 mod cdc;
@@ -47,16 +47,16 @@ mod cdtrack;
 mod codec;
 mod format;
 // The GameCube and Wii disc specifics, shared with rvz-rs and wbfs-rs:
-// the gcwii crate's source, reached outside this crate
+// `src/gcwii` is a copy of the gcwii crate's source
 #[allow(dead_code, unused_imports)]
 #[cfg(feature = "write")]
-#[path = "../../gcwii/src/lib.rs"]
+#[path = "gcwii/lib.rs"]
 mod gcwii;
 // Without the writer, only what reading needs of it, which excludes what is
 // ported from Dolphin, GPL-2.0-or-later: its disc model and file system
 #[cfg(not(feature = "write"))]
 #[allow(dead_code, unused_imports)]
-#[path = "../../gcwii/src"]
+#[path = "gcwii"]
 mod gcwii {
     pub mod crypto;
     pub mod error;
@@ -69,11 +69,11 @@ mod parity;
 mod precache;
 #[cfg(feature = "write")]
 mod ps2audio;
-// The PS3 disc specifics, shared with ird-rs: the ps3 crate's source,
-// MIT OR Apache-2.0, reached outside this crate, which the reader puts a
-// disc's encryption back with
+// The PS3 disc specifics, shared with ird-rs: `src/ps3` is a copy of the ps3
+// crate's source, MIT OR Apache-2.0, which the reader puts a disc's
+// encryption back with
 #[allow(dead_code, unused_imports)]
-#[path = "../../ps3/src/lib.rs"]
+#[path = "ps3/lib.rs"]
 mod ps3;
 mod range;
 mod reader;
@@ -82,11 +82,11 @@ mod segment;
 mod store;
 mod vag;
 mod video;
-// The Wii U disc specifics, shared with wux-rs: the wiiu crate's source,
-// GPL-3.0-or-later, which only writing needs, reached outside this crate
+// The Wii U disc specifics, shared with wux-rs: `src/wiiu` is a copy of the
+// wiiu crate's source, GPL-3.0-or-later, which only writing needs
 #[allow(dead_code, unused_imports)]
 #[cfg(feature = "write")]
-#[path = "../../wiiu/src/lib.rs"]
+#[path = "wiiu/lib.rs"]
 mod wiiu;
 mod wiiu_crypt;
 #[cfg(feature = "write")]

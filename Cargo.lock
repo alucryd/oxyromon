@@ -2436,33 +2436,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
-name = "ore-rs"
-version = "0.1.0"
-dependencies = [
- "aes",
- "blake3",
- "ciborium",
- "clap",
- "console",
- "crc32c",
- "crc32fast",
- "indicatif",
- "lzma-rust2",
- "md-5",
- "mothcdc",
- "rayon",
- "reed-solomon-erasure",
- "rusty_flac",
- "serde",
- "serde_bytes",
- "sha1 0.11.0",
- "tempfile",
- "test-support",
- "thiserror",
- "zstd 0.14.5",
-]
-
-[[package]]
 name = "oxyromon"
 version = "0.26.0"
 dependencies = [
@@ -2498,7 +2471,7 @@ dependencies = [
  "nsz-rs",
  "num-derive",
  "num-traits",
- "ore-rs",
+ "oxyromon-rom-enclosure",
  "percent-encoding",
  "phf",
  "quick-xml",
@@ -2531,6 +2504,33 @@ dependencies = [
  "xps-rs",
  "xso-rs",
  "zip",
+]
+
+[[package]]
+name = "oxyromon-rom-enclosure"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "blake3",
+ "ciborium",
+ "clap",
+ "console",
+ "crc32c",
+ "crc32fast",
+ "indicatif",
+ "lzma-rust2",
+ "md-5",
+ "mothcdc",
+ "rayon",
+ "reed-solomon-erasure",
+ "rusty_flac",
+ "serde",
+ "serde_bytes",
+ "sha1 0.11.0",
+ "tempfile",
+ "test-support",
+ "thiserror",
+ "zstd 0.14.5",
 ]
 
 [[package]]
