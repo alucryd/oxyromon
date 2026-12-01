@@ -7,9 +7,9 @@ API, a Leptos web UI and a Tauri desktop shell; the `mcp` feature adds an MCP
 server. All three surfaces drive the same subcommand modules and the same
 SQLite database.
 
-This file holds the rules. For how the code works, use the generated wiki in
-`openwiki/`, starting at `openwiki/quickstart.md`, and the graft graph below.
-Both describe the code; neither overrides it, and neither overrides this file.
+This file holds the rules. For how the code works, use the graft graph below,
+and for how it is used, the user documentation in `docs/`. Neither overrides
+the code, and neither overrides this file.
 
 - **Author:** Maxime Gauduin (alucryd) · **License:** GPL-3.0+
 - **Edition:** 2024 · **MSRV:** 1.94.0
@@ -54,6 +54,9 @@ reference tools (`mame-tools`, `ffmpeg`, `xdelta3`) are not installed in CI
 at all: the interop tests that compare against them skip themselves without
 the tools, and a separate **Interop** workflow installs the tools and runs
 those tests on PRs touching chd-rs or xdelta-rs, weekly, and on demand.
+A **Docs** workflow builds the mdBook on PRs touching `docs/` and publishes it
+to GitHub Pages with each release, and a **Packages** workflow publishes each
+release to winget, Homebrew and Scoop.
 Jobs that install packages run `apt-get update` first: the runner's package
 lists go stale within days and installs then 404.
 
@@ -324,14 +327,19 @@ and points its window at it; it adds no IPC and needs no change to `server.rs`.
 
 Every new feature or notable change must update:
 
-- **`README.md`**: the relevant command section, keeping its help block in
-  sync with the real `--help` output.
+- **`docs/src/`**: the user documentation, an mdBook published to GitHub
+  Pages with each release. A command's page is in `docs/src/commands/`; its
+  `--help` is included from `docs/src/commands/help/`, which
+  `test_docs_help` keeps in sync: after changing a command's arguments, run
+  `UPDATE_DOCS=1 cargo test --features server test_docs_help`. Concepts
+  (sorting, formats, ORE, Wii U, PS3, keys, arcade) have their own pages:
+  describe a feature once, where it belongs, and link to it. Build with
+  `mdbook build docs`.
+- **`README.md`**: only when the change is worth a line on the front page.
+  Its comparison table is included in the docs between `ANCHOR` comments.
 - **`CHANGELOG.md`**: an entry under the current version's `## Features`,
   `## Changes`, `## Improvements` or `## Fixes`, creating the version's section
   if needed. The version is in `Cargo.toml`.
-
-`openwiki/` is generated: refresh it with an OpenWiki update after notable
-changes, and fix the source and docs rather than hand-editing its pages.
 
 <!-- graft:start -->
 ## Graft — repo context graph
@@ -374,20 +382,3 @@ re-read whole files.
 After big code changes, refresh the graph with `graft build` (deterministic,
 no API key, $0).
 <!-- graft:end -->
-
-<!-- OPENWIKI:START -->
-
-## OpenWiki
-
-This repository has a generated `openwiki/` evidence index. It is optional just-in-time context, not required startup reading.
-
-- Do not enumerate, preload, or search wikis at task start. Use retrieval when the user asks for it, when unfamiliar architecture or dependency behavior materially affects the task, or when source inspection leaves an important uncertainty. Stop once the question is grounded.
-- When those conditions apply and OpenWiki retrieval tools are available, use `openwiki_search` for just-in-time context and `openwiki_read` for the relevant complete sections. If search returns `workspace_required`, ask which listed workspace to use and retry with its ID.
-- Use `openwiki_list_workspaces` or `openwiki_list_wikis` when workspace membership itself needs to be discovered.
-- If the retrieval tools are unavailable, read `openwiki/quickstart.md` and follow its links to the relevant pages.
-- Treat source code and tests as authoritative. A brief's unknowns and review items are verification gaps, not automatic requirements.
-- Prefer the narrowest quiet validation that proves the changed behavior. Preserve complete failure output.
-
-Use the repository's documented maintenance process to refresh generated pages after source changes. Check its configuration and completed runs before relying on automatic updates. Do not hand-edit generated OpenWiki pages unless explicitly asked; prefer updating source code/docs and letting OpenWiki regenerate.
-
-<!-- OPENWIKI:END -->

@@ -35,6 +35,7 @@
 - Released through Homebrew, Scoop and winget, published by a new release workflow
 - The command-line tools' release archives hold the binary at their root, and the Windows ones are ZIPs instead of 7Zs
 - The Docker image's entrypoint is `oxyromon`: pass the subcommand alone, as `docker run alucryd/oxyromon info`
+- Added a user documentation site, published to GitHub Pages with each release, its command reference generated from `--help`
 
 ## Improvements
 

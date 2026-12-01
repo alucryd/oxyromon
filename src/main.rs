@@ -71,8 +71,8 @@ use progress::*;
 use std::env;
 use util::*;
 
-#[tokio::main]
-async fn main() -> Result<()> {
+/// The command-line interface, every subcommand the features built in.
+fn cli() -> Command {
     #[cfg_attr(not(feature = "server"), allow(unused_mut))]
     let mut subcommands = vec![
         info::subcommand(),
@@ -102,12 +102,16 @@ async fn main() -> Result<()> {
     subcommands.push(mcp::subcommand());
     #[cfg(feature = "server")]
     subcommands.push(server::subcommand());
-    let matches = Command::new(env!("CARGO_BIN_NAME"))
+    Command::new(env!("CARGO_BIN_NAME"))
         .version(env!("CARGO_PKG_VERSION"))
         .about(env!("CARGO_PKG_DESCRIPTION"))
         .author(env!("CARGO_PKG_AUTHORS"))
         .subcommands(subcommands)
-        .get_matches();
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let matches = cli().get_matches();
 
     if let Some((subcommand, sub_matches)) = matches.subcommand() {
         dotenv().ok();
@@ -208,3 +212,6 @@ async fn main() -> Result<()> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,34 @@
+Rusty ROM OrgaNizer
+
+Usage: oxyromon [COMMAND]
+
+Commands:
+  info                Print system information
+  config              Query and modify the oxyromon settings
+  create-dats         Create DAT files from directories
+  import-dats         Parse and import Logiqx DAT files into oxyromon
+  download-dats       Download No-Intro and Redump DAT files and import them into oxyromon
+  import-irds         Parse and import PlayStation 3 IRD files into oxyromon
+  import-patches      Import patch files into oxyromon
+  import-keys         Import Wii, Wii U, Switch, 3DS and PS3 keys into oxyromon
+  import-clone-lists  Import Retool clone lists into oxyromon
+  import-roms         Validate and import ROM files or directories into oxyromon
+  purge-games         Move the files of games to the trash
+  purge-irds          Unassociate games from IRD files
+  sort-roms           Sort ROM files according to region and version preferences
+  convert-roms        Convert ROM files between common formats
+  export-roms         Export ROM files to common formats
+  rebuild-roms        Rebuild arcade ROM sets according to the selected strategy
+  check-roms          Check ROM files' integrity
+  purge-roms          Purge trashed, missing, and orphan ROM files
+  compact-roms        Compact ORE stores, dropping what no game uses
+  purge-systems       Purge systems
+  generate-playlists  Generate M3U playlists for multi-disc games
+  benchmark           Benchmark oxyromon
+  mcp                 Serve the Model Context Protocol on stdin/stdout
+  server              Launch the backend server
+  help                Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version

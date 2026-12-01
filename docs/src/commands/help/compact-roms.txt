@@ -1,0 +1,8 @@
+Compact ORE stores, dropping what no game uses
+
+Usage: oxyromon compact-roms [OPTIONS]
+
+Options:
+  -a, --all         Compact all systems
+  -r, --recompress  Decode and pack every group again: the smallest store, for a read and a write of all of it
+  -h, --help        Print help

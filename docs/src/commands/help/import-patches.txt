@@ -1,0 +1,12 @@
+Import patch files into oxyromon
+
+Usage: oxyromon import-patches [OPTIONS] <PATCHES>...
+
+Arguments:
+  <PATCHES>...  Set the patch files to import
+
+Options:
+  -n, --name       Customize patch names
+  -f, --force      Force import of already imported patch files
+      --rom <ROM>  Select the target ROM by id, skipping the prompts
+  -h, --help       Print help

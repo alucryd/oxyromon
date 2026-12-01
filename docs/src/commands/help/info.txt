@@ -1,0 +1,6 @@
+Print system information
+
+Usage: oxyromon info
+
+Options:
+  -h, --help  Print help

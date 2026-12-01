@@ -1,0 +1,11 @@
+# purge-roms
+
+Forgets ROM files that went missing or that no ROM references, and deletes the files in every `Trash` directory, the ROM directory's own included.
+`--foreign` deletes files in the ROM directory that the database doesn't know.
+Directories left empty are deleted, except the ROM, system and `Trash` directories.
+An ORE store's files are never foreign; the chunks of games purged stay in it until `compact-roms`, and the store is deleted once its last game is purged.
+`purge-roms` also deletes legacy `.update-partitions` entries once no WUA in the database references them, keeping them all if any WUA cannot be read.
+
+```text
+{{#include help/purge-roms.txt}}
+```

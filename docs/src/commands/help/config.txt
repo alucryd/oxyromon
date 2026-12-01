@@ -1,0 +1,13 @@
+Query and modify the oxyromon settings
+
+Usage: oxyromon config [OPTIONS]
+
+Options:
+  -n, --system <NAME>         Select a system by name (supports % globs)
+  -l, --list                  Print the whole configuration
+  -g, --get <KEY>             Print a single setting
+  -s, --set <KEY> <VALUE>     Set a single setting
+  -u, --unset <KEY>           Unset a single setting
+  -a, --add <KEY> <VALUE>     Add an entry to a list
+  -r, --remove <KEY> <VALUE>  Remove an entry from a list
+  -h, --help                  Print help
