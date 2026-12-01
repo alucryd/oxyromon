@@ -13,6 +13,11 @@ on:
         description: Release tag to publish
         required: true
 
+permissions:
+  contents: read
+
+concurrency: packages-${{ github.event.release.tag_name || inputs.tag }}
+
 env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
@@ -20,8 +25,9 @@ jobs:
   winget:
     if: ${{ !github.event.release.prerelease }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: vedantmgoyal9/winget-releaser@v2
+      - uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
         with:
           identifier: alucryd.oxyromon
           version: ${{ env.TAG }}
@@ -32,6 +38,7 @@ jobs:
   homebrew-scoop:
     if: ${{ !github.event.release.prerelease }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
