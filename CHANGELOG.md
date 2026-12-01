@@ -36,6 +36,7 @@
 - The release archives hold the binary at their root, and the Windows ones are ZIPs instead of 7Zs
 - The format crates' command-line tools are no longer in the release archives: install them with `cargo install`, as `cargo install chd-rs`
 - The Docker image's entrypoint is `oxyromon`: pass the subcommand alone, as `docker run alucryd/oxyromon info`
+- The Docker image holds the binary alone, built in a stage of its own, 37 MB where it was over 600 MB
 - Added a user documentation site, published to GitHub Pages with each release, its command reference generated from `--help`
 - Updated dependencies, and dropped `http-types` and the vulnerable `cookie` it pulled in: the web UI's assets take their content type from their extension
 

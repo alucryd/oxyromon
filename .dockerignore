@@ -1,14 +1,18 @@
-# Build inputs, kept: Cargo.toml, Cargo.lock, build.rs, src/, crates/,
-# migrations/, data/, .sqlx and frontend/ (Trunk builds the web UI from it).
+# An allowlist: only the build inputs go in, so a local build sends what a
+# clean checkout holds and nothing else of the working tree (formats/, the
+# private ORE design repo, .env, databases, build output).
+*
+!Cargo.toml
+!Cargo.lock
+!build.rs
+!src/
+!crates/
+!migrations/
+!data/
+!.sqlx/
+!frontend/
 
-# The rest rides along for nothing.
-.git
-.github
-graft/
-plans/
-port/
-tests/
-desktop/
-target/
+# Build output inside the inputs
+crates/**/target/
 frontend/target/
 frontend/dist/
