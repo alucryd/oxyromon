@@ -22,8 +22,6 @@ use axum::{
 };
 use clap::{Arg, ArgMatches, Command};
 use futures::stream::Stream;
-use http_types::Mime;
-use http_types::mime::{BYTE_STREAM, HTML};
 use rust_embed::RustEmbed;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -115,31 +113,17 @@ pub fn subcommand() -> Command {
 
 async fn serve_index() -> Response<Body> {
     Response::builder()
-        .header(header::CONTENT_TYPE, HTML.to_string())
+        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
         .body(Body::from(Assets::get("index.html").unwrap().data.to_vec()))
         .unwrap()
 }
 
 async fn serve_asset(Path(path): Path<String>) -> Response<Body> {
     match Assets::get(&path) {
-        Some(file) => {
-            let mime = Mime::sniff(file.data.as_ref())
-                .or_else(|err| {
-                    Mime::from_extension(
-                        std::path::Path::new(&path)
-                            .extension()
-                            .unwrap()
-                            .to_str()
-                            .unwrap(),
-                    )
-                    .ok_or(err)
-                })
-                .unwrap_or(BYTE_STREAM);
-            Response::builder()
-                .header(header::CONTENT_TYPE, mime.to_string())
-                .body(Body::from(file.data.to_vec()))
-                .unwrap()
-        }
+        Some(file) => Response::builder()
+            .header(header::CONTENT_TYPE, file.metadata.mimetype())
+            .body(Body::from(file.data.to_vec()))
+            .unwrap(),
         None => Response::builder()
             .status(StatusCode::NOT_FOUND)
             .body(Body::from(vec![]))
@@ -870,7 +854,7 @@ async fn download_romfile(Path(id): Path<i64>, State(state): State<AppState>) ->
     let body = Body::from_stream(stream);
 
     Response::builder()
-        .header(header::CONTENT_TYPE, BYTE_STREAM.to_string())
+        .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(header::CONTENT_DISPOSITION, content_disposition)
         .body(body)
         .unwrap()

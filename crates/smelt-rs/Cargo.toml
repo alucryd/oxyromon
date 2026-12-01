@@ -9,7 +9,7 @@ repository = "https://github.com/alucryd/oxyromon"
 keywords = ["ore", "emulator", "ffi", "disc"]
 categories = ["emulators", "external-ffi-bindings"]
 include = ["src/**/*", "include/**/*", "tests/**/*", "cbindgen.toml", "LICENSE-APACHE", "LICENSE-BSD-3-Clause", "LICENSE-MIT", "README.md", "CHANGELOG.md"]
-# No ABI before the format: nothing is published until ORE's spec is
+# Unpublished, its ABI unstable, until ORE 1.0 is released
 publish = false
 
 # A workspace of its own, out of oxyromon's, so that no build there unifies
@@ -24,11 +24,11 @@ path = "src/lib.rs"
 crate-type = ["rlib", "staticlib", "cdylib"]
 
 [dependencies]
-ore-rs = { path = "../ore-rs", version = "0.1", default-features = false }
+ore-rs = { package = "oxyromon-rom-enclosure", path = "../ore-rs", version = "0.1", default-features = false }
 
 [dev-dependencies]
 # The tests write the OREs they read
-ore-rs = { path = "../ore-rs", version = "0.1", default-features = false, features = ["write"] }
+ore-rs = { package = "oxyromon-rom-enclosure", path = "../ore-rs", version = "0.1", default-features = false, features = ["write"] }
 tempfile = "3.27.0"
 # The synthetic Wii U NUS folder and PS3 disc the tests write, ore-rs's fixtures
 test-support = { path = "../test-support", features = ["wiiu", "ps3"] }

@@ -1,4 +1,4 @@
-//! `ps3rs`: PlayStation 3 JB folders to Redump ISOs and back, from the
+//! `irdrs`: PlayStation 3 JB folders to Redump ISOs and back, from the
 //! command line.
 
 mod ui;
@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use clap::{Arg, ArgMatches, Command, value_parser};
 
 fn cli() -> Command {
-    Command::new("ps3rs")
+    Command::new("irdrs")
         .version(env!("CARGO_PKG_VERSION"))
         .about("PlayStation 3 discs: each JB folder is rebuilt into its Redump ISO, each ISO extracted to its JB folder")
         .after_help(format!(
@@ -69,10 +69,10 @@ fn main() -> ExitCode {
     ui::run(cli(), convert)
 }
 
-fn ird(matches: &ArgMatches) -> Result<Option<ps3_rs::Ird>, String> {
+fn ird(matches: &ArgMatches) -> Result<Option<ird_rs::Ird>, String> {
     matches
         .get_one::<PathBuf>("ird")
-        .map(|path| ps3_rs::Ird::read(path).map_err(|e| format!("{}: {e}", path.display())))
+        .map(|path| ird_rs::Ird::read(path).map_err(|e| format!("{}: {e}", path.display())))
         .transpose()
 }
 
@@ -97,12 +97,12 @@ fn convert(
             .map(|file| file.size())
             .sum();
         let bar = ui::progress_bar(size, "Rebuilding", input);
-        let result = ps3_rs::rebuild(
+        let result = ird_rs::rebuild(
             &ird,
             &mut |path| {
                 let local = input.join(path);
                 match update {
-                    Some(update) if path == ps3_rs::UPDATE_PATH && !local.is_file() => {
+                    Some(update) if path == ird_rs::UPDATE_PATH && !local.is_file() => {
                         Some(update.clone())
                     }
                     _ => Some(local),
@@ -127,7 +127,7 @@ fn convert(
             let stem = input.file_stem().unwrap_or_default();
             let output = outputs.claim(dir.join(stem))?;
             let bar = ui::progress_bar(size, "Extracting", input);
-            let result = ps3_rs::extract(input, &key, &output, &mut |n| bar.inc(n));
+            let result = ird_rs::extract(input, &key, &output, &mut |n| bar.inc(n));
             bar.finish_and_clear();
             let files = result.map_err(|e| e.to_string())?;
             Ok(format!("{} ({} files)", ui::wrote(&output), files.len()))
@@ -164,7 +164,7 @@ mod tests {
         let key = "73819CEFE085B2C8FE8A92E7F81E84BC";
         assert!(
             cli()
-                .try_get_matches_from(["ps3rs", "--ird", "a.ird", "--key", key, "a.iso"])
+                .try_get_matches_from(["irdrs", "--ird", "a.ird", "--key", key, "a.iso"])
                 .is_err()
         );
     }

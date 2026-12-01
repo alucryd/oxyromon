@@ -154,18 +154,20 @@ global `MultiProgress`.
 `xdelta-rs`, `xps-rs` and `xso-rs`, each a port of the tool oxyromon used to
 run (chdman, ctrtool, gdidrop, nsz, Dolphin, wit, xdelta3, Flips, maxcso),
 published on its own and keeping its upstream's license — MIT for `cia-rs`, whose upstream shipped none. `wux-rs`
-follows wudd and Cemu instead, under wudd's GPL-3.0+, and ships no key. `ps3-rs`
+follows wudd and Cemu instead, under wudd's GPL-3.0+, and ships no key. `ird-rs`
 rebuilds Redump's PS3 ISOs from a JB folder and its IRD and extracts them back,
 oxyROMon's own, under GPL-3.0+, and ships no key either. `ore-rs`
-is oxyROMon's own format, ORE, specified in `formats/design/` (a private
-repository checked out there, ignored by this one), under GPL-3.0+ but
+is oxyROMon's own format, ORE 1.0, specified in `crates/ore-rs/SPEC.md`,
+published as `oxyromon-rom-enclosure`, `ore-rs` being taken on crates.io,
+its library still `ore_rs` (`cargo test -p oxyromon-rom-enclosure`),
+its design notes in `formats/design/` (a private repository checked out
+there, ignored by this one), under GPL-3.0+ but
 for its reader, what it builds without its default `write` feature, MIT OR
 Apache-2.0 file by file (SPDX headers), so smelt can be linked anywhere:
 keep GPL code, and code ported from GPL projects, out of those files;
 used by oxyromon for GameCube, Wii, Wii U, PlayStation 2 and PSP discs, Wii U
 eShop titles, CDs, GD-ROMs and cartridge ROMs,
-an ORE a disc, but its CLI not
-shipped by `dist.sh` while the format is a draft. Every crate follows these, and a new one must too:
+an ORE a disc. Every crate follows these, and a new one must too:
 
 - **Library first, CLI behind a default `cli` feature.** oxyromon depends on a
   crate by `path` and `version` with `default-features = false`.
@@ -198,8 +200,8 @@ shipped by `dist.sh` while the format is a draft. Every crate follows these, and
   applies.
 - **Releases** are per crate: its own version, a `CHANGELOG.md` in oxyromon's
   format, and tags named `<crate>-<version>`. Publish a crate before an
-  oxyromon release that needs its new version. `dist.sh` builds the CLIs
-  alongside oxyromon.
+  oxyromon release that needs its new version. Their CLIs install with
+  `cargo install <crate>`: `dist.sh` builds oxyromon alone.
 - **Standalone.** A format crate depends on no other crate of this
   repository. What several share goes in an embedded crate, below.
 
@@ -211,8 +213,8 @@ It is MIT OR Apache-2.0, and builds ore-rs without `write`; oxyromon asks
 for `write`. It is a workspace of its own, excluded from the root's, as
 `frontend/` and `desktop/` are, so that no workspace build unifies the
 GPL writer into libsmelt: build, lint and test it with `--manifest-path
-crates/smelt-rs/Cargo.toml`. It is unpublished, as its ABI, until ORE's
-specification is.
+crates/smelt-rs/Cargo.toml`. It is unpublished, and its ABI unstable, until
+ORE 1.0 is released.
 
 ### Embedded Crates
 
@@ -225,7 +227,7 @@ so every host may embed it, and `wiiu`, the Wii U disc model, its crypto,
 TMDs, tickets, keys, the WUD and WUX image and a disc's layout, embedded by
 `wux-rs` and `ore-rs`, under its GPL-3.0+, which only ore-rs's writer
 embeds, and `ps3`, the PS3 disc model, its regions, their encryption, the
-disc key and the Joliet file system, embedded by `ps3-rs` and `ore-rs`,
+disc key and the Joliet file system, embedded by `ird-rs` and `ore-rs`,
 MIT OR Apache-2.0 so that ore-rs's reader may put a disc's encryption back.
 Each format crate embeds it, so that the crate it publishes
 holds a copy and stands alone:
@@ -239,8 +241,6 @@ holds a copy and stands alone:
   every copy matches, listed in its `EMBEDDED`. What the tests share is not
   copied: the synthetic discs and titles live in `crates/test-support`,
   unpublished, one feature per family, used as a `path` dev-dependency.
-  ore-rs, never published, holds no copies: its `#[path]`s reach
-  `crates/<embedded>` where it is.
 - **`super::`, never `crate::`,** within the embedded crate: embedded, its root
   is the host's. `tests/crates.rs` checks this too.
 - **One error type.** The embedded crate's `error::Error`, following the

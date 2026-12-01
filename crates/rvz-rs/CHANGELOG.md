@@ -1,3 +1,11 @@
+# 0.1.1
+
+## Changes
+
+- Update dependencies to their latest versions
+- `src/gcwii` is a copy of the gcwii crate's source rather than a symlink to it, and holds the padding generator too, shared with ore-rs; the API and output are unchanged
+- The package no longer ships the tests, which build their discs with an unpublished crate
+
 # 0.1.0
 
 ## Features

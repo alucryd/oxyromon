@@ -1,7 +1,7 @@
 //! The conformance vectors of SPEC.md §16: every vector reads to the logical
 //! stream and the files its manifest gives, every hostile one is refused.
 //! `write_vectors`, ignored, makes them again from synthetic inputs:
-//! `cargo test -p ore-rs --test vectors -- --ignored write_vectors`.
+//! `cargo test -p oxyromon-rom-enclosure --test vectors -- --ignored write_vectors`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use clap::value_parser;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use indicatif::ProgressBar;
-use ps3_rs::Ird;
+use ird_rs::Ird;
 use sqlx::sqlite::SqliteConnection;
 use std::path::{Path, PathBuf};
 use strsim::jaro_winkler;
@@ -90,9 +90,9 @@ pub async fn main(
     for ird_path in ird_paths {
         let (ird, data) = match parse_ird(ird_path).await {
             Ok(parsed) => parsed,
-            Err(error) => match error.downcast_ref::<ps3_rs::Error>() {
+            Err(error) => match error.downcast_ref::<ird_rs::Error>() {
                 // an IRD of another version, which the others need not wait on
-                Some(ps3_rs::Error::Unsupported(_)) => {
+                Some(ird_rs::Error::Unsupported(_)) => {
                     print_warning(progress_bar, &format!("{error:#}"));
                     continue;
                 }
@@ -281,7 +281,7 @@ pub async fn import_ird(
             }
         };
         // a system update other discs share, imported already
-        if file.path == ps3_rs::UPDATE_PATH
+        if file.path == ird_rs::UPDATE_PATH
             && let Some(romfile_id) = find_child_romfile_id_by_name_and_size_and_md5(
                 &mut transaction,
                 &file.path,

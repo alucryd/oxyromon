@@ -8,9 +8,9 @@
 //! ```no_run
 //! use std::path::Path;
 //!
-//! let ird = ps3_rs::Ird::read(Path::new("Game.ird")).unwrap();
+//! let ird = ird_rs::Ird::read(Path::new("Game.ird")).unwrap();
 //! let folder = Path::new("Game");
-//! let md5 = ps3_rs::rebuild(
+//! let md5 = ird_rs::rebuild(
 //!     &ird,
 //!     &mut |path| Some(folder.join(path)),
 //!     Path::new("Game.iso"),

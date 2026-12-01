@@ -1,3 +1,9 @@
+# 0.3.1
+
+## Changes
+
+- Update dependencies to their latest versions
+
 # 0.3.0
 
 ## Changes

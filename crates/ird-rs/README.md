@@ -1,15 +1,15 @@
-# ps3-rs
+# ird-rs
 
 PlayStation 3 discs in Rust. Part of [oxyROMon](https://github.com/alucryd/oxyromon),
-as a library and the `ps3rs` CLI: a JB folder and its IRD rebuild the Redump
+as a library and the `irdrs` CLI: a JB folder and its IRD rebuild the Redump
 ISO byte for byte, and an ISO extracts to its JB folder.
 
 ```rust
 use std::path::Path;
 
-let ird = ps3_rs::Ird::read(Path::new("Game.ird")).unwrap();
+let ird = ird_rs::Ird::read(Path::new("Game.ird")).unwrap();
 let folder = Path::new("Game");
-let md5 = ps3_rs::rebuild(
+let md5 = ird_rs::rebuild(
     &ird,
     &mut |path| Some(folder.join(path)),
     Path::new("Game.iso"),
@@ -46,14 +46,14 @@ nothing behind.
 
 ## CLI
 
-`ps3rs` rebuilds each JB folder given into `<folder>.iso`, and extracts each
+`irdrs` rebuilds each JB folder given into `<folder>.iso`, and extracts each
 ISO into a folder named after it:
 
 ```
-cargo build --release -p ps3-rs
-ps3rs --ird Game.ird --update PS3UPDAT.PUP "Game/"    # Game.iso, next to the folder
-ps3rs --ird Game.ird -o out/ Game.iso                 # out/Game/
-ps3rs --key 73819CEFE085B2C8FE8A92E7F81E84BC Game.iso
+cargo build --release -p ird-rs
+irdrs --ird Game.ird --update PS3UPDAT.PUP "Game/"    # Game.iso, next to the folder
+irdrs --ird Game.ird -o out/ Game.iso                 # out/Game/
+irdrs --key 73819CEFE085B2C8FE8A92E7F81E84BC Game.iso
 ```
 
 | Flag            | Meaning                                                  |
@@ -63,7 +63,7 @@ ps3rs --key 73819CEFE085B2C8FE8A92E7F81E84BC Game.iso
 | `--update FILE` | the `PS3UPDAT.PUP` to use when a JB folder has none      |
 | `-o DIR`        | output directory (default: next to each input)           |
 
-Like every oxyROMon tool, `ps3rs` draws oxyROMon's progress bar, reports each
+Like every oxyROMon tool, `irdrs` draws oxyROMon's progress bar, reports each
 input on a line of its own, and exits non-zero when any of them failed. It
 refuses to write one input's output over another's, or over an input.
 

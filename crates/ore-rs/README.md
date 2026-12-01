@@ -7,6 +7,13 @@ from the Atari 2600 to the DS. Part of
 `orers` CLI. An ORE gives back the disc that went in, byte for byte, and
 records the disc's hashes, so it checks against a DAT without being decoded.
 
+On crates.io it is `oxyromon-rom-enclosure`, the library still `ore_rs`:
+
+```toml
+[dependencies]
+ore-rs = { package = "oxyromon-rom-enclosure", version = "0.1" }
+```
+
 ```rust
 use std::path::Path;
 use ore_rs::Options;
@@ -196,7 +203,7 @@ still bit-exact, but encrypted data compresses to nothing.
 ## CLI
 
 ```
-cargo build --release -p ore-rs
+cargo build --release -p oxyromon-rom-enclosure
 orers game.iso                          # to game.ore, next to it
 orers --keys keys.bin -o out/ *.iso     # Wii discs, to out/
 orers -p archive -c lzma2 game.iso      # smaller, slower to read
@@ -256,7 +263,7 @@ chunker is checked against
 [mothcdc](https://crates.io/crates/mothcdc)'s MinCDC, which it is a port of.
 
 ```sh
-cargo test -p ore-rs
+cargo test -p oxyromon-rom-enclosure
 ```
 
 ## Source layout

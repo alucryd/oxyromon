@@ -1283,7 +1283,7 @@ async fn import_jbfolder<P: AsRef<Path>>(
                         }
 
                         // the system update, kept once for every JB folder listing it
-                        if rom.name == ps3_rs::UPDATE_PATH {
+                        if rom.name == ird_rs::UPDATE_PATH {
                             ps3::place_update(
                                 &mut transaction,
                                 progress_bar,

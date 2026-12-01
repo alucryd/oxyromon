@@ -2,6 +2,8 @@
 
 ## Changes
 
+- Published as `oxyromon-rom-enclosure`, `ore-rs` being taken on crates.io; the library is still `ore_rs`
+- The cd, gcwii, ps3 and wiiu crates are copied into `src/` rather than reached outside the crate, so that it packages
 - A store's index is version 3, checked by pages: a CRC-32C each 64 KiB page of its header and tables, then one over those, where version 2 had one CRC over the whole file, so a thin ORE's reader checks the pages holding its game's records and reads nothing else: LBP's disc ORE opens reading 31 MB of the PS3 store's 623 MB index, where it read all of it; a writer writes version 3, so a store's next commit converts it, versions 1 and 2 still read, and SPEC.md §12.1 and §13 say so
 - A group a quick Zstandard try cannot shrink at all is that try's, whatever the codec, sparing the full level on noise: an Xbox disc's filler, written 63% quicker in CPU time on JSRF's 4 GiB of it, its ORE the same size
 - `recount` returns a `Recounted`, the games it counted and the OREs beneath the store whose header it could not read, where it returned the games alone: a store with no game is only unused with nothing unreadable beside it, which a caller deleting an unused store must know
