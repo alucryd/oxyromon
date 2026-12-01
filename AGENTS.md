@@ -7,9 +7,9 @@ API, a Leptos web UI and a Tauri desktop shell; the `mcp` feature adds an MCP
 server. All three surfaces drive the same subcommand modules and the same
 SQLite database.
 
-This file holds the rules. For how the code works, use the generated wiki in
-`openwiki/`, starting at `openwiki/quickstart.md`, and the graft graph below.
-Both describe the code; neither overrides it, and neither overrides this file.
+This file holds the rules. For how the code works, use the graft graph below,
+and for how it is used, the user documentation in `docs/`. Neither overrides
+the code, and neither overrides this file.
 
 - **Author:** Maxime Gauduin (alucryd) · **License:** GPL-3.0+
 - **Edition:** 2024 · **MSRV:** 1.94.0
@@ -26,12 +26,13 @@ SKIP_TRUNK=true cargo build --features server # reuse the web UI already built
 
 cargo test --workspace --features oxyromon/server            # everything
 cargo test -p xso-rs                                         # one format crate
+cargo test --manifest-path crates/smelt-rs/Cargo.toml        # smelt, a workspace of its own
 cargo test --release -p xso-rs -- --ignored                  # its slow tests
 cargo clippy --workspace --all-targets --features oxyromon/server
 cargo clippy --no-default-features --features use-rustls,mcp # the stdio-only MCP build
 (cd frontend && cargo clippy --target wasm32-unknown-unknown --all-targets) # the web UI
 (cd desktop && cargo clippy --all-targets)   # the desktop shell: stage the sidecar first
-cargo fmt --all && (cd frontend && cargo fmt) && (cd desktop && cargo fmt) # each workspace on its own
+cargo fmt --all && (cd frontend && cargo fmt) && (cd desktop && cargo fmt) && (cd crates/smelt-rs && cargo fmt) # each workspace on its own
 
 cargo sqlx prepare -- --all-targets --features server  # after any query change; --all-targets keeps test-only queries
 ```
@@ -39,16 +40,24 @@ cargo sqlx prepare -- --all-targets --features server  # after any query change;
 Helper scripts at the root: `build.sh`, `desktop.sh`, `dist.sh`, `docker.sh`,
 `test.sh` (the test suite under `cargo llvm-cov`).
 
-CI runs four parallel jobs. **Format** checks `cargo fmt` in all three
+CI runs six parallel jobs. **Format** checks `cargo fmt` in all four
 workspaces. **Web UI** builds it with trunk, lints it, and uploads it as an
-artifact. **Lint and test** runs the two root clippy invocations and the
-workspace tests under `cargo llvm-cov`, against an empty UI. **Release build
+artifact. **Lint** runs the two root clippy invocations. **Test** runs the
+workspace tests under `cargo llvm-cov nextest`, against an empty UI, and
+uploads the coverage. **Smelt** runs its clippy and tests in its own
+workspace, cbindgen installed for its header check. **Release build
 and desktop** waits for the web UI, then builds the release binary with it
 through `desktop/scripts/stage-sidecar.sh` and lints the desktop shell, which
 `tauri-build` refuses to compile until that sidecar exists. Only that job
-installs the webkit2gtk and xdo development packages, and only the test job
-installs `mame-tools`, `ffmpeg` and `xdelta3`, as reference tools for the
-format crates' tests. Each runs `apt-get update` first: the runner's package
+installs the webkit2gtk and xdo development packages. The format crates'
+reference tools (`mame-tools`, `ffmpeg`, `xdelta3`) are not installed in CI
+at all: the interop tests that compare against them skip themselves without
+the tools, and a separate **Interop** workflow installs the tools and runs
+those tests on PRs touching chd-rs or xdelta-rs, weekly, and on demand.
+A **Docs** workflow builds the mdBook on PRs touching `docs/` and publishes it
+to GitHub Pages with each release, and a **Packages** workflow publishes each
+release to winget, Homebrew and Scoop.
+Jobs that install packages run `apt-get update` first: the runner's package
 lists go stale within days and installs then 404.
 
 ## Invariants
@@ -119,17 +128,24 @@ global `MultiProgress`.
 
 ## Tests
 
-- Each test case is its own file: `src/<module>/test_<case>.rs`, included with
-  `#[cfg(test)] mod test_<case>;` at the bottom of the module.
-- Tests use a `NamedTempFile` database and `TempDir::new_in("tests")`
-  directories, set with `set_rom_directory` / `set_tmp_directory`.
-- **Acquire the global `MUTEX`** (`config.rs`) in every test touching shared
-  state: `let _guard = MUTEX.lock().await;`. Forgetting it causes flaky failures.
+- Each test case is its own file: `src/<module>/tests/test_<case>.rs`,
+  declared in `src/<module>/tests/mod.rs`, which starts with `pub use
+  super::*;`. The module itself has one `#[cfg(test)] mod tests;` at the bottom.
+  Reach root modules as `crate::<module>`.
+- New tests use `test_support::TestEnv`, which owns its own database, ROM and
+  tmp directories and config, with fixtures read from `CARGO_MANIFEST_DIR` and
+  scratch space in the system temp directory. Older tests still build this by
+  hand: a `config::TestDatabase`, which deletes the WAL journal SQLite leaves
+  beside it, and `TempDir::new_in("tests")` directories, set with
+  `set_rom_directory` / `set_tmp_directory`.
+- **The suite runs multi-threaded, with no global lock.** A test must share
+  nothing with another: no fixed file names in `tests/`, no process-wide
+  environment, and a loopback port no other test uses.
 - Subcommand tests run the real pipeline: import a DAT from `tests/`, import
   ROMs, run the subcommand, then assert the database and the filesystem.
 - `tests/mcp_stdio.rs` drives the real binary over JSON-RPC; `tests/crates.rs`
   checks the format crates' shared CLI shell and the embedded crates'
-  symlinks.
+  copies.
 - HTTP tests use `wiremock`.
 
 ## Format Crates
@@ -138,7 +154,20 @@ global `MultiProgress`.
 `xdelta-rs`, `xps-rs` and `xso-rs`, each a port of the tool oxyromon used to
 run (chdman, ctrtool, gdidrop, nsz, Dolphin, wit, xdelta3, Flips, maxcso),
 published on its own and keeping its upstream's license — MIT for `cia-rs`, whose upstream shipped none. `wux-rs`
-follows wudd and Cemu instead, under wudd's GPL-3.0+, and ships no key. Every crate follows these, and a new one must too:
+follows wudd and Cemu instead, under wudd's GPL-3.0+, and ships no key. `ird-rs`
+rebuilds Redump's PS3 ISOs from a JB folder and its IRD and extracts them back,
+oxyROMon's own, under GPL-3.0+, and ships no key either. `ore-rs`
+is oxyROMon's own format, ORE 1.0, specified in `crates/ore-rs/SPEC.md`,
+published as `oxyromon-rom-enclosure`, `ore-rs` being taken on crates.io,
+its library still `ore_rs` (`cargo test -p oxyromon-rom-enclosure`),
+its design notes in `formats/design/` (a private repository checked out
+there, ignored by this one), under GPL-3.0+ but
+for its reader, what it builds without its default `write` feature, MIT OR
+Apache-2.0 file by file (SPDX headers), so smelt can be linked anywhere:
+keep GPL code, and code ported from GPL projects, out of those files;
+used by oxyromon for GameCube, Wii, Wii U, PlayStation 2 and PSP discs, Wii U
+eShop titles, CDs, GD-ROMs and cartridge ROMs,
+an ORE a disc. Every crate follows these, and a new one must too:
 
 - **Library first, CLI behind a default `cli` feature.** oxyromon depends on a
   crate by `path` and `version` with `default-features = false`.
@@ -171,26 +200,47 @@ follows wudd and Cemu instead, under wudd's GPL-3.0+, and ships no key. Every cr
   applies.
 - **Releases** are per crate: its own version, a `CHANGELOG.md` in oxyromon's
   format, and tags named `<crate>-<version>`. Publish a crate before an
-  oxyromon release that needs its new version. `dist.sh` builds the CLIs
-  alongside oxyromon.
+  oxyromon release that needs its new version. Their CLIs install with
+  `cargo install <crate>`: `dist.sh` builds oxyromon alone.
 - **Standalone.** A format crate depends on no other crate of this
   repository. What several share goes in an embedded crate, below.
+
+`smelt-rs` is the exception: ORE's reader library, ore-rs's `Reader` behind
+a C ABI for emulators, so it depends on ore-rs, has no CLI, and builds a
+static and a shared library besides its rlib. `include/smelt.h` is
+cbindgen's from it, written again after any ABI change, which a test checks.
+It is MIT OR Apache-2.0, and builds ore-rs without `write`; oxyromon asks
+for `write`. It is a workspace of its own, excluded from the root's, as
+`frontend/` and `desktop/` are, so that no workspace build unifies the
+GPL writer into libsmelt: build, lint and test it with `--manifest-path
+crates/smelt-rs/Cargo.toml`. It is unpublished, and its ABI unstable, until
+ORE 1.0 is released.
 
 ### Embedded Crates
 
 What is specific to a system rather than a format, and shared by several
 format crates, lives in a small crate of its own that is never published:
-`gcwii`, the GameCube and Wii disc specifics shared by `rvz-rs` and
-`wbfs-rs`. Each format crate embeds it, so that the crate it publishes holds
-a copy and stands alone:
+`gcwii`, the GameCube and Wii disc specifics shared by `rvz-rs`,
+`wbfs-rs` and `ore-rs`, and `cd`, the CD-ROM sector model, EDC and ECC,
+cue sheets and ISO 9660, embedded by `chd-rs` and `ore-rs`, BSD-3-Clause
+so every host may embed it, and `wiiu`, the Wii U disc model, its crypto,
+TMDs, tickets, keys, the WUD and WUX image and a disc's layout, embedded by
+`wux-rs` and `ore-rs`, under its GPL-3.0+, which only ore-rs's writer
+embeds, and `ps3`, the PS3 disc model, its regions, their encryption, the
+disc key and the Joliet file system, embedded by `ird-rs` and `ore-rs`,
+MIT OR Apache-2.0 so that ore-rs's reader may put a disc's encryption back.
+Each format crate embeds it, so that the crate it publishes
+holds a copy and stands alone:
 
-- **Symlinked, not depended on.** `crates/<host>/src/<embedded>` is a symlink
-  to `../../<embedded>/src`, declared in the host's `lib.rs` as
+- **Copied, not depended on.** `crates/<host>/src/<embedded>` is a copy of
+  `crates/<embedded>/src`, declared in the host's `lib.rs` as
   `#[allow(dead_code, unused_imports)] #[path = "<embedded>/lib.rs"] mod
-  <embedded>;`. `cargo package` follows the symlink and packages the files.
-  A `#[path]` reaching outside the crate builds here but not once packaged.
-  Shared test fixtures go the same way, as `tests/common`. `tests/crates.rs`
-  checks every symlink, listed in its `EMBEDDED`.
+  <embedded>;`. Edit `crates/<embedded>`, then copy it over every host's.
+  A `#[path]` reaching outside the crate builds here but not once packaged,
+  and a symlink checks out on Windows as a text file. `tests/crates.rs` checks
+  every copy matches, listed in its `EMBEDDED`. What the tests share is not
+  copied: the synthetic discs and titles live in `crates/test-support`,
+  unpublished, one feature per family, used as a `path` dev-dependency.
 - **`super::`, never `crate::`,** within the embedded crate: embedded, its root
   is the host's. `tests/crates.rs` checks this too.
 - **One error type.** The embedded crate's `error::Error`, following the
@@ -203,8 +253,6 @@ a copy and stands alone:
   such tests stay out of the package.
 - **Releases.** A change to an embedded crate is a change to every host: each
   gets a `CHANGELOG.md` entry and a release.
-- **Windows checkouts** need git's `core.symlinks` and developer mode, or the
-  symlinks check out as text files. CI and `dist.sh` run on Linux.
 
 ## Checklists
 
@@ -279,14 +327,19 @@ and points its window at it; it adds no IPC and needs no change to `server.rs`.
 
 Every new feature or notable change must update:
 
-- **`README.md`**: the relevant command section, keeping its help block in
-  sync with the real `--help` output.
+- **`docs/src/`**: the user documentation, an mdBook published to GitHub
+  Pages with each release. A command's page is in `docs/src/commands/`; its
+  `--help` is included from `docs/src/commands/help/`, which
+  `test_docs_help` keeps in sync: after changing a command's arguments, run
+  `UPDATE_DOCS=1 cargo test --features server test_docs_help`. Concepts
+  (sorting, formats, ORE, Wii U, PS3, keys, arcade) have their own pages:
+  describe a feature once, where it belongs, and link to it. Build with
+  `mdbook build docs`.
+- **`README.md`**: only when the change is worth a line on the front page.
+  Its comparison table is included in the docs between `ANCHOR` comments.
 - **`CHANGELOG.md`**: an entry under the current version's `## Features`,
   `## Changes`, `## Improvements` or `## Fixes`, creating the version's section
   if needed. The version is in `Cargo.toml`.
-
-`openwiki/` is generated: refresh it with an OpenWiki update after notable
-changes, and fix the source and docs rather than hand-editing its pages.
 
 <!-- graft:start -->
 ## Graft — repo context graph
@@ -329,20 +382,3 @@ re-read whole files.
 After big code changes, refresh the graph with `graft build` (deterministic,
 no API key, $0).
 <!-- graft:end -->
-
-<!-- OPENWIKI:START -->
-
-## OpenWiki
-
-This repository has a generated `openwiki/` evidence index. It is optional just-in-time context, not required startup reading.
-
-- Do not enumerate, preload, or search wikis at task start. Use retrieval when the user asks for it, when unfamiliar architecture or dependency behavior materially affects the task, or when source inspection leaves an important uncertainty. Stop once the question is grounded.
-- When those conditions apply and OpenWiki retrieval tools are available, use `openwiki_search` for just-in-time context and `openwiki_read` for the relevant complete sections. If search returns `workspace_required`, ask which listed workspace to use and retry with its ID.
-- Use `openwiki_list_workspaces` or `openwiki_list_wikis` when workspace membership itself needs to be discovered.
-- If the retrieval tools are unavailable, read `openwiki/quickstart.md` and follow its links to the relevant pages.
-- Treat source code and tests as authoritative. A brief's unknowns and review items are verification gaps, not automatic requirements.
-- Prefer the narrowest quiet validation that proves the changed behavior. Preserve complete failure output.
-
-Use the repository's documented maintenance process to refresh generated pages after source changes. Check its configuration and completed runs before relying on automatic updates. Do not hand-edit generated OpenWiki pages unless explicitly asked; prefer updating source code/docs and letting OpenWiki regenerate.
-
-<!-- OPENWIKI:END -->

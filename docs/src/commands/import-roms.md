@@ -1,0 +1,17 @@
+# import-roms
+
+Hashes files and directories and moves those that match the database into their system's directory.
+The system is usually detected, but you can narrow the search with `-s`, by a case-insensitive partial name.
+`-s` is also needed to match headered ROMs, for the Nintendo Entertainment System (Headerless), Famicom Disk System, Atari 7800 and Atari Lynx.
+
+Files are moved as they are, except archives holding several games, which are extracted.
+When the system has a `PREFER_FORMAT`, imported ROMs are then converted to it, unless you pass `--as-is`.
+Files needing a choice, such as JB folders or ambiguous matches, prompt by default, and `-u` skips them or picks the first match instead.
+
+Consoles accept every No-Intro and Redump format, 7Z, ZIP, CHD, CIA, CSO, NSZ, ORE, RVZ, WUX, ZSO, [JB folders](../ps3.md) and [Wii U title folders](../wii-u.md#updates-and-dlc).
+Arcade systems accept uncompressed files, ZIP and CHD.
+A PS3 system update is imported as [PlayStation 3](../ps3.md#rebuilding-the-redump-iso) describes.
+
+```text
+{{#include help/import-roms.txt}}
+```

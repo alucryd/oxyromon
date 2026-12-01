@@ -15,7 +15,7 @@ use super::{OxyromonMcp, internal};
 use crate::config::{get_rom_directory, get_tmp_directory};
 use crate::database::*;
 use crate::download_dats::find_redump_systems;
-use crate::model::{Game, Rom, Romfile};
+use crate::model::{Game, Rom, Romfile, System};
 use itertools::Itertools;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
@@ -33,7 +33,8 @@ const MAX_SEARCH_LIMIT: i64 = 500;
 
 /// Mirrors the GraphQL `system_size` resolver: expected vs actual bytes, with
 /// and without the 1G1R selection. The id is a number interpolated after the
-/// existence check, so the SQL stays safe; sizes are cheap SUMs.
+/// existence check, so the SQL stays safe. Original sizes are SUMs; actual ones
+/// read every thin ORE's header and store index.
 async fn system_size(
     connection: &mut SqliteConnection,
     system_id: i64,
@@ -41,25 +42,49 @@ async fn system_size(
     one_region: bool,
 ) -> Result<i64, String> {
     let sorting = if one_region { "AND g.sorting = 1" } else { "" };
-    let sql = if actual {
-        format!(
-            "SELECT COALESCE(SUM(rf.size), 0) FROM romfiles AS rf WHERE rf.id IN (
-                 SELECT DISTINCT(r.romfile_id) FROM roms AS r
-                 JOIN games AS g ON r.game_id = g.id
-                 WHERE r.romfile_id IS NOT NULL {sorting} AND g.system_id = {system_id})"
-        )
-    } else {
-        format!(
-            "SELECT COALESCE(SUM(r.size), 0) FROM roms AS r
-             JOIN games AS g ON r.game_id = g.id
-             WHERE r.romfile_id IS NOT NULL {sorting} AND g.system_id = {system_id}"
-        )
-    };
+    let error = |e: &dyn std::fmt::Display| format!("failed to compute sizes: {e}");
+    if actual {
+        let romfiles = find_system_romfiles(connection, system_id, one_region)
+            .await
+            .map_err(|e| error(&e))?;
+        return crate::ore::actual_size(connection, &romfiles)
+            .await
+            .map(|size| size as i64)
+            .map_err(|e| error(&e));
+    }
+    let sql = format!(
+        "SELECT COALESCE(SUM(r.size), 0) FROM roms AS r
+         JOIN games AS g ON r.game_id = g.id
+         WHERE r.romfile_id IS NOT NULL {sorting} AND g.system_id = {system_id}"
+    );
     let row: (i64,) = sqlx::query_as(AssertSqlSafe(sql.as_str()))
         .fetch_one(&mut *connection)
         .await
-        .map_err(|e| format!("failed to compute sizes: {e}"))?;
+        .map_err(|e| error(&e))?;
     Ok(row.0)
+}
+
+/// Build the `get_system` payload: the four sizes of the system's games
+/// and, when those games live in a readable store, the system's own part
+/// of what they saved and paid. Shared by the tool and its tests, like
+/// [`build_status`].
+pub(crate) async fn build_system_detail(
+    connection: &mut SqliteConnection,
+    system: &System,
+) -> Result<SystemDetailOut, String> {
+    let romfiles = find_system_romfiles(connection, system.id, false)
+        .await
+        .map_err(|e| format!("failed to read the romfiles: {e}"))?;
+    let savings = crate::ore::store_savings(connection, &romfiles).await;
+    Ok(SystemDetailOut {
+        system: SystemOut::from_system(system),
+        total_original_size: system_size(connection, system.id, false, false).await?,
+        one_region_original_size: system_size(connection, system.id, false, true).await?,
+        total_actual_size: system_size(connection, system.id, true, false).await?,
+        one_region_actual_size: system_size(connection, system.id, true, true).await?,
+        store_dedup_saved: savings.map(|savings| savings.dedup_saved as i64),
+        store_parity_cost: savings.map(|savings| savings.parity as i64),
+    })
 }
 
 /// Build the status payload; shared by the `status` tool and the
@@ -120,7 +145,7 @@ impl OxyromonMcp {
     }
 
     #[tool(
-        description = "One system with its stats: game counts, completion, and the expected vs actual size of its imported ROMs, all and 1G1R only.",
+        description = "One system with its stats: game counts, completion, the expected vs actual size of its imported ROMs, all and 1G1R only, and, when its ROMs live in a readable ORE store, what they saved by its dedup and what its parity costs them — the system's own part, when grouped systems share the store.",
         annotations(read_only_hint = true)
     )]
     async fn get_system(
@@ -135,26 +160,14 @@ impl OxyromonMcp {
                 params.system_id
             )));
         };
-        let detail = SystemDetailOut {
-            system: SystemOut::from_system(&system),
-            total_original_size: system_size(connection, system.id, false, false)
-                .await
-                .map_err(internal)?,
-            one_region_original_size: system_size(connection, system.id, false, true)
-                .await
-                .map_err(internal)?,
-            total_actual_size: system_size(connection, system.id, true, false)
-                .await
-                .map_err(internal)?,
-            one_region_actual_size: system_size(connection, system.id, true, true)
-                .await
-                .map_err(internal)?,
-        };
+        let detail = build_system_detail(connection, &system)
+            .await
+            .map_err(internal)?;
         Ok(ok_json(&detail))
     }
 
     #[tool(
-        description = "Games of a system, ordered by name, paged (offset/limit; defaults: limit 100). An optional `search` filters on name substring.",
+        description = "Games of a system, ordered by name, paged (offset/limit; defaults: limit 100). An optional `search` filters on name substring, an optional `completion` (missing, partial, complete) on completion; `total` counts the games matching both.",
         annotations(read_only_hint = true)
     )]
     async fn list_games(
@@ -177,33 +190,26 @@ impl OxyromonMcp {
             .limit
             .unwrap_or(DEFAULT_GAMES_LIMIT)
             .clamp(1, MAX_GAMES_LIMIT);
-        let games: Vec<Game> = match &params.search {
-            Some(search) => {
-                sqlx::query_as::<_, Game>(
-                    "SELECT * FROM games WHERE system_id = ? AND name LIKE ? ORDER BY name LIMIT ? OFFSET ?",
-                )
-                .bind(params.system_id)
-                .bind(format!("%{search}%"))
-                .bind(limit)
-                .bind(offset)
-                .fetch_all(&mut *connection)
-                .await
-                .map_err(internal)?
-            }
-            None => {
-                sqlx::query_as::<_, Game>(
-                    "SELECT * FROM games WHERE system_id = ? ORDER BY name LIMIT ? OFFSET ?",
-                )
-                .bind(params.system_id)
-                .bind(limit)
-                .bind(offset)
-                .fetch_all(&mut *connection)
-                .await
-                .map_err(internal)?
-            }
-        };
-        let total: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM games WHERE system_id = ?")
+        let search = params.search.as_ref().map(|search| format!("%{search}%"));
+        let completion = params.completion.map(|completion| completion as i64);
+        // one filter for the page and its total; ?2 and ?3 are null when not asked for
+        const FILTER: &str = "FROM games WHERE system_id = ?1 AND (?2 IS NULL OR name LIKE ?2) \
+                              AND (?3 IS NULL OR completion = ?3)";
+        let games: Vec<Game> = sqlx::query_as::<_, Game>(AssertSqlSafe(format!(
+            "SELECT * {FILTER} ORDER BY name LIMIT ?4 OFFSET ?5"
+        )))
+        .bind(params.system_id)
+        .bind(&search)
+        .bind(completion)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(internal)?;
+        let total: (i64,) = sqlx::query_as(AssertSqlSafe(format!("SELECT COUNT(*) {FILTER}")))
             .bind(params.system_id)
+            .bind(&search)
+            .bind(completion)
             .fetch_one(&mut *connection)
             .await
             .map_err(internal)?;

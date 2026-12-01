@@ -1,0 +1,7 @@
+Benchmark oxyromon
+
+Usage: oxyromon benchmark [OPTIONS]
+
+Options:
+  -c, --chunk-size <CHUNK_SIZE>  Set the chunk size in KB for read and writes (Default: 256) [default: 256]
+  -h, --help                     Print help

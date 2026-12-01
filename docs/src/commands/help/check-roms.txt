@@ -1,0 +1,10 @@
+Check ROM files' integrity
+
+Usage: oxyromon check-roms [OPTIONS]
+
+Options:
+  -a, --all              Check all systems
+  -g, --game <GAME>      Select games by name
+      --size             Recalculate ROM file sizes
+  -s, --system <SYSTEM>  Select systems by name
+  -h, --help             Print help

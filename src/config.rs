@@ -8,6 +8,7 @@ use super::chd::{
 };
 use super::database::*;
 use super::model::Setting;
+use super::ore::{ORE_STORE_PARITY_RANGE, OreCompressionAlgorithm, OreProfile, OreStoreBatch};
 use super::progress::*;
 use super::prompt::{prompt_for_system_like, prompt_for_systems_like};
 use super::rvz::{RVZ_BLOCK_SIZE_RANGE, RVZ_COMPRESSION_LEVEL_RANGE, RvzCompressionAlgorithm};
@@ -73,6 +74,8 @@ pub(crate) const BOOLEANS: &[&str] = &[
     "CHD_PARENTS",
     "GROUP_SUBSYSTEMS",
     "INFER_CLONES",
+    "LANGUAGE_FIRST",
+    "ORE_STORE",
     "PREFER_PARENTS",
     "REGIONS_ONE_STRICT",
     "SEVENZIP_SOLID_COMPRESSION",
@@ -80,6 +83,9 @@ pub(crate) const BOOLEANS: &[&str] = &[
 pub(crate) fn choice_options(key: &str) -> Option<&[&str]> {
     match key {
         "GAME_SUBFOLDERS" => Some(GameSubfolders::VARIANTS),
+        "ORE_COMPRESSION_ALGORITHM" => Some(OreCompressionAlgorithm::VARIANTS),
+        "ORE_PROFILE" => Some(OreProfile::VARIANTS),
+        "ORE_STORE_BATCH" => Some(OreStoreBatch::VARIANTS),
         "PREFER_FORMAT" => Some(crate::convert_roms::ALL_FORMATS),
         "PREFER_REGIONS" => Some(PreferredRegion::VARIANTS),
         "PREFER_VERSIONS" => Some(PreferredVersion::VARIANTS),
@@ -109,6 +115,7 @@ pub(crate) fn integer_range(key: &str) -> Option<&[usize; 2]> {
         "CHD_CD_HUNK_SIZE" | "CHD_DVD_HUNK_SIZE" | "CHD_HD_HUNK_SIZE" | "CHD_LD_HUNK_SIZE" => {
             Some(&CHD_HUNK_SIZE_RANGE)
         }
+        "ORE_STORE_PARITY" => Some(&ORE_STORE_PARITY_RANGE),
         "RVZ_BLOCK_SIZE" => Some(&RVZ_BLOCK_SIZE_RANGE),
         "RVZ_COMPRESSION_LEVEL" => Some(&RVZ_COMPRESSION_LEVEL_RANGE),
         "SEVENZIP_COMPRESSION_LEVEL" => Some(&SEVENZIP_COMPRESSION_LEVEL_RANGE),
@@ -125,6 +132,7 @@ pub(crate) const LISTS: &[&str] = &[
     "DISCARD_RELEASES",
     "LANGUAGES",
     "PREFER_FLAGS",
+    "PREFERRED_LANGUAGES",
     "REGIONS_ALL",
     "REGIONS_ONE",
 ];
@@ -145,6 +153,7 @@ pub(crate) const NULLABLES: &[&str] = &[
     "LANGUAGES",
     "PREFER_FLAGS",
     "PREFER_FORMAT",
+    "PREFERRED_LANGUAGES",
     "REGIONS_ALL",
     "REGIONS_ALL_ARCADE",
     "REGIONS_ONE",
@@ -160,6 +169,7 @@ const SORTED_LISTS: &[&str] = &[
     "CHD_DVD_COMPRESSION_ALGORITHMS",
     "CHD_HD_COMPRESSION_ALGORITHMS",
     "CHD_LD_COMPRESSION_ALGORITHMS",
+    "PREFERRED_LANGUAGES",
     "REGIONS_ONE",
 ];
 const LIST_SEPARATOR: &str = "|";
@@ -493,7 +503,7 @@ pub async fn get_integer(
         .map(|value| value.parse().unwrap())
 }
 
-async fn set_integer(
+pub async fn set_integer(
     connection: &mut SqliteConnection,
     key: &str,
     value: usize,
@@ -642,6 +652,31 @@ pub async fn get_rom_directory(connection: &mut SqliteConnection) -> PathBuf {
     }
 }
 
+/// The `ROM_DIRECTORY` of the system `system_id`, or the global one when it
+/// has none, or for no system.
+/// A system's own `ROM_DIRECTORY` when it is set but is not a directory, as
+/// an unmounted disk's is: its rows would resolve under the global directory,
+/// where its files are not.
+pub async fn unreachable_rom_directory(
+    connection: &mut SqliteConnection,
+    system_id: i64,
+) -> Option<String> {
+    find_setting_by_key(connection, "ROM_DIRECTORY", Some(system_id))
+        .await
+        .and_then(|setting| setting.value)
+        .filter(|directory| !Path::new(directory).is_dir())
+}
+
+pub async fn get_system_rom_directory(
+    connection: &mut SqliteConnection,
+    system_id: Option<i64>,
+) -> PathBuf {
+    match get_directory(connection, "ROM_DIRECTORY", system_id).await {
+        Some(rom_directory) => rom_directory,
+        None => get_rom_directory(connection).await,
+    }
+}
+
 pub async fn get_tmp_directory(connection: &mut SqliteConnection) -> PathBuf {
     match get_directory(connection, "TMP_DIRECTORY", None).await {
         Some(tmp_directory) => tmp_directory,
@@ -658,10 +693,29 @@ pub async fn get_tmp_directory(connection: &mut SqliteConnection) -> PathBuf {
 
 cfg_if! {
     if #[cfg(test)] {
-        use std::sync::LazyLock;
-        use tokio::sync::Mutex;
+        /// A test's database, deleted with the journals SQLite leaves beside
+        /// it: the pool is never closed, so its WAL outlives the connection.
+        pub struct TestDatabase(tempfile::NamedTempFile);
 
-        pub static MUTEX: LazyLock<Mutex<i32>> = LazyLock::new(|| Mutex::new(0));
+        impl TestDatabase {
+            pub fn new() -> Self {
+                Self(tempfile::NamedTempFile::new().unwrap())
+            }
+
+            pub fn path(&self) -> &Path {
+                self.0.path()
+            }
+        }
+
+        impl Drop for TestDatabase {
+            fn drop(&mut self) {
+                for suffix in ["-wal", "-shm"] {
+                    let mut journal = self.0.path().as_os_str().to_owned();
+                    journal.push(suffix);
+                    let _ = std::fs::remove_file(journal);
+                }
+            }
+        }
 
         pub async fn set_rom_directory(connection: &mut SqliteConnection, rom_directory: PathBuf) -> PathBuf {
             set_directory(connection, "ROM_DIRECTORY", &rom_directory, None).await;
@@ -676,26 +730,4 @@ cfg_if! {
 }
 
 #[cfg(test)]
-mod test_add_to_list;
-#[cfg(test)]
-mod test_add_to_list_already_exists;
-#[cfg(test)]
-mod test_bool;
-#[cfg(test)]
-mod test_chd_settings;
-#[cfg(test)]
-mod test_cli;
-#[cfg(test)]
-mod test_directory;
-#[cfg(test)]
-mod test_list;
-#[cfg(test)]
-mod test_remove_from_list;
-#[cfg(test)]
-mod test_remove_from_list_does_not_exist;
-#[cfg(test)]
-mod test_set_new_directory_when_old_is_missing;
-#[cfg(test)]
-mod test_system_bool_fallback;
-#[cfg(test)]
-mod test_system_bool_override;
+mod tests;

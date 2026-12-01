@@ -27,9 +27,17 @@ pub fn subcommand() -> Command {
             Arg::new("GAME")
                 .short('g')
                 .long("game")
-                .help("Select games by exact name")
+                .help("Select games by name")
                 .required(false)
                 .action(ArgAction::Append),
+        )
+        .arg(
+            Arg::new("INCOMPLETE")
+                .short('i')
+                .long("incomplete")
+                .help("Select the games missing some of their files")
+                .required(false)
+                .action(ArgAction::SetTrue),
         )
 }
 
@@ -44,26 +52,36 @@ pub async fn main(
     };
     let game_names: Option<Vec<&String>> =
         matches.get_many::<String>("GAME").map(Iterator::collect);
+    let incomplete = matches.get_flag("INCOMPLETE");
     for system in systems {
         print_header(
             progress_bar,
             &format!("Purging games of \"{}\"", system.name),
         );
         let mut games = find_games_by_system_id(connection, system.id).await;
+        let mut named_ids: Option<HashSet<i64>> = None;
         if let Some(game_names) = &game_names {
+            let ids = named_ids.insert(HashSet::new());
             for game_name in game_names {
-                if !games.iter().any(|game| &game.name == *game_name) {
+                let named =
+                    find_games_by_name_and_system_id(connection, game_name, system.id).await;
+                if named.is_empty() {
                     print_warning(progress_bar, &format!("Game \"{}\" not found", game_name));
                 }
+                ids.extend(named.iter().map(|game| game.id));
             }
         }
         // only games with files have anything to purge
         games.retain(|game| game.completion > 0);
-        let games = match &game_names {
-            Some(game_names) => {
-                games.retain(|game| game_names.contains(&&game.name));
+        if incomplete {
+            games.retain(|game| game.completion == 1);
+        }
+        let games = match &named_ids {
+            Some(named_ids) => {
+                games.retain(|game| named_ids.contains(&game.id));
                 games
             }
+            None if incomplete => games,
             None => prompt_for_games(games, false)?,
         };
         if !games.is_empty() {
@@ -243,16 +261,4 @@ async fn trash_romfile(
 }
 
 #[cfg(test)]
-mod test_purge_games;
-#[cfg(test)]
-mod test_purge_games_clash;
-#[cfg(test)]
-mod test_purge_games_folder;
-#[cfg(test)]
-mod test_purge_games_missing;
-#[cfg(test)]
-mod test_purge_games_parent;
-#[cfg(test)]
-mod test_purge_games_playlist;
-#[cfg(test)]
-mod test_purge_games_shared;
+mod tests;

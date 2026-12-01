@@ -1,0 +1,21 @@
+//! Per-file tests for this module. The re-export keeps each
+//! file's `use super::*;` pointing at the subcommand's namespace.
+pub use super::*;
+
+mod test_already_rebuilt;
+mod test_full_non_merged_to_non_merged;
+mod test_global_relative_non_merged_to_split;
+mod test_global_relative_split_to_merged;
+mod test_global_relative_split_to_non_merged;
+mod test_merged_loose_to_non_merged;
+mod test_merged_to_non_merged;
+mod test_non_merged_to_merged;
+mod test_non_merged_to_split;
+mod test_nothing_to_do;
+mod test_per_system_rom_directory;
+mod test_split_beside_another_systems_archive;
+mod test_split_to_full_non_merged;
+mod test_split_to_merged;
+mod test_split_to_non_merged;
+mod test_split_to_non_merged_missing;
+mod test_unmoved_split_to_merged;

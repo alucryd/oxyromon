@@ -4,19 +4,24 @@ use super::chd::{AsRdsk, AsRiff, ChdType, ToChd, ToRdsk, ToRiff};
 use super::common::*;
 use super::config::*;
 use super::database::*;
+use super::generate_playlists::DISC_REGEX;
 use super::mimetype::*;
 use super::model::*;
 use super::nsz::{AsNsp, AsNsz, ToNsp, ToNsz};
+use super::ore::{
+    AsOre, OreCompressionAlgorithm, OreProfile, OreRomfile, StoreSink, ToOre, by_ore,
+    cartridge_platform, psn_to_ore, recount_store, rom_set_to_ore, store_settings_system_id,
+    sync_store, system_store, wiiu_to_ore,
+};
 use super::progress::*;
 use super::prompt::*;
+use super::ps3;
 use super::rvz::{AsRvz, RvzCompressionAlgorithm, ToRvz};
 use super::transcode::*;
 use super::util::*;
-use super::wux::{
-    AsWua, AsWud, AsWux, ToWua, ToWux, disc_to_wud, has_extension, is_tmd_name, store_directory,
-};
+use super::wux::{AsWua, AsWud, ToWux, disc_to_wud, has_extension, is_tmd_name, stored_ticket};
 use super::xso::{AsXso, ToXso, XsoType};
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use indexmap::map::IndexMap;
@@ -25,10 +30,11 @@ use rayon::prelude::*;
 use sqlx::sqlite::SqliteConnection;
 use std::collections::HashMap;
 use std::mem::drop;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 pub const ALL_FORMATS: &[&str] = &[
-    "ORIGINAL", "7Z", "CHD", "CSO", "NSZ", "RVZ", "WUA", "WUX", "ZIP", "ZSO",
+    "ORIGINAL", "7Z", "CHD", "CSO", "JB", "NSZ", "ORE", "RVZ", "WUX", "ZIP", "ZSO",
 ];
 pub const ARCADE_FORMATS: &[&str] = &["ORIGINAL", "ZIP"];
 
@@ -42,7 +48,7 @@ pub fn format_supported_for_system(system: &System, format: &str) -> bool {
 fn format_available(format: &str) -> bool {
     matches!(
         format,
-        "7Z" | "CHD" | "CSO" | "NSZ" | "ORIGINAL" | "RVZ" | "WUA" | "WUX" | "ZIP" | "ZSO"
+        "7Z" | "CHD" | "CSO" | "JB" | "NSZ" | "ORE" | "ORIGINAL" | "RVZ" | "WUX" | "ZIP" | "ZSO"
     )
 }
 
@@ -165,6 +171,19 @@ pub async fn convert_system(
         prompt_for_parents,
     } = opts;
 
+    // PS3 games with an IRD, whose files are not the DAT's own ROMs
+    let jbfolder_game_ids: Vec<i64> = games
+        .iter()
+        .filter(|game| game.jbfolder)
+        .map(|game| game.id)
+        .collect();
+
+    // A JB folder goes to ORE as the ISO it rebuilds, checked against the
+    // DAT, which then converts as any other
+    if format == "ORE" && !jbfolder_game_ids.is_empty() {
+        ps3::jbfolders_to_isos(connection, progress_bar, &system, &jbfolder_game_ids).await?;
+    }
+
     let (roms_by_game_id, games_by_id, romfiles_by_id) =
         load_rom_data(connection, games, true).await;
 
@@ -178,7 +197,11 @@ pub async fn convert_system(
                 romfiles_by_id,
                 check,
             )
-            .await?
+            .await?;
+            ps3::jbfolders_to_isos(connection, progress_bar, &system, &jbfolder_game_ids).await?
+        }
+        "JB" => {
+            ps3::isos_to_jbfolders(connection, progress_bar, &system, &jbfolder_game_ids).await?
         }
         "7Z" => {
             let compression = archive::get_archive_compression(
@@ -292,6 +315,57 @@ pub async fn convert_system(
             )
             .await?
         }
+        "ORE" => {
+            let compression_algorithm = OreCompressionAlgorithm::from_str(
+                &get_string(connection, "ORE_COMPRESSION_ALGORITHM", Some(system.id))
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            // the store's, which a grouped subsystem shares with its base
+            let settings_id = store_settings_system_id(connection, &system).await?;
+            let profile = OreProfile::from_str(
+                &get_string(connection, "ORE_PROFILE", Some(settings_id))
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            let game_ids: Vec<i64> = roms_by_game_id.keys().copied().collect();
+            let mut sink = StoreSink::open(connection, &system).await?;
+            to_ore(
+                connection,
+                progress_bar,
+                roms_by_game_id,
+                romfiles_by_id,
+                recompress,
+                diff,
+                check,
+                &compression_algorithm,
+                &profile,
+                cartridge_platform(&system),
+                sink.as_mut(),
+            )
+            .await?;
+            // Then into the system's store, or out of it, what was not
+            // written there already, or out of it, as it says
+            let romfile_ids: Vec<i64> = find_roms_with_romfile_by_game_ids(connection, &game_ids)
+                .await
+                .iter()
+                .filter_map(|rom| rom.romfile_id)
+                .collect::<std::collections::HashSet<i64>>()
+                .into_iter()
+                .collect();
+            let romfiles = find_romfiles_by_ids(connection, &romfile_ids).await;
+            sync_store(
+                connection,
+                progress_bar,
+                &system,
+                &romfiles,
+                &compression_algorithm,
+                &profile,
+            )
+            .await?
+        }
         "RVZ" => {
             let compression_algorithm = RvzCompressionAlgorithm::from_str(
                 &get_string(connection, "RVZ_COMPRESSION_ALGORITHM", Some(system.id))
@@ -317,18 +391,6 @@ pub async fn convert_system(
                 &compression_algorithm,
                 compression_level,
                 block_size,
-            )
-            .await?
-        }
-        "WUA" => {
-            to_wua(
-                connection,
-                progress_bar,
-                &system,
-                roms_by_game_id,
-                romfiles_by_id,
-                diff,
-                check,
             )
             .await?
         }
@@ -358,6 +420,9 @@ pub async fn convert_system(
         }
         _ => bail!("Not supported"),
     }
+
+    // Converted out of ORE, or out of the store, its last game gone
+    recount_store(progress_bar, &system_store(connection, &system).await?).await?;
 
     print_separator(progress_bar);
 
@@ -430,16 +495,8 @@ async fn to_archive(
     let (mut chds, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[CHD_EXTENSION]);
     // make sure children are converted before parents
-    chds.par_sort_by(|_, a, _, b| {
-        b.par_iter()
-            .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
-            .any(|romfile| romfile.parent_id.is_some())
-            .cmp(
-                &a.par_iter()
-                    .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
-                    .any(|romfile| romfile.parent_id.is_some()),
-            )
-    });
+    let lineage = ChdLineage::load(connection, &chds, &romfiles_by_id).await?;
+    lineage.sort(&mut chds);
 
     // partition CSOs
     let (csos, roms_by_game_id) =
@@ -448,6 +505,10 @@ async fn to_archive(
     // partition NSZs
     let (nszs, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[NSZ_EXTENSION]);
+
+    // partition OREs
+    let (ores, roms_by_game_id) =
+        partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[ORE_EXTENSION]);
 
     // partition RVZs
     let (rvzs, roms_by_game_id) =
@@ -489,6 +550,7 @@ async fn to_archive(
         if !find_romfiles_by_parent_id(&mut transaction, romfile.id)
             .await
             .is_empty()
+            || lineage.has_children(romfile.id)
         {
             print_skip(progress_bar, "CHD has children, skipping");
             continue;
@@ -920,6 +982,152 @@ async fn to_archive(
         commit_transaction(transaction).await;
     }
 
+    // convert OREs
+    for roms in ores.values() {
+        let tmp_directory = create_tmp_directory(connection).await?;
+        let mut transaction = begin_transaction(connection).await;
+        let rom = roms.first().unwrap();
+        let game = games_by_id.get(&rom.game_id).unwrap();
+        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+        let ore_romfile = romfile.as_common(&mut transaction).await?.as_ore()?;
+        let directory = ore_romfile.romfile.path.parent().unwrap();
+        // the game's other OREs, a disk each, for a game of several
+        let mut others: Vec<(i64, OreRomfile)> = Vec::new();
+        let mut mixed = false;
+        for other in roms {
+            let id = other.romfile_id.unwrap();
+            if id != romfile.id && !others.iter().any(|(known, _)| *known == id) {
+                let other = romfiles_by_id.get(&id).unwrap();
+                // a disk not converted yet, as a run that failed leaves it
+                mixed |= !other.path.ends_with(ORE_EXTENSION);
+                if !mixed {
+                    others.push((id, other.as_common(&mut transaction).await?.as_ore()?));
+                }
+            }
+        }
+        if mixed || !others.is_empty() && !ore_romfile.is_rom()? {
+            print_skip(
+                progress_bar,
+                &format!(
+                    "\"{}\" is a game of several files, not all of them ROMs' OREs, skipping",
+                    game.name
+                ),
+            );
+            continue;
+        }
+
+        // a CD's cue sheet and tracks, a set's files, each ROM's file, each
+        // disk's of a game of several an earlier version wrote an ORE a disk;
+        // a disc image's ISO
+        let files: Vec<(CommonRomfile, &Rom)> = if ore_romfile.is_cd()? {
+            let cue_name = roms
+                .iter()
+                .find(|rom| rom.name.ends_with(CUE_EXTENSION))
+                .map(|rom| rom.name.as_str());
+            let cue_bin_romfile = ore_romfile
+                .to_cue_bin_files(progress_bar, &tmp_directory.path(), cue_name)
+                .await?;
+            files_for_roms(cue_bin_romfile, roms)?
+        } else if ore_romfile.is_set()? {
+            let roms: Vec<&Rom> = roms.iter().collect();
+            ore_romfile
+                .to_files(progress_bar, tmp_directory.path(), &roms)
+                .await?
+                .into_iter()
+                .zip(roms)
+                .collect()
+        } else if ore_romfile.is_rom()? {
+            let mut files = Vec::new();
+            for rom in roms {
+                let ore = match others.iter().find(|(id, _)| rom.romfile_id == Some(*id)) {
+                    Some((_, other)) => other,
+                    None => &ore_romfile,
+                };
+                files.push((
+                    ore.to_rom(progress_bar, &tmp_directory.path(), &rom.name)
+                        .await?,
+                    rom,
+                ));
+            }
+            files
+        } else {
+            let iso_romfile = ore_romfile
+                .to_iso(progress_bar, &tmp_directory.path())
+                .await?;
+            vec![(iso_romfile.romfile, rom)]
+        };
+
+        let mut archive_romfiles: Vec<ArchiveRomfile> = vec![];
+        for (file, _) in &files {
+            archive_romfiles.push(
+                file.to_archive(
+                    progress_bar,
+                    &tmp_directory.path(),
+                    &directory,
+                    &game.name,
+                    &archive_type,
+                    compression,
+                    solid,
+                )
+                .await?,
+            );
+        }
+
+        if check {
+            let mut error = false;
+            for (archive_romfile, (_, rom)) in archive_romfiles.iter().zip(&files) {
+                if archive_romfile
+                    .check(&mut transaction, progress_bar, &None, &[rom])
+                    .await
+                    .is_err()
+                {
+                    error = true;
+                    break;
+                }
+            }
+            if error {
+                print_error(progress_bar, "Integrity check failed, reverting conversion");
+                archive_romfiles
+                    .first()
+                    .unwrap()
+                    .romfile
+                    .delete(progress_bar, false)
+                    .await?;
+                continue;
+            }
+        }
+
+        let archive_romfile = &archive_romfiles.first().unwrap().romfile;
+        archive_romfile
+            .update(&mut transaction, progress_bar, romfile.id)
+            .await?;
+
+        if diff {
+            let mut sources = vec![&ore_romfile.romfile];
+            sources.extend(others.iter().map(|(_, other)| &other.romfile));
+            print_diff(
+                &mut transaction,
+                progress_bar,
+                &roms.iter().collect::<Vec<&Rom>>(),
+                &sources,
+                &[archive_romfile],
+            )
+            .await?;
+        }
+
+        // every disk's ROM in the one archive, the other OREs' romfiles gone
+        for (id, other) in &others {
+            for rom in roms.iter().filter(|rom| rom.romfile_id == Some(*id)) {
+                update_rom_romfile(&mut transaction, rom.id, Some(romfile.id)).await;
+            }
+            delete_romfile_by_id(&mut transaction, *id).await;
+            other.romfile.delete(progress_bar, false).await?;
+        }
+        ore_romfile.romfile.delete(progress_bar, false).await?;
+
+        commit_transaction(transaction).await;
+    }
+
     // convert RVZs
     for roms in rvzs.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
@@ -1267,7 +1475,12 @@ async fn to_archive(
                         .first()
                         .unwrap()
                         .romfile
-                        .create(&mut transaction, progress_bar, RomfileType::Romfile)
+                        .create(
+                            &mut transaction,
+                            progress_bar,
+                            RomfileType::Romfile,
+                            Some(system.id),
+                        )
                         .await?
                 }
             };
@@ -1361,16 +1574,8 @@ async fn to_chd(
     let (mut chds, others) =
         partition_games_by_extensions(others, &romfiles_by_id, &[CHD_EXTENSION]);
     // make sure children are converted before parents
-    chds.par_sort_by(|_, a, _, b| {
-        b.par_iter()
-            .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
-            .any(|romfile| romfile.parent_id.is_some())
-            .cmp(
-                &a.par_iter()
-                    .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
-                    .any(|romfile| romfile.parent_id.is_some()),
-            )
-    });
+    let lineage = ChdLineage::load(connection, &chds, &romfiles_by_id).await?;
+    lineage.sort(&mut chds);
 
     // convert archives
     for roms in archives.values() {
@@ -1558,7 +1763,12 @@ async fn to_chd(
                     false,
                 )
                 .await?
-                .create(&mut transaction, progress_bar, RomfileType::Romfile)
+                .create(
+                    &mut transaction,
+                    progress_bar,
+                    RomfileType::Romfile,
+                    Some(game.system_id),
+                )
                 .await?;
             update_rom_romfile(&mut transaction, cue_rom.id, Some(cue_romfile_id)).await;
             chd_romfile
@@ -1633,7 +1843,12 @@ async fn to_chd(
 
         let chd_romfile_id = chd_romfile
             .romfile
-            .create(&mut transaction, progress_bar, RomfileType::Romfile)
+            .create(
+                &mut transaction,
+                progress_bar,
+                RomfileType::Romfile,
+                Some(game.system_id),
+            )
             .await?;
         update_romfile_parent(
             &mut transaction,
@@ -1847,6 +2062,7 @@ async fn to_chd(
             if !find_romfiles_by_parent_id(&mut transaction, romfile.id)
                 .await
                 .is_empty()
+                || lineage.has_children(romfile.id)
             {
                 print_skip(progress_bar, "CHD has children, skipping");
                 continue;
@@ -2062,16 +2278,8 @@ async fn to_xso(
     let (mut chds, others) =
         partition_games_by_extensions(others, &romfiles_by_id, &[CHD_EXTENSION]);
     // make sure children are converted before parents
-    chds.par_sort_by(|_, a, _, b| {
-        b.par_iter()
-            .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
-            .any(|romfile| romfile.parent_id.is_some())
-            .cmp(
-                &a.par_iter()
-                    .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
-                    .any(|romfile| romfile.parent_id.is_some()),
-            )
-    });
+    let lineage = ChdLineage::load(connection, &chds, &romfiles_by_id).await?;
+    lineage.sort(&mut chds);
 
     // partition XSOs of the same type
     let (same_xsos, others) =
@@ -2165,6 +2373,7 @@ async fn to_xso(
         if !find_romfiles_by_parent_id(&mut transaction, romfile.id)
             .await
             .is_empty()
+            || lineage.has_children(romfile.id)
         {
             print_skip(progress_bar, "CHD has children, skipping");
             continue;
@@ -2390,7 +2599,8 @@ async fn to_nsz(
 }
 
 /// The Wii U disc formats a disc converts between, besides archives: a WUD,
-/// as `.wud` or Redump's `.iso`, a WUX, and a lossless WUA.
+/// as `.wud` or Redump's `.iso`, and a WUX (legacy lossless WUAs also
+/// convert out).
 const WUD_EXTENSIONS: &[&str] = &[WUD_EXTENSION, ISO_EXTENSION];
 
 /// Whether an archive holds a single WUD, by its rom's name.
@@ -2504,20 +2714,36 @@ async fn to_wux(
     Ok(())
 }
 
-/// WUD or WUX to WUA, lossless: it keeps what rebuilds the disc, its update
-/// partition in the system's store. A WUA has no settings, so recompressing
-/// one would change nothing.
 #[allow(clippy::too_many_arguments)]
-async fn to_wua(
+async fn to_ore(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
-    system: &System,
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
+    recompress: bool,
     diff: bool,
     check: bool,
+    compression_algorithm: &OreCompressionAlgorithm,
+    profile: &OreProfile,
+    platform: Option<&'static str>,
+    mut sink: Option<&mut StoreSink>,
 ) -> Result<()> {
-    let store = store_directory(connection, system).await?;
+    // partition games of several ROMs, of a system ore-rs takes whole: one
+    // ORE a game, its ROMs gathered from wherever they are, archives, loose
+    // files or OREs of one ROM each, as earlier versions wrote them; one
+    // already is left to recompressing
+    let (sets, roms_by_game_id): (IndexMap<i64, Vec<Rom>>, IndexMap<i64, Vec<Rom>>) =
+        roms_by_game_id.into_iter().partition(|(_, roms)| {
+            platform.is_some()
+                && roms.len() > 1
+                && !roms.iter().all(|rom| {
+                    rom.romfile_id == roms[0].romfile_id
+                        && has_extension(
+                            Path::new(&romfiles_by_id[&rom.romfile_id.unwrap()].path),
+                            ORE_EXTENSION,
+                        )
+                })
+        });
 
     // partition archives
     let (archives, others) = partition_games_by_extensions(
@@ -2526,44 +2752,484 @@ async fn to_wua(
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
 
-    // partition WUDs
-    let (wuds, others) = partition_games_by_extensions(others, &romfiles_by_id, WUD_EXTENSIONS);
+    // partition CUE/BINs
+    let (cue_bins, others) =
+        partition_games_by_all_extensions(others, &romfiles_by_id, &[CUE_EXTENSION, BIN_EXTENSION]);
 
-    // partition WUXs
-    let (wuxs, others) = partition_games_by_extensions(others, &romfiles_by_id, &[WUX_EXTENSION]);
+    // partition ISOs
+    let (isos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ISO_EXTENSION]);
+
+    // partition RVZs
+    let (rvzs, others) = partition_games_by_extensions(others, &romfiles_by_id, &[RVZ_EXTENSION]);
+
+    // partition CHDs
+    let (mut chds, others) =
+        partition_games_by_extensions(others, &romfiles_by_id, &[CHD_EXTENSION]);
+    // make sure children are converted before parents
+    let lineage = ChdLineage::load(connection, &chds, &romfiles_by_id).await?;
+    lineage.sort(&mut chds);
+
+    // partition OREs
+    let (ores, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ORE_EXTENSION]);
+    let ores = by_ore(ores, &romfiles_by_id);
+
+    // partition Wii U WUXs and WUAs
+    let (wuxs, others) =
+        partition_games_by_extensions(others, &romfiles_by_id, &[WUX_EXTENSION, WUA_EXTENSION]);
+
+    // partition Wii U titles, the files of their NUS folders
+    let (titles, others): (IndexMap<i64, Vec<Rom>>, IndexMap<i64, Vec<Rom>>) = others
+        .into_iter()
+        .partition(|(_, roms)| roms.iter().any(|rom| is_tmd_name(&rom.name)));
+
+    // partition PlayStation Network packages: a DAT entry's PKG, its
+    // licence riding with it when the DAT lists one and it is there
+    let (psns, others) = partition_games_by_extensions(others, &romfiles_by_id, &[PKG_EXTENSION]);
+
+    // partition cartridges' ROMs: every other game's, of a system ore-rs
+    // knows as a cartridge
+    let (cartridges, others) = if platform.is_some() {
+        (others, IndexMap::new())
+    } else {
+        partition_games_by_extensions(others, &romfiles_by_id, &ORE_CARTRIDGE_EXTENSIONS)
+    };
 
     // drop others
     drop(others);
 
-    // convert archives
+    // the games written into the store, until it is committed
+    let mut pending = Vec::new();
+
+    // convert games of several ROMs, each one ORE
+    for (game_id, roms) in &sets {
+        let platform = platform.expect("a set is of a system ore-rs takes whole");
+        let game = find_game_by_id(connection, *game_id).await;
+        let tmp_directory = create_tmp_directory(connection).await?;
+        let mut transaction = begin_transaction(connection).await;
+        // Every ROM under its name, in a folder named after the game
+        let mut folder = tmp_directory.path().join(&game.name);
+        create_directory(progress_bar, &folder, true).await?;
+        let mut sources: Vec<(i64, CommonRomfile)> = Vec::new();
+        for rom in roms {
+            let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+            let source = romfile.as_common(&mut transaction).await?;
+            if has_extension(&source.path, ZIP_EXTENSION)
+                || has_extension(&source.path, SEVENZIP_EXTENSION)
+            {
+                archive_to_common(&mut transaction, progress_bar, rom, romfile, &tmp_directory)
+                    .await?
+                    .inner
+                    .rename(progress_bar, &folder.join(&rom.name), true)
+                    .await?;
+            } else if has_extension(&source.path, ORE_EXTENSION) {
+                source
+                    .clone()
+                    .as_ore()?
+                    .to_rom(progress_bar, &folder, &rom.name)
+                    .await?;
+            } else {
+                copy_file(progress_bar, &source.path, &folder.join(&rom.name), true).await?;
+            }
+            if !sources.iter().any(|(id, _)| *id == romfile.id) {
+                sources.push((romfile.id, source));
+            }
+        }
+        drop(transaction);
+        // Beside its ROMs, or beside the folder they have to themselves
+        let directory = sources[0].1.path.parent().unwrap().to_path_buf();
+        let own_folder = directory
+            .file_name()
+            .is_some_and(|name| *name == *DISC_REGEX.replace(&game.name, ""));
+        let destination = match own_folder {
+            true => directory.parent().unwrap().to_path_buf(),
+            false => directory.clone(),
+        };
+        // A file already under the game's name, as an ORE of its first ROM
+        // an earlier version wrote, is replaced once the game is in
+        let path = destination.join(format!("{}.{ORE_EXTENSION}", game.name));
+        if path.exists() {
+            let renamed = tmp_directory.path().join(format!("{}.set", game.name));
+            tokio::fs::rename(&folder, &renamed).await?;
+            folder = renamed;
+        }
+        let Some(ore) = skip_unsupported(
+            progress_bar,
+            rom_set_to_ore(
+                progress_bar,
+                &folder,
+                &destination,
+                compression_algorithm,
+                profile,
+                platform,
+                sink.as_deref_mut(),
+            )
+            .await,
+        )?
+        else {
+            continue;
+        };
+        let set = Pending::Set {
+            roms: roms.iter().collect(),
+            sources,
+            ore,
+            path,
+            folder: own_folder.then_some(directory),
+        };
+        if let Some(sink) = sink.as_deref_mut() {
+            pending.push(set);
+            if sink.per_game {
+                persist_pending(connection, progress_bar, sink, &mut pending, check, diff).await?;
+            }
+            continue;
+        }
+        let mut transaction = begin_transaction(connection).await;
+        if persist_set(&mut transaction, progress_bar, set, check, diff).await? {
+            commit_transaction(transaction).await;
+        }
+    }
+
+    // convert PlayStation Network packages: the DAT entry's PKG, its
+    // licence as its second member when the DAT lists one and the library
+    // has it; one without its licence converts on its own
+    for (game_id, roms) in &psns {
+        // an entry holding more than the package and its licence is not
+        // one ore-rs can take whole
+        if roms.iter().any(|rom| {
+            let path = Path::new(&romfiles_by_id[&rom.romfile_id.unwrap()].path);
+            !has_extension(path, PKG_EXTENSION) && !has_extension(path, RAP_EXTENSION)
+        }) {
+            continue;
+        }
+        let game = find_game_by_id(connection, *game_id).await;
+        let tmp_directory = create_tmp_directory(connection).await?;
+        let mut transaction = begin_transaction(connection).await;
+        // the entry's files under the names the DAT gives them, in a
+        // folder named after the entry
+        let mut folder = tmp_directory.path().join(&game.name);
+        create_directory(progress_bar, &folder, true).await?;
+        let mut sources: Vec<(i64, CommonRomfile)> = Vec::new();
+        for rom in roms {
+            let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+            let source = romfile.as_common(&mut transaction).await?;
+            copy_file(progress_bar, &source.path, &folder.join(&rom.name), true).await?;
+            if !sources.iter().any(|(id, _)| *id == romfile.id) {
+                sources.push((romfile.id, source));
+            }
+        }
+        drop(transaction);
+        // the ORE beside the files it was made from
+        let directory = sources[0].1.path.parent().unwrap().to_path_buf();
+        let path = directory.join(format!("{}.{ORE_EXTENSION}", game.name));
+        // a file already under the entry's name, which a failed run may
+        // have left, is replaced once the entry is in
+        if path.exists() {
+            let renamed = tmp_directory.path().join(format!("{}.psn", game.name));
+            tokio::fs::rename(&folder, &renamed).await?;
+            folder = renamed;
+        }
+        let Some(ore) = skip_unsupported(
+            progress_bar,
+            psn_to_ore(
+                progress_bar,
+                &folder,
+                &directory,
+                compression_algorithm,
+                profile,
+                sink.as_deref_mut(),
+            )
+            .await,
+        )?
+        else {
+            continue;
+        };
+        let set = Pending::Set {
+            roms: roms.iter().collect(),
+            sources,
+            ore,
+            path,
+            folder: None,
+        };
+        if let Some(sink) = sink.as_deref_mut() {
+            pending.push(set);
+            if sink.per_game {
+                persist_pending(connection, progress_bar, sink, &mut pending, check, diff).await?;
+            }
+            continue;
+        }
+        let mut transaction = begin_transaction(connection).await;
+        if persist_set(&mut transaction, progress_bar, set, check, diff).await? {
+            commit_transaction(transaction).await;
+        }
+    }
+
+    // convert archives holding an ISO, a cartridge's ROM, a cue sheet and
+    // its tracks, or a Wii U title's NUS folder
     for roms in archives.values() {
-        if !holds_one_wud(roms) {
+        if roms.iter().any(|rom| is_tmd_name(&rom.name)) {
+            let rom = roms.first().unwrap();
+            let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+            let tmp_directory = create_tmp_directory(connection).await?;
+            let mut transaction = begin_transaction(connection).await;
+            let archive = romfile.as_common(&mut transaction).await?;
+            drop(transaction);
+            // Every file, its ticket too, which no DAT lists, in a folder
+            // named after the archive
+            let folder = tmp_directory.path().join(archive.path.file_stem().unwrap());
+            create_directory(progress_bar, &folder, true).await?;
+            for file in archive.as_archive(progress_bar, None).await? {
+                file.to_common(progress_bar, &folder).await?;
+            }
+            let ore_romfile = title_to_ore(
+                connection,
+                progress_bar,
+                &folder,
+                archive.path.parent().unwrap(),
+                compression_algorithm,
+                profile,
+                sink.as_deref_mut(),
+                &mut pending,
+                check,
+                diff,
+            )
+            .await?;
+            let mut transaction = begin_transaction(connection).await;
+            if persist_title(
+                &mut transaction,
+                progress_bar,
+                &roms.iter().collect::<Vec<&Rom>>(),
+                &[(romfile.id, archive)],
+                &ore_romfile,
+                None,
+                check,
+                diff,
+            )
+            .await?
+            .is_some()
+            {
+                commit_transaction(transaction).await;
+            }
+            continue;
+        }
+        let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
+            .iter()
+            .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
+        let single = (roms.len() == 1).then(|| roms.first().unwrap().name.as_str());
+        let iso = single.is_some_and(|name| name.ends_with(ISO_EXTENSION));
+        let cartridge = single.is_some_and(|name| platform.is_some() || is_cartridge(name));
+        let cd = cue_roms.len() == 1 && !bin_roms.is_empty();
+        if !iso && !cartridge && !cd {
             continue;
         }
         let tmp_directory = create_tmp_directory(connection).await?;
         let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let decoded =
-            archive_to_common(&mut transaction, progress_bar, rom, romfile, &tmp_directory).await?;
-        let Ok(wud_romfile) = decoded.inner.as_wud() else {
-            continue;
-        };
-        let wua_romfile = wud_romfile
-            .to_wua(
+        let (source, ore_romfile) = if iso || cartridge {
+            let decoded =
+                archive_to_common(&mut transaction, progress_bar, rom, romfile, &tmp_directory)
+                    .await?;
+            let destination = decoded.source.path.parent().unwrap().to_path_buf();
+            let ore_romfile = if iso {
+                decoded
+                    .inner
+                    .as_iso()?
+                    .to_ore_into(
+                        progress_bar,
+                        &destination,
+                        compression_algorithm,
+                        profile,
+                        sink.as_deref_mut(),
+                        ps3::disc_keys(&mut transaction, progress_bar, rom.game_id).await,
+                    )
+                    .await
+            } else {
+                decoded
+                    .inner
+                    .to_ore_rom(
+                        progress_bar,
+                        &destination,
+                        compression_algorithm,
+                        profile,
+                        platform,
+                        sink.as_deref_mut(),
+                    )
+                    .await
+            };
+            let Some(ore_romfile) = skip_unsupported(progress_bar, ore_romfile)? else {
+                continue;
+            };
+            if let Some(sink) = sink.as_deref_mut() {
+                drop(transaction);
+                pending.push(Pending::Game {
+                    roms: roms.iter().collect(),
+                    source: decoded.source,
+                    ore: ore_romfile,
+                    romfile_id: romfile.id,
+                });
+                if sink.per_game {
+                    persist_pending(connection, progress_bar, sink, &mut pending, check, diff)
+                        .await?;
+                }
+                continue;
+            }
+            (decoded.source, ore_romfile)
+        } else {
+            let decoded = archive_to_cue_bin(
                 &mut transaction,
                 progress_bar,
-                &decoded.source.path.parent().unwrap(),
-                &store,
-                false,
+                cue_roms.first().unwrap(),
+                &bin_roms,
+                romfile,
+                &tmp_directory,
             )
             .await?;
+            let ore_romfile = decoded
+                .inner
+                .to_ore(
+                    progress_bar,
+                    &decoded.source.path.parent().unwrap(),
+                    compression_algorithm,
+                    profile,
+                )
+                .await?;
+            (decoded.source, ore_romfile)
+        };
+        if check_and_persist(
+            &mut transaction,
+            progress_bar,
+            &roms.iter().collect::<Vec<&Rom>>(),
+            &source,
+            &ore_romfile,
+            romfile.id,
+            check,
+            diff,
+            false,
+        )
+        .await?
+        {
+            commit_transaction(transaction).await;
+        }
+    }
+
+    // convert CUE/BINs, the cue sheet into the ORE with its tracks
+    for roms in cue_bins.values() {
+        let mut transaction = begin_transaction(connection).await;
+        let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
+            .iter()
+            .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
+        let cue_bin_romfile = assemble_cue_bin(
+            &mut transaction,
+            &romfiles_by_id,
+            cue_roms.first().unwrap(),
+            &bin_roms,
+        )
+        .await?;
+        let ore_romfile = cue_bin_romfile
+            .to_ore(
+                progress_bar,
+                &cue_bin_romfile.cue_romfile.path.parent().unwrap(),
+                compression_algorithm,
+                profile,
+            )
+            .await?;
+        let roms: Vec<&Rom> = roms.iter().collect();
+
+        if check
+            && ore_romfile
+                .check(&mut transaction, progress_bar, &None, &roms)
+                .await
+                .is_err()
+        {
+            print_error(progress_bar, "Integrity check failed, reverting conversion");
+            ore_romfile.romfile.delete(progress_bar, false).await?;
+            continue;
+        }
+
+        if diff {
+            let romfiles = [
+                std::slice::from_ref(&cue_bin_romfile.cue_romfile),
+                cue_bin_romfile.bin_romfiles.as_slice(),
+            ]
+            .concat();
+            print_diff(
+                &mut transaction,
+                progress_bar,
+                &roms,
+                &romfiles.iter().collect::<Vec<&CommonRomfile>>(),
+                &[&ore_romfile.romfile],
+            )
+            .await?;
+        }
+
+        let ore_system_id = find_game_by_id(&mut transaction, roms[0].game_id)
+            .await
+            .system_id;
+        let ore_romfile_id = ore_romfile
+            .romfile
+            .create(
+                &mut transaction,
+                progress_bar,
+                RomfileType::Romfile,
+                Some(ore_system_id),
+            )
+            .await?;
+        for rom in roms {
+            let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+            update_rom_romfile(&mut transaction, rom.id, Some(ore_romfile_id)).await;
+            delete_romfile_by_id(&mut transaction, romfile.id).await;
+            romfile
+                .as_common(&mut transaction)
+                .await?
+                .delete(progress_bar, false)
+                .await?;
+        }
+
+        commit_transaction(transaction).await;
+    }
+
+    // convert ISOs
+    for roms in isos.values() {
+        let mut transaction = begin_transaction(connection).await;
+        let rom = roms.first().unwrap();
+        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+        let decoded = common_as_source(&mut transaction, romfile).await?;
+        let Some(ore_romfile) = skip_unsupported(
+            progress_bar,
+            decoded
+                .inner
+                .as_iso()?
+                .to_ore_into(
+                    progress_bar,
+                    &decoded.source.path.parent().unwrap(),
+                    compression_algorithm,
+                    profile,
+                    sink.as_deref_mut(),
+                    ps3::disc_keys(&mut transaction, progress_bar, rom.game_id).await,
+                )
+                .await,
+        )?
+        else {
+            continue;
+        };
+        if let Some(sink) = sink.as_deref_mut() {
+            drop(transaction);
+            pending.push(Pending::Game {
+                roms: roms.iter().collect(),
+                source: decoded.source,
+                ore: ore_romfile,
+                romfile_id: romfile.id,
+            });
+            if sink.per_game {
+                persist_pending(connection, progress_bar, sink, &mut pending, check, diff).await?;
+            }
+            continue;
+        }
         if check_and_persist(
             &mut transaction,
             progress_bar,
             &[rom],
             &decoded.source,
-            &wua_romfile,
+            &ore_romfile,
             romfile.id,
             check,
             diff,
@@ -2575,36 +3241,164 @@ async fn to_wua(
         }
     }
 
-    // convert WUDs and WUXs
-    for roms in wuds.values().chain(wuxs.values()) {
+    // convert RVZs, through the ISO they hold
+    for roms in rvzs.values() {
+        let tmp_directory = create_tmp_directory(connection).await?;
         let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+        let decoded = rvz_to_iso(&mut transaction, progress_bar, romfile, &tmp_directory).await?;
+        let Some(ore_romfile) = skip_unsupported(
+            progress_bar,
+            decoded
+                .inner
+                .to_ore_into(
+                    progress_bar,
+                    &decoded.source.path.parent().unwrap(),
+                    compression_algorithm,
+                    profile,
+                    sink.as_deref_mut(),
+                    Vec::new(),
+                )
+                .await,
+        )?
+        else {
+            continue;
+        };
+        if let Some(sink) = sink.as_deref_mut() {
+            drop(transaction);
+            pending.push(Pending::Game {
+                roms: roms.iter().collect(),
+                source: decoded.source,
+                ore: ore_romfile,
+                romfile_id: romfile.id,
+            });
+            if sink.per_game {
+                persist_pending(connection, progress_bar, sink, &mut pending, check, diff).await?;
+            }
+            continue;
+        }
+        if check_and_persist(
+            &mut transaction,
+            progress_bar,
+            &[rom],
+            &decoded.source,
+            &ore_romfile,
+            romfile.id,
+            check,
+            diff,
+            false,
+        )
+        .await?
+        {
+            commit_transaction(transaction).await;
+        }
+    }
+
+    // convert cartridges' ROMs, a game's one
+    let loose: Vec<&Rom> = cartridges
+        .values()
+        .filter(|roms| roms.len() == 1)
+        .flatten()
+        .collect();
+    for rom in loose {
+        let mut transaction = begin_transaction(connection).await;
+        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+        let decoded = common_as_source(&mut transaction, romfile).await?;
+        let Some(ore_romfile) = skip_unsupported(
+            progress_bar,
+            decoded
+                .inner
+                .to_ore_rom(
+                    progress_bar,
+                    &decoded.source.path.parent().unwrap(),
+                    compression_algorithm,
+                    profile,
+                    platform,
+                    sink.as_deref_mut(),
+                )
+                .await,
+        )?
+        else {
+            continue;
+        };
+        if let Some(sink) = sink.as_deref_mut() {
+            drop(transaction);
+            pending.push(Pending::Game {
+                roms: vec![rom],
+                source: decoded.source,
+                ore: ore_romfile,
+                romfile_id: romfile.id,
+            });
+            if sink.per_game {
+                persist_pending(connection, progress_bar, sink, &mut pending, check, diff).await?;
+            }
+            continue;
+        }
+        if check_and_persist(
+            &mut transaction,
+            progress_bar,
+            &[rom],
+            &decoded.source,
+            &ore_romfile,
+            romfile.id,
+            check,
+            diff,
+            false,
+        )
+        .await?
+        {
+            commit_transaction(transaction).await;
+        }
+    }
+
+    // convert Wii U WUXs, and lossless WUAs once their disc is rebuilt
+    for roms in wuxs.values() {
+        let rom = roms.first().unwrap();
+        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+        let tmp_directory = create_tmp_directory(connection).await?;
+        let mut transaction = begin_transaction(connection).await;
         let source = romfile.as_common(&mut transaction).await?;
-        let directory = source.path.parent().unwrap().to_path_buf();
-        let wua_romfile = match has_extension(&source.path, WUX_EXTENSION) {
+        let wux = match has_extension(&source.path, WUA_EXTENSION) {
             true => {
                 source
                     .clone()
-                    .as_wux()?
-                    .to_wua(&mut transaction, progress_bar, &directory, &store, false)
+                    .as_wua()?
+                    .to_wux(progress_bar, &tmp_directory.path())
                     .await?
+                    .romfile
+                    .path
             }
-            false => match source.clone().as_wud() {
-                Ok(wud_romfile) => {
-                    wud_romfile
-                        .to_wua(&mut transaction, progress_bar, &directory, &store, false)
-                        .await?
-                }
-                Err(_) => continue,
-            },
+            false => source.path.clone(),
         };
+        let ore_romfile = wiiu_to_ore(
+            progress_bar,
+            &wux,
+            source.path.parent().unwrap(),
+            compression_algorithm,
+            profile,
+            sink.as_deref_mut(),
+        )
+        .await?;
+        if let Some(sink) = sink.as_deref_mut() {
+            drop(transaction);
+            pending.push(Pending::Game {
+                roms: roms.iter().collect(),
+                source,
+                ore: ore_romfile,
+                romfile_id: romfile.id,
+            });
+            if sink.per_game {
+                persist_pending(connection, progress_bar, sink, &mut pending, check, diff).await?;
+            }
+            continue;
+        }
         if check_and_persist(
             &mut transaction,
             progress_bar,
             &[rom],
             &source,
-            &wua_romfile,
+            &ore_romfile,
             romfile.id,
             check,
             diff,
@@ -2616,7 +3410,570 @@ async fn to_wua(
         }
     }
 
+    // convert Wii U titles, each NUS folder an ORE beside it, its ticket in
+    // it
+    for roms in titles.values() {
+        let mut transaction = begin_transaction(connection).await;
+        let mut sources = Vec::with_capacity(roms.len());
+        for rom in roms {
+            let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+            sources.push((romfile.id, romfile.as_common(&mut transaction).await?));
+        }
+        drop(transaction);
+        // Loose in one folder, every one of them
+        let folder = sources[0].1.path.parent().unwrap().to_path_buf();
+        if sources
+            .iter()
+            .any(|(_, source)| source.path.parent() != Some(folder.as_path()))
+        {
+            print_skip(progress_bar, "Title files not in one folder, skipping");
+            continue;
+        }
+        let ore_romfile = title_to_ore(
+            connection,
+            progress_bar,
+            &folder,
+            folder.parent().unwrap(),
+            compression_algorithm,
+            profile,
+            sink.as_deref_mut(),
+            &mut pending,
+            check,
+            diff,
+        )
+        .await?;
+        let mut transaction = begin_transaction(connection).await;
+        if persist_title(
+            &mut transaction,
+            progress_bar,
+            &roms.iter().collect::<Vec<&Rom>>(),
+            &sources,
+            &ore_romfile,
+            Some(&folder),
+            check,
+            diff,
+        )
+        .await?
+        .is_some()
+        {
+            commit_transaction(transaction).await;
+        }
+    }
+
+    // convert CHDs: a DVD's ISO, or a CD's tracks with the cue sheet beside it
+    for roms in chds.values() {
+        // leave arcade CHDs untouched
+        if roms.iter().any(|rom| rom.disk) {
+            continue;
+        }
+        let tmp_directory = create_tmp_directory(connection).await?;
+        let mut transaction = begin_transaction(connection).await;
+        let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
+            .iter()
+            .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
+        let romfile = romfiles_by_id
+            .get(&bin_roms.first().unwrap().romfile_id.unwrap())
+            .unwrap();
+        if !find_romfiles_by_parent_id(&mut transaction, romfile.id)
+            .await
+            .is_empty()
+            || lineage.has_children(romfile.id)
+        {
+            print_skip(progress_bar, "CHD has children, skipping");
+            continue;
+        }
+        let chd_romfile = romfile_as_chd(&mut transaction, romfile).await?;
+        let ore_romfile = match chd_romfile.chd_type {
+            ChdType::Dvd => {
+                let ore_romfile = chd_romfile
+                    .to_iso(progress_bar, &tmp_directory.path())
+                    .await?
+                    .to_ore(
+                        progress_bar,
+                        &chd_romfile.romfile.path.parent().unwrap(),
+                        compression_algorithm,
+                        profile,
+                    )
+                    .await;
+                let Some(ore_romfile) = skip_unsupported(progress_bar, ore_romfile)? else {
+                    continue;
+                };
+                ore_romfile
+            }
+            ChdType::Cd => {
+                let Some(cue_rom) = cue_roms.first() else {
+                    print_skip(progress_bar, "No CUE file, skipping");
+                    continue;
+                };
+                // the DAT's cue sheet, beside the tracks under its names
+                let cue_romfile = romfiles_by_id
+                    .get(&cue_rom.romfile_id.unwrap())
+                    .unwrap()
+                    .as_common(&mut transaction)
+                    .await?;
+                let extracted = chd_romfile
+                    .to_cue_bin(progress_bar, &tmp_directory.path(), None, &bin_roms, true)
+                    .await?;
+                extracted.cue_romfile.delete(progress_bar, true).await?;
+                let mut bin_romfiles = vec![];
+                for (bin_romfile, bin_rom) in extracted.bin_romfiles.into_iter().zip(&bin_roms) {
+                    bin_romfiles.push(
+                        bin_romfile
+                            .rename(
+                                progress_bar,
+                                &tmp_directory.path().join(&bin_rom.name),
+                                true,
+                            )
+                            .await?,
+                    );
+                }
+                let cue_path = tmp_directory.path().join(&cue_rom.name);
+                tokio::fs::copy(&cue_romfile.path, &cue_path).await?;
+                CommonRomfile::from_path(&cue_path)?
+                    .as_cue_bin(bin_romfiles)?
+                    .to_ore(
+                        progress_bar,
+                        &chd_romfile.romfile.path.parent().unwrap(),
+                        compression_algorithm,
+                        profile,
+                    )
+                    .await?
+            }
+            _ => {
+                print_skip(progress_bar, "Unsupported CHD type, skipping");
+                continue;
+            }
+        };
+        let roms: Vec<&Rom> = roms.iter().collect();
+        if check
+            && ore_romfile
+                .check(&mut transaction, progress_bar, &None, &roms)
+                .await
+                .is_err()
+        {
+            print_error(progress_bar, "Integrity check failed, reverting conversion");
+            ore_romfile.romfile.delete(progress_bar, false).await?;
+            continue;
+        }
+        if diff {
+            print_diff(
+                &mut transaction,
+                progress_bar,
+                &roms,
+                &[&chd_romfile.romfile],
+                &[&ore_romfile.romfile],
+            )
+            .await?;
+        }
+        ore_romfile
+            .romfile
+            .update(&mut transaction, progress_bar, romfile.id)
+            .await?;
+        update_romfile_parent(&mut transaction, romfile.id, None).await;
+        // the cue sheet is in the ORE now
+        for cue_rom in cue_roms {
+            let cue_romfile = romfiles_by_id.get(&cue_rom.romfile_id.unwrap()).unwrap();
+            update_rom_romfile(&mut transaction, cue_rom.id, Some(romfile.id)).await;
+            delete_romfile_by_id(&mut transaction, cue_romfile.id).await;
+            cue_romfile
+                .as_common(&mut transaction)
+                .await?
+                .delete(progress_bar, false)
+                .await?;
+        }
+        chd_romfile.romfile.delete(progress_bar, false).await?;
+
+        commit_transaction(transaction).await;
+    }
+
+    // recompress OREs
+    if recompress {
+        for roms in ores.values() {
+            let tmp_directory = create_tmp_directory(connection).await?;
+            let mut transaction = begin_transaction(connection).await;
+            let romfile = romfiles_by_id
+                .get(&roms.first().unwrap().romfile_id.unwrap())
+                .unwrap();
+            let source = romfile.as_common(&mut transaction).await?.as_ore()?;
+            let new_ore_romfile = if source.is_title()? {
+                // its NUS folder, under the ORE's name, written again: with
+                // the ticket kept for it since, if the ORE has none
+                let folder = tmp_directory
+                    .path()
+                    .join(source.romfile.path.file_stem().unwrap());
+                source.extract_files(progress_bar, &folder).await?;
+                title_to_ore(
+                    &mut transaction,
+                    progress_bar,
+                    &folder,
+                    tmp_directory.path(),
+                    compression_algorithm,
+                    profile,
+                    None,
+                    &mut pending,
+                    check,
+                    diff,
+                )
+                .await?
+            } else if source.is_set()? {
+                // its ROMs, under the ORE's name, written again
+                let folder = tmp_directory
+                    .path()
+                    .join(source.romfile.path.file_stem().unwrap());
+                source.extract_files(progress_bar, &folder).await?;
+                rom_set_to_ore(
+                    progress_bar,
+                    &folder,
+                    tmp_directory.path(),
+                    compression_algorithm,
+                    profile,
+                    platform.context("A game of several ROMs of a system ORE takes no ROMs of")?,
+                    None,
+                )
+                .await?
+            } else if source.is_cd()? {
+                source
+                    .to_cue_bin_files(progress_bar, &tmp_directory.path(), None)
+                    .await?
+                    .to_ore(
+                        progress_bar,
+                        &tmp_directory.path(),
+                        compression_algorithm,
+                        profile,
+                    )
+                    .await?
+            } else if source.is_rom()? {
+                let rom = roms.first().unwrap();
+                source
+                    .to_rom(progress_bar, &tmp_directory.path(), &rom.name)
+                    .await?
+                    .to_ore_rom(
+                        progress_bar,
+                        &tmp_directory.path(),
+                        compression_algorithm,
+                        profile,
+                        platform,
+                        None,
+                    )
+                    .await?
+            } else {
+                source
+                    .to_iso(progress_bar, &tmp_directory.path())
+                    .await?
+                    .to_ore(
+                        progress_bar,
+                        &tmp_directory.path(),
+                        compression_algorithm,
+                        profile,
+                    )
+                    .await?
+            };
+            if check_and_persist(
+                &mut transaction,
+                progress_bar,
+                &roms.iter().collect::<Vec<&Rom>>(),
+                &source.romfile,
+                &new_ore_romfile,
+                romfile.id,
+                check,
+                diff,
+                true,
+            )
+            .await?
+            {
+                commit_transaction(transaction).await;
+            }
+        }
+    }
+
+    // the games written into the store, once it is committed
+    if let Some(sink) = sink {
+        persist_pending(connection, progress_bar, sink, &mut pending, check, diff).await?;
+    }
+
     Ok(())
+}
+
+/// A game written into the store, checked and persisted once its batch is
+/// committed: its ORE, of one file or of a set of several.
+enum Pending<'a> {
+    Game {
+        roms: Vec<&'a Rom>,
+        source: CommonRomfile,
+        ore: OreRomfile,
+        romfile_id: i64,
+    },
+    /// A game of several ROMs, from the files `sources`, by romfile ID:
+    /// its ORE, to be named `path`, and the folder its ROMs had to
+    /// themselves, if any.
+    Set {
+        roms: Vec<&'a Rom>,
+        sources: Vec<(i64, CommonRomfile)>,
+        ore: OreRomfile,
+        path: PathBuf,
+        folder: Option<PathBuf>,
+    },
+}
+
+/// Commit `sink`, landing the thin OREs of `pending`, then check and
+/// persist each game a transaction at a time, as a standalone ORE is.
+async fn persist_pending(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    sink: &mut StoreSink,
+    pending: &mut Vec<Pending<'_>>,
+    check: bool,
+    diff: bool,
+) -> Result<()> {
+    sink.commit(progress_bar).await?;
+    for game in pending.drain(..) {
+        let mut transaction = begin_transaction(connection).await;
+        let persisted = match game {
+            Pending::Game {
+                roms,
+                source,
+                ore,
+                romfile_id,
+            } => {
+                check_and_persist(
+                    &mut transaction,
+                    progress_bar,
+                    &roms,
+                    &source,
+                    &ore,
+                    romfile_id,
+                    check,
+                    diff,
+                    false,
+                )
+                .await?
+            }
+            set @ Pending::Set { .. } => {
+                persist_set(&mut transaction, progress_bar, set, check, diff).await?
+            }
+        };
+        if persisted {
+            commit_transaction(transaction).await;
+        }
+    }
+    Ok(())
+}
+
+/// Persist a game of several ROMs, `set`, as a title is: its ORE checked
+/// against its ROMs, which then point at it, the files it was made from
+/// deleted, and the ORE named after the game once their names are free.
+async fn persist_set(
+    transaction: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    set: Pending<'_>,
+    check: bool,
+    diff: bool,
+) -> Result<bool> {
+    let Pending::Set {
+        roms,
+        sources,
+        ore,
+        path,
+        folder,
+    } = set
+    else {
+        unreachable!("a set")
+    };
+    let Some(ore_romfile_id) = persist_title(
+        transaction,
+        progress_bar,
+        &roms,
+        &sources,
+        &ore,
+        folder.as_deref(),
+        check,
+        diff,
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+    if ore.romfile.path != path {
+        if path.exists() {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "\"{}\" is taken, \"{}\" kept under its name",
+                    path.display(),
+                    ore.romfile
+                ),
+            );
+        } else {
+            ore.romfile
+                .rename(progress_bar, &path, true)
+                .await?
+                .update(transaction, progress_bar, ore_romfile_id)
+                .await?;
+        }
+    }
+    Ok(true)
+}
+
+/// A Wii U title's NUS `folder` into an ORE in `destination_directory`;
+/// into `sink`'s store when there is one, which is then committed with the
+/// games pending, so the title's ORE is in place to be persisted. A folder
+/// without its ticket takes the one kept for its title, if any, for the
+/// time it is read.
+#[allow(clippy::too_many_arguments)]
+async fn title_to_ore(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    folder: &Path,
+    destination_directory: &Path,
+    compression_algorithm: &OreCompressionAlgorithm,
+    profile: &OreProfile,
+    mut sink: Option<&mut StoreSink>,
+    pending: &mut Vec<Pending<'_>>,
+    check: bool,
+    diff: bool,
+) -> Result<OreRomfile> {
+    let mut borrowed = None;
+    if wux_rs::ticket_path(folder).is_none()
+        && let Some(tmd) = wux_rs::tmd_path(folder)
+    {
+        let title_id = wux_rs::parse_tmd(&std::fs::read(&tmd)?)?.title_id;
+        if let Some(ticket) = stored_ticket(connection, title_id).await? {
+            let path = folder.join("title.tik");
+            std::fs::copy(&ticket, &path)?;
+            borrowed = Some(path);
+        }
+    }
+    let result = wiiu_to_ore(
+        progress_bar,
+        folder,
+        destination_directory,
+        compression_algorithm,
+        profile,
+        sink.as_deref_mut(),
+    )
+    .await;
+    if let Some(path) = borrowed {
+        std::fs::remove_file(path)?;
+    }
+    let ore_romfile = result?;
+    if let Some(sink) = sink {
+        persist_pending(connection, progress_bar, sink, pending, check, diff).await?;
+    }
+    Ok(ore_romfile)
+}
+
+/// Check a Wii U title's ORE, or a set's, against its `roms`, then point
+/// them at it and delete the files it was made from, `sources`, by romfile
+/// ID; and their `folder`, once empty: a title's ticket, which no ROM
+/// names, stays. The ORE's romfile ID, or none when it failed its check.
+#[allow(clippy::too_many_arguments)]
+async fn persist_title(
+    transaction: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    roms: &[&Rom],
+    sources: &[(i64, CommonRomfile)],
+    ore_romfile: &OreRomfile,
+    folder: Option<&Path>,
+    check: bool,
+    diff: bool,
+) -> Result<Option<i64>> {
+    let system_id = match roms.first() {
+        Some(rom) => Some(find_game_by_id(transaction, rom.game_id).await.system_id),
+        None => None,
+    };
+    if check
+        && ore_romfile
+            .check(transaction, progress_bar, &None, roms)
+            .await
+            .is_err()
+    {
+        print_error(progress_bar, "Integrity check failed, reverting conversion");
+        ore_romfile.romfile.delete(progress_bar, false).await?;
+        return Ok(None);
+    }
+    if diff {
+        print_diff(
+            transaction,
+            progress_bar,
+            roms,
+            &sources.iter().map(|(_, source)| source).collect::<Vec<_>>(),
+            &[&ore_romfile.romfile],
+        )
+        .await?;
+    }
+    let ore_romfile_id = ore_romfile
+        .romfile
+        .create(transaction, progress_bar, RomfileType::Romfile, system_id)
+        .await?;
+    for rom in roms {
+        update_rom_romfile(transaction, rom.id, Some(ore_romfile_id)).await;
+    }
+    for (romfile_id, source) in sources {
+        delete_romfile_by_id(transaction, *romfile_id).await;
+        source.delete(progress_bar, false).await?;
+    }
+    if let Some(folder) = folder
+        && std::fs::read_dir(folder)?.next().is_none()
+    {
+        remove_directory(progress_bar, &folder, false).await?;
+    }
+    Ok(Some(ore_romfile_id))
+}
+
+/// Whether `name` is a cartridge's ROM ORE takes, by its extension.
+fn is_cartridge(name: &str) -> bool {
+    std::path::Path::new(name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            ORE_CARTRIDGE_EXTENSIONS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(extension))
+        })
+}
+
+/// The ORE written, or `None` for a disc ore-rs does not take, such as an
+/// ISO of another system, which is skipped rather than failing the run.
+fn skip_unsupported(
+    progress_bar: &ProgressBar,
+    result: Result<OreRomfile>,
+) -> Result<Option<OreRomfile>> {
+    match result {
+        Err(error)
+            if matches!(
+                error.downcast_ref::<ore_rs::Error>(),
+                Some(ore_rs::Error::Unsupported(_))
+            ) =>
+        {
+            print_skip(progress_bar, &format!("{error:#}, skipping"));
+            Ok(None)
+        }
+        result => result.map(Some),
+    }
+}
+
+/// Pair a CD's files with the ROMs they are: the cue sheet with the cue's
+/// ROM, each track with the ROM of its name.
+fn files_for_roms(
+    cue_bin_romfile: CueBinRomfile,
+    roms: &[Rom],
+) -> Result<Vec<(CommonRomfile, &Rom)>> {
+    let mut files = vec![];
+    let mut bin_romfiles = cue_bin_romfile.bin_romfiles;
+    for rom in roms {
+        if rom.name.ends_with(CUE_EXTENSION) {
+            files.push((cue_bin_romfile.cue_romfile.clone(), rom));
+            continue;
+        }
+        let Some(index) = bin_romfiles
+            .iter()
+            .position(|file| file.path.file_name().unwrap().to_str() == Some(&rom.name))
+        else {
+            bail!("\"{}\" is not in the ORE", rom.name);
+        };
+        files.push((bin_romfiles.swap_remove(index), rom));
+    }
+    Ok(files)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2781,22 +4138,18 @@ async fn to_original(
     let (mut chds, others) =
         partition_games_by_extensions(others, &romfiles_by_id, &[CHD_EXTENSION]);
     // make sure children are converted before parents
-    chds.par_sort_by(|_, a, _, b| {
-        b.par_iter()
-            .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
-            .any(|romfile| romfile.parent_id.is_some())
-            .cmp(
-                &a.par_iter()
-                    .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
-                    .any(|romfile| romfile.parent_id.is_some()),
-            )
-    });
+    let lineage = ChdLineage::load(connection, &chds, &romfiles_by_id).await?;
+    lineage.sort(&mut chds);
 
     // partition CSOs
     let (csos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[CSO_EXTENSION]);
 
     // partition NSZs
     let (nszs, others) = partition_games_by_extensions(others, &romfiles_by_id, &[NSZ_EXTENSION]);
+
+    // partition OREs
+    let (ores, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ORE_EXTENSION]);
+    let ores = by_ore(ores, &romfiles_by_id);
 
     // partition RVZs
     let (rvzs, others) = partition_games_by_extensions(others, &romfiles_by_id, &[RVZ_EXTENSION]);
@@ -2901,7 +4254,12 @@ async fn to_original(
             .collect::<Vec<(&CommonRomfile, &&Rom)>>()
         {
             let romfile_id = common_romfile
-                .create(&mut transaction, progress_bar, RomfileType::Romfile)
+                .create(
+                    &mut transaction,
+                    progress_bar,
+                    RomfileType::Romfile,
+                    Some(system.id),
+                )
                 .await?;
             update_rom_romfile(&mut transaction, rom.id, Some(romfile_id)).await;
         }
@@ -2939,6 +4297,7 @@ async fn to_original(
         if !find_romfiles_by_parent_id(&mut transaction, romfile.id)
             .await
             .is_empty()
+            || lineage.has_children(romfile.id)
         {
             print_skip(progress_bar, "CHD has children, skipping");
             continue;
@@ -3006,7 +4365,12 @@ async fn to_original(
                     .collect::<Vec<(&CommonRomfile, &&Rom)>>()
                 {
                     let romfile_id = bin_romfile
-                        .create(&mut transaction, progress_bar, RomfileType::Romfile)
+                        .create(
+                            &mut transaction,
+                            progress_bar,
+                            RomfileType::Romfile,
+                            Some(system.id),
+                        )
                         .await?;
                     update_rom_romfile(&mut transaction, bin_rom.id, Some(romfile_id)).await;
                 }
@@ -3163,6 +4527,134 @@ async fn to_original(
         }
     }
 
+    // convert OREs
+    for roms in ores.values() {
+        let mut transaction = begin_transaction(connection).await;
+        let rom = roms.first().unwrap();
+        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+        let ore_romfile = romfile.as_common(&mut transaction).await?.as_ore()?;
+        let directory = ore_romfile.romfile.path.parent().unwrap();
+        if ore_romfile.is_folder()? {
+            // a Wii U title's NUS folder, or a set's ROMs, in a folder named
+            // after its ORE, a romfile a file, a title's ticket beside them
+            let folder = directory.join(ore_romfile.romfile.path.file_stem().unwrap());
+            let roms: Vec<&Rom> = roms.iter().collect();
+            let files = ore_romfile.to_files(progress_bar, &folder, &roms).await?;
+            let mut error = false;
+            if check {
+                for (file, rom) in files.iter().zip(&roms) {
+                    if file
+                        .check(&mut transaction, progress_bar, &None, &[rom])
+                        .await
+                        .is_err()
+                    {
+                        error = true;
+                        break;
+                    }
+                }
+            }
+            if error {
+                print_error(progress_bar, "Integrity check failed, reverting conversion");
+                remove_directory(progress_bar, &folder, false).await?;
+                continue;
+            }
+            for (file, rom) in files.iter().zip(&roms) {
+                let romfile_id = file
+                    .create(
+                        &mut transaction,
+                        progress_bar,
+                        RomfileType::Romfile,
+                        Some(system.id),
+                    )
+                    .await?;
+                update_rom_romfile(&mut transaction, rom.id, Some(romfile_id)).await;
+            }
+            delete_romfile_by_id(&mut transaction, romfile.id).await;
+            ore_romfile.romfile.delete(progress_bar, false).await?;
+            commit_transaction(transaction).await;
+            continue;
+        }
+        if !ore_romfile.is_cd()? {
+            // a cartridge's ROM under its name, a package as the CDN
+            // served it, a disc image as an ISO
+            let original = if ore_romfile.is_rom()? || ore_romfile.is_package()? {
+                ore_romfile
+                    .to_rom(progress_bar, &directory, &rom.name)
+                    .await?
+            } else {
+                ore_romfile.to_iso(progress_bar, &directory).await?.romfile
+            };
+            if check_and_persist(
+                &mut transaction,
+                progress_bar,
+                &[rom],
+                &ore_romfile.romfile,
+                &original,
+                romfile.id,
+                check,
+                false,
+                false,
+            )
+            .await?
+            {
+                commit_transaction(transaction).await;
+            }
+            continue;
+        }
+
+        // a CD's cue sheet and tracks, a romfile each
+        let cue_name = roms
+            .iter()
+            .find(|rom| rom.name.ends_with(CUE_EXTENSION))
+            .map(|rom| rom.name.as_str());
+        let cue_bin_romfile = ore_romfile
+            .to_cue_bin_files(progress_bar, &directory, cue_name)
+            .await?;
+        // a cue sheet unlike the DAT's, which no ROM points to, goes
+        if cue_name.is_none() {
+            cue_bin_romfile
+                .cue_romfile
+                .delete(progress_bar, false)
+                .await?;
+        }
+        let files = files_for_roms(cue_bin_romfile, roms)?;
+        if check {
+            let mut error = false;
+            for (file, rom) in &files {
+                if file
+                    .check(&mut transaction, progress_bar, &None, &[rom])
+                    .await
+                    .is_err()
+                {
+                    error = true;
+                    break;
+                }
+            }
+            if error {
+                print_error(progress_bar, "Integrity check failed, reverting conversion");
+                for (file, _) in &files {
+                    file.delete(progress_bar, false).await?;
+                }
+                continue;
+            }
+        }
+        for (file, rom) in &files {
+            let romfile_id = file
+                .create(
+                    &mut transaction,
+                    progress_bar,
+                    RomfileType::Romfile,
+                    Some(system.id),
+                )
+                .await?;
+            update_rom_romfile(&mut transaction, rom.id, Some(romfile_id)).await;
+        }
+        delete_romfile_by_id(&mut transaction, romfile.id).await;
+        ore_romfile.romfile.delete(progress_bar, false).await?;
+
+        commit_transaction(transaction).await;
+    }
+
     // convert RVZs
     for roms in rvzs.values() {
         let mut transaction = begin_transaction(connection).await;
@@ -3248,118 +4740,4 @@ async fn print_diff(
 }
 
 #[cfg(test)]
-mod test_chd_parents_to_chd_should_not_touch_parent;
-#[cfg(test)]
-mod test_chd_parents_to_iso;
-#[cfg(test)]
-mod test_cso_to_chd;
-#[cfg(test)]
-mod test_cso_to_cso;
-#[cfg(test)]
-mod test_cso_to_iso;
-#[cfg(test)]
-mod test_cso_to_sevenzip_iso;
-#[cfg(test)]
-mod test_cso_to_zso;
-#[cfg(test)]
-mod test_iso_chd_to_chd;
-#[cfg(test)]
-mod test_iso_chd_to_cso;
-#[cfg(test)]
-mod test_iso_chd_to_iso;
-#[cfg(test)]
-mod test_iso_chd_to_sevenzip_iso;
-#[cfg(test)]
-mod test_iso_chd_to_zso;
-#[cfg(test)]
-mod test_iso_to_chd;
-#[cfg(test)]
-mod test_iso_to_chd_parents;
-#[cfg(test)]
-mod test_iso_to_cso;
-#[cfg(test)]
-mod test_iso_to_rvz;
-#[cfg(test)]
-mod test_iso_to_zso;
-#[cfg(test)]
-mod test_multiple_tracks_chd_to_chd;
-#[cfg(test)]
-mod test_multiple_tracks_chd_to_cso_should_do_nothing;
-#[cfg(test)]
-mod test_multiple_tracks_chd_to_cue_bin;
-#[cfg(test)]
-mod test_multiple_tracks_chd_to_sevenzip_cue_bin;
-#[cfg(test)]
-mod test_multiple_tracks_chd_to_zso_should_do_nothing;
-#[cfg(test)]
-mod test_multiple_tracks_cue_bin_to_chd;
-#[cfg(test)]
-mod test_nus_sevenzip_to_original;
-#[cfg(test)]
-mod test_nus_to_sevenzip;
-#[cfg(test)]
-mod test_original_to_sevenzip;
-#[cfg(test)]
-mod test_original_to_sevenzip_zstd;
-#[cfg(test)]
-mod test_original_to_zip;
-#[cfg(test)]
-mod test_original_to_zip_multiple_roms;
-#[cfg(test)]
-mod test_original_to_zip_with_correct_name;
-#[cfg(test)]
-mod test_original_to_zip_with_incorrect_name;
-#[cfg(test)]
-mod test_original_to_zip_zstd;
-#[cfg(test)]
-mod test_rvz_to_iso;
-#[cfg(test)]
-mod test_rvz_to_rvz;
-#[cfg(test)]
-mod test_rvz_to_sevenzip_iso;
-#[cfg(test)]
-mod test_sevenzip_iso_to_chd;
-#[cfg(test)]
-mod test_sevenzip_iso_to_cso;
-#[cfg(test)]
-mod test_sevenzip_iso_to_zso;
-#[cfg(test)]
-mod test_sevenzip_multiple_tracks_cue_bin_to_chd;
-#[cfg(test)]
-mod test_sevenzip_to_original;
-#[cfg(test)]
-mod test_sevenzip_to_sevenzip;
-#[cfg(test)]
-mod test_sevenzip_to_zip;
-#[cfg(test)]
-mod test_sevenzip_to_zip_multiple_files;
-#[cfg(test)]
-mod test_wua_to_original;
-#[cfg(test)]
-mod test_wua_to_wux;
-#[cfg(test)]
-mod test_wud_to_wux;
-#[cfg(test)]
-mod test_wux_to_sevenzip_wud;
-#[cfg(test)]
-mod test_wux_to_wua;
-#[cfg(test)]
-mod test_wux_to_wud;
-#[cfg(test)]
-mod test_zip_to_original;
-#[cfg(test)]
-mod test_zip_to_sevenzip;
-#[cfg(test)]
-mod test_zip_to_zip;
-#[cfg(test)]
-mod test_zip_to_zip_should_do_nothing;
-#[cfg(test)]
-mod test_zso_to_chd;
-#[cfg(test)]
-mod test_zso_to_cso;
-#[cfg(test)]
-mod test_zso_to_iso;
-#[cfg(test)]
-mod test_zso_to_sevenzip_iso;
-#[cfg(test)]
-mod test_zso_to_zso;
+mod tests;

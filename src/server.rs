@@ -1,3 +1,4 @@
+use super::common::resolve_romfile_path;
 use super::database::*;
 use super::import_dats::{ImportDatResult, process_dat_upload};
 use super::import_irds;
@@ -5,7 +6,7 @@ use super::import_patches::{import_patch, parse_patch};
 use super::mcp::WRITE_LOCK;
 use super::mutation::Mutation;
 use super::progress::*;
-use super::query::{GameLoader, QueryRoot, RomfileLoader, SystemLoader};
+use super::query::{GameLoader, QueryRoot, RomfileLoader, StoreIndexLoader, SystemLoader};
 use anyhow::{Result, bail};
 use async_graphql::dataloader::DataLoader;
 use async_graphql::{EmptySubscription, Schema};
@@ -21,14 +22,11 @@ use axum::{
 };
 use clap::{Arg, ArgMatches, Command};
 use futures::stream::Stream;
-use http_types::Mime;
-use http_types::mime::{BYTE_STREAM, HTML};
 use rust_embed::RustEmbed;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::sqlite::SqlitePool;
 use std::convert::Infallible;
-use std::path::PathBuf;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
@@ -38,6 +36,9 @@ use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
 #[cfg(debug_assertions)]
 use tower_http::cors::{Any, CorsLayer};
+// CORS is for the dev server only, but cargo can't gate a dependency on the profile
+#[cfg(not(debug_assertions))]
+use tower_http as _;
 
 #[derive(RustEmbed)]
 #[folder = "target/assets"]
@@ -112,31 +113,17 @@ pub fn subcommand() -> Command {
 
 async fn serve_index() -> Response<Body> {
     Response::builder()
-        .header(header::CONTENT_TYPE, HTML.to_string())
+        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
         .body(Body::from(Assets::get("index.html").unwrap().data.to_vec()))
         .unwrap()
 }
 
 async fn serve_asset(Path(path): Path<String>) -> Response<Body> {
     match Assets::get(&path) {
-        Some(file) => {
-            let mime = Mime::sniff(file.data.as_ref())
-                .or_else(|err| {
-                    Mime::from_extension(
-                        std::path::Path::new(&path)
-                            .extension()
-                            .unwrap()
-                            .to_str()
-                            .unwrap(),
-                    )
-                    .ok_or(err)
-                })
-                .unwrap_or(BYTE_STREAM);
-            Response::builder()
-                .header(header::CONTENT_TYPE, mime.to_string())
-                .body(Body::from(file.data.to_vec()))
-                .unwrap()
-        }
+        Some(file) => Response::builder()
+            .header(header::CONTENT_TYPE, file.metadata.mimetype())
+            .body(Body::from(file.data.to_vec()))
+            .unwrap(),
         None => Response::builder()
             .status(StatusCode::NOT_FOUND)
             .body(Body::from(vec![]))
@@ -171,18 +158,15 @@ async fn shutdown_signal(pool: SqlitePool, cancel: CancellationToken) {
     cancel.cancel();
 }
 
-pub async fn main(pool: SqlitePool, matches: &ArgMatches) -> Result<()> {
-    // Create broadcast channel for SSE
-    let (sse_tx, _) = broadcast::channel::<SseMessage>(100);
-    let cancel = CancellationToken::new();
-
-    let state = AppState {
-        pool: pool.clone(),
-        sse_tx: sse_tx.clone(),
-        cancel: cancel.clone(),
-    };
-
-    let schema = Schema::build(QueryRoot, Mutation, EmptySubscription)
+/// The GraphQL schema: a loader per row type, one store index loader
+/// shared by every request so a sizes query parses a store's index once,
+/// the pool and the SSE channel.
+fn build_schema(
+    pool: SqlitePool,
+    sse_tx: broadcast::Sender<SseMessage>,
+    store_index_loader: StoreIndexLoader,
+) -> Schema<QueryRoot, Mutation, EmptySubscription> {
+    Schema::build(QueryRoot, Mutation, EmptySubscription)
         .data(DataLoader::new(
             SystemLoader::new(pool.clone()),
             tokio::task::spawn,
@@ -195,9 +179,28 @@ pub async fn main(pool: SqlitePool, matches: &ArgMatches) -> Result<()> {
             RomfileLoader::new(pool.clone()),
             tokio::task::spawn,
         ))
-        .data(pool.clone())
-        .data(sse_tx.clone())
-        .finish();
+        .data(DataLoader::new(store_index_loader, tokio::task::spawn))
+        .data(pool)
+        .data(sse_tx)
+        .finish()
+}
+
+pub async fn main(pool: SqlitePool, matches: &ArgMatches) -> Result<()> {
+    // Create broadcast channel for SSE
+    let (sse_tx, _) = broadcast::channel::<SseMessage>(100);
+    let cancel = CancellationToken::new();
+
+    let state = AppState {
+        pool: pool.clone(),
+        sse_tx: sse_tx.clone(),
+        cancel: cancel.clone(),
+    };
+
+    let schema = build_schema(
+        pool.clone(),
+        sse_tx.clone(),
+        StoreIndexLoader::new(pool.clone()),
+    );
 
     let app = Router::new()
         .route("/graphql", post_service(GraphQL::new(schema)))
@@ -828,26 +831,8 @@ async fn download_romfile(Path(id): Path<i64>, State(state): State<AppState>) ->
         Err(e) => return unavailable(e),
     };
 
-    let rom_directory = match find_setting_by_key(&mut connection, "ROM_DIRECTORY", None).await {
-        Some(setting) => match setting.value {
-            Some(value) => value,
-            None => {
-                return Response::builder()
-                    .status(StatusCode::INTERNAL_SERVER_ERROR)
-                    .body(Body::empty())
-                    .unwrap();
-            }
-        },
-        None => {
-            return Response::builder()
-                .status(StatusCode::INTERNAL_SERVER_ERROR)
-                .body(Body::empty())
-                .unwrap();
-        }
-    };
-
     let romfile = find_romfile_by_id(&mut connection, id).await;
-    let file_path = PathBuf::from(&rom_directory).join(&romfile.path);
+    let file_path = resolve_romfile_path(&mut connection, romfile.system_id, &romfile.path).await;
 
     let file = match tokio::fs::File::open(&file_path).await {
         Ok(f) => f,
@@ -869,7 +854,7 @@ async fn download_romfile(Path(id): Path<i64>, State(state): State<AppState>) ->
     let body = Body::from_stream(stream);
 
     Response::builder()
-        .header(header::CONTENT_TYPE, BYTE_STREAM.to_string())
+        .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(header::CONTENT_DISPOSITION, content_disposition)
         .body(body)
         .unwrap()
@@ -1113,10 +1098,4 @@ async fn sse_handler(
 }
 
 #[cfg(test)]
-mod test_mutations;
-#[cfg(test)]
-mod test_queries;
-#[cfg(test)]
-mod test_server;
-#[cfg(test)]
-mod test_uploads;
+mod tests;

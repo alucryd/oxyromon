@@ -3,9 +3,13 @@ use cfg_if::cfg_if;
 use itertools::Itertools;
 use sqlx::migrate::Migrator;
 use sqlx::prelude::*;
-use sqlx::sqlite::{SqliteConnection, SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteConnection, SqliteLockingMode, SqlitePool, SqlitePoolOptions,
+    SqliteSynchronous,
+};
 use sqlx::{Acquire, AssertSqlSafe, Sqlite, Transaction};
 use std::convert::TryFrom;
+use std::str::FromStr;
 use std::time::Duration;
 
 static MIGRATOR: Migrator = sqlx::migrate!();
@@ -14,51 +18,41 @@ pub async fn establish_connection(url: &str) -> SqlitePool {
     #[allow(clippy::needless_late_init)]
     let max_connections: u32;
     #[allow(clippy::needless_late_init)]
-    let locking_mode: &str;
+    let locking_mode: SqliteLockingMode;
     cfg_if! {
         // long-lived processes — the web server and the MCP server — need a
         // real pool and must not hold the database with EXCLUSIVE locking
         if #[cfg(any(feature = "server", feature = "mcp"))] {
             max_connections = 5;
-            locking_mode = "NORMAL";
+            locking_mode = SqliteLockingMode::Normal;
         } else {
             max_connections = 1;
-            locking_mode = "EXCLUSIVE";
+            locking_mode = SqliteLockingMode::Exclusive;
         }
     }
+
+    // these pragmas only last for the connection they run on, so they go in
+    // the connect options, which the pool applies to every connection it opens
+    let options = SqliteConnectOptions::from_str(url)
+        .unwrap_or_else(|_| panic!("Error parsing {}", url))
+        .foreign_keys(true)
+        .locking_mode(locking_mode)
+        .synchronous(SqliteSynchronous::Normal)
+        .pragma("temp_store", "MEMORY")
+        .pragma("mmap_size", "268435456")
+        .pragma("cache_size", "10000");
 
     let pool = SqlitePoolOptions::new()
         .min_connections(1)
         .max_connections(max_connections)
         .acquire_timeout(Duration::from_secs(5))
-        .connect(url)
+        .connect_with(options)
         .await
         .unwrap_or_else(|_| panic!("Error connecting to {}", url));
 
-    pool.execute("PRAGMA foreign_keys = ON;")
-        .await
-        .expect("Failed to set PRAGMA foreign_keys");
-    pool.execute(AssertSqlSafe(format!(
-        "PRAGMA locking_mode = {};",
-        locking_mode
-    )))
-    .await
-    .expect("Failed to set PRAGMA locking_mode");
     pool.execute("PRAGMA journal_mode = WAL;")
         .await
         .expect("Failed to set PRAGMA journal_mode");
-    pool.execute("PRAGMA synchronous = NORMAL;")
-        .await
-        .expect("Failed to set PRAGMA synchronous");
-    pool.execute("PRAGMA temp_store = MEMORY;")
-        .await
-        .expect("Failed to set PRAGMA temp_store");
-    pool.execute("PRAGMA mmap_size = 268435456;")
-        .await
-        .expect("Failed to set PRAGMA mmap_size");
-    pool.execute("PRAGMA cache_size = 10000;")
-        .await
-        .expect("Failed to set PRAGMA cache_size");
     pool.execute("PRAGMA auto_vacuum = INCREMENTAL;")
         .await
         .expect("Failed to set PRAGMA auto_vacuum");
@@ -596,6 +590,14 @@ pub async fn update_jbfolder_games_completion_by_system_id(
         "
         UPDATE games
         SET completion = CASE
+            -- the disc whole, as its ISO
+            WHEN EXISTS (
+                SELECT 1
+                FROM roms
+                WHERE roms.game_id = games.id
+                AND roms.romfile_id IS NOT NULL
+                AND roms.parent_id IS NULL
+            ) THEN 2
             WHEN NOT EXISTS (
                 SELECT 1
                 FROM roms
@@ -706,6 +708,129 @@ pub async fn update_game_jbfolder(connection: &mut SqliteConnection, id: i64, jb
     .execute(connection)
     .await
     .unwrap_or_else(|_| panic!("Error while updating game with id {}", id));
+}
+
+/// Keep a game's IRD as imported, replacing any it had.
+pub async fn create_or_replace_ird(connection: &mut SqliteConnection, game_id: i64, data: &[u8]) {
+    sqlx::query!(
+        "
+        INSERT INTO irds (game_id, data)
+        VALUES (?, ?)
+        ON CONFLICT (game_id) DO UPDATE SET data = excluded.data
+        ",
+        game_id,
+        data,
+    )
+    .execute(connection)
+    .await
+    .unwrap_or_else(|_| panic!("Error while storing the IRD of game with id {}", game_id));
+}
+
+pub async fn find_ird_by_game_id(
+    connection: &mut SqliteConnection,
+    game_id: i64,
+) -> Option<Vec<u8>> {
+    sqlx::query_scalar!(
+        "
+        SELECT data
+        FROM irds
+        WHERE game_id = ?
+        ",
+        game_id,
+    )
+    .fetch_optional(connection)
+    .await
+    .unwrap_or_else(|_| panic!("Error while finding the IRD of game with id {}", game_id))
+}
+
+pub async fn delete_ird_by_game_id(connection: &mut SqliteConnection, game_id: i64) {
+    sqlx::query!(
+        "
+        DELETE FROM irds
+        WHERE game_id = ?
+        ",
+        game_id,
+    )
+    .execute(connection)
+    .await
+    .unwrap_or_else(|_| panic!("Error while deleting the IRD of game with id {}", game_id));
+}
+
+/// The ROMs named `name` within JB folders, with no file yet, of this size and
+/// MD5, in `system_id` when given: a PS3 system update every disc built on that
+/// firmware lists.
+pub async fn find_child_roms_without_romfile_by_name_and_size_and_md5(
+    connection: &mut SqliteConnection,
+    name: &str,
+    size: u64,
+    md5: &str,
+    system_id: Option<i64>,
+) -> Vec<Rom> {
+    let size = i64::try_from(size).unwrap();
+    let md5 = md5.to_lowercase();
+    sqlx::query_as!(
+        Rom,
+        "
+        SELECT r.*
+        FROM roms AS r
+        JOIN games AS g ON r.game_id = g.id
+        WHERE r.romfile_id IS NULL
+        AND r.parent_id IS NOT NULL
+        AND r.name = ?
+        AND r.size = ?
+        AND r.md5 = ?
+        AND (? IS NULL OR g.system_id = ?)
+        ORDER BY g.name
+        ",
+        name,
+        size,
+        md5,
+        system_id,
+        system_id,
+    )
+    .fetch_all(connection)
+    .await
+    .unwrap_or_else(|_| panic!("Error while finding roms named {} with MD5 {}", name, md5))
+}
+
+/// The file a ROM named `name` within a JB folder, of this size and MD5, is
+/// in already, if any, in `system_id` when given: a file is kept in its
+/// system's directory, which another system's games must not reach into.
+pub async fn find_child_romfile_id_by_name_and_size_and_md5(
+    connection: &mut SqliteConnection,
+    name: &str,
+    size: i64,
+    md5: &str,
+    system_id: Option<i64>,
+) -> Option<i64> {
+    let md5 = md5.to_lowercase();
+    sqlx::query_scalar!(
+        "
+        SELECT r.romfile_id AS \"romfile_id!\"
+        FROM roms AS r
+        JOIN games AS g ON r.game_id = g.id
+        WHERE r.romfile_id IS NOT NULL
+        AND r.parent_id IS NOT NULL
+        AND r.name = ?
+        AND r.size = ?
+        AND r.md5 = ?
+        AND (? IS NULL OR g.system_id = ?)
+        LIMIT 1
+        ",
+        name,
+        size,
+        md5,
+        system_id,
+        system_id,
+    )
+    .fetch_optional(connection)
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "Error while finding the romfile of {} with MD5 {}",
+            name, md5
+        )
+    })
 }
 
 pub async fn update_game_playlist(
@@ -970,6 +1095,28 @@ pub async fn find_full_games_by_system_id(
     .fetch_all(connection)
     .await
     .expect("Error while finding complete games")
+}
+
+pub async fn find_games_by_name_and_system_id(
+    connection: &mut SqliteConnection,
+    name: &str,
+    system_id: i64,
+) -> Vec<Game> {
+    sqlx::query_as!(
+        Game,
+        "
+        SELECT *
+        FROM games
+        WHERE name LIKE ?
+        AND system_id = ?
+        ORDER BY name
+        ",
+        name,
+        system_id,
+    )
+    .fetch_all(connection)
+    .await
+    .expect("Error while finding games")
 }
 
 pub async fn find_full_games_by_name_and_system_id(
@@ -2903,39 +3050,68 @@ pub async fn create_romfile(
     path: &str,
     size: u64,
     romfile_type: RomfileType,
-) -> i64 {
+    system_id: Option<i64>,
+) -> Result<i64, sqlx::Error> {
     let size = i64::try_from(size).unwrap();
     let romfile_type = romfile_type as i8;
     sqlx::query!(
         "
-        INSERT INTO romfiles (path, size, romfile_type)
-        VALUES (?, ?, ?)
+        INSERT INTO romfiles (path, size, romfile_type, system_id)
+        VALUES (?, ?, ?, ?)
         ",
         path,
         size,
         romfile_type,
+        system_id,
     )
     .execute(connection)
     .await
-    .expect("Error while creating romfile")
-    .last_insert_rowid()
+    .map(|result| result.last_insert_rowid())
 }
 
-pub async fn update_romfile(connection: &mut SqliteConnection, id: i64, path: &str, size: u64) {
+pub async fn update_romfile(
+    connection: &mut SqliteConnection,
+    id: i64,
+    path: &str,
+    size: u64,
+    system_id: Option<i64>,
+) -> Result<(), sqlx::Error> {
     let size = i64::try_from(size).unwrap();
     sqlx::query!(
         "
         UPDATE romfiles
-        SET path = ?, size = ?
+        SET path = ?, size = ?, system_id = ?
         WHERE id = ?
         ",
         path,
         size,
+        system_id,
         id,
     )
     .execute(connection)
     .await
-    .unwrap_or_else(|_| panic!("Error while updating romfile with id {}", id));
+    .map(|_| ())
+}
+
+/// Unlinks a romfile from its system, storing `path` in its place: what
+/// keeps the row readable once the system and its settings are gone.
+pub async fn detach_romfile(
+    connection: &mut SqliteConnection,
+    id: i64,
+    path: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "
+        UPDATE romfiles
+        SET path = ?, system_id = NULL
+        WHERE id = ?
+        ",
+        path,
+        id,
+    )
+    .execute(connection)
+    .await
+    .map(|_| ())
 }
 
 pub async fn update_romfile_parent(
@@ -2972,14 +3148,14 @@ pub async fn find_romfiles(connection: &mut SqliteConnection) -> Vec<Romfile> {
 }
 
 /// The files holding a NUS title's TMD, under either naming: one per update
-/// or DLC in the library, in any system.
-pub async fn find_romfiles_of_tmds(connection: &mut SqliteConnection) -> Vec<Romfile> {
-    sqlx::query_as!(
-        Romfile,
+/// or DLC in the library, in any system: each its path and its system.
+pub async fn find_romfiles_of_tmds(connection: &mut SqliteConnection) -> Vec<(String, i64)> {
+    sqlx::query!(
         "
-        SELECT DISTINCT romfiles.*
+        SELECT DISTINCT romfiles.path, games.system_id
         FROM romfiles
         JOIN roms ON roms.romfile_id = romfiles.id
+        JOIN games ON games.id = roms.game_id
         WHERE roms.name = 'title.tmd'
         OR roms.name = 'tmd'
         OR roms.name LIKE 'tmd.%'
@@ -2989,6 +3165,32 @@ pub async fn find_romfiles_of_tmds(connection: &mut SqliteConnection) -> Vec<Rom
     .fetch_all(connection)
     .await
     .expect("Error while finding the romfiles of TMDs")
+    .into_iter()
+    .map(|row| (row.path, row.system_id))
+    .collect()
+}
+
+/// The files holding one game: what its ROMs point at, deduplicated, a
+/// multi-file game answering with all of its containers. The web's game
+/// info modal weighs these and lists them.
+#[cfg(feature = "server")]
+pub async fn find_romfiles_by_game_id(
+    connection: &mut SqliteConnection,
+    game_id: i64,
+) -> Vec<Romfile> {
+    sqlx::query_as::<_, Romfile>(AssertSqlSafe(
+        "
+        SELECT DISTINCT romfiles.*
+        FROM romfiles
+        JOIN roms ON roms.romfile_id = romfiles.id
+        WHERE roms.game_id = ?
+        ORDER BY romfiles.path
+        ",
+    ))
+    .bind(game_id)
+    .fetch_all(connection)
+    .await
+    .unwrap_or_else(|_| panic!("Error while finding romfiles with game id {}", game_id))
 }
 
 pub async fn find_romfiles_by_ids(connection: &mut SqliteConnection, ids: &[i64]) -> Vec<Romfile> {
@@ -3005,6 +3207,30 @@ pub async fn find_romfiles_by_ids(connection: &mut SqliteConnection, ids: &[i64]
         .fetch_all(connection)
         .await
         .expect("Error while finding romfiles")
+}
+
+/// The romfiles of the system's games, with the 1G1R selection or without
+/// it: the files the actual sizes weigh and the store savings split. One
+/// helper for the web and the MCP, so the two can never show different
+/// numbers for one system. `Err`, not a panic: the web's savings treat an
+/// unreadable query as an absent store; the sizes and the MCP's
+/// `get_system` report the failure themselves.
+#[cfg(any(feature = "mcp", feature = "server"))]
+pub async fn find_system_romfiles(
+    connection: &mut SqliteConnection,
+    system_id: i64,
+    one_region: bool,
+) -> Result<Vec<Romfile>, sqlx::Error> {
+    let sorting = if one_region { "AND g.sorting = 1" } else { "" };
+    let sql = format!(
+        "SELECT * FROM romfiles AS rf WHERE rf.id IN (
+             SELECT DISTINCT(r.romfile_id) FROM roms AS r
+             JOIN games AS g ON r.game_id = g.id
+             WHERE r.romfile_id IS NOT NULL {sorting} AND g.system_id = {system_id})"
+    );
+    sqlx::query_as::<_, Romfile>(AssertSqlSafe(sql.as_str()))
+        .fetch_all(connection)
+        .await
 }
 
 pub async fn find_romfiles_by_system_id(
@@ -3032,6 +3258,32 @@ pub async fn find_romfiles_by_system_id(
     .fetch_all(connection)
     .await
     .unwrap_or_else(|_| panic!("Error while finding romfiles with system id {}", system_id))
+}
+
+/// Every romfile recorded as the system's, linked to one of its games or not:
+/// those trashed or orphaned since included.
+pub async fn find_romfiles_owned_by_system_id(
+    connection: &mut SqliteConnection,
+    system_id: i64,
+) -> Vec<Romfile> {
+    sqlx::query_as!(
+        Romfile,
+        "
+        SELECT *
+        FROM romfiles
+        WHERE system_id = ?
+        ORDER BY path
+        ",
+        system_id,
+    )
+    .fetch_all(connection)
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "Error while finding romfiles owned by system id {}",
+            system_id
+        )
+    })
 }
 
 pub async fn find_romfiles_by_system_id_and_extension_and_no_parent_id(
@@ -3416,3 +3668,6 @@ pub async fn find_setting_by_key(
     .await
     .unwrap_or_else(|_| panic!("Error while finding setting with key {}", key))
 }
+
+#[cfg(test)]
+mod tests;

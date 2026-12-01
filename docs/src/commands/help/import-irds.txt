@@ -1,0 +1,12 @@
+Parse and import PlayStation 3 IRD files into oxyromon
+
+Usage: oxyromon import-irds [OPTIONS] <IRDS>...
+
+Arguments:
+  <IRDS>...  Set the IRD files to import
+
+Options:
+  -i, --info             Show the IRD information and exit
+  -f, --force            Force import of already imported IRD files
+  -s, --system <SYSTEM>  Select the system to import into, matching the game and ROM automatically
+  -h, --help             Print help

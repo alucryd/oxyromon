@@ -1,0 +1,23 @@
+# convert-roms
+
+Converts ROM files between lossless formats and back to their originals:
+
+- Any original format to and from 7Z and ZIP.
+- CUE/BIN and ISO to and from CHD, with CHDs restored to their original split CUE/BIN.
+- ISO to and from CSO, ZSO and RVZ.
+- GameCube, Wii, PlayStation 2, PlayStation 3, PSP, Xbox and Xbox 360 ISOs, CUE/BIN and CHD to and from [ORE](../ore.md), with OREs restored to their cue sheet and tracks; an ISO of another system is skipped.
+- Cartridge ROMs, loose or in an archive, to and from ORE, restored under their name: every ROM of a cartridge system ORE knows by its DAT's name, the Atari consoles, ColecoVision, Odyssey 2, PC Engine and SuperGrafx, the Nintendo handhelds and consoles from the NES to the 3DS, its cards but not its eShop's CIAs, the NeoGeo Pocket, the Sega consoles from the SG-1000 to the 32X, and the WonderSwan, headerless or not, BIOSes included; in any other system, Game Boy, Game Boy Advance, DS, 3DS, N64 and Mega Drive ROMs ORE recognises by their header, the rest skipped.
+- Floppy images, loose or in an archive, to and from ORE, restored under their name: the Amiga's and the Atari ST's IPFs and the Famicom Disk System's and the 64DD's disks.
+- A game of several ROMs, a floppy game's disks or a cartridge's chips, as one ORE, as an archive holds them, each ROM a file of it, and back as the folder of its ROMs; the OREs a ROM each of an earlier build are gathered into one.
+- NSP to and from NSZ.
+- [Wii U](../wii-u.md) discs between ISO and WUX, and Wii U discs and eShop titles to and from ORE (legacy lossless WUAs also convert out to ISO, WUX, ORE, 7Z or ZIP).
+- [PS3](../ps3.md) JB folders to their Redump ISO with `ORIGINAL`, and the ISO back to its JB folder with `JB`; a JB folder converts to `ORE` the same way, as the ISO it rebuilds.
+- PS3 PlayStation Network entries, a PKG and its RAP when the DAT lists one, to and from ORE.
+
+Games and systems are selected by case-insensitive name, with SQL wildcards, and both flags can be repeated.
+`--save` also stores the format as each processed system's `PREFER_FORMAT`, so future imports follow it.
+Each format's settings are in [Formats](../formats.md#settings).
+
+```text
+{{#include help/convert-roms.txt}}
+```

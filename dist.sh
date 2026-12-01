@@ -12,11 +12,7 @@ for target in aarch64-unknown-linux-gnu aarch64-unknown-linux-musl x86_64-unknow
         --release \
         --target $target \
         --features server
-    tar -cJf dist/oxyromon.${target/-unknown/}.tar.xz target/$target/release/oxyromon
-    cross build --release --target $target -p chd-rs -p cia-rs -p gdi-rs -p nsz-rs -p rvz-rs -p wbfs-rs -p xdelta-rs -p wux-rs -p xps-rs -p xso-rs
-    for bin in chdrs ciars gdirs nszrs rvzrs wbfsrs wuxrs xdeltars xpsrs xsors; do
-        tar -cJf dist/$bin.${target/-unknown/}.tar.xz target/$target/release/$bin
-    done
+    tar -cJf dist/oxyromon.${target/-unknown/}.tar.xz -C target/$target/release oxyromon
     cargo clean
 done
 
@@ -26,11 +22,7 @@ for target in x86_64-pc-windows-gnullvm; do
         --release \
         --target $target \
         --features server
-    7z a dist/oxyromon.${target/-pc/}.7z target/$target/release/oxyromon.exe
-    PATH=/opt/llvm-mingw/llvm-mingw-ucrt/bin/:/usr/bin cross build --release --target $target -p chd-rs -p cia-rs -p gdi-rs -p nsz-rs -p rvz-rs -p wbfs-rs -p xdelta-rs -p wux-rs -p xps-rs -p xso-rs
-    for bin in chdrs ciars gdirs nszrs rvzrs wbfsrs wuxrs xdeltars xpsrs xsors; do
-        7z a dist/$bin.${target/-pc/}.7z target/$target/release/$bin.exe
-    done
+    7z a -tzip dist/oxyromon.${target/-pc/}.zip ./target/$target/release/oxyromon.exe
     cargo clean
 done
 
@@ -41,12 +33,7 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
         --target $target \
         --features server
     rcodesign sign target/$target/release/oxyromon
-    tar -cJf dist/oxyromon.${target/-unknown/}.tar.xz target/$target/release/oxyromon
-    cross build --release --target $target -p chd-rs -p cia-rs -p gdi-rs -p nsz-rs -p rvz-rs -p wbfs-rs -p xdelta-rs -p wux-rs -p xps-rs -p xso-rs
-    for bin in chdrs ciars gdirs nszrs rvzrs wbfsrs wuxrs xdeltars xpsrs xsors; do
-        rcodesign sign target/$target/release/$bin
-        tar -cJf dist/$bin.${target/-unknown/}.tar.xz target/$target/release/$bin
-    done
+    tar -cJf dist/oxyromon.${target/-unknown/}.tar.xz -C target/$target/release oxyromon
     cargo clean
 done
 

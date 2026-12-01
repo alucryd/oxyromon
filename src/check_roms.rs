@@ -1,9 +1,11 @@
 use super::archive::{AsArchive, crc_matches, entry_matches};
 use super::common::*;
+use super::config::*;
 use super::database::*;
 use super::mimetype::*;
 use super::model::*;
 use super::nsz::AsNsz;
+use super::ore::{AsOre, check_store, system_store};
 use super::progress::*;
 use super::prompt::*;
 use super::rvz::AsRvz;
@@ -62,8 +64,22 @@ pub async fn main(
         Some(system_names) => resolve_systems_by_name_like(connection, system_names).await,
         None => prompt_for_systems(connection, None, false, false, matches.get_flag("ALL")).await?,
     };
+    // A directory shared by systems holds one store, checked once
+    let mut checked_stores = HashSet::new();
     for system in systems {
         print_header(progress_bar, &format!("Checking \"{}\"", system.name));
+        // its rows would resolve where its files are not, and be trashed
+        if let Some(directory) = unreachable_rom_directory(connection, system.id).await {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "\"{}\" is not a directory, skipping \"{}\"",
+                    directory, system.name
+                ),
+            );
+            print_separator(progress_bar);
+            continue;
+        }
         let games = select_games(connection, matches, system.id).await?;
 
         if games.is_empty() {
@@ -78,6 +94,11 @@ pub async fn main(
             matches.get_flag("SIZE"),
         )
         .await?;
+        // The store its thin OREs share, whole, its parity repairing it
+        let store = system_store(connection, &system).await?;
+        if store.is_dir() && checked_stores.insert(store.clone()) {
+            check_store(progress_bar, &store).await?;
+        }
         print_separator(progress_bar);
     }
     Ok(())
@@ -160,6 +181,13 @@ async fn check_system(
                 .as_common(&mut transaction)
                 .await?
                 .as_nsz()?
+                .check(&mut transaction, progress_bar, &header, &romfile_roms)
+                .await
+        } else if ORE_EXTENSION == romfile_extension {
+            romfile
+                .as_common(&mut transaction)
+                .await?
+                .as_ore()?
                 .check(&mut transaction, progress_bar, &header, &romfile_roms)
                 .await
         } else if RVZ_EXTENSION == romfile_extension {
@@ -322,36 +350,4 @@ async fn move_to_trash(
 }
 
 #[cfg(test)]
-mod test_check_by_name;
-#[cfg(test)]
-mod test_cso;
-#[cfg(test)]
-mod test_iso_chd;
-#[cfg(test)]
-mod test_multiple_tracks_chd;
-#[cfg(test)]
-mod test_nus;
-#[cfg(test)]
-mod test_original;
-#[cfg(test)]
-mod test_original_crc_mismatch;
-#[cfg(test)]
-mod test_original_size_mismatch;
-#[cfg(test)]
-mod test_original_with_header;
-#[cfg(test)]
-mod test_rvz;
-#[cfg(test)]
-mod test_sevenzip;
-#[cfg(test)]
-mod test_sevenzip_with_header;
-#[cfg(test)]
-mod test_wua;
-#[cfg(test)]
-mod test_wua_without_its_update;
-#[cfg(test)]
-mod test_wux;
-#[cfg(test)]
-mod test_zip;
-#[cfg(test)]
-mod test_zso;
+mod tests;

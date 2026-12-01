@@ -1,0 +1,15 @@
+Convert ROM files between common formats
+
+Usage: oxyromon convert-roms [OPTIONS]
+
+Options:
+  -f, --format <FORMAT>  Set the destination format [possible values: ORIGINAL, 7Z, CHD, CSO, JB, NSZ, ORE, RVZ, WUX, ZIP, ZSO]
+  -g, --game <GAME>      Select games by name
+  -s, --system <SYSTEM>  Select systems by name
+  -a, --all              Convert all systems/games
+  -r, --recompress       Force conversion even if already in the selected format
+  -d, --diff             Print size differences
+  -c, --check            Check ROM files after conversion
+  -p, --parents          Prompt for CHD parents
+  -S, --save             Persist the format as the systems' preferred format (PREFER_FORMAT)
+  -h, --help             Print help

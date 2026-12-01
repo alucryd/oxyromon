@@ -8,6 +8,7 @@ mod chd;
 mod check_roms;
 mod cia;
 mod common;
+mod compact_roms;
 mod config;
 mod convert_roms;
 mod crc32;
@@ -32,8 +33,10 @@ mod model;
 #[cfg(feature = "server")]
 mod mutation;
 mod nsz;
+mod ore;
 mod progress;
 mod prompt;
+mod ps3;
 mod purge_games;
 mod purge_irds;
 mod purge_roms;
@@ -45,6 +48,8 @@ mod rvz;
 #[cfg(feature = "server")]
 mod server;
 mod sort_roms;
+#[cfg(test)]
+mod test_support;
 mod transcode;
 mod util;
 #[cfg(feature = "server")]
@@ -66,8 +71,8 @@ use progress::*;
 use std::env;
 use util::*;
 
-#[tokio::main]
-async fn main() -> Result<()> {
+/// The command-line interface, every subcommand the features built in.
+fn cli() -> Command {
     #[cfg_attr(not(feature = "server"), allow(unused_mut))]
     let mut subcommands = vec![
         info::subcommand(),
@@ -88,6 +93,7 @@ async fn main() -> Result<()> {
         rebuild_roms::subcommand(),
         check_roms::subcommand(),
         purge_roms::subcommand(),
+        compact_roms::subcommand(),
         purge_systems::subcommand(),
         generate_playlists::subcommand(),
         benchmark::subcommand(),
@@ -96,12 +102,16 @@ async fn main() -> Result<()> {
     subcommands.push(mcp::subcommand());
     #[cfg(feature = "server")]
     subcommands.push(server::subcommand());
-    let matches = Command::new(env!("CARGO_BIN_NAME"))
+    Command::new(env!("CARGO_BIN_NAME"))
         .version(env!("CARGO_PKG_VERSION"))
         .about(env!("CARGO_PKG_DESCRIPTION"))
         .author(env!("CARGO_PKG_AUTHORS"))
         .subcommands(subcommands)
-        .get_matches();
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let matches = cli().get_matches();
 
     if let Some((subcommand, sub_matches)) = matches.subcommand() {
         dotenv().ok();
@@ -174,6 +184,9 @@ async fn main() -> Result<()> {
                 }
                 "check-roms" => check_roms::main(connection, sub_matches, &progress_bar).await?,
                 "purge-roms" => purge_roms::main(connection, sub_matches, &progress_bar).await?,
+                "compact-roms" => {
+                    compact_roms::main(connection, sub_matches, &progress_bar).await?
+                }
                 "purge-systems" => {
                     purge_systems::main(connection, sub_matches, &progress_bar).await?
                 }
@@ -199,3 +212,6 @@ async fn main() -> Result<()> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

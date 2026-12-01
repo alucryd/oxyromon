@@ -1,0 +1,27 @@
+use crate::test_support::TestEnv;
+
+#[tokio::test]
+async fn test() {
+    // given a system whose ROM_DIRECTORY, outside the global one, is gone,
+    // as an unmounted disk is
+    let mut env = TestEnv::with_dat("Test System (20200721).dat").await;
+    let system = env.system().await;
+    let system_rom_directory = env.sibling_directory("elsewhere");
+    env.set_system_rom_directory(&system, &system_rom_directory)
+        .await;
+    let romfile_path = env.fixture("Test Game (USA, Europe).rom").await;
+    env.import_roms(&[&romfile_path]).await;
+    let before = env.single_romfile().await;
+    let unmounted = env.sibling_directory("unmounted");
+    std::fs::remove_dir(&unmounted).unwrap();
+    std::fs::rename(&system_rom_directory, &unmounted).unwrap();
+
+    // when
+    env.run(&["check-roms", "-a"]).await.unwrap();
+
+    // then its romfile is left alone, not judged missing and trashed
+    let after = env.single_romfile().await;
+    assert_eq!(after.path, before.path);
+    std::fs::rename(&unmounted, &system_rom_directory).unwrap();
+    assert!(system_rom_directory.join(&after.path).is_file());
+}

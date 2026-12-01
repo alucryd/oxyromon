@@ -6,6 +6,8 @@
 .idea
 .vscode
 plans/
+# the ORE study, versioned in its own private repository until the format ships
+formats/
 port/
 
 # rust
@@ -35,3 +37,6 @@ desktop/binaries
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
+
+# docs (mdbook)
+docs/book

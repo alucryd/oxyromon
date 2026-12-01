@@ -1,0 +1,54 @@
+[package]
+name = "ird-rs"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "PlayStation 3 discs: Redump ISOs rebuilt from a JB folder and its IRD, and JB folders extracted from an ISO"
+# GPL-3.0-or-later but for the embedded disc model, src/ps3, which ore-rs
+# reads with, MIT OR Apache-2.0
+license = "GPL-3.0-or-later AND (MIT OR Apache-2.0)"
+repository.workspace = true
+keywords = ["ps3", "ird", "iso", "redump", "jb-folder"]
+categories = ["command-line-utilities", "encoding"]
+# The tests build their disc with test-support, an unpublished
+# dev-dependency, so they stay out of the package
+include = [
+    "src/**/*",
+    "LICENSE",
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+    "README.md",
+    "CHANGELOG.md",
+]
+
+[lib]
+name = "ird_rs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "irdrs"
+path = "src/bin/irdrs/main.rs"
+required-features = ["cli"]
+
+[dependencies]
+aes = "0.9"
+crc32fast.workspace = true
+flate2.workspace = true
+md-5.workspace = true
+thiserror.workspace = true
+clap = { workspace = true, optional = true }
+console = { workspace = true, optional = true }
+indicatif = { workspace = true, optional = true }
+
+[dev-dependencies]
+# The synthetic disc and IRD the tests run on.
+test-support = { path = "../test-support", features = ["ps3"] }
+tempfile.workspace = true
+
+# To lower the limit of open files, which one test runs under
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = "0.2"
+
+[features]
+default = ["cli"]
+cli = ["dep:clap", "dep:console", "dep:indicatif"]

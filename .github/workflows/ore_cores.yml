@@ -1,0 +1,790 @@
+name: ORE cores
+
+# Rebuild the feat/ore branch of each libretro core that reads ORE through
+# libsmelt against this commit's libsmelt, run its ORE test where it has
+# one, and keep the core as an artifact: on a push that changes libsmelt or
+# ore-rs, which it is built on, and by hand.
+on:
+  push:
+    branches: [develop, master]
+    paths:
+      - "crates/smelt-rs/**"
+      - "crates/ore-rs/**"
+      - ".github/workflows/ore_cores.yml"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch of the cores to build"
+        default: feat/ore
+      core:
+        description: "Core to build"
+        type: choice
+        default: all
+        options: [all, beetle-psx, parallel-ps2, pcee2, dolphin, mesen, mesen-s, sameboy, mgba, melonds-ds, azahar, parallel-n64, cemu, beetle-vb, pokemini, genesis-plus-gx, picodrive, beetle-saturn, flycast, ppsspp, rpcs3]
+
+concurrency:
+  group: ore-cores-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CORE_REF: ${{ inputs.ref || 'feat/ore' }}
+  SMELT_DIR: ${{ github.workspace }}/oxyromon/crates/smelt-rs
+
+# Each job checks oxyromon out in oxyromon/ and the core in core/. The
+# runner's apt lists go stale within days, so every install updates first.
+# A push builds every core (inputs.core is empty), a dispatch the one picked.
+jobs:
+  beetle-psx:
+    name: Beetle PSX
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'beetle-psx' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/beetle-psx-libretro
+          ref: ${{ env.CORE_REF }}
+          path: core
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            oxyromon
+            oxyromon/crates/smelt-rs
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 libvulkan-dev libgl1-mesa-dev libegl1-mesa-dev
+      # Builds libsmelt and orers, then checks an ORE against its CUE
+      - name: ORE test
+        run: sh core/tools/ore/run.sh
+      # Software, then HW: one object tree, so cleaned between them
+      - name: Build cores
+        run: |
+          make -C core -j"$(nproc)" HAVE_ORE=1 SMELT_DIR="$SMELT_DIR"
+          make -C core clean HAVE_HW=1
+          make -C core -j"$(nproc)" HAVE_ORE=1 HAVE_HW=1 SMELT_DIR="$SMELT_DIR"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mednafen_psx_libretro-ore-linux-x86_64
+          path: |
+            core/mednafen_psx_libretro.so
+            core/mednafen_psx_hw_libretro.so
+          if-no-files-found: error
+
+  parallel-ps2:
+    name: ParaLLEl PS2
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'parallel-ps2' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/parallel-ps2
+          ref: ${{ env.CORE_REF }}
+          path: core
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            oxyromon
+            oxyromon/crates/smelt-rs
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 xorriso liblzma-dev zlib1g-dev libgl-dev glslc
+      # Builds libsmelt and orers, then checks OREs of a DVD and a CD
+      # against their sources, under AddressSanitizer and UBSan
+      - name: ORE test
+        env:
+          SANITIZER: address,undefined
+        run: sh core/tests/ore/build.sh
+      - name: Build core
+        run: make -C core -j"$(nproc)" HAVE_ORE=1 SMELT_DIR="$SMELT_DIR"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pcsx2_libretro-ore-linux-x86_64
+          path: core/*_libretro.so
+
+  pcee2:
+    name: PCEE2
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'pcee2' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/pcee2-libretro
+          ref: ${{ env.CORE_REF }}
+          path: core
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      # As pcee2's own Linux build installs them
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang liblz4-dev libwebp-dev \
+            libshaderc-dev libcurl4-openssl-dev libpcap-dev libfontconfig-dev \
+            libudev-dev libx11-dev libxrandr-dev libxext-dev extra-cmake-modules \
+            libwayland-dev libegl-dev libdbus-1-dev libfreetype-dev libjpeg-turbo8-dev \
+            libpng-dev zlib1g-dev libzstd-dev libdrm-dev libxkbcommon-dev libpipewire-0.3-dev \
+            libpulse-dev libasound2-dev \
+            libxcursor-dev libxi-dev libxinerama-dev libxfixes-dev libxrender-dev \
+            libxss-dev libxtst-dev libgl1-mesa-dev libdecor-0-dev libgbm-dev
+      - name: Cache dependencies
+        id: cache-deps
+        uses: actions/cache@v6
+        with:
+          path: deps
+          key: pcee2-linux-libretro-static-deps ${{ hashFiles('core/pcee2-libretro/scripts/build-deps-linux.sh', 'core/pcee2-libretro/scripts/deps.versions') }}
+      - name: Build dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        env:
+          PCEE2_SDL_STATIC: "1"
+          PCEE2_BUILD_JPEG: "1"
+        run: bash core/pcee2-libretro/scripts/build-deps-linux.sh "$PWD/deps"
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - name: Build core
+        run: |
+          cmake -S core -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DENABLE_QT_UI=OFF -DENABLE_TESTS=OFF -DENABLE_LIBRETRO=ON \
+            -DCMAKE_PREFIX_PATH="$PWD/deps" \
+            -DSHADERC_STATIC=ON \
+            "-DSHADERC_LIBRARY=$PWD/deps/lib/libshaderc_combined.a" \
+            -DDISABLE_ADVANCE_SIMD=ON \
+            -DORE=ON -DSMELT_DIR="$SMELT_DIR"
+          cmake --build build --target pcee2_libretro
+      # No test suite in the core: at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm -C build/bin/pcee2_libretro.so | grep -q OreFileReader::Open2
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pcee2_libretro-ore-linux-x86_64
+          path: build/bin/pcee2_libretro.so
+
+  dolphin:
+    name: Dolphin
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'dolphin' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/dolphin
+          ref: ${{ env.CORE_REF }}
+          path: core
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      # As Dolphin's own libretro Ubuntu build installs them
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config \
+            libasound2-dev \
+            libx11-dev libxi-dev libxrandr-dev libudev-dev libevdev-dev \
+            libegl1-mesa-dev libgl1-mesa-dev \
+            libmbedtls-dev libcurl4-openssl-dev zlib1g-dev
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - name: Build core
+        run: |
+          cmake -S core -B build -G Ninja \
+            -DLIBRETRO=ON -DCMAKE_BUILD_TYPE=Release \
+            -DORE=ON -DSMELT_DIR="$SMELT_DIR"
+          cmake --build build
+      # No test suite in the libretro build: at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm -C "$(find build -name dolphin_libretro.so | head -1)" | grep -q OREFileReader::Read
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dolphin_libretro-ore-linux-x86_64
+          path: build/**/dolphin_libretro.so
+
+  mesen:
+    name: Mesen
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'mesen' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/Mesen
+          ref: ${{ env.CORE_REF }}
+          path: core
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - name: Build core
+        run: make -C core/Libretro -j"$(nproc)" ORE=1 SMELT_DIR="$SMELT_DIR"
+      # No test suite in the core: at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm core/Libretro/mesen_libretro.so | grep -q smelt_open
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mesen_libretro-ore-linux-x86_64
+          path: core/Libretro/mesen_libretro.so
+
+  mesen-s:
+    name: Mesen-S
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'mesen-s' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/Mesen-S
+          ref: ${{ env.CORE_REF }}
+          path: core
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - name: Build core
+        run: make -C core/Libretro -j"$(nproc)" ORE=1 SMELT_DIR="$SMELT_DIR"
+      # No test suite in the core: at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm core/Libretro/mesen-s_libretro.so | grep -q smelt_open
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mesen-s_libretro-ore-linux-x86_64
+          path: core/Libretro/mesen-s_libretro.so
+
+  sameboy:
+    name: SameBoy
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'sameboy' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/SameBoy
+          ref: ${{ env.CORE_REF }}
+          path: core
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - name: Build core
+        run: make -C core/libretro -j"$(nproc)" ORE=1 SMELT_DIR="$SMELT_DIR"
+      # No test suite in the core: at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm core/libretro/sameboy_libretro.so | grep -q smelt_open
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sameboy_libretro-ore-linux-x86_64
+          path: core/libretro/sameboy_libretro.so
+
+  mgba:
+    name: mGBA
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'mgba' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/mgba
+          ref: ${{ env.CORE_REF }}
+          path: core
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      # As mGBA's own libretro builds configure it
+      - name: Build core
+        run: |
+          cmake -S core -B build \
+            -DCMAKE_BUILD_TYPE=Release -DLIBMGBA_ONLY=ON -DBUILD_LIBRETRO=ON \
+            -DORE=ON -DSMELT_DIR="$SMELT_DIR"
+          cmake --build build --target mgba_libretro -j"$(nproc)"
+      # No test suite in the libretro build: at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm build/mgba_libretro.so | grep -q smelt_open
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mgba_libretro-ore-linux-x86_64
+          path: build/mgba_libretro.so
+
+  melonds-ds:
+    name: melonDS DS
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'melonds-ds' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/melonds-ds
+          ref: ${{ env.CORE_REF }}
+          path: core
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      # As melonDS DS's own Linux build installs them
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libepoxy-dev libopengl-dev
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      # Fetches melonDS and its other dependencies at configure time
+      - name: Build core
+        run: |
+          cmake -S core -B build -G Ninja -Wno-deprecated \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DORE=ON -DSMELT_DIR="$SMELT_DIR"
+          cmake --build build --target melondsds_libretro
+      # The core's test suite needs BIOS and ROM files: at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm build/src/libretro/melondsds_libretro.so | grep -q smelt_open
+      - uses: actions/upload-artifact@v7
+        with:
+          name: melondsds_libretro-ore-linux-x86_64
+          # The .info the build generates lists ore, which RetroArch's needs
+          path: |
+            build/src/libretro/melondsds_libretro.so
+            build/melondsds_libretro.info
+          if-no-files-found: error
+
+  azahar:
+    name: Azahar
+    # As Azahar's own libretro-linux build runs, on its runner and compiler
+    runs-on: ubuntu-22.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'azahar' }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/azahar
+          ref: ${{ env.CORE_REF }}
+          path: core
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - name: Build core
+        run: |
+          cmake -S core -B build \
+            -DCMAKE_BUILD_TYPE=Release -DENABLE_LIBRETRO=ON \
+            -DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12 -DENABLE_LTO=OFF \
+            -DORE=ON -DSMELT_DIR="$SMELT_DIR"
+          cmake --build build --target citra_libretro -j"$(nproc)"
+      # The core's tests do not cover the libretro build: at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm -C build/bin/Release/azahar_libretro.so | grep -q OreReadIOFile::IsOreIOFile
+      - uses: actions/upload-artifact@v7
+        with:
+          name: azahar_libretro-ore-linux-x86_64
+          path: build/bin/Release/azahar_libretro.so
+
+  parallel-n64:
+    name: ParaLLEl N64
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'parallel-n64' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/parallel-n64
+          ref: ${{ env.CORE_REF }}
+          path: core
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      # As the core's own Linux checks install them
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential nasm libgl-dev
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      # With the flags the core's AGENTS.md builds it with
+      - name: Build core
+        run: |
+          make -C core -j"$(nproc)" platform=unix WITH_DYNAREC=x86_64 \
+            HAVE_THR_AL=1 HAVE_PARALLEL=1 HAVE_PARALLEL_RSP=1 \
+            ORE=1 SMELT_DIR="$SMELT_DIR"
+      # The core's own checks run without ORE: at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm core/parallel_n64_libretro.so | grep -q smelt_open
+      - uses: actions/upload-artifact@v7
+        with:
+          name: parallel_n64_libretro-ore-linux-x86_64
+          path: core/parallel_n64_libretro.so
+
+  cemu:
+    name: Cemu
+    # As cemu-libretro's own linux-x64 build runs on ubuntu-22.04
+    runs-on: ubuntu-22.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'cemu' }}
+    timeout-minutes: 350
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/core/dependencies/vcpkg
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/cemu-libretro
+          ref: ${{ env.CORE_REF }}
+          path: core
+          submodules: recursive
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build nasm autoconf automake libtool pkg-config python3 \
+            libglm-dev libgl1-mesa-dev libegl1-mesa-dev freeglut3-dev \
+            libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev \
+            libxss-dev libxkbcommon-dev libwayland-dev wayland-protocols \
+            libudev-dev libdbus-1-dev libgcrypt20-dev libpulse-dev \
+            libsecret-1-dev libsystemd-dev libbluetooth-dev
+      - name: Bootstrap vcpkg
+        run: bash core/dependencies/vcpkg/bootstrap-vcpkg.sh
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - name: Build core
+        run: |
+          cmake -S core -B core/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DENABLE_LIBRETRO=ON \
+            -DENABLE_WXWIDGETS=OFF -DENABLE_DISCORD_RPC=OFF -DENABLE_CUBEB=OFF \
+            -DENABLE_BLUEZ=OFF -DENABLE_FERAL_GAMEMODE=OFF \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DORE=ON -DSMELT_DIR="$SMELT_DIR"
+          cmake --build core/build --target cemu_libretro -- -j "$(nproc)"
+      # No test suite in the core: at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm core/bin/cemu_libretro.so | grep -q smelt_ticket
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cemu_libretro-ore-linux-x86_64
+          path: core/bin/cemu_libretro.so
+
+  beetle-vb:
+    name: Beetle VB
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'beetle-vb' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/beetle-vb-libretro
+          ref: ${{ env.CORE_REF }}
+          path: core
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - name: Build core
+        run: make -C core -j"$(nproc)" ORE=1 SMELT_DIR="$SMELT_DIR"
+      # No test suite in the core: at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm core/mednafen_vb_libretro.so | grep -q smelt_open
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mednafen_vb_libretro-ore-linux-x86_64
+          path: core/mednafen_vb_libretro.so
+
+  pokemini:
+    name: PokeMini
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'pokemini' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/PokeMini
+          ref: ${{ env.CORE_REF }}
+          path: core
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - name: Build core
+        run: make -C core -j"$(nproc)" ORE=1 SMELT_DIR="$SMELT_DIR"
+      # No test suite in the core: at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm core/pokemini_libretro.so | grep -q smelt_open
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pokemini_libretro-ore-linux-x86_64
+          path: core/pokemini_libretro.so
+
+  genesis-plus-gx:
+    name: Genesis Plus GX
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'genesis-plus-gx' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/Genesis-Plus-GX
+          ref: ${{ env.CORE_REF }}
+          path: core
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - name: Build core
+        run: make -C core -f Makefile.libretro -j"$(nproc)" ORE=1 SMELT_DIR="$SMELT_DIR"
+      # No test suite in the core: at least the reader is in it, CD side too
+      - name: Check the ORE reader is linked
+        run: nm core/genesis_plus_gx_libretro.so | grep -q smelt_read_sectors
+      - uses: actions/upload-artifact@v7
+        with:
+          name: genesis_plus_gx_libretro-ore-linux-x86_64
+          path: core/genesis_plus_gx_libretro.so
+
+  picodrive:
+    name: PicoDrive
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'picodrive' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/picodrive
+          ref: ${{ env.CORE_REF }}
+          path: core
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - name: Build core
+        run: make -C core -f Makefile.libretro -j"$(nproc)" ORE=1 SMELT_DIR="$SMELT_DIR"
+      # No test suite in the core: at least the reader is in it, CD side too
+      - name: Check the ORE reader is linked
+        run: nm core/picodrive_libretro.so | grep -q smelt_track_at
+      - uses: actions/upload-artifact@v7
+        with:
+          name: picodrive_libretro-ore-linux-x86_64
+          path: core/picodrive_libretro.so
+
+  beetle-saturn:
+    name: Beetle Saturn
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'beetle-saturn' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/beetle-saturn-libretro
+          ref: ${{ env.CORE_REF }}
+          path: core
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - name: Build core
+        run: make -C core -j"$(nproc)" HAVE_ORE=1 SMELT_DIR="$SMELT_DIR"
+      # No test suite in the core: at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm core/mednafen_saturn_libretro.so | grep -q smelt_read_sectors
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mednafen_saturn_libretro-ore-linux-x86_64
+          path: core/mednafen_saturn_libretro.so
+
+  flycast:
+    name: Flycast
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'flycast' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/flycast
+          ref: ${{ env.CORE_REF }}
+          path: core
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install ninja-build libgl1-mesa-dev libzip-dev
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      # As Flycast's own libretro build configures it
+      - name: Build core
+        run: |
+          cmake -S core -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DLIBRETRO=ON \
+            -DORE=ON -DSMELT_DIR="$SMELT_DIR"
+          cmake --build build
+      # No ORE test in the core: at least the reader is in it. Release
+      # builds are stripped (-s), so nm sees nothing: its strings tell
+      - name: Check the ORE reader is linked
+        run: |
+          grep -qa 'holds no CD or GD-ROM' build/flycast_libretro.so
+          grep -qa 'smelt panicked' build/flycast_libretro.so
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flycast_libretro-ore-linux-x86_64
+          path: build/flycast_libretro.so
+
+  ppsspp:
+    name: PPSSPP
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'ppsspp' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/ppsspp
+          ref: ${{ env.CORE_REF }}
+          path: core
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install libgl1-mesa-dev
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - name: Build core
+        run: make -C core/libretro -j"$(nproc)" HAVE_ORE=1 SMELT_DIR="$SMELT_DIR"
+      # Its ORE test needs real discs (PPSSPP_ORE_TEST_DIR): at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm core/libretro/ppsspp_libretro.so | grep -q smelt_read
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ppsspp_libretro-ore-linux-x86_64
+          path: core/libretro/ppsspp_libretro.so
+
+  rpcs3:
+    name: RPCS3
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'rpcs3' }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/rpcs3-libretro
+          ref: ${{ env.CORE_REF }}
+          path: core
+          fetch-depth: 0
+      # As the core's own Linux build runs, in RPCS3's CI image, with its
+      # toolchain and LLVM; libsmelt is built in there too, against the
+      # image's glibc. Its symbols are kept, for the check below
+      - name: Build libsmelt and core
+        run: |
+          mkdir -p artifacts
+          docker run --rm \
+            -v "$PWD/core:/rpcs3" -v "$PWD/oxyromon:/oxyromon" -v "$PWD/artifacts:/root/artifacts" \
+            -e ARTDIR=/root/artifacts -e COMPILER=clang -e KEEP_SYMBOLS=1 \
+            -e CMAKE_EXTRA_ARGS="-DORE=ON -DSMELT_DIR=/oxyromon/crates/smelt-rs" \
+            rpcs3/rpcs3-ci-jammy:2.1 sh -exc '
+              curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+              . "$HOME/.cargo/env"
+              cargo build --release --manifest-path /oxyromon/crates/smelt-rs/Cargo.toml
+              /rpcs3/.ci/build-libretro.sh'
+      # No test suite in the core: at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm -C artifacts/rpcs3_libretro.so | grep -q 'libretro_ore::open_disc'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rpcs3_libretro-ore-linux-x86_64
+          path: artifacts/rpcs3_libretro.so

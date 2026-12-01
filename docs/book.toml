@@ -1,0 +1,10 @@
+[book]
+title = "oxyROMon"
+description = "Rusty ROM OrgaNizer"
+authors = ["Maxime Gauduin"]
+language = "en"
+
+[output.html]
+site-url = "/oxyromon/"
+git-repository-url = "https://github.com/alucryd/oxyromon"
+edit-url-template = "https://github.com/alucryd/oxyromon/edit/develop/docs/{path}"

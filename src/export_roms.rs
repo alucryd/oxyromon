@@ -8,6 +8,7 @@ use super::gdi::*;
 use super::mimetype::*;
 use super::model::*;
 use super::nsz::{AsNsp, AsNsz, ToNsp, ToNsz};
+use super::ore::{AsOre, by_ore, export_ore, ore_to_files};
 use super::progress::*;
 use super::prompt::*;
 use super::rvz::{AsRvz, RvzCompressionAlgorithm, ToRvz};
@@ -15,8 +16,8 @@ use super::transcode::*;
 use super::util::*;
 use super::wbfs::ToWbfs;
 use super::wux::{
-    AsWua, AsWud, AsWux, STORE_DIR, ToNus, ToWua, ToWux, add_stored_ticket, disc_to_wud,
-    has_extension, is_nus_title, is_tmd_name, write_missing_h3,
+    AsWua, AsWud, AsWux, ToNus, ToWua, ToWux, add_stored_ticket, disc_to_wud, has_extension,
+    is_nus_title, is_tmd_name, to_plain_wua, write_missing_h3,
 };
 use super::xso::{AsXso, ToXso, XsoType};
 use anyhow::{Context, Result, bail};
@@ -33,8 +34,8 @@ use std::str::FromStr;
 use tempfile::TempDir;
 
 const ALL_FORMATS: &[&str] = &[
-    "ORIGINAL", "7Z", "CHD", "CSO", "GDI", "ISO", "NSZ", "NUS", "RVZ", "WBFS", "WUA", "WUX", "ZIP",
-    "ZSO",
+    "ORIGINAL", "7Z", "CHD", "CSO", "GDI", "ISO", "NSZ", "NUS", "ORE", "RVZ", "WBFS", "WUA", "WUX",
+    "ZIP", "ZSO",
 ];
 const ARCADE_FORMATS: &[&str] = &["ORIGINAL", "ZIP"];
 
@@ -120,6 +121,7 @@ pub async fn main(
             | "ISO"
             | "NSZ"
             | "NUS"
+            | "ORE"
             | "ORIGINAL"
             | "RVZ"
             | "WBFS"
@@ -289,6 +291,16 @@ pub async fn main(
                 )
                 .await?
             }
+            "ORE" => {
+                to_ore(
+                    connection,
+                    progress_bar,
+                    &destination_directory,
+                    roms_by_game_id,
+                    romfiles_by_id,
+                )
+                .await?
+            }
             "RVZ" => {
                 let compression_algorithm = RvzCompressionAlgorithm::from_str(
                     &get_string(connection, "RVZ_COMPRESSION_ALGORITHM", Some(system.id))
@@ -414,6 +426,11 @@ async fn to_archive(
     // partition ZSOs
     let (zsos, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[ZSO_EXTENSION]);
+
+    // partition OREs
+    let (ores, roms_by_game_id) =
+        partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[ORE_EXTENSION]);
+    let ores = by_ore(ores, &romfiles_by_id);
 
     // partition archives
     let (archives, roms_by_game_id) = partition_games_by_extensions(
@@ -651,6 +668,31 @@ async fn to_archive(
             .await?;
     }
 
+    // export OREs, as the files they hold
+    for roms in ores.values() {
+        let tmp_directory = create_tmp_directory(connection).await?;
+        let rom = roms.first().unwrap();
+        let game = games_by_id.get(&rom.game_id).unwrap();
+        let ore = romfiles_by_id
+            .get(&rom.romfile_id.unwrap())
+            .unwrap()
+            .as_common(connection)
+            .await?
+            .as_ore()?;
+        for file in ore_to_files(progress_bar, &ore, roms, tmp_directory.path()).await? {
+            file.to_archive(
+                progress_bar,
+                &tmp_directory.path(),
+                destination_directory,
+                &game.name,
+                &archive_type,
+                compression,
+                solid,
+            )
+            .await?;
+        }
+    }
+
     // export archives
     for roms in archives.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
@@ -777,8 +819,65 @@ async fn to_chd(
     // partition CHDs
     let (chds, others) = partition_games_by_extensions(others, &romfiles_by_id, &[CHD_EXTENSION]);
 
+    // partition OREs
+    let (ores, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ORE_EXTENSION]);
+
     // drop others
     drop(others);
+
+    // export OREs: a CD's as its cue sheet and tracks, a disc image's as its
+    // ISO; a cartridge's has no CHD
+    for roms in ores.values() {
+        let rom = roms.first().unwrap();
+        let game = games_by_id.get(&rom.game_id).unwrap();
+        let ore = romfiles_by_id
+            .get(&rom.romfile_id.unwrap())
+            .unwrap()
+            .as_common(connection)
+            .await?
+            .as_ore()?;
+        if ore.is_rom()? || ore.is_set()? {
+            print_skip(
+                progress_bar,
+                &format!(
+                    "\"{}\" is a ROM or a floppy's image, or a set of them",
+                    ore.romfile
+                ),
+            );
+            continue;
+        }
+        let tmp_directory = create_tmp_directory(connection).await?;
+        let parent_chd_romfile = match find_parent_chd_romfile_by_game(connection, game).await {
+            Some(romfile) => Some(romfile.as_common(connection).await?),
+            None => None,
+        };
+        let mut files = ore_to_files(progress_bar, &ore, roms, tmp_directory.path()).await?;
+        if ore.is_cd()? {
+            let cue_romfile = files.remove(0);
+            cue_romfile
+                .as_cue_bin(files)?
+                .to_chd(
+                    progress_bar,
+                    destination_directory,
+                    cd_compression_algorithms,
+                    cd_hunk_size,
+                    parent_chd_romfile,
+                )
+                .await?;
+        } else {
+            files
+                .remove(0)
+                .as_iso()?
+                .to_chd(
+                    progress_bar,
+                    destination_directory,
+                    dvd_compression_algorithms,
+                    dvd_hunk_size,
+                    parent_chd_romfile,
+                )
+                .await?;
+        }
+    }
 
     // export archives
     for roms in archives.values() {
@@ -1344,6 +1443,37 @@ async fn to_nsz(
     Ok(())
 }
 
+/// Export OREs as standalone OREs, a thin one detached from its store; other
+/// formats are left to `convert-roms`.
+async fn to_ore(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    destination_directory: &std::path::Path,
+    roms_by_game_id: IndexMap<i64, Vec<Rom>>,
+    romfiles_by_id: HashMap<i64, Romfile>,
+) -> Result<()> {
+    // partition OREs
+    let (ores, others) =
+        partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[ORE_EXTENSION]);
+
+    // drop others
+    drop(others);
+
+    // export OREs
+    for roms in ores.values() {
+        let ore = romfiles_by_id
+            .get(&roms.first().unwrap().romfile_id.unwrap())
+            .unwrap()
+            .as_common(connection)
+            .await?
+            .as_ore()?;
+        let destination = destination_directory.join(ore.romfile.path.file_name().unwrap());
+        export_ore(progress_bar, &ore, &destination).await?;
+    }
+
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn to_rvz(
     connection: &mut SqliteConnection,
@@ -1502,27 +1632,32 @@ async fn to_wbfs(
 }
 
 /// A Wii U disc in the library, in whichever form it is kept: a WUD, as
-/// `.wud` or Redump's `.iso`, alone or alone in an archive, a WUX, or a
-/// lossless WUA. Returns each with the temp directory an archive's WUD is
-/// extracted to.
+/// `.wud` or Redump's `.iso`, alone or alone in an archive, a WUX, an ORE,
+/// or a legacy lossless WUA. Returns the discs (with any temp directory held
+/// for extraction) and the remaining non-disc games.
 async fn wiiu_discs(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: &HashMap<i64, Romfile>,
-) -> Result<Vec<(CommonRomfile, Option<TempDir>)>> {
+) -> Result<(
+    Vec<(CommonRomfile, Option<TempDir>)>,
+    IndexMap<i64, Vec<Rom>>,
+)> {
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
         romfiles_by_id,
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
     let mut discs = Vec::new();
-    for roms in archives.values() {
+    let mut remaining = IndexMap::new();
+    for (game_id, roms) in archives {
         let holds_one_wud = roms.len() == 1 && {
             let name = roms[0].name.to_lowercase();
             name.ends_with(".wud") || name.ends_with(".iso")
         };
         if !holds_one_wud {
+            remaining.insert(game_id, roms);
             continue;
         }
         let tmp_directory = create_tmp_directory(connection).await?;
@@ -1535,12 +1670,32 @@ async fn wiiu_discs(
             discs.push((wud, Some(tmp_directory)));
         }
     }
-    let (discs_in_library, _) = partition_games_by_extensions(
+    let (ores, others) = partition_games_by_extensions(others, romfiles_by_id, &[ORE_EXTENSION]);
+    for (game_id, roms) in ores {
+        let rom = roms.first().unwrap();
+        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+        let ore = romfile.as_common(connection).await?.as_ore()?;
+        let is_wiiu_disc = ore_rs::Reader::inspect(&ore.romfile.path)
+            .is_ok_and(|reader| !reader.is_title() && reader.platform() == "wiiu");
+        if !is_wiiu_disc {
+            remaining.insert(game_id, roms);
+            continue;
+        }
+        let tmp_directory = create_tmp_directory(connection).await?;
+        let iso = ore.to_iso(progress_bar, &tmp_directory.path()).await?;
+        if iso.romfile.clone().as_wud().is_ok() {
+            discs.push((iso.romfile, Some(tmp_directory)));
+        } else {
+            remaining.insert(game_id, roms);
+        }
+    }
+    let (discs_in_library, others) = partition_games_by_extensions(
         others,
         romfiles_by_id,
         &[WUD_EXTENSION, ISO_EXTENSION, WUX_EXTENSION, WUA_EXTENSION],
     );
-    for roms in discs_in_library.values() {
+    remaining.extend(others);
+    for (game_id, roms) in discs_in_library {
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let disc = romfile.as_common(connection).await?;
@@ -1549,9 +1704,11 @@ async fn wiiu_discs(
             || disc.clone().as_wud().is_ok();
         if is_disc {
             discs.push((disc, None));
+        } else {
+            remaining.insert(game_id, roms);
         }
     }
-    Ok(discs)
+    Ok((discs, remaining))
 }
 
 /// A disc as a NUS folder. Updates and DLC are NUS folders already: export
@@ -1563,9 +1720,8 @@ async fn to_nus(
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
 ) -> Result<()> {
-    for (disc, _tmp) in
-        wiiu_discs(connection, progress_bar, roms_by_game_id, &romfiles_by_id).await?
-    {
+    let (discs, _) = wiiu_discs(connection, progress_bar, roms_by_game_id, &romfiles_by_id).await?;
+    for (disc, _tmp) in discs {
         if has_extension(&disc.path, WUA_EXTENSION) {
             disc.as_wua()?
                 .to_nus(progress_bar, destination_directory)
@@ -1583,9 +1739,9 @@ async fn to_nus(
     Ok(())
 }
 
-/// A disc as a WUA, lossless, with the newest update and DLC in the library,
-/// as Cemu bundles them. Its update partition goes to the store in the
-/// destination, which the WUAs exported there share.
+/// A Wii U disc or NUS title as a standalone plain WUA, with the newest
+/// update and DLC in the library bundled when exporting a game, as Cemu
+/// bundles them.
 async fn to_wua(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -1593,44 +1749,83 @@ async fn to_wua(
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
 ) -> Result<()> {
-    let store = destination_directory.join(STORE_DIR);
-    for (disc, _tmp) in
-        wiiu_discs(connection, progress_bar, roms_by_game_id, &romfiles_by_id).await?
-    {
+    let (discs, remaining) =
+        wiiu_discs(connection, progress_bar, roms_by_game_id, &romfiles_by_id).await?;
+    for (disc, _tmp) in discs {
         if has_extension(&disc.path, WUA_EXTENSION) {
-            // Its disc first, to bundle what the library has since added.
+            // Rebuild its disc first, to bundle what the library has since added.
             let tmp_directory = create_tmp_directory(connection).await?;
             disc.as_wua()?
                 .to_wux(progress_bar, &tmp_directory.path())
                 .await?
-                .to_wua(
-                    connection,
-                    progress_bar,
-                    destination_directory,
-                    &store,
-                    true,
-                )
+                .to_wua(connection, progress_bar, destination_directory, true)
                 .await?;
         } else if has_extension(&disc.path, WUX_EXTENSION) {
             disc.as_wux()?
-                .to_wua(
-                    connection,
-                    progress_bar,
-                    destination_directory,
-                    &store,
-                    true,
-                )
+                .to_wua(connection, progress_bar, destination_directory, true)
                 .await?;
         } else {
             disc.as_wud()?
-                .to_wua(
-                    connection,
-                    progress_bar,
-                    destination_directory,
-                    &store,
-                    true,
-                )
+                .to_wua(connection, progress_bar, destination_directory, true)
                 .await?;
+        }
+    }
+    for (game_id, roms) in remaining {
+        let Some(tmd_rom) = roms.iter().find(|rom| is_tmd_name(&rom.name)) else {
+            continue;
+        };
+        let game = find_game_by_id(connection, game_id).await;
+        let output = destination_directory.join(format!("{}.{WUA_EXTENSION}", game.name));
+        let romfile = romfiles_by_id.get(&tmd_rom.romfile_id.unwrap()).unwrap();
+        let common = romfile.as_common(connection).await?;
+        if has_extension(&common.path, ORE_EXTENSION) {
+            let ore = common.as_ore()?;
+            if !ore.is_title()? {
+                continue;
+            }
+            let tmp_directory = create_tmp_directory(connection).await?;
+            let folder = tmp_directory.path().join("title");
+            ore.extract_files(progress_bar, &folder).await?;
+            to_plain_wua(
+                connection,
+                progress_bar,
+                &folder,
+                &output,
+                true,
+                Some(&game.name),
+            )
+            .await?;
+        } else if has_extension(&common.path, SEVENZIP_EXTENSION)
+            || has_extension(&common.path, ZIP_EXTENSION)
+        {
+            let tmp_directory = create_tmp_directory(connection).await?;
+            let folder = tmp_directory.path().join("title");
+            create_directory(progress_bar, &folder, true).await?;
+            for entry in common.as_archive(progress_bar, None).await? {
+                entry.to_common(progress_bar, &folder).await?;
+            }
+            to_plain_wua(
+                connection,
+                progress_bar,
+                &folder,
+                &output,
+                true,
+                Some(&game.name),
+            )
+            .await?;
+        } else {
+            let Some(folder) = common.path.parent() else {
+                continue;
+            };
+            to_plain_wua(
+                connection,
+                progress_bar,
+                folder,
+                &output,
+                true,
+                Some(&game.name),
+            )
+            .await?;
         }
     }
     Ok(())
@@ -1644,9 +1839,8 @@ async fn to_wux(
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
 ) -> Result<()> {
-    for (disc, _tmp) in
-        wiiu_discs(connection, progress_bar, roms_by_game_id, &romfiles_by_id).await?
-    {
+    let (discs, _) = wiiu_discs(connection, progress_bar, roms_by_game_id, &romfiles_by_id).await?;
+    for (disc, _tmp) in discs {
         if has_extension(&disc.path, WUA_EXTENSION) {
             disc.as_wua()?
                 .to_wux(progress_bar, destination_directory)
@@ -1698,7 +1892,25 @@ async fn to_iso(
     // partition ISOs
     let (isos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ISO_EXTENSION]);
 
+    // partition OREs
+    let (ores, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ORE_EXTENSION]);
+
     drop(others);
+
+    // export OREs holding a disc image; a CD's or a cartridge's is no ISO
+    for roms in ores.values() {
+        let ore = romfiles_by_id
+            .get(&roms.first().unwrap().romfile_id.unwrap())
+            .unwrap()
+            .as_common(connection)
+            .await?
+            .as_ore()?;
+        if ore.is_cd()? || ore.is_rom()? || ore.is_set()? {
+            print_skip(progress_bar, &format!("\"{}\" holds no ISO", ore.romfile));
+            continue;
+        }
+        ore_to_files(progress_bar, &ore, roms, destination_directory).await?;
+    }
 
     // export archives
     for roms in archives.values() {
@@ -1889,6 +2101,21 @@ async fn to_original(
 
     // partition ZSOs
     let (zsos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ZSO_EXTENSION]);
+
+    // partition OREs
+    let (ores, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ORE_EXTENSION]);
+    let ores = by_ore(ores, &romfiles_by_id);
+
+    // export OREs, as the files they hold
+    for roms in ores.values() {
+        let ore = romfiles_by_id
+            .get(&roms.first().unwrap().romfile_id.unwrap())
+            .unwrap()
+            .as_common(connection)
+            .await?
+            .as_ore()?;
+        ore_to_files(progress_bar, &ore, roms, destination_directory).await?;
+    }
 
     // export archives
     for roms in archives.values() {
@@ -2087,128 +2314,4 @@ async fn to_original(
 }
 
 #[cfg(test)]
-mod test_cso_to_chd;
-#[cfg(test)]
-mod test_cso_to_cso;
-#[cfg(test)]
-mod test_cso_to_iso;
-#[cfg(test)]
-mod test_cso_to_sevenzip_iso;
-#[cfg(test)]
-mod test_iso_chd_to_chd_should_copy;
-#[cfg(test)]
-mod test_iso_chd_to_cso;
-#[cfg(test)]
-mod test_iso_chd_to_iso;
-#[cfg(test)]
-mod test_iso_chd_to_sevenzip_iso;
-#[cfg(test)]
-mod test_iso_chd_to_zso;
-#[cfg(test)]
-mod test_iso_to_chd;
-#[cfg(test)]
-mod test_iso_to_cso;
-#[cfg(test)]
-mod test_iso_to_rvz;
-#[cfg(test)]
-mod test_iso_to_wbfs;
-#[cfg(test)]
-mod test_iso_to_zso;
-#[cfg(test)]
-mod test_merged_to_original;
-#[cfg(test)]
-mod test_multiple_tracks_chd_to_cso_should_do_nothing;
-#[cfg(test)]
-mod test_multiple_tracks_chd_to_cue_bin;
-#[cfg(test)]
-mod test_multiple_tracks_chd_to_sevenzip_cue_bin;
-#[cfg(test)]
-mod test_multiple_tracks_chd_to_zso_should_do_nothing;
-#[cfg(test)]
-mod test_multiple_tracks_cue_bin_to_chd;
-#[cfg(test)]
-mod test_multiple_tracks_cue_bin_to_gdi;
-#[cfg(test)]
-mod test_multiple_tracks_cue_bin_to_iso;
-#[cfg(test)]
-mod test_nus_missing_h3_to_original;
-#[cfg(test)]
-mod test_nus_sevenzip_to_original;
-#[cfg(test)]
-mod test_nus_stored_ticket_to_original;
-#[cfg(test)]
-mod test_nus_to_original;
-#[cfg(test)]
-mod test_original_to_original_should_copy;
-#[cfg(test)]
-mod test_original_to_sevenzip;
-#[cfg(test)]
-mod test_original_to_zip;
-#[cfg(test)]
-mod test_original_to_zip_multiple_roms;
-#[cfg(test)]
-mod test_original_to_zip_with_correct_name;
-#[cfg(test)]
-mod test_original_to_zip_with_incorrect_name;
-#[cfg(test)]
-mod test_rvz_to_iso;
-#[cfg(test)]
-mod test_rvz_to_rvz_should_copy;
-#[cfg(test)]
-mod test_rvz_to_sevenzip_iso;
-#[cfg(test)]
-mod test_rvz_to_wbfs;
-#[cfg(test)]
-mod test_sevenzip_iso_to_chd;
-#[cfg(test)]
-mod test_sevenzip_iso_to_cso;
-#[cfg(test)]
-mod test_sevenzip_iso_to_zso;
-#[cfg(test)]
-mod test_sevenzip_multiple_tracks_cue_bin_to_chd;
-#[cfg(test)]
-mod test_sevenzip_multiple_tracks_cue_bin_to_iso;
-#[cfg(test)]
-mod test_sevenzip_single_track_cue_bin_to_iso;
-#[cfg(test)]
-mod test_sevenzip_to_original;
-#[cfg(test)]
-mod test_sevenzip_to_zip;
-#[cfg(test)]
-mod test_single_track_chd_to_iso;
-#[cfg(test)]
-mod test_single_track_cue_bin_to_iso;
-#[cfg(test)]
-mod test_wua_to_nus;
-#[cfg(test)]
-mod test_wua_to_wux;
-#[cfg(test)]
-mod test_wud_to_wua;
-#[cfg(test)]
-mod test_wux_to_nus;
-#[cfg(test)]
-mod test_wux_to_wua;
-#[cfg(test)]
-mod test_wux_to_wud;
-#[cfg(test)]
-mod test_wux_to_wux_should_copy;
-#[cfg(test)]
-mod test_wux_with_stored_ticket_update_to_wua;
-#[cfg(test)]
-mod test_wux_with_ticketless_update_to_wua;
-#[cfg(test)]
-mod test_wux_with_update_to_wua;
-#[cfg(test)]
-mod test_zip_to_original;
-#[cfg(test)]
-mod test_zip_to_sevenzip;
-#[cfg(test)]
-mod test_zip_to_zip_should_copy;
-#[cfg(test)]
-mod test_zso_to_chd;
-#[cfg(test)]
-mod test_zso_to_iso;
-#[cfg(test)]
-mod test_zso_to_sevenzip_iso;
-#[cfg(test)]
-mod test_zso_to_zso_should_copy;
+mod tests;

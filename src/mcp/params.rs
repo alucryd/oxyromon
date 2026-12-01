@@ -30,6 +30,20 @@ pub(crate) struct ListGamesParams {
     /// Optional case-insensitive substring filter on the game name.
     #[serde(default)]
     pub search: Option<String>,
+    /// Optional filter on the game's completion.
+    #[serde(default)]
+    pub completion: Option<Completion>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Completion {
+    /// No file of the game is imported.
+    Missing = 0,
+    /// Some of the game's files are imported, not all: purge_games can trash them.
+    Partial = 1,
+    /// Every file of the game is imported.
+    Complete = 2,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -137,8 +151,9 @@ pub(crate) struct CheckRomsParams {
 pub(crate) struct ConvertRomsParams {
     /// Convert this system's ROM files.
     pub system_id: i64,
-    /// Target format: "ORIGINAL", "7Z", "CHD", "CSO", "NSZ", "RVZ", "WUA",
-    /// "WUX", "ZIP" or "ZSO" — the same values as PREFER_FORMAT.
+    /// Target format: "ORIGINAL", "7Z", "CHD", "CSO", "JB", "NSZ", "ORE",
+    /// "RVZ", "WUX", "ZIP" or "ZSO" — the same values as PREFER_FORMAT.
+    /// "JB" extracts a PS3 ISO to its JB folder; "ORIGINAL" rebuilds it.
     pub format: String,
 }
 
@@ -176,6 +191,14 @@ pub(crate) struct PurgeRomsParams {
     /// be undone.
     #[serde(default)]
     pub confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct CompactRomsParams {
+    /// Decode and pack every group again: the smallest store, for a read
+    /// and a write of all of it.
+    #[serde(default)]
+    pub recompress: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

@@ -23,6 +23,8 @@ use crate::notify::Notifier;
 pub const ONE_REGIONS_KEY: &str = "REGIONS_ONE";
 pub const ALL_REGIONS_KEY: &str = "REGIONS_ALL";
 pub const LANGUAGES_KEY: &str = "LANGUAGES";
+pub const LANGUAGE_FIRST_KEY: &str = "LANGUAGE_FIRST";
+pub const PREFERRED_LANGUAGES_KEY: &str = "PREFERRED_LANGUAGES";
 pub const DISCARD_RELEASES_KEY: &str = "DISCARD_RELEASES";
 pub const DISCARD_FLAGS_KEY: &str = "DISCARD_FLAGS";
 pub const DISCARD_CATEGORIES_KEY: &str = "DISCARD_CATEGORIES";
@@ -43,8 +45,8 @@ pub const ALL_REGIONS_SUBFOLDERS_KEY: &str = "REGIONS_ALL_SUBFOLDERS";
 pub const GAME_SUBFOLDERS_CHOICES: [&str; 3] = ["never", "multiple", "always"];
 pub const PREFER_REGIONS_CHOICES: [&str; 3] = ["none", "broad", "narrow"];
 pub const PREFER_VERSIONS_CHOICES: [&str; 3] = ["none", "new", "old"];
-pub const PREFER_FORMAT_CHOICES: [&str; 10] = [
-    "ORIGINAL", "7Z", "CHD", "CSO", "NSZ", "RVZ", "WUA", "WUX", "ZIP", "ZSO",
+pub const PREFER_FORMAT_CHOICES: [&str; 11] = [
+    "ORIGINAL", "7Z", "CHD", "CSO", "JB", "NSZ", "ORE", "RVZ", "WUX", "ZIP", "ZSO",
 ];
 pub const SUBFOLDER_SCHEMES_CHOICES: [&str; 2] = ["none", "alpha"];
 
@@ -131,6 +133,13 @@ pub struct AppState {
     pub purge_game_modal_open: RwSignal<bool>,
     /// The game the purge dialog is about, picked from its row's menu.
     pub purge_game_target: RwSignal<Option<Game>>,
+    pub game_info_open: RwSignal<bool>,
+    /// The game the info dialog is about, picked from its row's menu.
+    pub game_info_target: RwSignal<Option<Game>>,
+    pub rom_info_open: RwSignal<bool>,
+    /// The ROM the info dialog is about, picked from its row. Every field
+    /// it shows is already in the row, so this carries the whole ROM.
+    pub rom_info_target: RwSignal<Option<Rom>>,
     pub convert_rom_modal_open: RwSignal<bool>,
     pub convert_rom_system_id: RwSignal<i64>,
     pub import_patch_modal_open: RwSignal<bool>,
@@ -391,6 +400,10 @@ impl AppState {
             purge_rom_modal_open: RwSignal::new(false),
             purge_game_modal_open: RwSignal::new(false),
             purge_game_target: RwSignal::new(None),
+            game_info_open: RwSignal::new(false),
+            game_info_target: RwSignal::new(None),
+            rom_info_open: RwSignal::new(false),
+            rom_info_target: RwSignal::new(None),
             convert_rom_modal_open: RwSignal::new(false),
             convert_rom_system_id: RwSignal::new(-1),
             import_patch_modal_open: RwSignal::new(false),

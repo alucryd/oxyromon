@@ -1,6 +1,6 @@
 [package]
 name = "chd-rs"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 description = "CHD (MAME Compressed Hunks of Data) inspection, compression and decompression, interchangeable with chdman"
@@ -31,7 +31,7 @@ zstd.workspace = true
 crc32fast.workspace = true
 # libm: encoder decisions that do not depend on the platform libm, so a
 # CHD comes out the same bytes on every host
-rusty_flac = { version = "0.5.0", default-features = false, features = ["std", "libm"] }
+rusty_flac.workspace = true
 lzma-rust2 = { workspace = true, features = ["encoder", "optimization"] }
 
 [dev-dependencies]

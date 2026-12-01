@@ -590,48 +590,74 @@ async fn extract<P: AsRef<Path>, Q: AsRef<Path>>(path: P, name: &str, directory:
         if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        match type_of(&path)? {
-            ArchiveType::Sevenzip => {
-                let archive = open_sevenzip(&path)?;
-                let index = archive
-                    .files
-                    .iter()
-                    .position(|entry| entry.name == name)
-                    .with_context(|| format!("No \"{}\" in \"{}\"", name, path.display()))?;
-                // Entries share their block's stream, so skipped ones are drained.
-                match archive.stream_map.file_block_index[index] {
-                    Some(block) => {
-                        let mut source = File::open(&path)?;
-                        let password = Password::empty();
-                        let mut decoder =
-                            BlockDecoder::new(threads(), block, &archive, &password, &mut source);
-                        decoder.set_thread_count(threads());
-                        decoder.for_each_entries(&mut |entry, data| {
-                            if entry.name != name {
-                                io::copy(data, &mut io::sink())?;
-                                return Ok(true);
-                            }
-                            io::copy(data, &mut File::create(&destination)?)?;
-                            Ok(false)
-                        })?;
-                    }
-                    None => {
-                        File::create(&destination)?;
-                    }
-                }
-            }
-            ArchiveType::Zip => {
-                let mut archive = open_zip(&path)?;
-                let mut entry = archive
-                    .by_name(&name)
-                    .with_context(|| format!("Failed to extract \"{}\"", name))?;
-                io::copy(&mut entry, &mut File::create(&destination)?)?;
-            }
-        }
-        Ok(())
+        copy_entry(&path, &name, || File::create(&destination))
     })
     .await
     .context("Archive task failed")?
+}
+
+/// The bytes of the entry holding `rom` in the archive at `path`.
+pub async fn read_rom<P: AsRef<Path>>(path: P, rom: &Rom) -> Result<Vec<u8>> {
+    let path = path.as_ref().to_path_buf();
+    let (name, ..) = rom_entry(&parse(&path).await?, rom, &path)?;
+    spawn_blocking(move || {
+        let mut bytes = Vec::new();
+        copy_entry(&path, &name, || Ok(&mut bytes))?;
+        Ok(bytes)
+    })
+    .await
+    .context("Archive task failed")?
+}
+
+/// Copy the entry `name` of the archive at `path` to the writer `open` gives,
+/// which it calls once the entry is found.
+fn copy_entry<W: io::Write>(
+    path: &Path,
+    name: &str,
+    open: impl FnOnce() -> io::Result<W>,
+) -> Result<()> {
+    match type_of(path)? {
+        ArchiveType::Sevenzip => {
+            let archive = open_sevenzip(path)?;
+            let index = archive
+                .files
+                .iter()
+                .position(|entry| entry.name == name)
+                .with_context(|| format!("No \"{}\" in \"{}\"", name, path.display()))?;
+            // Entries share their block's stream, so skipped ones are drained.
+            match archive.stream_map.file_block_index[index] {
+                Some(block) => {
+                    let mut open = Some(open);
+                    let mut source = File::open(path)?;
+                    let password = Password::empty();
+                    let mut decoder =
+                        BlockDecoder::new(threads(), block, &archive, &password, &mut source);
+                    decoder.set_thread_count(threads());
+                    decoder.for_each_entries(&mut |entry, data| {
+                        if entry.name != name {
+                            io::copy(data, &mut io::sink())?;
+                            return Ok(true);
+                        }
+                        if let Some(open) = open.take() {
+                            io::copy(data, &mut open()?)?;
+                        }
+                        Ok(false)
+                    })?;
+                }
+                None => {
+                    open()?;
+                }
+            }
+        }
+        ArchiveType::Zip => {
+            let mut archive = open_zip(path)?;
+            let mut entry = archive
+                .by_name(name)
+                .with_context(|| format!("Failed to extract \"{}\"", name))?;
+            io::copy(&mut entry, &mut open()?)?;
+        }
+    }
+    Ok(())
 }
 
 /// Add an entry to an archive, creating it if needed. `solid` is unused: entries
@@ -916,4 +942,4 @@ fn content_methods(compression: ArchiveCompression) -> Vec<EncoderConfiguration>
 }
 
 #[cfg(test)]
-mod test_rewrite;
+mod tests;

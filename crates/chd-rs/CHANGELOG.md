@@ -1,3 +1,10 @@
+# 0.1.1
+
+## Changes
+
+- Update dependencies to their latest versions
+- The CD-ROM ECC moved to `cd`, a crate embedded in chd-rs's source and shared with ore-rs, as the CD sector model, EDC, cue sheets and ISO 9660; chd-rs's API and output are unchanged
+
 # 0.1.0
 
 ## Features

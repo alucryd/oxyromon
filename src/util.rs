@@ -257,11 +257,9 @@ pub async fn get_system_directory(
             }
         }
     };
-    let rom_directory = match get_directory(connection, "ROM_DIRECTORY", Some(system.id)).await {
-        Some(dir) => dir,
-        None => get_rom_directory(connection).await,
-    };
-    let system_directory = rom_directory.join(system_name);
+    let system_directory = get_system_rom_directory(connection, Some(system.id))
+        .await
+        .join(system_name);
     Ok(system_directory)
 }
 
@@ -433,7 +431,12 @@ async fn create_missing_empty_files(
                         false,
                     )
                     .await?
-                    .create(connection, progress_bar, RomfileType::Romfile)
+                    .create(
+                        connection,
+                        progress_bar,
+                        RomfileType::Romfile,
+                        Some(system.id),
+                    )
                     .await?;
             }
         }
@@ -519,14 +522,4 @@ pub fn compute_alpha_subfolder(name: &str) -> String {
 }
 
 #[cfg(test)]
-mod test_compute_alpha_subfolder;
-#[cfg(test)]
-mod test_system_directory_custom_name;
-#[cfg(test)]
-mod test_system_directory_group_non_redump;
-#[cfg(test)]
-mod test_system_directory_group_subsystems;
-#[cfg(test)]
-mod test_system_directory_no_group_subsystems;
-#[cfg(test)]
-mod test_trash_path;
+mod tests;

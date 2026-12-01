@@ -21,11 +21,39 @@ use num_traits::FromPrimitive;
 use rayon::prelude::*;
 use sha1::Sha1;
 use sqlx::SqliteConnection;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::io::prelude::*;
 use std::path::{Path, PathBuf};
 use std::{fs::File, str::FromStr};
+
+/// Where a PS3 system's updates go, relative to its directory, one folder a
+/// firmware version.
+pub fn ps3_update_directory(version: &str) -> PathBuf {
+    // a version is digits and a dot, read from the PUP: anything else must
+    // not climb out
+    let version: String = version
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
+        .collect();
+    let version = match version.trim_matches('.') {
+        "" => "unknown",
+        version => version,
+    };
+    Path::new("PS3_UPDATE").join(version)
+}
+
+/// Where the PS3 system update of firmware `version` goes in `system`.
+pub async fn ps3_update_path(
+    connection: &mut SqliteConnection,
+    system: &System,
+    version: &str,
+) -> Result<PathBuf> {
+    Ok(get_system_directory(connection, system)
+        .await?
+        .join(ps3_update_directory(version))
+        .join("PS3UPDAT.PUP"))
+}
 
 pub(crate) fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
@@ -47,7 +75,9 @@ pub async fn select_games(
                         .await,
                 );
             }
-            games.dedup_by_key(|game| game.id);
+            // overlapping patterns repeat games, not always adjacently
+            let mut seen = HashSet::new();
+            games.retain(|game| seen.insert(game.id));
             prompt_for_games(games, cfg!(test))?
         }
         None => find_full_games_by_system_id(connection, system_id).await,
@@ -355,6 +385,7 @@ pub trait Persist {
         connection: &mut SqliteConnection,
         progress_bar: &ProgressBar,
         romfile_type: RomfileType,
+        system_id: Option<i64>,
     ) -> Result<i64>;
 
     async fn update(
@@ -383,10 +414,13 @@ impl fmt::Display for CommonRomfile {
 
 impl CommonFile for CommonRomfile {
     async fn get_relative_path(&self, connection: &mut SqliteConnection) -> Result<&Path> {
-        let rom_directory = match get_directory(connection, "ROM_DIRECTORY", self.system_id).await {
-            Some(dir) => dir,
-            None => get_rom_directory(connection).await,
-        };
+        // relative to the system's directory when the file lies beneath it,
+        // else to the global one, as a file not yet moved out of it
+        let system_rom_directory = get_system_rom_directory(connection, self.system_id).await;
+        if let Ok(relative_path) = self.path.strip_prefix(system_rom_directory) {
+            return Ok(relative_path);
+        }
+        let rom_directory = get_rom_directory(connection).await;
         let relative_path = self.path.strip_prefix(rom_directory).with_context(|| {
             format!(
                 "Failed to convert \"{}\"to relative path",
@@ -437,6 +471,15 @@ impl CommonFile for CommonRomfile {
     ) -> Result<PathBuf> {
         let extension = extension.or_else(|| self.path.extension()?.to_str());
 
+        // a PS3 system update, one file for every JB folder built on its firmware
+        if game.jbfolder
+            && rom.parent_id.is_some()
+            && rom.name == ird_rs::UPDATE_PATH
+            && let Ok(version) = ird_rs::pup_version(&self.path)
+        {
+            return ps3_update_path(connection, system, &version).await;
+        }
+
         // sorting
         let mut sorted_path = match game.sorting {
             s if s == Sorting::OneRegion as i64 => {
@@ -476,7 +519,7 @@ impl CommonFile for CommonRomfile {
         // together. The discs of a game share one, named as their playlist is
         let is_archive = extension.is_some_and(|ext| ARCHIVE_EXTENSIONS.contains(&ext));
         if (system.arcade && !is_archive)
-            || game.jbfolder
+            || (game.jbfolder && rom.parent_id.is_some())
             || (!is_archive && is_nus_title(connection, game).await)
         {
             sorted_path.push(&game.name);
@@ -500,8 +543,22 @@ impl CommonFile for CommonRomfile {
             }
         }
 
-        // file name
+        // file name: a game of several ROMs stored an ORE a ROM, its floppies or a
+        // cartridge's chips, keeps each ORE under its ROM's name, as converting names it
+        let ore_per_rom = extension == Some(ORE_EXTENSION) && {
+            let roms = find_roms_by_game_id_no_parents(connection, game.id).await;
+            roms.len() > 1
+                && roms
+                    .iter()
+                    .filter(|other| other.romfile_id == rom.romfile_id)
+                    .count()
+                    == 1
+        };
         let filename = match extension {
+            Some(ext) if ore_per_rom => Path::new(&rom.name)
+                .with_extension(ext)
+                .to_string_lossy()
+                .into_owned(),
             Some(ext) if NON_ORIGINAL_EXTENSIONS.contains(&ext) => {
                 if system.arcade && !ARCHIVE_EXTENSIONS.contains(&ext) {
                     format!("{}.{}", rom.name, ext)
@@ -763,16 +820,15 @@ impl Persist for CommonRomfile {
         connection: &mut SqliteConnection,
         progress_bar: &ProgressBar,
         romfile_type: RomfileType,
+        system_id: Option<i64>,
     ) -> Result<i64> {
-        let path = &self.get_relative_path(connection).await?;
-        let size = self.get_size(connection, progress_bar).await?;
-        Ok(create_romfile(
-            connection,
-            path.as_os_str().to_str().unwrap(),
-            size,
-            romfile_type,
-        )
-        .await)
+        let romfile = self.clone().with_system(system_id);
+        let path = romfile.get_relative_path(connection).await?;
+        let size = romfile.get_size(connection, progress_bar).await?;
+        let path = path.as_os_str().to_str().unwrap();
+        create_romfile(connection, path, size, romfile_type, system_id)
+            .await
+            .with_context(|| format!("Failed to store \"{path}\""))
     }
 
     async fn update(
@@ -781,18 +837,129 @@ impl Persist for CommonRomfile {
         progress_bar: &ProgressBar,
         id: i64,
     ) -> Result<()> {
-        let path = &self.get_relative_path(connection).await?;
-        let size = self.get_size(connection, progress_bar).await?;
-        update_romfile(connection, id, path.as_os_str().to_str().unwrap(), size).await;
-        Ok(())
+        // the system the file is now stored for, else the one it was
+        let system_id = match self.system_id {
+            Some(system_id) => Some(system_id),
+            None => find_romfile_by_id(connection, id).await.system_id,
+        };
+        let romfile = self.clone().with_system(system_id);
+        let path = romfile.get_relative_path(connection).await?;
+        let size = romfile.get_size(connection, progress_bar).await?;
+        let path = path.as_os_str().to_str().unwrap();
+        update_romfile(connection, id, path, size, system_id)
+            .await
+            .with_context(|| format!("Failed to store \"{path}\""))
     }
+}
+
+/// Where the romfile stored at `path` for the system `system_id` is: under
+/// the system's `ROM_DIRECTORY`, unless the file is missing there and present
+/// under the global one. That fallback reads the rows stored relative to the
+/// global directory: those written before the system had a directory of its
+/// own, the file still in the global directory, and those written after, the
+/// file under the system's directory beneath it. An absolute `path` is itself.
+pub async fn resolve_romfile_path(
+    connection: &mut SqliteConnection,
+    system_id: Option<i64>,
+    path: &str,
+) -> PathBuf {
+    RomDirectories::default()
+        .resolve(connection, system_id, path)
+        .await
+}
+
+/// The ROM directories romfiles resolve under, each looked up once: what a
+/// loop over many romfiles resolves them with, where
+/// [`resolve_romfile_path`] would read the settings again for each.
+#[derive(Default)]
+pub struct RomDirectories {
+    global: Option<PathBuf>,
+    systems: HashMap<i64, PathBuf>,
+}
+
+impl RomDirectories {
+    /// Where the romfile stored at `path` for the system `system_id` is, as
+    /// [`resolve_romfile_path`] describes.
+    pub async fn resolve(
+        &mut self,
+        connection: &mut SqliteConnection,
+        system_id: Option<i64>,
+        path: &str,
+    ) -> PathBuf {
+        let rom_directory = match &self.global {
+            Some(rom_directory) => rom_directory.clone(),
+            None => self
+                .global
+                .insert(get_rom_directory(connection).await)
+                .clone(),
+        };
+        let Some(system_id) = system_id else {
+            return rom_directory.join(path);
+        };
+        let system_rom_directory = match self.systems.get(&system_id) {
+            Some(system_rom_directory) => system_rom_directory.clone(),
+            None => {
+                let system_rom_directory =
+                    get_system_rom_directory(connection, Some(system_id)).await;
+                self.systems.insert(system_id, system_rom_directory.clone());
+                system_rom_directory
+            }
+        };
+        let system_path = system_rom_directory.join(path);
+        if system_rom_directory != rom_directory
+            && !tokio::fs::try_exists(&system_path).await.unwrap_or(false)
+        {
+            let global_path = rom_directory.join(path);
+            if tokio::fs::try_exists(&global_path).await.unwrap_or(false) {
+                return global_path;
+            }
+        }
+        system_path
+    }
+}
+
+/// The romfile tracking the file at `path`, a file of the system `system_id`:
+/// the row stored relative to the system's `ROM_DIRECTORY`, as every writer
+/// stores a file beneath it, else relative to the global one, as rows written
+/// before romfiles recorded their system may be. Each is looked for only when
+/// `path` lies beneath that directory. A row of the system matches wherever
+/// it resolves, as one whose file is still in the global directory resolves
+/// there; any other row only when it resolves to `path`, since another system
+/// may store the same relative path for a file of its own directory.
+pub async fn find_romfile_by_file(
+    connection: &mut SqliteConnection,
+    system_id: Option<i64>,
+    path: &Path,
+) -> Result<Option<Romfile>> {
+    let mut directories = vec![get_system_rom_directory(connection, system_id).await];
+    let rom_directory = get_rom_directory(connection).await;
+    if directories[0] != rom_directory {
+        directories.push(rom_directory);
+    }
+    for directory in directories {
+        if let Ok(relative_path) = path.strip_prefix(&directory) {
+            let relative_path = relative_path
+                .to_str()
+                .with_context(|| format!("Failed to convert \"{}\" to UTF-8", path.display()))?;
+            if let Some(romfile) = find_romfile_by_path(connection, relative_path).await
+                && (romfile.system_id == system_id
+                    || resolve_romfile_path(connection, romfile.system_id, &romfile.path).await
+                        == path)
+            {
+                return Ok(Some(romfile));
+            }
+        }
+    }
+    Ok(None)
 }
 
 // === CONVERSION IMPLEMENTATIONS ===
 impl AsCommon for Romfile {
     async fn as_common(&self, connection: &mut SqliteConnection) -> Result<CommonRomfile> {
-        let rom_directory = get_rom_directory(connection).await;
-        CommonRomfile::from_path(&rom_directory.join(&self.path))
+        Ok(CommonRomfile {
+            path: resolve_romfile_path(connection, self.system_id, &self.path).await,
+            system_id: self.system_id,
+        })
     }
 }
 
@@ -903,40 +1070,4 @@ async fn get_game_subfolders(connection: &mut SqliteConnection, system: &System)
 
 // === TESTS ===
 #[cfg(test)]
-mod test_path_archive_custom_extension;
-#[cfg(test)]
-mod test_path_archive_multiple_files;
-#[cfg(test)]
-mod test_path_archive_single_file;
-#[cfg(test)]
-mod test_path_chd_multiple_tracks;
-#[cfg(test)]
-mod test_path_chd_single_track;
-#[cfg(test)]
-mod test_path_cso;
-#[cfg(test)]
-mod test_path_custom_extension;
-#[cfg(test)]
-mod test_path_game_subfolders;
-#[cfg(test)]
-mod test_path_game_subfolders_arcade_archive;
-#[cfg(test)]
-mod test_path_game_subfolders_disc;
-#[cfg(test)]
-mod test_path_game_subfolders_multiple;
-#[cfg(test)]
-mod test_path_game_subfolders_system;
-#[cfg(test)]
-mod test_path_original;
-#[cfg(test)]
-mod test_path_playlist;
-#[cfg(test)]
-mod test_path_playlist_game_subfolders;
-#[cfg(test)]
-mod test_path_playlist_subfolder_alpha;
-#[cfg(test)]
-mod test_path_rvz;
-#[cfg(test)]
-mod test_path_subfolder_alpha_letter;
-#[cfg(test)]
-mod test_path_subfolder_alpha_other;
+mod tests;
