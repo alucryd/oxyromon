@@ -160,6 +160,37 @@ public:
         return out;
     }
 
+    /* An entry of a Wii U title's decrypted tree: its path from the
+     * title's root, its size, 0 for a directory, and whether it is one. */
+    struct tree_entry {
+        std::string path;
+        std::uint64_t size;
+        bool dir;
+    };
+
+    /* A Wii U title's decrypted files and directories, a directory before
+     * what it holds; none for what is no title stored decrypted. */
+    std::vector<tree_entry> tree() const {
+        std::size_t count = 0;
+        check(smelt_tree_count(raw_, &count));
+        std::vector<tree_entry> out(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            std::size_t len = 0;
+            std::uint8_t dir = 0;
+            ask(smelt_tree_at(raw_, i, nullptr, &len, &out[i].size, &dir));
+            out[i].path.assign(len, '\0');
+            check(smelt_tree_at(raw_, i, &out[i].path[0], &len, &out[i].size, &dir));
+            out[i].path.resize(len - 1);
+            out[i].dir = dir != 0;
+        }
+        return out;
+    }
+
+    /* `n` bytes of the tree's file `i` from `offset` into `dst`. */
+    void read_tree(std::size_t i, std::uint64_t offset, void *dst, std::size_t n) {
+        check(smelt_tree_read(raw_, i, offset, static_cast<std::uint8_t *>(dst), n));
+    }
+
     smelt_ingot *get() noexcept { return raw_; }
 
 private:
