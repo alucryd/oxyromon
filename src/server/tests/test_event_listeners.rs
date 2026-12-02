@@ -26,6 +26,34 @@ fn test() {
     let mcp = read("src/mcp/write.rs");
     let listeners = read("frontend/src/sse.rs");
 
+    // The scans below read only these files, so nothing else may announce:
+    // mcp/actions.rs sends the prefixes write.rs hands it, and tests are not served.
+    let scanned = [
+        "src/server.rs",
+        "src/mutation.rs",
+        "src/mcp/write.rs",
+        "src/mcp/actions.rs",
+    ];
+    let announce = Regex::new(r"sse_send\(|spawn_cli_action\(|\.run_action\(").unwrap();
+    for entry in walkdir::WalkDir::new(root.join("src")) {
+        let path = entry.unwrap().into_path();
+        let relative = path
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if path.extension().is_none_or(|e| e != "rs")
+            || relative.contains("/tests/")
+            || scanned.contains(&relative.as_str())
+        {
+            continue;
+        }
+        assert!(
+            !announce.is_match(&read(&relative)),
+            "{relative} announces jobs this test does not scan: add it to the scans"
+        );
+    }
+
     let literal = r#""([a-z_]+)_complete""#;
     let spawn_call = r#"spawn_cli_action\(\s*pool,\s*sse_tx,\s*"([a-z_]+)""#;
     let run_call = r#"Some\("([a-z_]+)"\),\s*ctx\.peer\.clone\(\)"#;
