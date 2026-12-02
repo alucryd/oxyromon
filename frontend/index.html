@@ -2,6 +2,23 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <script>
+      // Pick the theme before the first paint. The app starts only once its
+      // WebAssembly has loaded, and a page left in the light theme until then
+      // flashes white on every load for anyone using the dark one. Dark unless
+      // light was chosen: `set_dark` in navbar.rs is what stores the choice.
+      {
+        let theme = null;
+        try {
+          theme = localStorage.getItem("color-theme");
+        } catch {
+          // Storage can be blocked outright; the default still applies.
+        }
+        if (theme !== "light") {
+          document.documentElement.classList.add("wa-dark");
+        }
+      }
+    </script>
     <meta name="description" content="oxyROMon — validate, organize, and sort your ROM collection. Cross-platform CLI with an optional web UI." />
     <link rel="icon" href="/icon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />

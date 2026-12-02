@@ -306,8 +306,10 @@ with Web Awesome's components, layout utilities and `--wa-*` tokens first;
   target) needs `.plain-button`.
 - **The app root carries `wa-cloak`**, which hides it until every custom element
   is upgraded.
-- **Dark mode** is the `wa-dark` class on `<html>`, set by `set_dark` in
-  `navbar.rs`; `styles.css` never mentions a colour scheme.
+- **Dark mode** is the `wa-dark` class on `<html>`, added by the script in
+  `index.html` before the first paint, so a load never flashes white, and
+  toggled by `set_dark` in `navbar.rs`; `styles.css` never mentions a colour
+  scheme.
 - **In `view!`**, wrap any `<`/`>` comparison in parentheses or a block.
 
 ## Desktop Troubleshooting

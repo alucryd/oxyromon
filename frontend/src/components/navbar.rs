@@ -36,6 +36,8 @@ fn set_dark(dark: bool) {
             classes.remove_1("wa-dark")
         };
     }
+    // Read back by the script in `index.html`, which applies the theme on the
+    // next load before anything is painted.
     if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
         let _ = storage.set_item("color-theme", if dark { "dark" } else { "light" });
     }
@@ -55,19 +57,6 @@ pub fn init_language() {
     {
         let _ = element.set_attribute("lang", &language);
     }
-}
-
-/// Apply the persisted (or default-dark) theme on startup.
-pub fn init_theme() {
-    let stored = web_sys::window()
-        .and_then(|w| w.local_storage().ok().flatten())
-        .and_then(|s| s.get_item("color-theme").ok().flatten());
-    let dark = match stored.as_deref() {
-        Some("light") => false,
-        Some("dark") => true,
-        _ => true, // default to dark, matching the previous default styling
-    };
-    set_dark(dark);
 }
 
 #[component]
