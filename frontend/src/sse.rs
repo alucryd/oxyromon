@@ -145,6 +145,20 @@ pub fn connect_sse(state: AppState) {
 
     on_event(
         &source,
+        "compact_roms_started",
+        state,
+        NotificationKind::Info,
+    );
+    on_event(
+        &source,
+        "compact_roms_error",
+        state,
+        NotificationKind::Error,
+    );
+    on_complete(&source, "compact_roms_complete", state);
+
+    on_event(
+        &source,
         "import_patch_started",
         state,
         NotificationKind::Info,

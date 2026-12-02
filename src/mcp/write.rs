@@ -85,7 +85,7 @@ impl OxyromonMcp {
         let outcome = self
             .run_action(
                 "Importing DAT files".to_string(),
-                Some("import_dats"),
+                Some("import_dat"),
                 ctx.peer.clone(),
                 ctx.meta.get_progress_token(),
                 ctx.ct.clone(),
@@ -222,7 +222,7 @@ impl OxyromonMcp {
         let outcome = self
             .run_action(
                 label,
-                None,
+                Some("import_rom"),
                 ctx.peer.clone(),
                 ctx.meta.get_progress_token(),
                 ctx.ct.clone(),

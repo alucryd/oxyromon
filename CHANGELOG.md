@@ -3,6 +3,7 @@
 ## Fixes
 
 - Fixed the web UI flashing white on every load with the dark theme, which is now applied before the first paint
+- Fixed the web UI missing DAT and ROM imports made through MCP: it now reports them and refreshes, as it does for its own actions
 
 # 0.26.0
 
