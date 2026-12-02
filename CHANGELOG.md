@@ -3,7 +3,7 @@
 ## Fixes
 
 - Fixed the web UI flashing white on every load with the dark theme, which is now applied before the first paint
-- Fixed the web UI missing DAT and ROM imports made through MCP: it now reports them and refreshes, as it does for its own actions
+- Fixed the web UI missing DAT and ROM imports made through MCP, and store compactions made through MCP or GraphQL: it now reports them and refreshes, as it does for its own actions
 - Fixed the web UI staying out of date once its event stream reconnects, as after the computer sleeps or the server restarts: it now refreshes what is on screen
 
 # 0.26.0
