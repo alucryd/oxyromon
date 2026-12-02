@@ -36,6 +36,7 @@
 - `import-irds` adds each IRD's disc key to `ps3_keys.txt`, beside the `.dkey` keys
 - `purge-games --incomplete` moves the files of every game missing some of its files to the trash, and MCP's `list_games` filters on completion
 - `purge-games --game` takes SQL LIKE patterns, as the other subcommands' `--game` does, instead of exact names
+- The web UI follows changes to the collection from anywhere, the command line and MCP over stdio included, a few seconds after they settle and at least every 30 seconds during a long job
 
 ## Changes
 

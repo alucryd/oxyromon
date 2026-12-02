@@ -4,8 +4,9 @@ use std::fs::read_to_string;
 use std::path::Path;
 
 /// Every job the server announces over SSE has its three listeners in the web
-/// UI, which otherwise neither reports it nor refreshes, and every MCP action
-/// that changes what the page shows announces itself.
+/// UI, which otherwise neither reports it nor refreshes, as has the database
+/// watcher's event, and every MCP action that changes what the page shows
+/// announces itself.
 #[test]
 fn test() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -24,6 +25,7 @@ fn test() {
     let server = read("src/server.rs");
     let mutation = read("src/mutation.rs");
     let mcp = read("src/mcp/write.rs");
+    let watcher = read("src/server/watcher.rs");
     let listeners = read("frontend/src/sse.rs");
 
     // The scans below read only these files, so nothing else may announce:
@@ -90,6 +92,19 @@ fn test() {
                 );
             }
         }
+    }
+
+    // The watcher's events stand alone, with no started or error to go with them.
+    let events = jobs(&watcher, r#"sse_send\(\s*&sse_tx,\s*"([a-z_]+)""#);
+    assert!(
+        !events.is_empty(),
+        "watcher.rs: found no event, has the source changed shape?"
+    );
+    for event in events {
+        assert!(
+            listeners.contains(&format!("\"{event}\"")),
+            "watcher.rs: frontend/src/sse.rs has no listener for {event}"
+        );
     }
 
     assert_eq!(
