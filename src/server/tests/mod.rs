@@ -3,6 +3,7 @@
 pub use super::*;
 
 mod test_download_per_system_rom_directory;
+mod test_event_listeners;
 mod test_info_fields;
 mod test_mutations;
 mod test_queries;
