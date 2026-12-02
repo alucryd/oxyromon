@@ -89,6 +89,7 @@ mod video;
 #[path = "wiiu/lib.rs"]
 mod wiiu;
 mod wiiu_crypt;
+mod wiiu_tree;
 #[cfg(feature = "write")]
 mod writer;
 mod xa;
@@ -113,6 +114,7 @@ pub use store::Index;
 pub use store::{Compacted, Recounted, compact, create_store, recount, set_parity};
 pub use store::{STORE_DIR, StoreChecked, StoreOptions, check_store, find_store, store_size};
 pub use store::{StoreStats, store_stats};
+pub use wiiu_tree::TreeEntry;
 #[cfg(feature = "write")]
 pub use writer::{
     CARTRIDGE_PLATFORMS, FLOPPY_PLATFORMS, Options, StoreBatch, attach, cartridge_header_matches,

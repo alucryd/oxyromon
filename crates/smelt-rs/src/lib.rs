@@ -29,7 +29,7 @@ use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
-use ore_rs::{Error, Reader, Track, TrackMode};
+use ore_rs::{Error, Reader, Track, TrackMode, TreeEntry};
 
 /// What a call came to.
 #[repr(C)]
@@ -145,6 +145,9 @@ pub struct Ingot {
     /// A title's or a set's files: each its name, and where it starts and
     /// how long it is in the byte view; none for what is neither.
     files: Vec<(CString, u64, u64)>,
+    /// A Wii U title's decrypted files, each its path, or why there are
+    /// none; empty for what is no Wii U title stored decrypted.
+    tree: std::result::Result<Vec<(CString, TreeEntry)>, (SmeltErr, String)>,
 }
 
 impl Ingot {
@@ -166,11 +169,25 @@ impl Ingot {
                 entries
             })
             .map_err(|error| (code(&error), error.to_string()));
+        let mut reader = reader;
+        let tree = reader
+            .wiiu_tree()
+            .and_then(|tree| {
+                tree.into_iter()
+                    .map(|entry| {
+                        CString::new(entry.path.clone())
+                            .map(|path| (path, entry))
+                            .map_err(|_| Error::Corrupt("a path holding a NUL".into()))
+                    })
+                    .collect()
+            })
+            .map_err(|error| (code(&error), error.to_string()));
         Ok(Self {
             reader,
             tracks,
             subq,
             files,
+            tree,
         })
     }
 
@@ -327,6 +344,7 @@ pub unsafe extern "C" fn smelt_clone(ingot: *const Ingot, out: *mut *mut Ingot) 
                     tracks: ingot.tracks.clone(),
                     subq: ingot.subq.clone(),
                     files: ingot.files.clone(),
+                    tree: ingot.tree.clone(),
                 };
                 unsafe { *out = Box::into_raw(Box::new(clone)) };
                 SmeltOk
@@ -774,6 +792,130 @@ pub unsafe extern "C" fn smelt_ticket(
                 SmeltErrUnsupported,
                 "no ticket: not a title, or written without one",
             ),
+        }
+    })
+}
+
+/// A Wii U title's own files and directories, decrypted, as an emulator
+/// mounts an unpacked title: `code`, `content` and `meta` and what they
+/// hold, from the contents of an eShop title, or a disc's game partition,
+/// that the ORE stores decrypted, so reading them needs no key. 0 for what
+/// is no Wii U title, and for a title written without its ticket, which an
+/// emulator reads from the byte view with its own keys instead.
+///
+/// # Safety
+///
+/// `ingot` is an open ingot, `out` valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn smelt_tree_count(ingot: *const Ingot, out: *mut usize) -> SmeltErr {
+    guard(|| {
+        let (Some(ingot), false) = (unsafe { ingot.as_ref() }, out.is_null()) else {
+            return fail(SmeltErrArgument, "a NULL argument");
+        };
+        match &ingot.tree {
+            Ok(tree) => {
+                unsafe { *out = tree.len() };
+                SmeltOk
+            }
+            Err((code, error)) => fail(*code, error.clone()),
+        }
+    })
+}
+
+/// The `i`th entry of the tree, from 0, a directory before what it holds:
+/// its path from the title's root, `/`-separated, NUL-terminated, into
+/// `name`, as `code/app.xml`; its size in bytes into `*size`, 0 for a
+/// directory; and into `*is_dir`, 1 for a directory, 0 for a file.
+/// SMELT_ERR_RANGE past the last. `*size` and `*is_dir` are written even
+/// when `name` is too small.
+///
+/// # Safety
+///
+/// `ingot` is an open ingot, `name_len`, `size` and `is_dir` valid, `name`
+/// NULL or of `*name_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn smelt_tree_at(
+    ingot: *const Ingot,
+    i: usize,
+    name: *mut c_char,
+    name_len: *mut usize,
+    size: *mut u64,
+    is_dir: *mut u8,
+) -> SmeltErr {
+    guard(|| {
+        let Some(ingot) = (unsafe { ingot.as_ref() }) else {
+            return fail(SmeltErrArgument, "a NULL ingot");
+        };
+        if name_len.is_null() || size.is_null() || is_dir.is_null() {
+            return fail(SmeltErrArgument, "a NULL argument");
+        }
+        let tree = match &ingot.tree {
+            Ok(tree) => tree,
+            Err((code, error)) => return fail(*code, error.clone()),
+        };
+        let Some((path, entry)) = tree.get(i) else {
+            return fail(SmeltErrRange, format!("entry {i} of {}", tree.len()));
+        };
+        unsafe {
+            *size = entry.size;
+            *is_dir = u8::from(entry.dir);
+            give(path.as_bytes_with_nul(), name.cast(), name_len)
+        }
+    })
+}
+
+/// Read `len` bytes of the tree's file `i` from `offset` into `dst`:
+/// SMELT_ERR_RANGE past the file's end, SMELT_ERR_ARGUMENT for a
+/// directory.
+///
+/// # Safety
+///
+/// `ingot` is an open ingot, `dst` NULL only when `len` is 0, else of
+/// `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn smelt_tree_read(
+    ingot: *mut Ingot,
+    i: usize,
+    offset: u64,
+    dst: *mut u8,
+    len: usize,
+) -> SmeltErr {
+    guard(|| {
+        let Some(ingot) = (unsafe { ingot.as_mut() }) else {
+            return fail(SmeltErrArgument, "a NULL argument");
+        };
+        let entry = match &ingot.tree {
+            Ok(tree) => match tree.get(i) {
+                Some((_, entry)) => entry.clone(),
+                None => return fail(SmeltErrRange, format!("entry {i} of {}", tree.len())),
+            },
+            Err((code, error)) => return fail(*code, error.clone()),
+        };
+        if entry.dir {
+            return fail(SmeltErrArgument, format!("{} is a directory", entry.path));
+        }
+        if offset
+            .checked_add(len as u64)
+            .is_none_or(|end| end > entry.size)
+        {
+            return fail(
+                SmeltErrRange,
+                format!(
+                    "{len} bytes at {offset} of {}, past {}",
+                    entry.path, entry.size
+                ),
+            );
+        }
+        if len == 0 {
+            return SmeltOk;
+        }
+        if dst.is_null() {
+            return fail(SmeltErrArgument, "a NULL argument");
+        }
+        let dst = unsafe { std::slice::from_raw_parts_mut(dst, len) };
+        match ingot.reader.read_tree(&entry, offset, dst) {
+            Ok(()) => SmeltOk,
+            Err(error) => fail_with(error),
         }
     })
 }
