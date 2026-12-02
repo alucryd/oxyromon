@@ -97,6 +97,17 @@ pub async fn optimize_database(pool: SqlitePool) {
     .expect("Failed to optimize the database");
 }
 
+/// The database's change counter as this connection sees it: it moves when
+/// another connection, in this process or another, commits or resets the
+/// write-ahead log, as the truncating checkpoint of `optimize_database` does.
+#[cfg(feature = "server")]
+pub async fn get_data_version(connection: &mut SqliteConnection) -> anyhow::Result<i64> {
+    let version = sqlx::query_scalar::<_, i64>("PRAGMA data_version")
+        .fetch_one(connection)
+        .await?;
+    Ok(version)
+}
+
 pub async fn create_system_from_xml(
     connection: &mut SqliteConnection,
     system_xml: &SystemXml,

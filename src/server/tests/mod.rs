@@ -10,3 +10,6 @@ mod test_queries;
 mod test_server;
 mod test_store_index;
 mod test_uploads;
+mod test_watcher;
+mod test_watcher_batch;
+mod test_watcher_readings;

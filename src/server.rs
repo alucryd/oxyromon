@@ -40,6 +40,8 @@ use tower_http::cors::{Any, CorsLayer};
 #[cfg(not(debug_assertions))]
 use tower_http as _;
 
+mod watcher;
+
 #[derive(RustEmbed)]
 #[folder = "target/assets"]
 struct Assets;
@@ -189,6 +191,14 @@ pub async fn main(pool: SqlitePool, matches: &ArgMatches) -> Result<()> {
     // Create broadcast channel for SSE
     let (sse_tx, _) = broadcast::channel::<SseMessage>(100);
     let cancel = CancellationToken::new();
+
+    // Tells the open pages of every change to the database, whoever makes it.
+    tokio::spawn(watcher::watch_database(
+        pool.connect_options(),
+        sse_tx.clone(),
+        cancel.clone(),
+        watcher::WatchTimings::default(),
+    ));
 
     let state = AppState {
         pool: pool.clone(),
