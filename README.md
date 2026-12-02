@@ -89,14 +89,6 @@ The [user documentation](https://alucryd.github.io/oxyromon/) covers configurati
 Each column is from that project's documentation as of November 2026; corrections are welcome.
 <!-- ANCHOR_END: comparison -->
 
-## TODO
-
-- Add more actions to the web UI
-- Find a way to automatically download No-Intro DAT files
-- Support merged sets for arcade systems
-- Write tests for arcade systems and for NSZ with a compressible NCA
-- Add a metadata scraper in the RetroArch format
-
 ## Contributing
 
 [AGENTS.md](AGENTS.md) holds the project's conventions, and [Building from source](https://alucryd.github.io/oxyromon/building.html) how to build every part.
