@@ -436,7 +436,8 @@ impl AppState {
     }
 
     /// Fetch everything on screen again, keeping the selection: for when the
-    /// server has just changed it, by an import, a sort or a purge.
+    /// server has just changed it, by an import, a sort or a purge, or may have
+    /// while the event stream was down.
     pub fn refresh(&self) {
         self.systems_resource.refetch();
         self.refresh.notify();

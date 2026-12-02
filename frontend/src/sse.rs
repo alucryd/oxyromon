@@ -210,8 +210,12 @@ pub fn connect_sse(state: AppState) {
     // An EventSource reconnects on its own but does not replay what it missed,
     // so a finished event sent while it was down never arrives. Each opening,
     // the first included, starts from nothing running rather than leaving a
-    // menu behind a spinner for good.
-    let reset = Closure::<dyn FnMut()>::new(move || {
+    // menu behind a spinner for good. Each one after the first also fetches
+    // what is on screen again, which whatever finished meanwhile may have
+    // changed; the first comes with the page's own load, which has just
+    // fetched it.
+    let mut opened = false;
+    let on_open = Closure::<dyn FnMut()>::new(move || {
         state.purging_system_id.set(-1);
         state.sorting_system_id.set(-1);
         state.checking_system_id.set(-1);
@@ -219,9 +223,13 @@ pub fn connect_sse(state: AppState) {
         state.generating_playlists.set(false);
         state.purging_roms.set(false);
         state.purging_game_id.set(-1);
+        if opened {
+            state.refresh();
+        }
+        opened = true;
     });
-    source.set_onopen(Some(reset.as_ref().unchecked_ref()));
-    reset.forget();
+    source.set_onopen(Some(on_open.as_ref().unchecked_ref()));
+    on_open.forget();
 
     on_finished(&source, "purge", move || state.purging_system_id.set(-1));
     on_finished(&source, "sort_roms", move || {
