@@ -65,6 +65,18 @@ fn on_complete(source: &EventSource, name: &'static str, state: AppState) {
     handler.forget();
 }
 
+/// Register the listener for `changed`, which the server sends once the
+/// database has changed, whoever changed it: this server, the CLI, or MCP over
+/// stdio. It refreshes what is on screen without a notification, since the
+/// change may be no action of this page's.
+fn on_changed(source: &EventSource, state: AppState) {
+    let handler = Closure::<dyn FnMut(MessageEvent)>::new(move |_: MessageEvent| state.refresh());
+    source
+        .add_event_listener_with_callback("changed", handler.as_ref().unchecked_ref())
+        .ok();
+    handler.forget();
+}
+
 /// Register listeners that clear an action's busy flag once the server reports
 /// it finished, whichever way.
 fn on_finished(source: &EventSource, prefix: &str, clear: impl Fn() + Clone + 'static) {
@@ -145,6 +157,20 @@ pub fn connect_sse(state: AppState) {
 
     on_event(
         &source,
+        "compact_roms_started",
+        state,
+        NotificationKind::Info,
+    );
+    on_event(
+        &source,
+        "compact_roms_error",
+        state,
+        NotificationKind::Error,
+    );
+    on_complete(&source, "compact_roms_complete", state);
+
+    on_event(
+        &source,
         "import_patch_started",
         state,
         NotificationKind::Info,
@@ -193,11 +219,17 @@ pub fn connect_sse(state: AppState) {
     );
     on_complete(&source, "generate_playlists_complete", state);
 
+    on_changed(&source, state);
+
     // An EventSource reconnects on its own but does not replay what it missed,
     // so a finished event sent while it was down never arrives. Each opening,
     // the first included, starts from nothing running rather than leaving a
-    // menu behind a spinner for good.
-    let reset = Closure::<dyn FnMut()>::new(move || {
+    // menu behind a spinner for good. Each one after the first also fetches
+    // what is on screen again, which whatever finished meanwhile may have
+    // changed; the first comes with the page's own load, which has just
+    // fetched it.
+    let mut opened = false;
+    let on_open = Closure::<dyn FnMut()>::new(move || {
         state.purging_system_id.set(-1);
         state.sorting_system_id.set(-1);
         state.checking_system_id.set(-1);
@@ -205,9 +237,13 @@ pub fn connect_sse(state: AppState) {
         state.generating_playlists.set(false);
         state.purging_roms.set(false);
         state.purging_game_id.set(-1);
+        if opened {
+            state.refresh();
+        }
+        opened = true;
     });
-    source.set_onopen(Some(reset.as_ref().unchecked_ref()));
-    reset.forget();
+    source.set_onopen(Some(on_open.as_ref().unchecked_ref()));
+    on_open.forget();
 
     on_finished(&source, "purge", move || state.purging_system_id.set(-1));
     on_finished(&source, "sort_roms", move || {

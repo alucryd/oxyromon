@@ -40,6 +40,8 @@ use tower_http::cors::{Any, CorsLayer};
 #[cfg(not(debug_assertions))]
 use tower_http as _;
 
+mod watcher;
+
 #[derive(RustEmbed)]
 #[folder = "target/assets"]
 struct Assets;
@@ -154,8 +156,9 @@ async fn shutdown_signal(pool: SqlitePool, cancel: CancellationToken) {
         _ = terminate => {},
     }
 
-    optimize_database(pool).await;
+    // Stop the watcher first, or the final checkpoint reads as one last change.
     cancel.cancel();
+    optimize_database(pool).await;
 }
 
 /// The GraphQL schema: a loader per row type, one store index loader
@@ -189,6 +192,14 @@ pub async fn main(pool: SqlitePool, matches: &ArgMatches) -> Result<()> {
     // Create broadcast channel for SSE
     let (sse_tx, _) = broadcast::channel::<SseMessage>(100);
     let cancel = CancellationToken::new();
+
+    // Tells the open pages of every change to the database, whoever makes it.
+    tokio::spawn(watcher::watch_database(
+        pool.connect_options(),
+        sse_tx.clone(),
+        cancel.clone(),
+        watcher::WatchTimings::default(),
+    ));
 
     let state = AppState {
         pool: pool.clone(),

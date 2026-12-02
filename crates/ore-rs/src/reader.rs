@@ -1533,6 +1533,26 @@ impl Reader {
         Ok(out)
     }
 
+    /// Each area, in the order [`Self::read_area`] numbers them: its kind,
+    /// length, and a Wii U region's layers.
+    pub(super) fn wiiu_areas(&self) -> impl Iterator<Item = (AreaKind, u64, Option<&Layers>)> {
+        self.areas
+            .iter()
+            .map(|area| (area.kind, area.len, area.wiiu.as_deref()))
+    }
+
+    /// Read area `area`'s stored stream, which for a Wii U region is its
+    /// plaintext, `offset` bytes in: past its end is corrupt.
+    pub(super) fn read_area(&mut self, area: usize, offset: u64, buf: &mut [u8]) -> Result<()> {
+        if offset
+            .checked_add(buf.len() as u64)
+            .is_none_or(|end| end > self.areas[area].len)
+        {
+            return Err(corrupt("a read past an area's end"));
+        }
+        self.read_stored(area, offset, buf)
+    }
+
     /// Read an area's stored stream: a raw area's bytes, a partition's data.
     fn read_stored(&mut self, area: usize, mut offset: u64, mut buf: &mut [u8]) -> Result<()> {
         let mut record = self.areas[area]

@@ -7,4 +7,5 @@ language = "en"
 [output.html]
 site-url = "/oxyromon/"
 git-repository-url = "https://github.com/alucryd/oxyromon"
+additional-css = ["theme/wide.css"]
 edit-url-template = "https://github.com/alucryd/oxyromon/edit/develop/docs/{path}"

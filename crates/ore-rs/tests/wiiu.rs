@@ -191,3 +191,81 @@ fn an_eshop_title_without_its_ticket_is_kept_as_it_is() {
     ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
     assert!(files(&back) == files(&nus));
 }
+
+/// Every file of the title's tree, read whole, its path stripped of
+/// `folder`'s, sorted; and its directories.
+fn tree_files(reader: &mut Reader) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
+    let (mut files, mut dirs) = (Vec::new(), Vec::new());
+    for entry in reader.wiiu_tree().unwrap() {
+        if entry.dir {
+            dirs.push(entry.path);
+            continue;
+        }
+        let mut bytes = vec![0; entry.size as usize];
+        reader.read_tree(&entry, 0, &mut bytes).unwrap();
+        files.push((entry.path, bytes));
+    }
+    files.sort();
+    (files, dirs)
+}
+
+fn strip(folder: &str, files: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<_> = files
+        .into_iter()
+        .map(|(path, data)| (path[folder.len() + 1..].to_owned(), data))
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn a_wii_u_disc_reads_as_its_game_s_files() {
+    let dir = TempDir::new().unwrap();
+    let (_, ore) = write(dir.path(), &[COMMON_KEY, DISC_KEY, VWII_KEY]);
+    let mut reader = Reader::open(&ore).unwrap();
+    let (files, dirs) = tree_files(&mut reader);
+    // The game partition's alone, its hidden links left out
+    assert!(files == strip(wiiu_common::FOLDER, wiiu_common::game_files().1));
+    assert_eq!(dirs, ["code", "content", "content/sub", "meta"]);
+
+    // A file of hashed blocks, read at offsets that cross them
+    let tree = reader.wiiu_tree().unwrap();
+    let data = tree.iter().find(|e| e.path == "content/data.bin").unwrap();
+    let whole = &files
+        .iter()
+        .find(|(p, _)| p == "content/data.bin")
+        .unwrap()
+        .1;
+    let mut state = 3;
+    for _ in 0..100 {
+        let len = (next(&mut state) % 0x14000) as usize + 1;
+        let at = next(&mut state) % (data.size - len as u64);
+        let mut buf = vec![0; len];
+        reader.read_tree(data, at, &mut buf).unwrap();
+        assert!(
+            buf[..] == whole[at as usize..at as usize + len],
+            "{at:#x}+{len:#x}"
+        );
+    }
+    let mut past = [0; 2];
+    assert!(reader.read_tree(data, data.size - 1, &mut past).is_err());
+}
+
+#[test]
+fn an_eshop_title_reads_as_its_files() {
+    let dir = TempDir::new().unwrap();
+    let nus = dir.path().join("Update");
+    std::fs::create_dir(&nus).unwrap();
+    let expected = wiiu_common::nus(&nus);
+    let ore = dir.path().join("Update.ore");
+    ore_rs::compress(&nus, &ore, &Options::default(), &[COMMON_KEY], &mut |_| {}).unwrap();
+    let (files, dirs) = tree_files(&mut Reader::open(&ore).unwrap());
+    assert!(files == strip(wiiu_common::UPDATE_FOLDER, expected));
+    assert_eq!(dirs, ["code", "content"]);
+
+    // Without its ticket, its contents are stored as they were: no tree
+    std::fs::remove_file(nus.join("title.tik")).unwrap();
+    let ore = dir.path().join("DLC.ore");
+    ore_rs::compress(&nus, &ore, &Options::default(), &[], &mut |_| {}).unwrap();
+    assert!(Reader::open(&ore).unwrap().wiiu_tree().unwrap().is_empty());
+}

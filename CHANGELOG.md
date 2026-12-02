@@ -1,3 +1,22 @@
+# 0.27.0
+
+## Features
+
+- The web UI follows changes to the collection from anywhere, the command line and MCP over stdio included, a few seconds after they settle and at least every 30 seconds during a long job
+- The ORE cores workflow also builds the libretro cores' `.info` files with `ore` added, which RetroArch needs to offer a core an ORE
+
+## Improvements
+
+- The ORE documentation says what ORE is for, how much it saves per system, measured and across a whole library, and which libretro cores play it
+- The documentation has pages for GameCube and Wii, the 3DS, and the PlayStation, PS2 and PSP
+- The documentation's pages are wider, so its tables fit a wide screen, and every system's page gives its ORE numbers and the core that plays them alike
+
+## Fixes
+
+- Fixed the web UI flashing white on every load with the dark theme, which is now applied before the first paint
+- Fixed the web UI missing DAT and ROM imports made through MCP, and store compactions made through MCP or GraphQL: it now reports them and refreshes, as it does for its own actions
+- Fixed the web UI staying out of date once its event stream reconnects, as after the computer sleeps or the server restarts: it now refreshes what is on screen
+
 # 0.26.0
 
 ## Features
@@ -36,6 +55,7 @@
 - The release archives hold the binary at their root, and the Windows ones are ZIPs instead of 7Zs
 - The format crates' command-line tools are no longer in the release archives: install them with `cargo install`, as `cargo install chd-rs`
 - The Docker image's entrypoint is `oxyromon`: pass the subcommand alone, as `docker run alucryd/oxyromon info`
+- The Docker image holds the binary alone, built in a stage of its own, 37 MB where it was over 600 MB
 - Added a user documentation site, published to GitHub Pages with each release, its command reference generated from `--help`
 - Updated dependencies, and dropped `http-types` and the vulnerable `cookie` it pulled in: the web UI's assets take their content type from their extension
 
@@ -62,7 +82,6 @@
 - Fixed `import-roms --unattended first` picking the least similar ROM
 - Fixed builds with the `server` or `mcp` feature, such as the Docker image, applying oxyROMon's SQLite settings to only one of their database connections, which made `import-dats` panic with "Error while marking games as complete" in a container with a read-only root filesystem
 - Fixed `check-roms`, `convert-roms` and `export-roms` processing a game twice when it matched non-adjacent `--game` patterns
-
 # 0.25.0
 
 ## Features

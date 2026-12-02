@@ -2,6 +2,7 @@
 
 ## Features
 
+- `smelt_tree_count`, `smelt_tree_at` and `smelt_tree_read` give a Wii U title's own files, decrypted, as an emulator mounts an unpacked title: an eShop title's, or a disc's game partition's, each entry's path, size and whether it is a directory, so Cemu reads a Wii U ORE with no key at all; none for a title written without its ticket, which the byte view still serves; `smelt.hpp` has them as `tree()` and `read_tree()`
 - `SMELT_OPEN_DECRYPTED`, a bit of `smelt_open_opts.flags`, which was `reserved`, reads a PS3 disc as a decrypted ISO, so an emulator such as RPCS3 reads it with no key and no AES; an unknown bit still fails the open, and `smelt.hpp`'s `ingot` takes the options
 - `smelt_file_count` and `smelt_file_at` list a set's files too, a game's several ROMs in one ORE, a floppy game's disks or a cartridge's chips, each where it lies in the byte view, so an emulator picks a disk as it picks a title's file; `smelt_file_name` names none for a set
 - Added floppies' images, ORE's media class 16, the Amiga's and the Atari ST's IPFs and the Famicom Disk System's disks, read through the byte view as a cartridge's ROM is; and `smelt_file_name`, the name of the file a ROM's or a floppy's ORE was written from, for an emulator that picks its loader by extension, `file_name()` in `smelt.hpp`

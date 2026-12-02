@@ -30,6 +30,8 @@ Each also installs as a standalone command-line tool, as `cargo install chd-rs`.
 
 ## Notes per format
 
+Which format suits which system is on the [GameCube and Wii](gamecube-wii.md), [Wii U](wii-u.md), [Nintendo 3DS](3ds.md), [PlayStation, PS2 and PSP](playstation.md) and [PlayStation 3](ps3.md) pages.
+
 **NSZ.**
 Your Switch keys are only needed to compress NSPs that contain NCAs: see [Keys](keys.md).
 Importing, checking and decompressing NSZs never need them.

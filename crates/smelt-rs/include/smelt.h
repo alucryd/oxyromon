@@ -383,6 +383,56 @@ enum smelt_err smelt_file_at(const struct smelt_ingot *ingot,
  */
 enum smelt_err smelt_ticket(const struct smelt_ingot *ingot, uint8_t *buf, size_t *len);
 
+/**
+ * A Wii U title's own files and directories, decrypted, as an emulator
+ * mounts an unpacked title: `code`, `content` and `meta` and what they
+ * hold, from the contents of an eShop title, or a disc's game partition,
+ * that the ORE stores decrypted, so reading them needs no key. 0 for what
+ * is no Wii U title, and for a title written without its ticket, which an
+ * emulator reads from the byte view with its own keys instead.
+ *
+ * # Safety
+ *
+ * `ingot` is an open ingot, `out` valid.
+ */
+enum smelt_err smelt_tree_count(const struct smelt_ingot *ingot, size_t *out);
+
+/**
+ * The `i`th entry of the tree, from 0, a directory before what it holds:
+ * its path from the title's root, `/`-separated, NUL-terminated, into
+ * `name`, as `code/app.xml`; its size in bytes into `*size`, 0 for a
+ * directory; and into `*is_dir`, 1 for a directory, 0 for a file.
+ * SMELT_ERR_RANGE past the last. `*size` and `*is_dir` are written even
+ * when `name` is too small.
+ *
+ * # Safety
+ *
+ * `ingot` is an open ingot, `name_len`, `size` and `is_dir` valid, `name`
+ * NULL or of `*name_len` bytes.
+ */
+enum smelt_err smelt_tree_at(const struct smelt_ingot *ingot,
+                             size_t i,
+                             char *name,
+                             size_t *name_len,
+                             uint64_t *size,
+                             uint8_t *is_dir);
+
+/**
+ * Read `len` bytes of the tree's file `i` from `offset` into `dst`:
+ * SMELT_ERR_RANGE past the file's end, SMELT_ERR_ARGUMENT for a
+ * directory.
+ *
+ * # Safety
+ *
+ * `ingot` is an open ingot, `dst` NULL only when `len` is 0, else of
+ * `len` bytes.
+ */
+enum smelt_err smelt_tree_read(struct smelt_ingot *ingot,
+                               size_t i,
+                               uint64_t offset,
+                               uint8_t *dst,
+                               size_t len);
+
 #ifdef __cplusplus
 }  /* extern "C" */
 #endif  /* __cplusplus */
