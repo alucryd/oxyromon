@@ -35,6 +35,28 @@ env:
 # runner's apt lists go stale within days, so every install updates first.
 # A push builds every core (inputs.core is empty), a dispatch the one picked.
 jobs:
+  # RetroArch only offers a core the extensions its .info lists: libretro's
+  # own, with ore added, until each core's lists it upstream
+  core-info:
+    name: Core info
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Add ore to the cores' info files
+        run: |
+          mkdir info
+          for core in mednafen_psx mednafen_psx_hw pcsx2 pcee2 dolphin mesen mesen-s sameboy mgba \
+            melondsds azahar parallel_n64 cemu mednafen_vb pokemini genesis_plus_gx picodrive \
+            mednafen_saturn flycast ppsspp rpcs3; do
+            curl -sSf "https://raw.githubusercontent.com/libretro/libretro-core-info/master/${core}_libretro.info" \
+              | sed -E 's/^(supported_extensions = ".*)"/\1|ore"/' > "info/${core}_libretro.info"
+            grep -q '|ore"' "info/${core}_libretro.info"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ore-core-info
+          path: info/*.info
+          if-no-files-found: error
+
   beetle-psx:
     name: Beetle PSX
     if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'beetle-psx' }}

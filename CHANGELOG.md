@@ -3,6 +3,12 @@
 ## Features
 
 - The web UI follows changes to the collection from anywhere, the command line and MCP over stdio included, a few seconds after they settle and at least every 30 seconds during a long job
+- The ORE cores workflow also builds the libretro cores' `.info` files with `ore` added, which RetroArch needs to offer a core an ORE
+
+## Improvements
+
+- The ORE documentation says what ORE is for, how much it saves per system, measured and across a whole library, and which libretro cores play it
+- The documentation has pages for GameCube and Wii, the 3DS, and the PlayStation, PS2 and PSP
 
 ## Fixes
 
