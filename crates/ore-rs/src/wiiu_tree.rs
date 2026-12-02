@@ -23,6 +23,10 @@ const HASHES: u64 = 0x400;
 const DATA: u64 = BLOCK - HASHES;
 /// More clusters than a TMD can number contents is no FST.
 const MAX_CLUSTERS: usize = 0x1000;
+/// The largest FST read: a title's runs to about 1.5 MiB for 30,000 files,
+/// and a crafted index may declare gigabytes, which would abort on its
+/// allocation rather than fail.
+const MAX_FST: u64 = 32 << 20;
 
 /// An entry of a title's tree: a directory, or a file and where it lies.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +113,9 @@ impl Reader {
         if fst.hashed {
             return Err(corrupt("a hashed FST"));
         }
+        if fst.len > MAX_FST {
+            return Err(corrupt(format!("an FST of {} bytes", fst.len)));
+        }
         let mut bytes = vec![0; fst.len as usize];
         self.read_area(fst.area, 0, &mut bytes)?;
         parse(&bytes, &contents)
@@ -187,12 +194,15 @@ fn parse(bytes: &[u8], contents: &HashMap<u16, Content>) -> Result<Vec<TreeEntry
         let entry = &bytes[entries_at + i * 0x10..][..0x10];
         let (flags, end_or_size) = (entry[0], u32_at(entry, 8)?);
         let is_dir = flags & 1 != 0;
+        // A directory ends past itself, within the one holding it: a
+        // hidden one too, lest what it holds surface under another
+        let end = end_or_size as usize;
+        if is_dir && (end <= i || end > open.last().unwrap().0) {
+            return Err(corrupt(format!("directory entry {i} out of bounds")));
+        }
         // A hidden entry, and all a hidden directory holds, is skipped
         if flags & 0x80 != 0 {
-            i = match is_dir {
-                true => (end_or_size as usize).max(i + 1),
-                false => i + 1,
-            };
+            i = if is_dir { end } else { i + 1 };
             continue;
         }
         let parent = &open.last().unwrap().1;
@@ -201,10 +211,6 @@ fn parse(bytes: &[u8], contents: &HashMap<u16, Content>) -> Result<Vec<TreeEntry
             false => format!("{parent}/{}", name(u32_at(entry, 0)? as usize & 0xFF_FFFF)?),
         };
         if is_dir {
-            let end = end_or_size as usize;
-            if end <= i || end > open.last().unwrap().0 {
-                return Err(corrupt(format!("directory {path} out of bounds")));
-            }
             tree.push(TreeEntry {
                 path: path.clone(),
                 size: 0,
@@ -236,4 +242,136 @@ fn parse(bytes: &[u8], contents: &HashMap<u16, Content>) -> Result<Vec<TreeEntry
         i += 1;
     }
     Ok(tree)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An FST entry: its flags, name offset, offset or parent, size or end,
+    /// and cluster.
+    fn entry(flags: u8, name: u32, offset: u32, size: u32, cluster: u16) -> [u8; 16] {
+        let mut e = [0; 16];
+        e[..4].copy_from_slice(&(name | u32::from(flags) << 24).to_be_bytes());
+        e[4..8].copy_from_slice(&offset.to_be_bytes());
+        e[8..12].copy_from_slice(&size.to_be_bytes());
+        e[14..].copy_from_slice(&cluster.to_be_bytes());
+        e
+    }
+
+    /// An FST of `clusters` clusters, an offset unit of 1, the root first.
+    fn fst(clusters: u32, entries: &[[u8; 16]], names: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0; 0x20 + clusters as usize * 0x20];
+        bytes[..4].copy_from_slice(&FST_MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&1u32.to_be_bytes());
+        bytes[8..12].copy_from_slice(&clusters.to_be_bytes());
+        bytes.extend(entry(1, 0, 0, entries.len() as u32 + 1, 0));
+        for e in entries {
+            bytes.extend(e);
+        }
+        bytes.extend(names);
+        bytes
+    }
+
+    /// Content 1, unhashed, 100 bytes long.
+    fn contents() -> HashMap<u16, Content> {
+        let content = Content {
+            area: 7,
+            len: 100,
+            hashed: false,
+        };
+        HashMap::from([(1, content)])
+    }
+
+    const NAMES: &[u8] = b"\0code\0app.xml\0";
+
+    fn error(bytes: &[u8]) -> String {
+        parse(bytes, &contents()).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn a_tree_parses() {
+        let bytes = fst(2, &[entry(1, 1, 0, 3, 0), entry(0, 6, 10, 20, 1)], NAMES);
+        let tree = parse(&bytes, &contents()).unwrap();
+        let paths: Vec<_> = tree
+            .iter()
+            .map(|e| (e.path.as_str(), e.dir, e.size))
+            .collect();
+        assert_eq!(paths, [("code", true, 0), ("code/app.xml", false, 20)]);
+        assert_eq!((tree[1].area, tree[1].start), (7, 10));
+    }
+
+    #[test]
+    fn a_hostile_fst_fails_where_it_is_wrong() {
+        let good = [entry(1, 1, 0, 3, 0), entry(0, 6, 10, 20, 1)];
+        let mut bytes = fst(2, &good, NAMES);
+        bytes[0] = 0;
+        assert!(error(&bytes).contains("no FST magic"));
+
+        let mut bytes = fst(2, &good, NAMES);
+        bytes[8..12].copy_from_slice(&0x1001u32.to_be_bytes());
+        assert!(error(&bytes).contains("4097 clusters"));
+
+        assert!(error(&fst(2, &good, NAMES)[..0x40]).contains("cut short"));
+
+        let mut bytes = fst(2, &good, NAMES);
+        let root_size = 0x20 + 2 * 0x20 + 8;
+        bytes[root_size..root_size + 4].copy_from_slice(&1000u32.to_be_bytes());
+        assert!(error(&bytes).contains("1000 entries"));
+
+        // A directory ending before itself, or past the one holding it,
+        // hidden or not
+        for flags in [1, 0x81] {
+            let bytes = fst(
+                2,
+                &[entry(flags, 1, 0, 1, 0), entry(0, 6, 10, 20, 1)],
+                NAMES,
+            );
+            assert!(error(&bytes).contains("out of bounds"), "{flags:#x}");
+            let bytes = fst(
+                2,
+                &[entry(flags, 1, 0, 9, 0), entry(0, 6, 10, 20, 1)],
+                NAMES,
+            );
+            assert!(error(&bytes).contains("out of bounds"), "{flags:#x}");
+        }
+
+        let bytes = fst(2, &[entry(1, 100, 0, 3, 0), entry(0, 6, 10, 20, 1)], NAMES);
+        assert!(error(&bytes).contains("name out of bounds"));
+        let bytes = fst(
+            2,
+            &[entry(1, 1, 0, 3, 0), entry(0, 6, 10, 20, 1)],
+            b"\0code\0app",
+        );
+        assert!(error(&bytes).contains("unterminated"));
+        let bytes = fst(
+            2,
+            &[entry(1, 1, 0, 3, 0), entry(0, 6, 10, 20, 1)],
+            b"\0co\xFFe\0app.xml\0",
+        );
+        assert!(error(&bytes).contains("not UTF-8"));
+
+        let bytes = fst(2, &[entry(1, 1, 0, 3, 0), entry(0, 6, 10, 20, 2)], NAMES);
+        assert!(error(&bytes).contains("not stored decrypted"));
+        let bytes = fst(2, &[entry(1, 1, 0, 3, 0), entry(0, 6, 90, 20, 1)], NAMES);
+        assert!(error(&bytes).contains("past its content's end"));
+    }
+
+    #[test]
+    fn a_hidden_directory_is_skipped_whole() {
+        let names = b"\0code\0app.xml\0link\0x\0";
+        let bytes = fst(
+            2,
+            &[
+                entry(0x81, 14, 0, 3, 0),
+                entry(0, 19, 0, 5, 1),
+                entry(1, 1, 0, 5, 0),
+                entry(0, 6, 10, 20, 1),
+            ],
+            names,
+        );
+        let tree = parse(&bytes, &contents()).unwrap();
+        let paths: Vec<_> = tree.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, ["code", "code/app.xml"]);
+    }
 }

@@ -884,9 +884,11 @@ pub unsafe extern "C" fn smelt_tree_read(
         let Some(ingot) = (unsafe { ingot.as_mut() }) else {
             return fail(SmeltErrArgument, "a NULL argument");
         };
-        let entry = match &ingot.tree {
+        // The tree and the reader borrowed apart, so no read copies its entry
+        let Ingot { tree, reader, .. } = ingot;
+        let entry = match tree {
             Ok(tree) => match tree.get(i) {
-                Some((_, entry)) => entry.clone(),
+                Some((_, entry)) => entry,
                 None => return fail(SmeltErrRange, format!("entry {i} of {}", tree.len())),
             },
             Err((code, error)) => return fail(*code, error.clone()),
@@ -913,7 +915,7 @@ pub unsafe extern "C" fn smelt_tree_read(
             return fail(SmeltErrArgument, "a NULL argument");
         }
         let dst = unsafe { std::slice::from_raw_parts_mut(dst, len) };
-        match ingot.reader.read_tree(&entry, offset, dst) {
+        match reader.read_tree(entry, offset, dst) {
             Ok(()) => SmeltOk,
             Err(error) => fail_with(error),
         }
