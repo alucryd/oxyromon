@@ -35,6 +35,7 @@ fn test() {
         "src/mutation.rs",
         "src/mcp/write.rs",
         "src/mcp/actions.rs",
+        "src/server/watcher.rs",
     ];
     let announce = Regex::new(r"sse_send\(|spawn_cli_action\(|\.run_action\(").unwrap();
     for entry in walkdir::WalkDir::new(root.join("src")) {

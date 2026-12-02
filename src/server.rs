@@ -156,8 +156,9 @@ async fn shutdown_signal(pool: SqlitePool, cancel: CancellationToken) {
         _ = terminate => {},
     }
 
-    optimize_database(pool).await;
+    // Stop the watcher first, or the final checkpoint reads as one last change.
     cancel.cancel();
+    optimize_database(pool).await;
 }
 
 /// The GraphQL schema: a loader per row type, one store index loader
