@@ -1,0 +1,4 @@
+/* Use more of a wide screen: mdBook's 750px leaves the tables scrolling */
+:root {
+    --content-max-width: 1200px;
+}

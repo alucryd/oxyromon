@@ -26,9 +26,19 @@ An IRD's disc key is also added to `ps3_keys.txt` in oxyROMon's data directory, 
 For an ISO with no IRD, import Redump's `.dkey` file with [`import-keys`](keys.md#playstation-3).
 Converting a PS3 ISO to ORE decrypts it with its key, which the ORE keeps, so that its data compresses: without one, it is stored encrypted, still bit-exact, a few percent smaller.
 
+## ORE
+
+An ORE keeps a disc decrypted with its key, which it carries, so its data compresses, and in a [store](ore.md#stores) what regional versions share is kept once. In numbers, see [How small](ore.md#how-small):
+
+- **PlayStation 3:** a test library's 933 OREs, discs and PlayStation Network packages, take 330.0 GB of 440.8 GB in one store, 12.7% less than standalone.
+
 ## PlayStation Network
 
 PlayStation Network entries, a PKG and its RAP when the DAT lists one, convert to and from ORE.
 The package's data region is stored decrypted under the retail PKG key, a constant of the format the reader ships, so it compresses, 84.1% of what the CDN serves across a measured library.
 The RAP, when there is one, rides as the package's second member.
 No key file is needed to open or export one.
+
+## Playing
+
+RPCS3 plays ISOs and JB folders, and its libretro core built with ORE plays OREs: see [Playing OREs](ore.md#playing-ores).

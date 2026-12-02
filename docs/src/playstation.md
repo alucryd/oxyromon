@@ -20,16 +20,11 @@ With `CHD_PARENTS` on, a game's other discs serve as a CHD's parents, which need
 ## ORE
 
 An ORE rebuilds what a CD sector can be computed from, its sync, header, EDC and ECC, rather than storing it, and codes XA audio and STR video as what they are; on a PlayStation 2 DVD it codes the audio it finds by its headers as audio.
-Against CHD, measured on test sets of verified dumps:
+In numbers, see [How small](ore.md#how-small):
 
-| System                         | An ORE a disc       | One store            |
-| ------------------------------ | ------------------- | -------------------- |
-| PlayStation, 68 discs          | 10-15% under CHD    | 26-29% under CHD     |
-| PlayStation 2, 52 DVDs         | 4-9% under CHD      | 16-20% under CHD     |
-| PlayStation 2 CDs              | 5-9% under CHD      |                      |
-| PSP, 26 UMDs                   | 10.8-12.8% under CHD |                     |
-
-In a test library, 76 PlayStation discs take 16.9 GB of 47.7 GB, 50 PlayStation 2 discs 116.5 GB of 189.3 GB, and 26 PSP UMDs 18.3 GB of 28.5 GB, each system in one store: see [A whole library](ore.md#a-whole-library).
+- **PlayStation:** an ORE a game is 11.1% smaller than CHD (68 test discs); a test library's 76 take 16.7 GB of 47.7 GB in one store, 20.8% less than standalone.
+- **PlayStation 2:** an ORE a game is 4.2% smaller than CHD (52 test DVDs); a test library's 50 take 115.9 GB of 189.3 GB in one store, 10.6% less than standalone.
+- **PSP:** an ORE a game is 10.8% smaller than CHD (26 test UMDs); a test library's 26 take 18.2 GB of 28.5 GB in one store, 6.1% less than standalone.
 
 ## Multi-disc games
 
