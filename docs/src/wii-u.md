@@ -37,6 +37,16 @@ Exporting a title for a console adds its ticket as `title.tik`, which WUP Instal
 A folder already in its place is only replaced if it holds nothing the export wouldn't write, as an earlier export of the same disc; otherwise the export fails and leaves it alone.
 A disc's game partition holds the title's CDN contents byte for byte, so every `.app` and `.h3` matches No-Intro's CDN DAT; only `title.tmd` differs, as Nintendo signed one for the disc and another for its servers.
 
+## ORE
+
+An ORE keeps a disc, an update or a DLC decrypted, with what encrypts it back, so it compresses and still exports as the original, and in a [store](ore.md#stores) the update partitions discs share, and the versions of a title, are kept once. In numbers, see [How small](ore.md#how-small):
+
+- **Wii U:** an ORE a game is 16.8% smaller than its WUA (10 test discs), and an update's or a DLC's 33.9% smaller than 7z (6 updates, 1 DLC); a test library's 45 take 148.1 GB of 646.2 GB in one store, 7.8% less than standalone.
+
 ## Keys
 
 WUA and NUS need the disc's key and the Wii U common key, neither of which ships with oxyROMon: see [Keys](keys.md#wii-and-wii-u).
+
+## Playing
+
+Cemu plays WUD, WUX, WUA and NUS folders, and its libretro core built with ORE plays OREs of discs, updates and DLC, which need no key: see [Playing OREs](ore.md#playing-ores).

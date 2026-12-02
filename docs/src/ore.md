@@ -2,7 +2,14 @@
 
 ORE is oxyROMon's own format, one container for every system, specified as ORE 1.0 in [crates/ore-rs/SPEC.md](https://github.com/alucryd/oxyromon/blob/develop/crates/ore-rs/SPEC.md) with conformance vectors: an ORE this version writes opens in every later one.
 
-An ORE holds a GameCube, Wii, Wii U, PlayStation 2, PlayStation 3, PSP, Xbox or Xbox 360 disc, a Wii U eShop title, a PlayStation Network package with its license when it has one, a 3DS card, a cartridge's ROM, a floppy's image, or a CD or a Dreamcast GD-ROM as its cue sheet and tracks, an ORE a disc.
+An ORE holds one of these:
+
+- **A disc:** a GameCube, Wii, Wii U, PlayStation 2, PlayStation 3, PSP, Xbox or Xbox 360 image, or a CD or Dreamcast GD-ROM with its cue sheet and tracks. A game on several discs has one ORE per disc.
+- **A cartridge or card:** its ROM, for every cartridge system [`convert-roms`](commands/convert-roms.md) lists, 3DS cards included.
+- **A floppy:** an Amiga or Atari ST IPF, or a Famicom Disk System or 64DD disk.
+- **A download:** a Wii U eShop title, or a PlayStation Network package with its license when it has one.
+
+A game of several ROMs or floppies is a single ORE, as an archive would hold them.
 
 ## Why ORE
 
@@ -16,60 +23,76 @@ An ORE holds a GameCube, Wii, Wii U, PlayStation 2, PlayStation 3, PSP, Xbox or 
 
 ## How small
 
-Measured in November 2026 on test sets of verified dumps, every ORE checked back byte for byte, with the default `stream` profile unless said otherwise.
-A store's figure is for a whole set in one store, against the same set in the other format.
+### Against today's formats
 
-| System                                       | An ORE a game                                                | In a store                                   |
-| -------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------- |
-| PlayStation, 68 discs                        | 10-15% under CHD                                             | 26-29% under CHD, before parity              |
-| Saturn, Mega CD, PC Engine CD, Neo Geo CD    | 3.6-13.3% under CHD; audio-heavy discs tie                   |                                              |
-| PlayStation 2, 52 DVDs                       | 4-9% under CHD; CDs 5-9%                                     | 16-20% under CHD                             |
-| PSP, 26 UMDs                                 | 10.8-12.8% under CHD                                         |                                              |
-| Dreamcast, 29 GD-ROMs                        | 14-19% under CHD                                             | 38% under CHD                                |
-| GameCube, Wii                                | 0.3-22% under RVZ, 4.5-24% with `archive` and LZMA2          | 29-31% under standalone OREs, two-disc sets  |
-| Xbox                                         | 6% under CHD, 2% under 7z                                    |                                              |
-| Wii U                                        | a disc 16.8% under its WUA; updates and DLC 29-39% under 7z  | 78.4 GB of discs and titles in 10.5 GB       |
-| 3DS, 13 cards                                |                                                              | 22% under 7z, a game's second version 1-8%   |
-| Game Boy, Color, Advance                     | ties 7z                                                      | 11-34% under 7z                              |
-| Nintendo 64, Mega Drive, DS                  | ties 7z, DS 2.8% over                                        | 0.5% (DS) to 42.7% (N64) under 7z            |
-| NES, SNES and 19 more cartridge systems      | ties 7z                                                      | 22% under 7z, SNES 25%, NES 18%              |
+Each game as one ORE, against the same games in the format each system is usually kept in, measured in November 2026 on test sets of verified dumps, every ORE checked back byte for byte.
+ORE's defaults throughout: the `stream` profile, Zstandard for discs and LZMA2 for cartridges.
+
+| System           | Compared with | Test set           | An ORE a game  |
+| ---------------- | ------------- | ------------------ | -------------: |
+| Wii U            | WUA           | 10 discs           | 16.8% smaller  |
+| Wii U            | 7z            | 6 updates, 1 DLC   | 33.9% smaller  |
+| PlayStation 2    | CHD           | 52 DVDs            | 4.2% smaller   |
+| GameCube         | RVZ           | 2 discs            | 13.6% smaller  |
+| Wii              | RVZ           | 1 disc             | 0.3% smaller   |
+| 3DS              | 7z            | 13 cards           | 16.7% larger   |
+| PlayStation      | CHD           | 68 discs           | 11.1% smaller  |
+| Xbox             | CHD           | 1 disc             | 6.0% smaller   |
+| Dreamcast        | CHD           | 29 GD-ROMs         | 14.2% smaller  |
+| PSP              | CHD           | 26 UMDs            | 10.8% smaller  |
+| Game Boy Advance | 7z            | 2,635 ROMs         | 0.5% larger    |
+| Nintendo 64      | 7z            | 828 ROMs           | 0.8% larger    |
+| DS               | 7z            | 86 ROMs            | 2.8% larger    |
+| Saturn           | CHD           | 18 discs           | 8.6% smaller   |
+| PC Engine CD     | CHD           | 12 discs           | 9.3% smaller   |
+| Mega CD          | CHD           | 9 discs            | 3.6% smaller   |
+| SNES             | 7z            | 3,001 ROMs         | as large       |
+| Game Boy Color   | 7z            | 1,310 ROMs         | 0.2% larger    |
+| Mega Drive       | 7z            | 1,464 ROMs         | 0.1% larger    |
+| Neo Geo CD       | CHD           | 5 discs            | 3.9% smaller   |
+| NES              | 7z            | 2,201 ROMs         | 0.6% larger    |
+
+An ORE a game is smaller than CHD, RVZ and WUA, as it rebuilds what a disc can be computed from rather than storing it, and about as large as 7z for a ROM, where there is nothing to rebuild.
+A 3DS card compresses less with Zstandard than with 7z's LZMA2, and a store more than makes up for it: 13 cards in one were 22% smaller than their 7z files, and a cartridge system's ROMs in one 11% (Game Boy Color) to 43% (Nintendo 64) smaller than theirs.
+`ORE_PROFILE` at `archive` and LZMA2 take a few percent more off, for what you keep rather than play: on the PlayStation, 16.5% smaller than CHD rather than 11.1%.
 
 ### A whole library
 
-A test library of verified dumps, nearly all of it OREs, a store a system, in December 2026: 1.93 TB of original images in 898 GB on disk, parity included, a few stores not yet compacted.
-The last column is what each store saves against the same OREs standalone, which is what regional versions, revisions and a game's discs sharing their data are worth.
-How much there is to share is in the two columns before: the releases a title, regions and revisions counted, the title being a release's name without its tags, and the share of OREs that are a disc of a game of several.
+A test library of verified dumps in December 2026, nearly all of it OREs, a store a system: 1.93 TB of original images in 893 GB, parity included, counted as each store weighs once compacted.
+The last column is what each store saves against the same OREs standalone: what regional versions, revisions and a game's discs sharing their data are worth.
+How much there is to share is in the two columns before it: the releases a title, regions and revisions counted, a title being a release's name without its tags, and the share of OREs that are a disc of a game of several.
 
-| System | OREs | Releases a title | Discs of multi-disc games | Original | On disk | Of the original | Store against standalone |
-| --- | --: | --: | --: | --: | --: | --: | --: |
-| Wii U, discs, updates and DLC | 45 | 1.67 |  | 646.2 GB | 148.7 GB | 23% | −7% |
-| PlayStation 3 | 933 | 1.12 |  | 440.8 GB | 331.2 GB | 75% | −12% |
-| PlayStation 2 | 50 | 1.02 | 16% | 189.3 GB | 116.5 GB | 62% | −10% |
-| Wii | 36 | 1.03 |  | 188.3 GB | 81.5 GB | 43% | −11% |
-| GameCube | 63 | 1.04 | 35% | 92.0 GB | 44.5 GB | 48% | −18% |
-| 3DS | 44 | 1.05 |  | 76.2 GB | 31.7 GB | 42% | −30% |
-| Xbox 360 | 7 | 1.00 | 71% | 55.8 GB | 35.4 GB | 64% | −22% |
-| PlayStation | 76 | 1.06 | 46% | 47.7 GB | 16.9 GB | 35% | −20% |
-| Xbox | 5 | 1.00 |  | 39.1 GB | 27.2 GB | 69% |  |
-| Dreamcast | 29 | 1.06 | 55% | 34.8 GB | 10.1 GB | 29% | −32% |
-| PSP | 26 | 1.04 | 8% | 28.5 GB | 18.3 GB | 64% | −6% |
-| Game Boy Advance | 2,638 | 1.38 |  | 22.7 GB | 6.1 GB | 27% | −38% |
-| Nintendo 64 | 831 | 1.75 |  | 13.8 GB | 5.4 GB | 39% | −47% |
-| DS | 89 | 1.00 |  | 10.7 GB | 4.8 GB | 45% | −12% |
-| Saturn | 18 | 1.00 | 39% | 9.2 GB | 5.4 GB | 59% | −8% |
-| SNES | 3,003 | 1.39 |  | 4.6 GB | 1.9 GB | 41% | −28% |
-| Amiga | 2,664 | 1.17 |  | 4.6 GB | 2.6 GB | 57% |  |
-| Game Boy Color | 1,315 | 1.26 |  | 2.0 GB | 0.5 GB | 23% | −19% |
-| Mega Drive | 1,470 | 1.31 |  | 1.9 GB | 0.6 GB | 34% | −29% |
-| NES | 2,201 | 1.31 |  | 0.5 GB | 0.2 GB | 35% | −13% |
+| System           |  OREs | Releases a title | Discs of multi-disc games | Original | Stored   | Of the original | Store against standalone |
+| ---------------- | ----: | ---------------: | ------------------------: | -------: | -------: | --------------: | -----------------------: |
+| Wii U            |    45 |             1.67 |                        0% | 646.2 GB | 148.1 GB |             23% |                    −7.8% |
+| PlayStation 3    |   933 |             1.12 |                        0% | 440.8 GB | 330.0 GB |             75% |                   −12.7% |
+| PlayStation 2    |    50 |             1.02 |                       16% | 189.3 GB | 115.9 GB |             61% |                   −10.6% |
+| Wii              |    36 |             1.03 |                        0% | 188.3 GB |  81.1 GB |             43% |                   −10.8% |
+| GameCube         |    63 |             1.04 |                       35% |  92.0 GB |  44.3 GB |             48% |                   −18.3% |
+| 3DS              |    44 |             1.05 |                        0% |  76.2 GB |  31.5 GB |             41% |                   −30.2% |
+| Xbox 360         |     7 |             1.00 |                       71% |  55.8 GB |  35.3 GB |             63% |                   −22.5% |
+| PlayStation      |    76 |             1.06 |                       46% |  47.7 GB |  16.7 GB |             35% |                   −20.8% |
+| Xbox             |     5 |             1.00 |                        0% |  39.1 GB |  26.0 GB |             66% |                    −0.7% |
+| Dreamcast        |    29 |             1.06 |                       55% |  34.8 GB |  10.0 GB |             29% |                   −31.9% |
+| PSP              |    26 |             1.04 |                        8% |  28.5 GB |  18.2 GB |             64% |                    −6.1% |
+| Game Boy Advance | 2,638 |             1.38 |                        0% |  22.7 GB |   6.1 GB |             27% |                   −38.8% |
+| Nintendo 64      |   831 |             1.75 |                        0% |  13.8 GB |   5.4 GB |             39% |                   −47.3% |
+| DS               |    89 |             1.00 |                        0% |  10.7 GB |   4.8 GB |             45% |                   −12.3% |
+| Saturn           |    18 |             1.00 |                       39% |   9.2 GB |   5.4 GB |             58% |                    −8.5% |
+| PC Engine CD     |    12 |             1.09 |                        0% |   7.5 GB |   4.2 GB |             56% |                    −1.6% |
+| Mega CD          |     9 |             1.00 |                        0% |   5.2 GB |   2.7 GB |             52% |                    −0.1% |
+| Amiga            | 2,664 |             1.17 |                        0% |   4.6 GB |   2.6 GB |             57% |                    −1.0% |
+| SNES             | 3,003 |             1.39 |                        0% |   4.6 GB |   1.9 GB |             41% |                   −28.7% |
+| Game Boy Color   | 1,315 |             1.26 |                        0% |   2.0 GB |   0.5 GB |             23% |                   −19.8% |
+| Mega Drive       | 1,470 |             1.31 |                        0% |   1.9 GB |   0.6 GB |             34% |                   −29.3% |
+| Neo Geo CD       |     4 |             1.00 |                        0% |   1.8 GB |   1.0 GB |             55% |                    −0.0% |
+| NES              | 2,201 |             1.31 |                        0% |   0.5 GB |   0.2 GB |             35% |                   −13.5% |
 
-A store saves the most where a title comes in several releases, as the cartridge systems do, or a game on several discs, as the Dreamcast's and the PlayStation's: a library of one release a title, all on one disc, sees less of it.
+A store saves the most where a title comes in several releases, as the cartridge systems do, or a game on several discs, as the Dreamcast's and the PlayStation's: a library of one release a title, all on one disc, sees less of it, as the Xbox's, the Mega CD's and the Neo Geo CD's here.
 Sister versions released under different names count as two titles here, though they share nearly everything, which is much of the 3DS's figure.
 A Wii U disc's original is its 25 GB WUD, mostly unused, which flatters its figure; much of a PS3 disc is already compressed, which sinks its.
-The Xbox and Amiga stores hold about one release a title on one disc, so they save nothing past their parity, and so do the smallest cartridge systems, where 64 KiB of parity a segment weighs more than what their ROMs share.
 
 Reading is cheap: a GameCube disc decodes faster from a `stream` ORE than from its RVZ.
-`archive` and LZMA2 are smaller and slower to read, for what you keep rather than play.
 
 ## Playing OREs
 

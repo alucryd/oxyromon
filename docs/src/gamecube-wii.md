@@ -20,9 +20,10 @@ RVZ is Dolphin's format, and oxyROMon's RVZs are interchangeable with Dolphin's 
 ## ORE
 
 An ORE regenerates the filler a disc is padded with rather than storing it, and in a [store](ore.md#stores) keeps what a game's discs and its regional versions share once.
-On three test discs against RVZ at Zstandard 19 in 2 MiB blocks, an ORE was 0.3% to 22% under it, and 4.5% to 24% with `ORE_PROFILE` at `archive` and LZMA2.
-It also decodes faster than that RVZ.
-In a test library, 63 GameCube discs take 44.5 GB of 92 GB, and 36 Wii discs 81.5 GB of 188 GB, each system in one store: see [A whole library](ore.md#a-whole-library).
+It also decodes faster than an RVZ. In numbers, see [How small](ore.md#how-small):
+
+- **GameCube:** an ORE a game is 13.6% smaller than RVZ (2 test discs); a test library's 63 take 44.3 GB of 92.0 GB in one store, 18.3% less than standalone.
+- **Wii:** an ORE a game is 0.3% smaller than RVZ (1 test disc); a test library's 36 take 81.1 GB of 188.3 GB in one store, 10.8% less than standalone.
 
 ## WBFS
 
