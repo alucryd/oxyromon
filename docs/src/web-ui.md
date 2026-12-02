@@ -9,6 +9,8 @@ From there you can browse systems, games and ROM files, see each system's comple
 
 The UI loads nothing from the internet, so it works offline.
 
+The page keeps itself up to date: a change shows a few seconds after it is made, whether from the web UI, MCP or the command line, and a long job such as an import refreshes it at least every 30 seconds.
+
 The server also serves a GraphQL API at `/graphql`, and the [MCP server](mcp.md) at `/mcp`.
 
 ## Security

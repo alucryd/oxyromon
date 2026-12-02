@@ -65,6 +65,18 @@ fn on_complete(source: &EventSource, name: &'static str, state: AppState) {
     handler.forget();
 }
 
+/// Register the listener for `changed`, which the server sends once the
+/// database has changed, whoever changed it: this server, the CLI, or MCP over
+/// stdio. It refreshes what is on screen without a notification, since the
+/// change may be no action of this page's.
+fn on_changed(source: &EventSource, state: AppState) {
+    let handler = Closure::<dyn FnMut(MessageEvent)>::new(move |_: MessageEvent| state.refresh());
+    source
+        .add_event_listener_with_callback("changed", handler.as_ref().unchecked_ref())
+        .ok();
+    handler.forget();
+}
+
 /// Register listeners that clear an action's busy flag once the server reports
 /// it finished, whichever way.
 fn on_finished(source: &EventSource, prefix: &str, clear: impl Fn() + Clone + 'static) {
@@ -206,6 +218,8 @@ pub fn connect_sse(state: AppState) {
         NotificationKind::Error,
     );
     on_complete(&source, "generate_playlists_complete", state);
+
+    on_changed(&source, state);
 
     // An EventSource reconnects on its own but does not replay what it missed,
     // so a finished event sent while it was down never arrives. Each opening,

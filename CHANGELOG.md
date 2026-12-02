@@ -1,5 +1,9 @@
 # 0.27.0
 
+## Features
+
+- The web UI follows changes to the collection from anywhere, the command line and MCP over stdio included, a few seconds after they settle and at least every 30 seconds during a long job
+
 ## Fixes
 
 - Fixed the web UI flashing white on every load with the dark theme, which is now applied before the first paint
