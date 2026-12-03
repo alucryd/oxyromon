@@ -96,6 +96,12 @@ enum Node {
 }
 
 fn tree() -> Node {
+    tree_with(vec![])
+}
+
+/// The disc's layout, with `extra` laid in the JB folder: the crafted
+/// records of [`traversal_disc`].
+fn tree_with(extra: Vec<Node>) -> Node {
     use Node::*;
     Dir(
         "",
@@ -112,7 +118,10 @@ fn tree() -> Node {
                             Dir("Data", vec![File("Big.dat", vec![(60, 4096), (70, 3000)])]),
                         ],
                     ),
-                ],
+                ]
+                .into_iter()
+                .chain(extra)
+                .collect(),
             ),
             Dir("PS3_UPDATE", vec![File("PS3UPDAT.PUP", vec![(100, 6000)])]),
         ],
@@ -237,6 +246,20 @@ fn gzip(bytes: &[u8]) -> Vec<u8> {
 
 /// The disc, built once per call.
 pub fn disc() -> Disc {
+    let tree = tree();
+    build(&tree)
+}
+
+/// The disc with one crafted record: a file of the JB folder named `...`,
+/// which the reader of the directory records reads back as `PS3_GAME/..`,
+/// a path climbing out of the folder. The path is only ever a string: the
+/// file exists nowhere but in the listing.
+pub fn traversal_disc() -> Disc {
+    let tree = tree_with(vec![Node::File("...", vec![(34, 512)])]);
+    build(&tree)
+}
+
+fn build(tree: &Node) -> Disc {
     let mut plain = vec![0u8; SECTORS as usize * SECTOR];
     // sector 0: the two plain regions
     plain[3] = 2;
@@ -245,17 +268,16 @@ pub fn disc() -> Disc {
     plain[20..24].copy_from_slice(&(SECTORS - 1).to_be_bytes());
     plain[SECTOR..SECTOR + 12].copy_from_slice(b"PlayStation3");
 
-    let tree = tree();
     let mut next = 20;
-    let primary = write_tree(&mut plain, &tree, false, &mut next, 0);
-    let joliet = write_tree(&mut plain, &tree, true, &mut next, 0);
+    let primary = write_tree(&mut plain, tree, false, &mut next, 0);
+    let joliet = write_tree(&mut plain, tree, true, &mut next, 0);
     assert!(next as usize <= HEADER_SECTORS);
     plain[16 * SECTOR..17 * SECTOR].copy_from_slice(&descriptor(1, primary));
     plain[17 * SECTOR..18 * SECTOR].copy_from_slice(&descriptor(2, joliet));
     plain[18 * SECTOR..19 * SECTOR].copy_from_slice(&descriptor(255, 0));
 
     let mut listed = Vec::new();
-    files(&tree, "", &mut listed);
+    files(tree, "", &mut listed);
     let mut contents = Vec::new();
     for (i, (path, extents)) in listed.iter().enumerate() {
         let size: u32 = extents.iter().map(|&(_, size)| size).sum();

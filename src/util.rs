@@ -234,11 +234,11 @@ pub fn is_safe_relative_name(name: &str) -> bool {
     // Path folds `.` away and, on Unix, is deaf to `\`: split on both
     // separators and refuse what it hides. An empty `/` part is legitimate,
     // No-Intro names such as ".hack//G.U." have one; an empty `\` part is a
-    // Windows separator around an absolute or trailing name.
-    !name.is_empty()
-        && Path::new(name)
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)))
+    // Windows separator around an absolute or trailing name, and the empty
+    // name splits to one empty part too.
+    Path::new(name)
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
         && name.split('\\').all(|part| !part.is_empty())
         && !name
             .split(['/', '\\'])

@@ -16,7 +16,7 @@
 - Fixed the web UI flashing white on every load with the dark theme, which is now applied before the first paint
 - Fixed the web UI missing DAT and ROM imports made through MCP, and store compactions made through MCP or GraphQL: it now reports them and refreshes, as it does for its own actions
 - Fixed the web UI staying out of date once its event stream reconnects, as after the computer sleeps or the server restarts: it now refreshes what is on screen
-- Fixed DAT and IRD imports accepting game, ROM and disc-file names that climb out of the system directory: a crafted DAT could write outside the managed tree, and such names now fail the import before anything is written
+- Fixed DAT and IRD imports accepting system, game, ROM and disc-file names that climb out of the directory they belong in: a crafted DAT could write outside the managed tree, and such names now fail the import before anything is written
 
 # 0.26.0
 

@@ -1,15 +1,15 @@
 use super::*;
 use crate::test_support::TestEnv;
 
-/// A one-game DAT whose game name, or whose ROM name in the otherwise
-/// legitimate game "Test Game (USA, Europe)", is the crafted one.
-fn dat(game_name: &str, rom_name: &str) -> String {
+/// A one-game DAT whose system name, game name, or ROM name in the
+/// otherwise legitimate game "Test Game (USA, Europe)", is the crafted one.
+fn dat(system_name: &str, game_name: &str, rom_name: &str) -> String {
     format!(
         r#"<?xml version="1.0"?>
 <datafile>
 	<header>
-		<name>Test System</name>
-		<description>Test System</description>
+		<name>{system_name}</name>
+		<description>{system_name}</description>
 		<version>20261203</version>
 		<date>20261203</date>
 		<author>GLaDOS</author>
@@ -27,6 +27,40 @@ fn dat(game_name: &str, rom_name: &str) -> String {
 
 #[tokio::test]
 async fn test() {
+    // given system names that would climb out of, or replace, the ROM
+    // directory: the name itself becomes a directory under it
+    for system_name in ["../Escape", "..\\Escape", "/Escape", "a/../../Escape"] {
+        let mut env = TestEnv::new().await;
+        let dat_path = env.tmp_directory.join("system-escape.dat");
+        std::fs::write(&dat_path, dat(system_name, "Test Game", "game.rom")).unwrap();
+        let (datfile_xml, detector_xml) = parse_dat(&env.progress_bar, &dat_path, false)
+            .await
+            .unwrap();
+
+        // when the DAT is imported
+        let result = import_dat(
+            &mut env.connection,
+            &env.progress_bar,
+            &datfile_xml,
+            &detector_xml,
+            None,
+            None,
+            false,
+            false,
+        )
+        .await;
+
+        // then the import is refused, naming the offender
+        let err = format!("{:#}", result.unwrap_err());
+        assert!(err.contains(system_name), "{err}");
+
+        // and no system is persisted: the check precedes the transaction
+        assert!(find_systems(&mut env.connection).await.is_empty());
+
+        // and nothing was written outside the ROM directory
+        assert!(!env.rom_directory.join("Escape").exists());
+    }
+
     // given names that would climb out of, or replace, the system directory
     let legitimate = "Test Game (USA, Europe)";
     let cases = [
@@ -41,7 +75,7 @@ async fn test() {
     for (game_name, rom_name) in cases {
         let mut env = TestEnv::new().await;
         let dat_path = env.tmp_directory.join("traversal.dat");
-        std::fs::write(&dat_path, dat(game_name, rom_name)).unwrap();
+        std::fs::write(&dat_path, dat("Test System", game_name, rom_name)).unwrap();
         let (datfile_xml, detector_xml) = parse_dat(&env.progress_bar, &dat_path, false)
             .await
             .unwrap();
@@ -85,7 +119,11 @@ async fn test() {
     let dat_path = env.tmp_directory.join("subfolder.dat");
     std::fs::write(
         &dat_path,
-        dat(legitimate, "Subfolder/Game (USA, Europe).rom"),
+        dat(
+            "Test System",
+            legitimate,
+            "Subfolder/Game (USA, Europe).rom",
+        ),
     )
     .unwrap();
     let (datfile_xml, detector_xml) = parse_dat(&env.progress_bar, &dat_path, false)

@@ -343,6 +343,14 @@ pub async fn import_dat(
     force: bool,
     arcade: bool,
 ) -> Result<Option<ImportSummary>> {
+    // the system's name becomes a directory under the ROM one: one that
+    // climbs out must fail the import, not follow the files into it
+    if !is_safe_relative_name(&datfile_xml.system.name) {
+        bail!(
+            "System \"{}\" has a name outside the ROM directory, check your DAT file",
+            datfile_xml.system.name
+        );
+    }
     print_subheader(progress_bar, "Processing system");
 
     let game_count = if !datfile_xml.machines.is_empty() {
