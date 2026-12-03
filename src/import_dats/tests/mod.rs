@@ -24,6 +24,7 @@ mod test_dat_nus;
 mod test_dat_outdated_forced;
 mod test_dat_outdated_should_do_nothing;
 mod test_dat_parent_clone;
+mod test_dat_path_traversal;
 mod test_dat_updated;
 mod test_dat_updated_orphan_archive;
 mod test_dat_updated_orphan_archive_mismatch;

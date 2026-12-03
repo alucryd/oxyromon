@@ -240,6 +240,15 @@ pub async fn import_ird(
     // convert files into roms
     let mut orphan_romfile_ids: Vec<i64> = vec![];
     for file in files {
+        // an IRD is untrusted input too: a path climbing out of the JB
+        // folder would be joined under the game directory at import and
+        // export, so the import must refuse it
+        if !is_safe_relative_name(&file.path) {
+            bail!(
+                "IRD file \"{}\" has a path outside the game directory",
+                file.path
+            );
+        }
         let size = file.size() as i64;
         let md5 = match ird.file_hash(file.lba()) {
             Some(md5) => to_hex(&md5),
