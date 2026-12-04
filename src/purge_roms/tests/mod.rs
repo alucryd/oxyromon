@@ -17,6 +17,7 @@ mod test_missing_unreachable_system_rom_directory;
 mod test_orphans;
 mod test_orphans_game_subfolders;
 mod test_orphans_per_system_rom_directory;
+mod test_orphans_skip_trash;
 mod test_orphans_subfolder;
 mod test_trashed;
 mod test_trashed_rom_directory;
