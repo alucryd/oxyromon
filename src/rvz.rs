@@ -110,7 +110,7 @@ impl ToIso for RvzRomfile {
             progress_bar,
             &format!(
                 "Extracting \"{}\"",
-                self.romfile.path.file_name().unwrap().to_str().unwrap()
+                self.romfile.path.file_name().unwrap().to_string_lossy()
             ),
         );
 
@@ -163,7 +163,7 @@ impl ToRvz for IsoRomfile {
             progress_bar,
             &format!(
                 "Creating \"{}\"",
-                path.file_name().unwrap().to_str().unwrap()
+                path.file_name().unwrap().to_string_lossy()
             ),
         );
 

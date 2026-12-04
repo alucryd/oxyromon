@@ -3,5 +3,6 @@
 pub use super::*;
 
 mod test_dat;
+mod test_non_utf8_filename;
 mod test_wua;
 mod test_wux_and_nus;

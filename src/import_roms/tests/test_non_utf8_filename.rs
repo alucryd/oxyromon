@@ -162,3 +162,60 @@ async fn test_stored_path_skips_non_utf8() {
     assert!(romfiles.is_empty(), "nothing must be stored");
     assert!(bad_path.exists(), "the file is left where it is");
 }
+
+/// A file sent to the trash keeps its original bytes in the name: a lossy
+/// stand-in would name a different file. The hash is appended all the same,
+/// and only the database persist skips, because it stores text.
+#[cfg(unix)]
+#[tokio::test]
+async fn test_trash_keeps_the_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+
+    // given: a headered file, which the DAT does not match, under a name
+    // that is not valid UTF-8
+    let mut env = TestEnv::with_dat("Test System (20200721).dat").await;
+    let bytes = tokio::fs::read(env.fixture_source("Test Game (USA, Europe) (Headered).rom"))
+        .await
+        .unwrap();
+    let bad_name = std::ffi::OsStr::from_bytes(b"\xff\xfe.rom");
+    let bad_path = env.tmp_directory.join(bad_name);
+    tokio::fs::write(&bad_path, &bytes).await.unwrap();
+
+    let system = env.system().await;
+
+    // when
+    let result = import_other(
+        &mut env.connection,
+        &env.progress_bar,
+        &Some(&system),
+        &None,
+        &HashSet::new(),
+        CommonRomfile::from_path(&bad_path).unwrap(),
+        true,
+        false,
+        UnattendedMode::Skip,
+    )
+    .await;
+
+    // then: the persist skips with a clear error…
+    let error = result.expect_err("a name that is not valid UTF-8 cannot be stored");
+    assert!(
+        format!("{error:#}").contains("not valid UTF-8"),
+        "unexpected error: {error:#}"
+    );
+    let romfiles = find_romfiles(&mut env.connection).await;
+    assert!(romfiles.is_empty(), "nothing must be stored");
+
+    // …and the file reached the trash under its own bytes with the hash
+    let trashed = env
+        .rom_directory
+        .join("Trash")
+        .join("Invalid")
+        .join(std::ffi::OsStr::from_bytes(b"\xff\xfe [crc:eaf1089a].rom"));
+    assert!(
+        trashed.is_file(),
+        "expected the file trashed with its bytes kept, found nothing at {}",
+        trashed.display()
+    );
+    assert!(!bad_path.exists(), "the file was moved, not copied");
+}

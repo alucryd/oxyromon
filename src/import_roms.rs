@@ -24,7 +24,7 @@ use indicatif::ProgressBar;
 use rayon::prelude::*;
 use sqlx::sqlite::SqliteConnection;
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::path::PathBuf;
 use strsim::jaro_winkler;
@@ -250,7 +250,7 @@ pub async fn main(
                         progress_bar,
                         &format!(
                             "Processing \"{}\"",
-                            path.file_name().unwrap().to_str().unwrap()
+                            path.file_name().unwrap().to_string_lossy()
                         ),
                     );
                     if let Some([system_id, game_id]) = import_nus(
@@ -270,7 +270,7 @@ pub async fn main(
                         progress_bar,
                         &format!(
                             "Processing \"{}\"",
-                            path.file_name().unwrap().to_str().unwrap()
+                            path.file_name().unwrap().to_string_lossy()
                         ),
                     );
                     match system.as_ref() {
@@ -322,7 +322,7 @@ pub async fn main(
                             walker.skip_current_dir();
                             print_subheader(
                                 progress_bar,
-                                &format!("Processing \"{}\"", entry.file_name().to_str().unwrap()),
+                                &format!("Processing \"{}\"", entry.file_name().to_string_lossy()),
                             );
                             match import_nus(
                                 connection,
@@ -884,7 +884,9 @@ async fn match_title_files(
     paths.sort();
     let mut matched = vec![];
     for file_path in paths {
-        let file_name = file_path.file_name().unwrap().to_str().unwrap().to_string();
+        // a name that is not valid UTF-8 cannot match a DAT name, and the
+        // hash still matches without it: the lossy form is for messages only
+        let file_name = file_path.file_name().unwrap().to_string_lossy();
         print_action(progress_bar, &format!("Processing \"{}\"", file_name));
         let romfile = CommonRomfile::from_path(&file_path)?;
         let (hash, size) = romfile
@@ -1138,10 +1140,10 @@ async fn import_jbfolder<P: AsRef<Path>>(
 ) -> Result<i64> {
     let sfb_romfile_path = path.as_ref().join(PS3_DISC_SFB);
 
-    // abort if the romfile is already in the database
-    if find_romfile_by_path(connection, sfb_romfile_path.as_os_str().to_str().unwrap())
-        .await
-        .is_some()
+    // abort if the romfile is already in the database; a path that is not
+    // valid UTF-8 cannot be in it, because the database stores text
+    if let Some(sfb_path) = sfb_romfile_path.to_str()
+        && find_romfile_by_path(connection, sfb_path).await.is_some()
     {
         print_skip(progress_bar, "Already in database");
         return Ok(system.id);
@@ -1175,10 +1177,7 @@ async fn import_jbfolder<P: AsRef<Path>>(
                 if entry.path().is_file() {
                     print_action(
                         progress_bar,
-                        &format!(
-                            "Processing \"{}\"",
-                            entry.path().as_os_str().to_str().unwrap()
-                        ),
+                        &format!("Processing \"{}\"", entry.path().display()),
                     );
                     // force MD5 as IRD files only provide those
                     let original_romfile = CommonRomfile::from_path(&entry.path())?;
@@ -1415,12 +1414,10 @@ async fn import_archive(
 
             let rom_path = Path::new(&archive_romfile.path);
             if let Some(path) = rom_path.parent()
-                && let Some(file_name) = path.file_name()
+                && let Some(game_name) = path.file_name().and_then(OsStr::to_str)
+                && !game_name.is_empty()
             {
-                let game_name = file_name.to_str().unwrap();
-                if !game_name.is_empty() {
-                    game_names.push(game_name);
-                }
+                game_names.push(game_name);
             }
             let rom_name = rom_path.file_name().unwrap().to_str();
 
@@ -2148,7 +2145,7 @@ async fn import_cia(
             &format!(
                 "Processing \"{} ({})\"",
                 cia_info.path,
-                romfile.path.file_name().unwrap().to_str().unwrap()
+                romfile.path.file_name().unwrap().to_string_lossy()
             ),
         );
 
@@ -2160,14 +2157,16 @@ async fn import_cia(
 
             let path = Path::new(&cia_info.path);
             let mut game_names: Vec<&str> = vec![];
-            game_names.push(romfile.path.file_stem().unwrap().to_str().unwrap());
-            if let Some(path) = path.parent() {
-                let game_name = path.as_os_str().to_str().unwrap();
-                if !game_name.is_empty() {
-                    game_names.push(game_name);
-                }
+            if let Some(game_name) = romfile.path.file_stem().and_then(OsStr::to_str) {
+                game_names.push(game_name);
             }
-            let rom_name = path.file_name().unwrap().to_str();
+            if let Some(path) = path.parent()
+                && let Some(game_name) = path.file_name().and_then(OsStr::to_str)
+                && !game_name.is_empty()
+            {
+                game_names.push(game_name);
+            }
+            let rom_name = path.file_name().and_then(OsStr::to_str);
 
             let match_result = find_rom_by_size_and_hash(
                 connection,
@@ -3599,24 +3598,23 @@ async fn trash_or_delete_romfile(
     if delete {
         romfile.delete(progress_bar, false).await?;
     } else if trash {
-        let original_filename = romfile.path.file_name().unwrap().to_str().unwrap();
+        let file_name = romfile.path.file_name().unwrap();
         let new_filename = if let (Some(hash_algorithm), Some(hash)) =
             (&match_result.hash_algorithm, &match_result.hash)
         {
-            // Append hash info to filename
-            let stem = romfile
-                .path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or(original_filename);
-            let extension = romfile.path.extension().and_then(|e| e.to_str());
-            if let Some(ext) = extension {
-                format!("{} [{}:{}].{}", stem, hash_algorithm, hash, ext)
-            } else {
-                format!("{} [{}:{}]", stem, hash_algorithm, hash)
+            // Append hash info to filename. The name is built from the raw
+            // bytes: a file whose name is not valid UTF-8 still keeps it,
+            // with the hash appended.
+            let stem = romfile.path.file_stem().unwrap_or(file_name);
+            let mut filename = OsString::from(stem);
+            filename.push(format!(" [{hash_algorithm}:{hash}]"));
+            if let Some(extension) = romfile.path.extension() {
+                filename.push(".");
+                filename.push(extension);
             }
+            filename
         } else {
-            original_filename.to_string()
+            file_name.to_owned()
         };
 
         let new_path = get_trash_directory(connection, match_result.system.as_ref())
@@ -3633,7 +3631,13 @@ async fn trash_or_delete_romfile(
                 .rename(progress_bar, &new_path, false)
                 .await?
                 .with_system(system_id);
-            match find_romfile_by_path(connection, new_path.as_os_str().to_str().unwrap()).await {
+            // a path that is not valid UTF-8 cannot be in the database,
+            // because the database stores text
+            let existing = match new_path.to_str() {
+                Some(path) => find_romfile_by_path(connection, path).await,
+                None => None,
+            };
+            match existing {
                 Some(romfile) => {
                     new_romfile
                         .update(connection, progress_bar, romfile.id)

@@ -325,7 +325,7 @@ impl ToWud for WuxRomfile {
             progress_bar,
             &format!(
                 "Extracting \"{}\"",
-                self.romfile.path.file_name().unwrap().to_str().unwrap()
+                self.romfile.path.file_name().unwrap().to_string_lossy()
             ),
         );
         let (input, output) = (self.romfile.path.clone(), path.to_path_buf());
@@ -348,7 +348,7 @@ impl ToWud for WuaRomfile {
             progress_bar,
             &format!(
                 "Rebuilding \"{}\"",
-                path.file_name().unwrap().to_str().unwrap()
+                path.file_name().unwrap().to_string_lossy()
             ),
         );
         self.rebuild(progress_bar, path, false).await?;
@@ -399,7 +399,7 @@ impl ToWux for WudRomfile {
             progress_bar,
             &format!(
                 "Creating \"{}\"",
-                path.file_name().unwrap().to_str().unwrap()
+                path.file_name().unwrap().to_string_lossy()
             ),
         );
         let (input, output) = (self.romfile.path.clone(), path.clone());
@@ -425,7 +425,7 @@ impl ToWux for WuaRomfile {
             progress_bar,
             &format!(
                 "Rebuilding \"{}\"",
-                path.file_name().unwrap().to_str().unwrap()
+                path.file_name().unwrap().to_string_lossy()
             ),
         );
         self.rebuild(progress_bar, &path, true).await?;
@@ -499,7 +499,7 @@ pub async fn to_plain_wua(
         progress_bar,
         &format!(
             "Creating \"{}\"",
-            output.file_name().unwrap().to_str().unwrap()
+            output.file_name().unwrap().to_string_lossy()
         ),
     );
     let mut inputs = vec![input.to_path_buf()];
@@ -741,7 +741,7 @@ pub trait ToNus: GetRomfile {
             progress_bar,
             &format!(
                 "Creating \"{}\"",
-                path.file_name().unwrap().to_str().unwrap()
+                path.file_name().unwrap().to_string_lossy()
             ),
         );
         let keys = load_wiiu_keys()?;
@@ -1072,7 +1072,7 @@ pub fn write_missing_h3(progress_bar: &ProgressBar, directory: &Path) {
                     progress_bar,
                     &format!(
                         "Rebuilt \"{}\", which the DAT leaves out",
-                        path.file_name().unwrap().to_str().unwrap()
+                        path.file_name().unwrap().to_string_lossy()
                     ),
                 );
             }
@@ -1086,7 +1086,7 @@ pub fn write_missing_h3(progress_bar: &ProgressBar, directory: &Path) {
                 progress_bar,
                 &format!(
                     "Failed to rebuild the H3 files of \"{}\": {error}",
-                    directory.file_name().unwrap().to_str().unwrap()
+                    directory.file_name().unwrap().to_string_lossy()
                 ),
             );
         }

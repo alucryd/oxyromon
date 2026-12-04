@@ -60,7 +60,7 @@ mod xdelta;
 mod xps;
 mod xso;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Command;
 use config::{get_rom_directory, get_tmp_directory};
 use database::*;
@@ -145,7 +145,11 @@ async fn main() -> Result<()> {
         if !db_file.is_file() {
             create_file(&progress_bar, &db_file, true).await?;
         }
-        let pool = establish_connection(db_file.as_os_str().to_str().unwrap()).await;
+        // the database stores text: its path must be valid UTF-8
+        let db_file = db_file.to_str().with_context(|| {
+            format!("Database path \"{}\" is not valid UTF-8", db_file.display())
+        })?;
+        let pool = establish_connection(db_file).await;
 
         // make sure rom and tmp directories are initialized
         get_rom_directory(&mut pool.acquire().await.unwrap()).await;

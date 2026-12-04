@@ -15,6 +15,7 @@ use quick_xml::se;
 use serde::Serialize;
 use sha1::{Digest, Sha1};
 use sqlx::sqlite::SqliteConnection;
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 use std::path::PathBuf;
@@ -103,7 +104,7 @@ pub async fn main(
             progress_bar,
             &format!(
                 "Processing \"{}\"",
-                directory.file_name().unwrap().to_str().unwrap()
+                directory.file_name().unwrap().to_string_lossy()
             ),
         );
         create_dat(
@@ -172,7 +173,19 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
         }
         if path.is_dir() && entry.depth() > 0 && wux_rs::tmd_path(path).is_some() {
             walker.skip_current_dir();
-            let game_name = path.file_name().unwrap().to_str().unwrap().to_string();
+            // a name that is not valid UTF-8 cannot be written to the DAT:
+            // a lossy stand-in would describe a different title
+            let Some(game_name) = path.file_name().and_then(OsStr::to_str) else {
+                print_warning(
+                    progress_bar,
+                    &format!(
+                        "Skipping \"{}\", file name is not valid UTF-8",
+                        path.display()
+                    ),
+                );
+                continue;
+            };
+            let game_name = game_name.to_string();
             print_subheader(progress_bar, &format!("Processing \"{}\"", game_name));
             let mut files: Vec<PathBuf> = std::fs::read_dir(path)?
                 .filter_map(|entry| entry.ok().map(|entry| entry.path()))
@@ -181,14 +194,37 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
             files.sort();
             let mut roms = Vec::with_capacity(files.len());
             for file in files {
-                let rom_name = file.file_name().unwrap().to_str().unwrap().to_string();
+                let Some(rom_name) = file.file_name().and_then(OsStr::to_str) else {
+                    print_warning(
+                        progress_bar,
+                        &format!(
+                            "Skipping \"{}\", file name is not valid UTF-8",
+                            file.display()
+                        ),
+                    );
+                    continue;
+                };
+                let rom_name = rom_name.to_string();
                 roms.push(rom_xml(progress_bar, &file, rom_name)?);
             }
             games_xml.push(game_xml(game_name, roms));
         } else if path.is_file() {
-            let file_name = path.file_name().unwrap().to_str().unwrap().to_string();
+            // the same for a file's name and the game name taken from it
+            let file_name = path.file_name().and_then(OsStr::to_str);
+            let game_name = path.file_stem().and_then(OsStr::to_str);
+            let (Some(file_name), Some(game_name)) = (file_name, game_name) else {
+                print_warning(
+                    progress_bar,
+                    &format!(
+                        "Skipping \"{}\", file name is not valid UTF-8",
+                        path.display()
+                    ),
+                );
+                continue;
+            };
+            let file_name = file_name.to_string();
+            let game_name = game_name.to_string();
             print_subheader(progress_bar, &format!("Processing \"{}\"", file_name));
-            let game_name = path.file_stem().unwrap().to_str().unwrap().to_string();
             let is = |extension| has_extension(path, extension);
             let disc_name = format!("{game_name}.{ISO_EXTENSION}");
             // What a lossless WUA keeps of its disc needs no reading.

@@ -123,8 +123,7 @@ pub async fn main(
         .cloned()
         .partition(|path| {
             path.extension()
-                .map(|ext| ext.to_str().unwrap().to_lowercase() == ZIP_EXTENSION)
-                .unwrap_or(false)
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(ZIP_EXTENSION))
         });
 
     let tmp_directory = create_tmp_directory(connection).await?;
@@ -141,7 +140,7 @@ pub async fn main(
                 && entry
                     .path()
                     .extension()
-                    .is_some_and(|ext| ext.to_str().unwrap().to_lowercase() == DAT_EXTENSION)
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case(DAT_EXTENSION))
             {
                 dat_paths.push(entry.path().to_path_buf());
             }
@@ -186,7 +185,7 @@ pub async fn main(
             progress_bar,
             &format!(
                 "Processing \"{}\"",
-                dat_path.file_name().unwrap().to_str().unwrap()
+                dat_path.file_name().unwrap().to_string_lossy()
             ),
         );
         let (datfile_xml, detector_xml) = parse_dat(
@@ -1214,8 +1213,7 @@ pub async fn process_dat_upload(
 
     let is_zip = file_path
         .extension()
-        .map(|ext| ext.to_str().unwrap().to_lowercase() == ZIP_EXTENSION)
-        .unwrap_or(false);
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(ZIP_EXTENSION));
 
     if is_zip {
         let tmp_dir = match tempfile::TempDir::new() {
@@ -1250,7 +1248,7 @@ pub async fn process_dat_upload(
                 e.path().is_file()
                     && e.path()
                         .extension()
-                        .is_some_and(|ext| ext.to_str().unwrap().to_lowercase() == DAT_EXTENSION)
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case(DAT_EXTENSION))
             })
             .map(|e| e.path().to_path_buf())
             .collect();
