@@ -71,6 +71,7 @@ pub enum ArcadeRomType {
 }
 
 pub(crate) const BOOLEANS: &[&str] = &[
+    "ARCADE_CLONE_STUBS",
     "CHD_PARENTS",
     "GROUP_SUBSYSTEMS",
     "INFER_CLONES",

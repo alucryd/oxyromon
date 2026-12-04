@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n        SELECT *\n        FROM romfiles rf\n        WHERE NOT EXISTS (\n            SELECT r.id\n            FROM roms r\n            WHERE r.romfile_id = rf.id\n        )\n        AND NOT EXISTS (\n            SELECT g.id\n            FROM games g\n            WHERE g.playlist_id = rf.id\n        )\n        ORDER BY path\n        ",
+  "query": "\n        SELECT *\n        FROM romfiles rf\n        WHERE NOT EXISTS (\n            SELECT r.id\n            FROM roms r\n            WHERE r.romfile_id = rf.id\n        )\n        AND NOT EXISTS (\n            SELECT g.id\n            FROM games g\n            WHERE g.playlist_id = rf.id\n        )\n        -- clone stubs hold no ROM: sort-roms keeps them\n        AND rf.romfile_type != 3\n        ORDER BY path\n        ",
   "describe": {
     "columns": [
       {
@@ -82,5 +82,5 @@
       true
     ]
   },
-  "hash": "7ebc93088f066f46349416734aa51a41af14344048b978a4efdb76d24754b7ea"
+  "hash": "ff6a510859cccad50229db9567d5937c70922efc3164c1514240257dbd2df605"
 }

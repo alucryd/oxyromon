@@ -53,6 +53,7 @@ Arcade systems sort by set type instead: see [Arcade](arcade.md#sorting).
 | `REGIONS_ONE_STRICT`     | Elect 1G1R games whether you own them or not                                                 | `false` |
 | `REGIONS_ALL_ARCADE`     | Arcade set types for the main directory: `bios`, `parent`, `clone`                           |         |
 | `REGIONS_ONE_ARCADE`     | Arcade set types for the 1G1R directory: `bios`, `parent`, `clone`                           |         |
+| `ARCADE_CLONE_STUBS`     | Write an empty ZIP for each clone of a merged arcade set: see [Arcade](arcade.md#clone-stubs) | `false` |
 | `INFER_CLONES`           | Group games by title for 1G1R when their DAT has no Parent-Clone data                        | `false` |
 | `PREFER_PARENTS`         | Favor parents in the 1G1R election                                                           | `true`  |
 | `PREFER_REGIONS`         | Favor games released in more (`broad`) or fewer (`narrow`) regions, or neither (`none`)       | `none`  |
