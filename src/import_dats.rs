@@ -343,6 +343,14 @@ pub async fn import_dat(
     force: bool,
     arcade: bool,
 ) -> Result<Option<ImportSummary>> {
+    // the system's name becomes a directory under the ROM one: one that
+    // climbs out must fail the import, not follow the files into it
+    if !is_safe_relative_name(&datfile_xml.system.name) {
+        bail!(
+            "System \"{}\" has a name outside the ROM directory, check your DAT file",
+            datfile_xml.system.name
+        );
+    }
     print_subheader(progress_bar, "Processing system");
 
     let game_count = if !datfile_xml.machines.is_empty() {
@@ -562,6 +570,17 @@ async fn create_or_update_games(
     progress_bar: &ProgressBar,
     deleted_roms: &mut Vec<Rom>,
 ) -> Result<Vec<i64>> {
+    // a game's name becomes a directory under the system one: one that
+    // climbs out must fail the import, not follow the files into it
+    if let Some(game_xml) = games_xml
+        .iter()
+        .find(|game_xml| !is_safe_relative_name(&game_xml.name))
+    {
+        bail!(
+            "Game \"{}\" has a name outside the system directory, check your DAT file",
+            game_xml.name
+        );
+    }
     let mut orphan_romfile_ids: Vec<i64> = vec![];
     let (mut parent_games_xml, mut child_games_xml): (Vec<&GameXml>, Vec<&GameXml>) = games_xml
         .par_iter()
@@ -607,7 +626,7 @@ async fn create_or_update_games(
                     false,
                     game_id,
                 )
-                .await,
+                .await?,
             );
         }
         if !game_xml.disks.is_empty() {
@@ -620,7 +639,7 @@ async fn create_or_update_games(
                     true,
                     game_id,
                 )
-                .await,
+                .await?,
             );
         }
         let old_roms = delete_old_roms(
@@ -748,7 +767,7 @@ async fn create_or_update_games(
                         false,
                         game_id,
                     )
-                    .await,
+                    .await?,
                 );
             }
             if !game_xml.disks.is_empty() {
@@ -761,7 +780,7 @@ async fn create_or_update_games(
                         true,
                         game_id,
                     )
-                    .await,
+                    .await?,
                 );
             }
             let old_roms = delete_old_roms(
@@ -801,7 +820,19 @@ async fn create_or_update_roms(
     bios: bool,
     disk: bool,
     game_id: i64,
-) -> Vec<i64> {
+) -> Result<Vec<i64>> {
+    // a ROM's name becomes a path under the game's directory, or under the
+    // system one: a leading `/` would replace the base in the join done by
+    // import and export, so it must not be persisted at all
+    if let Some(rom_xml) = roms_xml
+        .iter()
+        .find(|rom_xml| !is_safe_relative_name(&rom_xml.name))
+    {
+        bail!(
+            "ROM \"{}\" has a name outside the system directory, check your DAT file",
+            rom_xml.name
+        );
+    }
     let mut orphan_romfile_ids: Vec<i64> = vec![];
     for rom_xml in roms_xml {
         // skip nodump roms
@@ -879,7 +910,7 @@ async fn create_or_update_roms(
             }
         };
     }
-    orphan_romfile_ids
+    Ok(orphan_romfile_ids)
 }
 
 /// Deletes the games the DAT no longer lists, returning their ROMs
