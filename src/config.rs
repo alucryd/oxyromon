@@ -394,6 +394,9 @@ pub async fn set_setting(
 ) -> Result<()> {
     if PATHS.contains(&key) {
         let p = get_canonicalized_path(&value.to_owned()).await?;
+        // the database stores text: the path must be valid UTF-8
+        p.to_str()
+            .with_context(|| format!("\"{}\" is not valid UTF-8", p.display()))?;
         create_directory(progress_bar, &p, false).await?;
         set_directory(connection, key, &p, system_id).await;
     } else if BOOLEANS.contains(&key) {
@@ -606,8 +609,16 @@ pub async fn set_directory<P: AsRef<Path>>(
     value: &P,
     system_id: Option<i64>,
 ) {
-    let value = value.as_ref().as_os_str().to_str().unwrap().to_owned();
-    upsert_setting(connection, key, Some(value), system_id).await;
+    // the database stores text: a path that is not valid UTF-8 cannot be
+    // stored, and a lossy stand-in would point somewhere else
+    let Some(value) = value.as_ref().to_str() else {
+        log::warn!(
+            "Refusing to store \"{key}\": \"{}\" is not valid UTF-8",
+            value.as_ref().display()
+        );
+        return;
+    };
+    upsert_setting(connection, key, Some(value.to_owned()), system_id).await;
 }
 
 pub async fn get_string(

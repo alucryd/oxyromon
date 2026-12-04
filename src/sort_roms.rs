@@ -762,7 +762,7 @@ async fn sort_system(
                         .unwrap()
                         .to_str()
                         .unwrap(),
-                    romfile_move.1.as_os_str().to_str().unwrap()
+                    romfile_move.1.display()
                 ),
             );
         }
