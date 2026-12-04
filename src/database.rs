@@ -26,7 +26,9 @@ pub async fn establish_connection(url: &str) -> SqlitePool {
     // locking stays at Normal in every build: EXCLUSIVE is held until the
     // connection closes, not just per transaction, so a CLI running next to a
     // server would starve it for the length of its whole run. the busy timeout
-    // makes writers wait for the lock instead of failing with SQLITE_BUSY.
+    // makes most writers wait for the lock instead of failing with SQLITE_BUSY:
+    // a deferred transaction that read before another connection committed
+    // still fails at once, as WAL can't wait out a stale snapshot.
     let options = SqliteConnectOptions::from_str(url)
         .unwrap_or_else(|_| panic!("Error parsing {}", url))
         .foreign_keys(true)
