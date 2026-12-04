@@ -124,6 +124,15 @@ pub async fn main(
     Ok(())
 }
 
+/// Report a path whose name is not valid UTF-8: the DAT stores names as text,
+/// so a lossy stand-in would describe a different file. It is left as it is.
+fn skip_non_utf8(progress_bar: &ProgressBar, path: &Path) {
+    print_warning(
+        progress_bar,
+        &format!("Skipping \"{}\", name is not valid UTF-8", path.display()),
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
     _connection: &mut SqliteConnection,
@@ -136,13 +145,13 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
     author: Option<&String>,
     url: Option<&String>,
 ) -> Result<()> {
-    let system_name = input_directory
-        .as_ref()
-        .file_name()
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .to_string();
+    // a directory name that is not valid UTF-8 cannot be written to the DAT:
+    // a lossy stand-in would describe a different system
+    let Some(system_name) = input_directory.as_ref().file_name().and_then(OsStr::to_str) else {
+        skip_non_utf8(progress_bar, input_directory.as_ref());
+        return Ok(());
+    };
+    let system_name = system_name.to_string();
     let system_date = format!("{}", Local::now().format("%Y%m%d-%H%M%S"));
     let system_version = version.map(String::to_owned).unwrap_or(system_date.clone());
     let system_xml = SystemXml {
@@ -176,13 +185,7 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
             // a name that is not valid UTF-8 cannot be written to the DAT:
             // a lossy stand-in would describe a different title
             let Some(game_name) = path.file_name().and_then(OsStr::to_str) else {
-                print_warning(
-                    progress_bar,
-                    &format!(
-                        "Skipping \"{}\", file name is not valid UTF-8",
-                        path.display()
-                    ),
-                );
+                skip_non_utf8(progress_bar, path);
                 continue;
             };
             let game_name = game_name.to_string();
@@ -195,13 +198,7 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
             let mut roms = Vec::with_capacity(files.len());
             for file in files {
                 let Some(rom_name) = file.file_name().and_then(OsStr::to_str) else {
-                    print_warning(
-                        progress_bar,
-                        &format!(
-                            "Skipping \"{}\", file name is not valid UTF-8",
-                            file.display()
-                        ),
-                    );
+                    skip_non_utf8(progress_bar, &file);
                     continue;
                 };
                 let rom_name = rom_name.to_string();
@@ -213,13 +210,7 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
             let file_name = path.file_name().and_then(OsStr::to_str);
             let game_name = path.file_stem().and_then(OsStr::to_str);
             let (Some(file_name), Some(game_name)) = (file_name, game_name) else {
-                print_warning(
-                    progress_bar,
-                    &format!(
-                        "Skipping \"{}\", file name is not valid UTF-8",
-                        path.display()
-                    ),
-                );
+                skip_non_utf8(progress_bar, path);
                 continue;
             };
             let file_name = file_name.to_string();

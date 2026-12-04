@@ -1225,15 +1225,13 @@ async fn import_jbfolder<P: AsRef<Path>>(
                             progress_bar,
                             &format!("Matches \"{}\"", rom.as_ref().unwrap().name),
                         );
-                    // select the first rom that matches the file name if there multiple matches
-                    } else if let Some(rom_index) = roms.iter().position(|rom| {
-                        entry
-                            .path()
-                            .as_os_str()
-                            .to_str()
-                            .unwrap()
-                            .ends_with(&rom.name)
-                    }) {
+                    // select the first rom that matches the file name if there multiple matches;
+                    // the name is only a hint: a lossy form matches nothing extra,
+                    // the hash matched already
+                    } else if let Some(rom_index) = roms
+                        .iter()
+                        .position(|rom| entry.path().to_string_lossy().ends_with(&rom.name))
+                    {
                         rom = roms.get(rom_index);
                         print_success(
                             progress_bar,
@@ -1243,28 +1241,17 @@ async fn import_jbfolder<P: AsRef<Path>>(
                     // asking: nobody is there to answer, and inside a jukebox
                     // folder the file name is the only thing to go on.
                     } else if unattended_mode != UnattendedMode::None {
-                        // order roms by similarity to the file name, the closest first
+                        // order roms by similarity to the file name, the closest first;
+                        // the lossy form is a hint only, the hash matched already
+                        let file_name = entry
+                            .path()
+                            .file_name()
+                            .unwrap()
+                            .to_string_lossy()
+                            .to_lowercase();
                         roms.sort_by(|a, b| {
-                            let a_similarity = jaro_winkler(
-                                &entry
-                                    .path()
-                                    .file_name()
-                                    .unwrap()
-                                    .to_str()
-                                    .unwrap()
-                                    .to_lowercase(),
-                                &a.name.to_lowercase(),
-                            );
-                            let b_similarity = jaro_winkler(
-                                &entry
-                                    .path()
-                                    .file_name()
-                                    .unwrap()
-                                    .to_str()
-                                    .unwrap()
-                                    .to_lowercase(),
-                                &b.name.to_lowercase(),
-                            );
+                            let a_similarity = jaro_winkler(&file_name, &a.name.to_lowercase());
+                            let b_similarity = jaro_winkler(&file_name, &b.name.to_lowercase());
                             b_similarity.partial_cmp(&a_similarity).unwrap()
                         });
                         rom = roms.first();

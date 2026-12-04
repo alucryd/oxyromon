@@ -14,7 +14,7 @@
 ## Fixes
 
 - Fixed `import-roms` aborting on a plain file or a zip/7z whose name is not valid UTF-8, which killed the run
-- Fixed the remaining commands aborting on a file name that is not valid UTF-8: messages show it lossily, trashing keeps its raw bytes with the hash appended, and a name that cannot be stored in the database or written to a DAT skips with a warning
+- Fixed the remaining commands aborting on a file name that is not valid UTF-8: messages show it lossily, trashing keeps its raw bytes with the hash appended, a name that cannot be stored in the database or written to a DAT skips with a warning, and `import-patches` refuses a patch it cannot name
 - Fixed the web UI flashing white on every load with the dark theme, which is now applied before the first paint
 - Fixed the web UI missing DAT and ROM imports made through MCP, and store compactions made through MCP or GraphQL: it now reports them and refreshes, as it does for its own actions
 - Fixed the web UI staying out of date once its event stream reconnects, as after the computer sleeps or the server restarts: it now refreshes what is on screen

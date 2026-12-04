@@ -49,3 +49,50 @@ async fn test() {
     assert_eq!(games[0].name, "Test Game (USA, Europe)");
     assert!(bad_path.exists(), "the skipped file is left where it is");
 }
+
+/// The directory's name is the DAT's system name: a directory whose name
+/// is not valid UTF-8 cannot be described by the DAT at all, so the whole
+/// scan skips it with a warning instead of aborting.
+#[cfg(unix)]
+#[tokio::test]
+async fn test_directory_name_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+
+    // given: a valid game inside a directory whose name is not valid UTF-8
+    let mut env = TestEnv::new().await;
+    let bad_directory = env
+        .tmp_directory
+        .join(std::ffi::OsStr::from_bytes(b"\xff\xfe System"));
+    tokio::fs::create_dir(&bad_directory).await.unwrap();
+    env.fixture_into(&bad_directory, "Test Game (USA, Europe).rom")
+        .await;
+
+    let dat_directory = env.tmp_directory.join("DAT");
+    tokio::fs::create_dir(&dat_directory).await.unwrap();
+
+    // when: the scan completes instead of aborting
+    create_dat(
+        &mut env.connection,
+        &env.progress_bar,
+        &bad_directory,
+        Some(&dat_directory),
+        None,
+        None,
+        Some(&String::from("42")),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    // then: no DAT is written, and the directory is left as it is
+    let mut entries = tokio::fs::read_dir(&dat_directory).await.unwrap();
+    assert!(
+        entries.next_entry().await.unwrap().is_none(),
+        "a DAT cannot describe a system whose name is not valid UTF-8"
+    );
+    assert!(
+        bad_directory.exists(),
+        "the scanned directory is left as it is"
+    );
+}

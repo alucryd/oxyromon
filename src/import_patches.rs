@@ -5,11 +5,12 @@ use super::model::*;
 use super::progress::*;
 use super::prompt::*;
 use super::util::*;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::value_parser;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use indicatif::ProgressBar;
 use sqlx::sqlite::SqliteConnection;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use strum::{Display, EnumString};
@@ -175,13 +176,19 @@ async fn do_import_patch<P: AsRef<Path>>(
                 return Ok(());
             }
         },
+        // the patch name is stored in the database as text: a lossy
+        // stand-in would name a different patch
         false => patch_path
             .as_ref()
             .file_stem()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_string(),
+            .and_then(OsStr::to_str)
+            .map(str::to_owned)
+            .with_context(|| {
+                format!(
+                    "Patch name \"{}\" is not valid UTF-8",
+                    patch_path.as_ref().display()
+                )
+            })?,
     };
 
     let mut extension = match patch_format {
