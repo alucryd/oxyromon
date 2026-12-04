@@ -265,6 +265,8 @@ fn game_xml(name: String, roms: Vec<RomXml>) -> GameXml {
         romof: None,
         comment: None,
         categories: vec![],
+        serials: vec![],
+        version: None,
     }
 }
 

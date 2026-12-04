@@ -21,6 +21,8 @@ async fn test() {
             bios_id: None,
             playlist_id: None,
             categories: Some(String::from("Games")),
+            serials: Serials::default(),
+            version: None,
         },
         Game {
             id: 2,
@@ -39,6 +41,8 @@ async fn test() {
             bios_id: None,
             playlist_id: None,
             categories: Some(String::from("Demos")),
+            serials: Serials::default(),
+            version: None,
         },
         Game {
             id: 3,
@@ -57,6 +61,8 @@ async fn test() {
             bios_id: None,
             playlist_id: None,
             categories: Some(String::from("Games|Preproduction")),
+            serials: Serials::default(),
+            version: None,
         },
         Game {
             id: 4,
@@ -75,6 +81,8 @@ async fn test() {
             bios_id: None,
             playlist_id: None,
             categories: None,
+            serials: Serials::default(),
+            version: None,
         },
     ];
 

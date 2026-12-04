@@ -18,6 +18,8 @@ fn game(id: i64, name: &str) -> Game {
         bios_id: None,
         playlist_id: None,
         categories: None,
+        serials: Serials::default(),
+        version: None,
     }
 }
 

@@ -1,0 +1,57 @@
+<?xml version="1.0"?>
+<!DOCTYPE datafile PUBLIC "-//Logiqx//DTD ROM Management Datafile//EN" "http://www.logiqx.com/Dats/datafile.dtd">
+<datafile>
+	<header>
+		<name>Test PlayStation 3 System (Serials)</name>
+		<description>Test PlayStation 3 System (Serials)</description>
+		<version>20261204</version>
+		<date>20261204</date>
+		<author>Maxime Gauduin</author>
+	</header>
+	<game name="Test Game (Japan) (The Best)" id="1">
+		<category>Games</category>
+		<serial>BLJM 60062</serial>
+		<version>01.00</version>
+		<description>Test Game (Japan) (The Best)</description>
+		<rom name="Test Game (Japan) (The Best).iso" size="2048" crc="00000001"
+			md5="00000000000000000000000000000001" sha1="0000000000000000000000000000000000000001" />
+	</game>
+	<game name="Test Game (Japan, Asia)" id="2">
+		<category>Games</category>
+		<serial>BCAS: 20005, BLJM -60012/ ANTHO#</serial>
+		<version>01.05</version>
+		<description>Test Game (Japan, Asia)</description>
+		<rom name="Test Game (Japan, Asia).iso" size="2048" crc="00000002"
+			md5="00000000000000000000000000000002" sha1="0000000000000000000000000000000000000002" />
+	</game>
+	<game name="Test Game (USA)" id="3">
+		<category>Games</category>
+		<serial>BLUS-30027, blus 30027GH, BLUS-30027/E#, BLUS-30027#2</serial>
+		<version>01.01</version>
+		<description>Test Game (USA)</description>
+		<rom name="Test Game (USA).iso" size="2048" crc="00000003"
+			md5="00000000000000000000000000000003" sha1="0000000000000000000000000000000000000003" />
+	</game>
+	<game name="Test Game (USA) (Rev 1) (FW3.42)" id="4">
+		<category>Games</category>
+		<serial>BLUS-30027</serial>
+		<version>1.02</version>
+		<description>Test Game (USA) (Rev 1) (FW3.42)</description>
+		<rom name="Test Game (USA) (Rev 1) (FW3.42).iso" size="2048" crc="00000004"
+			md5="00000000000000000000000000000004" sha1="0000000000000000000000000000000000000004" />
+	</game>
+	<game name="Test Game (USA) (Rev 1) (FW3.50)" id="6">
+		<category>Games</category>
+		<serial>BLUS-30027</serial>
+		<version>01.02</version>
+		<description>Test Game (USA) (Rev 1) (FW3.50)</description>
+		<rom name="Test Game (USA) (Rev 1) (FW3.50).iso" size="2048" crc="00000006"
+			md5="00000000000000000000000000000006" sha1="0000000000000000000000000000000000000006" />
+	</game>
+	<game name="Test Game (Europe)" id="5">
+		<category>Games</category>
+		<description>Test Game (Europe)</description>
+		<rom name="Test Game (Europe).iso" size="2048" crc="00000005"
+			md5="00000000000000000000000000000005" sha1="0000000000000000000000000000000000000005" />
+	</game>
+</datafile>

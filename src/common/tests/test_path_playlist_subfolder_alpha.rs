@@ -36,6 +36,8 @@ async fn test() {
         bios_id: None,
         playlist_id: None,
         categories: None,
+        serials: Serials::default(),
+        version: None,
     };
 
     // when

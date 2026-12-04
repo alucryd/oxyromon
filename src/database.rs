@@ -422,10 +422,11 @@ pub async fn create_game_from_xml(
     bios_id: Option<i64>,
 ) -> i64 {
     let categories = join_categories(&game_xml.categories);
+    let serials = game_xml.serials.join("|");
     sqlx::query!(
         "
-        INSERT INTO games (name, description, comment, device, bios, regions, system_id, parent_id, bios_id, categories)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO games (name, description, comment, device, bios, regions, system_id, parent_id, bios_id, categories, serials, version)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ",
         game_xml.name,
         game_xml.description,
@@ -437,6 +438,8 @@ pub async fn create_game_from_xml(
         parent_id,
         bios_id,
         categories,
+        serials,
+        game_xml.version,
     )
     .execute(connection)
     .await
@@ -454,10 +457,11 @@ pub async fn update_game_from_xml(
     bios_id: Option<i64>,
 ) {
     let categories = join_categories(&game_xml.categories);
+    let serials = game_xml.serials.join("|");
     sqlx::query!(
         "
         UPDATE games
-        SET name = ?, description = ?, comment = ?, device = ?, bios = ?, regions = ?, system_id = ?, parent_id = ?, bios_id = ?, categories = ?
+        SET name = ?, description = ?, comment = ?, device = ?, bios = ?, regions = ?, system_id = ?, parent_id = ?, bios_id = ?, categories = ?, serials = ?, version = ?
         WHERE id = ?
         ",
         game_xml.name,
@@ -470,6 +474,8 @@ pub async fn update_game_from_xml(
         parent_id,
         bios_id,
         categories,
+        serials,
+        game_xml.version,
         id,
     )
     .execute(connection)
