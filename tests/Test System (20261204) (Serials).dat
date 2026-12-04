@@ -48,6 +48,13 @@
 		<rom name="Test Game (USA) (Rev 1) (FW3.50).iso" size="2048" crc="00000006"
 			md5="00000000000000000000000000000006" sha1="0000000000000000000000000000000000000006" />
 	</game>
+	<game name="Test Game (Japan) (Sega)" id="7">
+		<category>Games</category>
+		<serial>T-8101N, t 8101n/JPN, MK-81088#2</serial>
+		<description>Test Game (Japan) (Sega)</description>
+		<rom name="Test Game (Japan) (Sega).iso" size="2048" crc="00000007"
+			md5="00000000000000000000000000000007" sha1="0000000000000000000000000000000000000007" />
+	</game>
 	<game name="Test Game (Europe)" id="5">
 		<category>Games</category>
 		<description>Test Game (Europe)</description>

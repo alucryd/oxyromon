@@ -24,6 +24,12 @@ async fn test() {
         games,
         vec![
             (String::from("Test Game (Europe)"), vec![], None),
+            // not a Sony serial: cut at `/` or `#`, without separators
+            (
+                String::from("Test Game (Japan) (Sega)"),
+                owned(&["T8101N", "MK81088"]),
+                None
+            ),
             (
                 String::from("Test Game (Japan) (The Best)"),
                 owned(&["BLJM60062"]),
