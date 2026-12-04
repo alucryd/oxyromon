@@ -2067,6 +2067,27 @@ async fn to_iso(
     Ok(())
 }
 
+/// Records that `destination` is exported from `source`: a different `source`
+/// already exported there would have this second write silently overwrite it,
+/// so the export bails instead, as sort-roms does onto one path.
+fn remember_exported(
+    exported: &mut HashMap<PathBuf, String>,
+    destination: PathBuf,
+    source: &str,
+) -> Result<()> {
+    if let Some(previous) = exported.insert(destination.clone(), source.to_string())
+        && previous != source
+    {
+        bail!(
+            "\"{}\" and \"{}\" would both be exported to \"{}\"",
+            previous,
+            source,
+            destination.display()
+        );
+    }
+    Ok(())
+}
+
 async fn to_original(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -2076,6 +2097,11 @@ async fn to_original(
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
 ) -> Result<()> {
+    // destinations written by this run, each with its source: games share one
+    // flat directory unless they are arcade or NUS, so their ROMs of alike
+    // name would overwrite each other
+    let mut exported: HashMap<PathBuf, String> = HashMap::new();
+
     // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
@@ -2108,12 +2134,19 @@ async fn to_original(
 
     // export OREs, as the files they hold
     for roms in ores.values() {
-        let ore = romfiles_by_id
+        let romfile = romfiles_by_id
             .get(&roms.first().unwrap().romfile_id.unwrap())
-            .unwrap()
-            .as_common(connection)
-            .await?
-            .as_ore()?;
+            .unwrap();
+        let ore = romfile.as_common(connection).await?.as_ore()?;
+        // an ORE holds its ROMs under their names, which the export writes
+        // flat: an alike name across games would overwrite
+        for rom in roms {
+            remember_exported(
+                &mut exported,
+                destination_directory.join(&rom.name),
+                &romfile.path,
+            )?;
+        }
         ore_to_files(progress_bar, &ore, roms, destination_directory).await?;
     }
 
@@ -2147,6 +2180,13 @@ async fn to_original(
                 destination_directory.clone()
             };
             create_directory(progress_bar, &destination_directory, true).await?;
+            // the ROMs are extracted flat: two games of a like ROM name
+            // would have the second extraction overwrite the first
+            remember_exported(
+                &mut exported,
+                destination_directory.join(&rom.name),
+                &romfile.path,
+            )?;
             romfile
                 .as_common(connection)
                 .await?
@@ -2263,6 +2303,13 @@ async fn to_original(
     for roms in wuxs.values() {
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+        // the disc comes out under the ROM's very name: two games of a like
+        // name would overwrite each other
+        remember_exported(
+            &mut exported,
+            destination_directory.join(&rom.name),
+            &romfile.path,
+        )?;
         let source = romfile.as_common(connection).await?;
         disc_to_wud(progress_bar, source, &destination_directory.join(&rom.name)).await?;
     }
@@ -2296,6 +2343,13 @@ async fn to_original(
         for rom in roms {
             let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
             let path = romfile.as_common(connection).await?.path;
+            // loose files are copied flat, under their library name: two
+            // games of a like name would overwrite each other
+            remember_exported(
+                &mut exported,
+                destination_directory.join(path.file_name().unwrap()),
+                &romfile.path,
+            )?;
             copy_file(
                 progress_bar,
                 &path,
