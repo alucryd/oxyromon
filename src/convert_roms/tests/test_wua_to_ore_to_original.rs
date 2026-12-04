@@ -26,7 +26,7 @@ async fn test() {
         .unwrap();
 
     // when converted from legacy WUA to ORE
-    let matches = subcommand().get_matches_from(["convert-roms", "-f", "ORE", "-a", "-c"]);
+    let matches = subcommand().get_matches_from(["convert-roms", "-f", "ORE", "-a"]);
     main(&mut env.connection, &matches, &env.progress_bar)
         .await
         .unwrap();
@@ -46,7 +46,7 @@ async fn test() {
     assert_eq!(rom.romfile_id, Some(romfile.id));
 
     // when converted back to ORIGINAL
-    let matches = subcommand().get_matches_from(["convert-roms", "-f", "ORIGINAL", "-a", "-c"]);
+    let matches = subcommand().get_matches_from(["convert-roms", "-f", "ORIGINAL", "-a"]);
     main(&mut env.connection, &matches, &env.progress_bar)
         .await
         .unwrap();

@@ -15,9 +15,7 @@ async fn test() {
     assert_eq!(env.romfiles().await.len(), 2);
 
     // when converted to ORE again, without recompressing
-    env.run(&["convert-roms", "-f", "ORE", "-a", "-c"])
-        .await
-        .unwrap();
+    env.run(&["convert-roms", "-f", "ORE", "-a"]).await.unwrap();
 
     // then the game is one ORE, each disk a file of it, taken whole
     let roms = env.roms_with_romfiles(&system).await;

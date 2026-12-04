@@ -19,9 +19,7 @@ async fn test() {
     env.set_bool("ORE_STORE", true, system.id).await;
 
     // when
-    env.run(&["convert-roms", "-f", "ORE", "-a", "-c"])
-        .await
-        .unwrap();
+    env.run(&["convert-roms", "-f", "ORE", "-a"]).await.unwrap();
 
     // then the game is one ORE, each disk a file of it, taken whole
     let roms = env.roms_with_romfiles(&system).await;

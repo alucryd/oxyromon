@@ -15,7 +15,7 @@ async fn test() {
     let system_directory = env.system_directory(&system).await;
 
     // when
-    let matches = subcommand().get_matches_from(["convert-roms", "-f", "7Z", "-a", "-c"]);
+    let matches = subcommand().get_matches_from(["convert-roms", "-f", "7Z", "-a"]);
     main(&mut env.connection, &matches, &env.progress_bar)
         .await
         .unwrap();

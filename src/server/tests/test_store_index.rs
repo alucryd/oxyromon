@@ -31,9 +31,7 @@ async fn test() {
         Some(system.id),
     )
     .await;
-    env.run(&["convert-roms", "-f", "ORE", "-a", "-c"])
-        .await
-        .unwrap();
+    env.run(&["convert-roms", "-f", "ORE", "-a"]).await.unwrap();
 
     // when one request asks for every size of the system
     let store_index_loader = StoreIndexLoader::new(env.pool.clone());

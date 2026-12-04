@@ -15,6 +15,7 @@ Converts ROM files between lossless formats and back to their originals:
 - PS3 PlayStation Network entries, a PKG and its RAP when the DAT lists one, to and from ORE.
 
 Games and systems are selected by case-insensitive name, with SQL wildcards, and both flags can be repeated.
+After each conversion the converted file is integrity-checked and the conversion reverted if the check fails; `--no-check` skips that check.
 `--save` also stores the format as each processed system's `PREFER_FORMAT`, so future imports follow it.
 Each format's settings are in [Formats](../formats.md#settings).
 

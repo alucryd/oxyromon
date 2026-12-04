@@ -24,9 +24,7 @@ async fn test() {
         Some(system.id),
     )
     .await;
-    env.run(&["convert-roms", "-f", "ORE", "-a", "-c"])
-        .await
-        .unwrap();
+    env.run(&["convert-roms", "-f", "ORE", "-a"]).await.unwrap();
 
     let (sse_tx, _) = broadcast::channel::<SseMessage>(100);
     let schema = build_schema(

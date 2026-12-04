@@ -18,7 +18,7 @@ async fn test() {
     let original = |name: &str| std::fs::read(source_directory.join(name)).unwrap();
 
     // when
-    let matches = subcommand().get_matches_from(["convert-roms", "-f", "ORE", "-a", "-c"]);
+    let matches = subcommand().get_matches_from(["convert-roms", "-f", "ORE", "-a"]);
     main(&mut env.connection, &matches, &env.progress_bar)
         .await
         .unwrap();
@@ -43,7 +43,7 @@ async fn test() {
     );
 
     // when
-    let matches = subcommand().get_matches_from(["convert-roms", "-f", "ORIGINAL", "-a", "-c"]);
+    let matches = subcommand().get_matches_from(["convert-roms", "-f", "ORIGINAL", "-a"]);
     main(&mut env.connection, &matches, &env.progress_bar)
         .await
         .unwrap();

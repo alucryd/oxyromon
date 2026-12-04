@@ -9,7 +9,7 @@ Options:
   -a, --all              Convert all systems/games
   -r, --recompress       Force conversion even if already in the selected format
   -d, --diff             Print size differences
-  -c, --check            Check ROM files after conversion
+      --no-check         Skip the integrity check that runs after conversion by default
   -p, --parents          Prompt for CHD parents
   -S, --save             Persist the format as the systems' preferred format (PREFER_FORMAT)
   -h, --help             Print help

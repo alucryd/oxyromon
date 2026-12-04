@@ -11,7 +11,7 @@ async fn test() {
     env.run(&["convert-roms", "-f", "ORE", "-a"]).await.unwrap();
 
     // when
-    env.run(&["convert-roms", "-f", "ORIGINAL", "-a", "-c"])
+    env.run(&["convert-roms", "-f", "ORIGINAL", "-a"])
         .await
         .unwrap();
 

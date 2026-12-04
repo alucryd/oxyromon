@@ -52,7 +52,7 @@ async fn test() {
 
     // when
     let matches =
-        subcommand().get_matches_from(["convert-roms", "-f", "ORE", "-a", "-c", "--recompress"]);
+        subcommand().get_matches_from(["convert-roms", "-f", "ORE", "-a", "--recompress"]);
     main(&mut env.connection, &matches, &env.progress_bar)
         .await
         .unwrap();

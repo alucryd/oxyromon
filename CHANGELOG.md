@@ -11,6 +11,10 @@
 - The documentation has pages for GameCube and Wii, the 3DS, and the PlayStation, PS2 and PSP
 - The documentation's pages are wider, so its tables fit a wide screen, and every system's page gives its ORE numbers and the core that plays them alike
 
+## Changes
+
+- `convert-roms` integrity-checks every converted file by default and reverts the conversion when the check fails, so a lossless original is never deleted on a bad output; `--check` is replaced by `--no-check` to skip it, and MCP's `convert_roms` and the `convertRoms` mutation take `noCheck` (#398)
+
 ## Fixes
 
 - Fixed the web UI flashing white on every load with the dark theme, which is now applied before the first paint
