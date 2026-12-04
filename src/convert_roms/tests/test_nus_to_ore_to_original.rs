@@ -42,6 +42,12 @@ async fn test() {
             .all(|rom| rom.romfile_id == Some(romfiles[0].id))
     );
 
+    // when sorted, the ORE, a container, stays where it is rather than
+    // going into a folder named after its game
+    env.run(&["sort-roms", "-a", "-y"]).await.unwrap();
+    assert!(ore.is_file());
+    assert!(!game_directory.exists());
+
     // when
     let matches = subcommand().get_matches_from(["convert-roms", "-f", "ORIGINAL", "-a"]);
     main(&mut env.connection, &matches, &env.progress_bar)

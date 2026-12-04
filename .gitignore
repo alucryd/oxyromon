@@ -36,6 +36,3 @@ desktop/binaries
 
 # docs (mdbook)
 docs/book
-
-# serena
-.serena/project.local.yml
