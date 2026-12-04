@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<!DOCTYPE datafile PUBLIC "-//Logiqx//DTD ROM Management Datafile//EN" "http://www.logiqx.com/Dats/datafile.dtd">
+<datafile>
+	<header>
+		<name>Test System (Colliding Names)</name>
+		<description>Test System (Colliding Names)</description>
+		<version>20261204</version>
+		<date>20261204</date>
+		<author>Maxime Gauduin</author>
+	</header>
+	<game name="Test Game (Europe)">
+		<description>Test Game (Europe)</description>
+		<release name="Test Game (Europe)" region="EUR" />
+		<rom name="disk1.dsk" size="30" crc="5f8b3ac2"
+			md5="1615334abd7f79a2ac30f3ef2a96e240" sha1="6681eb152ec25328995371dd81d1b23885ca2b60" />
+		<rom name="Test Game (Europe) (Disk 2).dsk" size="31" crc="3bca923a"
+			md5="f046647fcda75893cc6c851f04193bd1" sha1="65cf03f8e7029c57203c99dce7e31253ec608f83" />
+	</game>
+	<game name="Another Test Game (Europe)">
+		<description>Another Test Game (Europe)</description>
+		<release name="Another Test Game (Europe)" region="EUR" />
+		<rom name="disk1.dsk" size="38" crc="af33f5fe"
+			md5="de34bcd45457665fcafa1480cb502802" sha1="ea90d42e97f67407aba3a5e38daf86adf437ef4c" />
+		<rom name="Another Test Game (Europe) (Disk 2).dsk" size="39" crc="14555672"
+			md5="9ddd418ddd15ed42e0a0a763f1251e67" sha1="c9f7a95dbc0ddc4efad66c2f054b953b45fd9647" />
+	</game>
+</datafile>
