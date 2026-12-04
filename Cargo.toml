@@ -197,5 +197,6 @@ opt-level = 0
 lto = "thin"
 strip = true
 codegen-units = 1
-panic = "abort"
+# no panic = "abort": the server catches a job's panic to report it, which
+# needs unwinding
 
