@@ -21,6 +21,7 @@
 - Fixed the web UI missing DAT and ROM imports made through MCP, and store compactions made through MCP or GraphQL: it now reports them and refreshes, as it does for its own actions
 - Fixed the web UI staying out of date once its event stream reconnects, as after the computer sleeps or the server restarts: it now refreshes what is on screen
 - Fixed DAT and IRD imports accepting system, game, ROM and disc-file names that climb out of the directory they belong in: a crafted DAT could write outside the managed tree, and such names now fail the import before anything is written
+- Fixed `sort-roms` moving the ORE of a Wii U update, DLC or eShop title, or of a PS3 JB folder, into a folder named after its game: it now stays at the system's root or in its 1G1R folder, as any ORE does
 
 # 0.26.0
 
