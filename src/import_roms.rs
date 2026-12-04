@@ -471,7 +471,7 @@ pub async fn import_rom<P: AsRef<Path>>(
         progress_bar,
         &format!(
             "Processing \"{}\"",
-            path.as_ref().file_name().unwrap().to_str().unwrap()
+            path.as_ref().file_name().unwrap().to_string_lossy()
         ),
     );
 
@@ -504,8 +504,7 @@ pub async fn import_rom<P: AsRef<Path>>(
         .path
         .extension()
         .unwrap_or(&OsString::new())
-        .to_str()
-        .unwrap()
+        .to_string_lossy()
         .to_lowercase();
     let extension = match mimetype {
         // A WUA's magic is at its end; it starts with a zstd block.
@@ -1371,8 +1370,7 @@ async fn import_archive(
                     .path
                     .file_name()
                     .unwrap()
-                    .to_str()
-                    .unwrap()
+                    .to_string_lossy()
             ),
         );
 
@@ -1403,16 +1401,17 @@ async fn import_archive(
                 }
             };
 
+            // the archive's own name is only a hint, and only when it is
+            // valid UTF-8; the hash still matches without it
             let mut game_names: Vec<&str> = vec![];
-            game_names.push(
-                archive_romfile
-                    .romfile
-                    .path
-                    .file_stem()
-                    .unwrap()
-                    .to_str()
-                    .unwrap(),
-            );
+            if let Some(name) = archive_romfile
+                .romfile
+                .path
+                .file_stem()
+                .and_then(|name| name.to_str())
+            {
+                game_names.push(name);
+            }
 
             let rom_path = Path::new(&archive_romfile.path);
             if let Some(path) = rom_path.parent()
@@ -2967,6 +2966,14 @@ pub async fn import_other(
                     .await?
             }
         };
+        // a stem that is not valid UTF-8 cannot be matched by name; the hash
+        // still can, and the file is then moved to the name the DAT gives it
+        let stem = romfile.path.file_stem().and_then(|name| name.to_str());
+        let game_names: &[&str] = match &stem {
+            Some(name) => std::slice::from_ref(name),
+            None => &[],
+        };
+        let rom_name = romfile.path.file_name().and_then(|name| name.to_str());
         let match_result = find_rom_by_size_and_hash(
             connection,
             progress_bar,
@@ -2975,8 +2982,8 @@ pub async fn import_other(
             system,
             game_ids,
             &[],
-            &[romfile.path.file_stem().unwrap().to_str().unwrap()],
-            romfile.path.file_name().unwrap().to_str(),
+            game_names,
+            rom_name,
             hash_algorithm,
             unattended_mode,
         )

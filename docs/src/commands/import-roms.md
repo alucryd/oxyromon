@@ -1,6 +1,7 @@
 # import-roms
 
 Hashes files and directories and moves those that match the database into their system's directory.
+A plain file, or a zip or 7z, whose name is not valid UTF-8 does not stop the import: it is still matched by its hash and moved to the name in the DAT. A path that cannot be stored as text is skipped with a warning.
 The system is usually detected, but you can narrow the search with `-s`, by a case-insensitive partial name.
 `-s` is also needed to match headered ROMs, for the Nintendo Entertainment System (Headerless), Famicom Disk System, Atari 7800 and Atari Lynx.
 

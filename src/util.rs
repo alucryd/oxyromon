@@ -101,17 +101,14 @@ pub async fn copy_file<P: AsRef<Path>, Q: AsRef<Path>>(
         if !quiet {
             print_action(
                 progress_bar,
-                &format!(
-                    "Copying to \"{}\"",
-                    new_path.as_ref().as_os_str().to_str().unwrap()
-                ),
+                &format!("Copying to \"{}\"", new_path.as_ref().display()),
             );
         }
         fs::copy(old_path, new_path).await.with_context(|| {
             format!(
                 "Failed to copy \"{}\" to \"{}\"",
-                old_path.as_ref().as_os_str().to_str().unwrap(),
-                new_path.as_ref().as_os_str().to_str().unwrap()
+                old_path.as_ref().display(),
+                new_path.as_ref().display()
             )
         })?;
     }
@@ -132,10 +129,7 @@ pub async fn rename_file<P: AsRef<Path>, Q: AsRef<Path>>(
         if !quiet {
             print_action(
                 progress_bar,
-                &format!(
-                    "Moving to \"{}\"",
-                    new_path.as_ref().as_os_str().to_str().unwrap()
-                ),
+                &format!("Moving to \"{}\"", new_path.as_ref().display()),
             );
         }
         let result = fs::rename(old_path, new_path).await;
@@ -156,18 +150,12 @@ pub async fn remove_file<P: AsRef<Path>>(
     if !quiet {
         print_action(
             progress_bar,
-            &format!(
-                "Deleting \"{}\"",
-                path.as_ref().as_os_str().to_str().unwrap()
-            ),
+            &format!("Deleting \"{}\"", path.as_ref().display()),
         );
     }
-    fs::remove_file(path).await.with_context(|| {
-        format!(
-            "Failed to delete \"{}\"",
-            path.as_ref().as_os_str().to_str().unwrap()
-        )
-    })?;
+    fs::remove_file(path)
+        .await
+        .with_context(|| format!("Failed to delete \"{}\"", path.as_ref().display()))?;
     Ok(())
 }
 
