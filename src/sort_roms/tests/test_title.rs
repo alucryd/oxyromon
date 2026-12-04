@@ -69,6 +69,14 @@ fn test() {
         get_title("Test Game (USA) (v1.04) (Update)"),
         get_title("Test Game (Europe) (v1.04) (Update)")
     );
+    assert_eq!(
+        get_title("Test Game (USA) (v1.04, v1.05) (Update)"),
+        "test game (v1.04) (v1.05) (update)"
+    );
+    assert_eq!(
+        get_title("Test Game (USA) (v2) (Update)"),
+        "test game (v2) (update)"
+    );
 
     // a name outside No-Intro's convention is its own title
     assert_eq!(
