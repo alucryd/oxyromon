@@ -271,6 +271,8 @@ pub enum RomfileType {
     Romfile = 0,
     Playlist = 1,
     Patch = 2,
+    /// An empty ZIP named after a merged arcade clone, beside its parent's.
+    Stub = 3,
 }
 
 #[derive(FromRow, PartialEq, Eq)]

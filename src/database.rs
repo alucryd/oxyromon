@@ -3370,6 +3370,8 @@ pub async fn find_orphan_romfiles(connection: &mut SqliteConnection) -> Vec<Romf
             FROM games g
             WHERE g.playlist_id = rf.id
         )
+        -- clone stubs hold no ROM: sort-roms keeps them
+        AND rf.romfile_type != 3
         ORDER BY path
         ",
     )

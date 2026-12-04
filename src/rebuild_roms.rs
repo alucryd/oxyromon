@@ -6,6 +6,7 @@ use super::mimetype::*;
 use super::model::*;
 use super::progress::*;
 use super::prompt::*;
+use super::sort_roms::sync_clone_stubs;
 use super::util::*;
 use anyhow::{Context, Result, bail};
 use clap::builder::PossibleValuesParser;
@@ -200,6 +201,8 @@ async fn rebuild_system(
     // A game is rebuilt from its own files. The completion of the strategy it
     // was last rebuilt with would also count the files a rebuild is to give it,
     // so a clone imported since then would never get them.
+    // a clone's stub sits where unmerging writes the clone's own ZIP
+    sync_clone_stubs(connection, progress_bar, system, false).await?;
     update_split_games_completion_by_system_id(connection, system.id).await;
     let games = find_full_games_by_system_id(connection, system.id).await;
 
@@ -264,6 +267,7 @@ async fn rebuild_system(
     // completion follows the new strategy, which `system` predates
     let system = find_system_by_id(connection, system.id).await;
     compute_system_completion(connection, progress_bar, &system).await?;
+    sync_clone_stubs(connection, progress_bar, &system, true).await?;
 
     Ok(())
 }

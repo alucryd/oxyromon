@@ -1,12 +1,12 @@
 use super::common::*;
 use super::config::*;
 use super::database::*;
-use super::mimetype::ARCHIVE_EXTENSIONS;
+use super::mimetype::{ARCHIVE_EXTENSIONS, ZIP_EXTENSION};
 use super::model::*;
 use super::progress::*;
 use super::prompt::*;
 use super::util::*;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use indicatif::ProgressBar;
@@ -773,38 +773,187 @@ async fn sort_system(
                 let common_romfile = romfile_move.0.as_common(&mut transaction).await?;
                 // the directory it leaves, taken before the move: a file still
                 // in the global ROM directory only resolves there until then
-                let mut directory = common_romfile.path.parent().unwrap().to_path_buf();
+                let directory = common_romfile.path.parent().unwrap().to_path_buf();
                 common_romfile
                     .rename(progress_bar, &romfile_move.1, true)
                     .await?
                     .update(&mut transaction, progress_bar, romfile_move.0.id)
                     .await?;
-                // delete empty directories, up to the system directory, or the
-                // global ROM directory for a file moved out of it
-                while directory != system_directory
-                    && directory != rom_directory
-                    && directory
-                        .read_dir()
-                        .is_ok_and(|mut entries| entries.next().is_none())
-                {
-                    remove_directory(progress_bar, &directory, true).await?;
-                    directory = directory.parent().unwrap().to_path_buf();
-                }
+                remove_empty_directories(
+                    progress_bar,
+                    directory,
+                    &system_directory,
+                    &rom_directory,
+                )
+                .await?;
             }
             commit_transaction(transaction).await;
         } else {
             rollback_transaction(transaction).await;
+            return Ok(());
         }
     } else {
         commit_transaction(transaction).await;
         print_skip(progress_bar, "Already sorted, nothing to do");
     }
 
+    sync_clone_stubs(connection, progress_bar, system, true).await?;
+
     // update games and systems completion
     if changes > 0 {
         compute_system_completion(connection, progress_bar, system).await?;
     }
 
+    Ok(())
+}
+
+/// Deletes `directory` and its parents while they are empty, up to the system
+/// directory, or the global ROM directory for a file moved out of it.
+async fn remove_empty_directories(
+    progress_bar: &ProgressBar,
+    mut directory: PathBuf,
+    system_directory: &Path,
+    rom_directory: &Path,
+) -> Result<()> {
+    while directory != system_directory
+        && directory != rom_directory
+        && directory
+            .read_dir()
+            .is_ok_and(|mut entries| entries.next().is_none())
+    {
+        remove_directory(progress_bar, &directory, true).await?;
+        directory = directory.parent().unwrap().to_path_buf();
+    }
+    Ok(())
+}
+
+/// An empty ZIP: its end-of-central-directory record alone.
+const EMPTY_ZIP: [u8; 22] = [
+    0x50, 0x4B, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+/// With `ARCADE_CLONE_STUBS` on, writes an empty ZIP named after each complete
+/// clone of a merged arcade set beside its parent's archive, where MAME and
+/// FBNeo cores find the clone's files, so that a frontend listing a game per
+/// file lists the clones too; and deletes the stubs no longer wanted, as when
+/// their parent moved, their clone is ignored or the set is no longer merged.
+/// With `keep` false, every stub of the system goes.
+pub(crate) async fn sync_clone_stubs(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &System,
+    keep: bool,
+) -> Result<()> {
+    let mut wanted: Vec<PathBuf> = Vec::new();
+    if keep
+        && system.arcade
+        && matches!(
+            Merging::from_i64(system.merging),
+            Some(Merging::Merged | Merging::FullMerged)
+        )
+        && get_bool(connection, "ARCADE_CLONE_STUBS", Some(system.id)).await
+    {
+        let games = find_games_by_system_id(connection, system.id).await;
+        let games_by_id: HashMap<i64, &Game> = games.iter().map(|game| (game.id, game)).collect();
+        let clones: Vec<&Game> = games
+            .iter()
+            .filter(|game| {
+                game.parent_id.is_some()
+                    && !game.bios
+                    && !game.device
+                    && game.completion == Completion::Full as i64
+                    && game.sorting != Sorting::Ignored as i64
+            })
+            .collect();
+        let parent_ids: Vec<i64> = clones
+            .iter()
+            .filter_map(|game| game.parent_id)
+            .unique()
+            .collect();
+        let parent_roms = find_roms_with_romfile_by_game_ids(connection, &parent_ids).await;
+        let romfile_ids: Vec<i64> = parent_roms
+            .iter()
+            .filter_map(|rom| rom.romfile_id)
+            .unique()
+            .collect();
+        let romfiles_by_id: HashMap<i64, Romfile> = find_romfiles_by_ids(connection, &romfile_ids)
+            .await
+            .into_iter()
+            .map(|romfile| (romfile.id, romfile))
+            .collect();
+        // each parent's own archive, named after it, where it is now
+        let mut archives: HashMap<i64, PathBuf> = HashMap::new();
+        for rom in &parent_roms {
+            let Some(romfile) = rom.romfile_id.and_then(|id| romfiles_by_id.get(&id)) else {
+                continue;
+            };
+            let path = Path::new(&romfile.path);
+            if archives.contains_key(&rom.game_id)
+                || path.file_stem().and_then(|stem| stem.to_str())
+                    != Some(games_by_id[&rom.game_id].name.as_str())
+                || !path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| ARCHIVE_EXTENSIONS.contains(&extension))
+            {
+                continue;
+            }
+            archives.insert(rom.game_id, romfile.as_common(connection).await?.path);
+        }
+        for clone in clones {
+            let parent = games_by_id[&clone.parent_id.unwrap()];
+            if parent.sorting == Sorting::Ignored as i64 {
+                continue;
+            }
+            if let Some(archive) = archives.get(&parent.id) {
+                wanted.push(archive.with_file_name(format!("{}.{}", clone.name, ZIP_EXTENSION)));
+            }
+        }
+    }
+
+    let system_directory = get_system_directory(connection, system).await?;
+    let rom_directory = get_rom_directory(connection).await;
+    let mut existing: Vec<PathBuf> = Vec::new();
+    for romfile in find_romfiles_owned_by_system_id(connection, system.id).await {
+        if romfile.romfile_type != RomfileType::Stub as i64 {
+            continue;
+        }
+        let path = romfile.as_common(connection).await?.path;
+        if wanted.contains(&path) {
+            existing.push(path);
+            continue;
+        }
+        if path.is_file() {
+            remove_file(progress_bar, &path, false).await?;
+        }
+        delete_romfile_by_id(connection, romfile.id).await;
+        if let Some(directory) = path.parent() {
+            remove_empty_directories(
+                progress_bar,
+                directory.to_path_buf(),
+                &system_directory,
+                &rom_directory,
+            )
+            .await?;
+        }
+    }
+    for path in wanted.iter().filter(|path| !existing.contains(path)) {
+        // a clone with an archive of its own needs no stub, and keeps it
+        if path.exists() {
+            print_skip(
+                progress_bar,
+                &format!("\"{}\" already exists, no stub written", path.display()),
+            );
+            continue;
+        }
+        print_action(progress_bar, &format!("Creating \"{}\"", path.display()));
+        tokio::fs::write(path, EMPTY_ZIP)
+            .await
+            .with_context(|| format!("Failed to write \"{}\"", path.display()))?;
+        CommonRomfile::from_path(path)?
+            .create(connection, progress_bar, RomfileType::Stub, Some(system.id))
+            .await?;
+    }
     Ok(())
 }
 

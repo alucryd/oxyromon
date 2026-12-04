@@ -9,6 +9,7 @@ mod test_global_relative_split_to_merged;
 mod test_global_relative_split_to_non_merged;
 mod test_merged_loose_to_non_merged;
 mod test_merged_to_non_merged;
+mod test_merged_with_stubs_to_non_merged;
 mod test_non_merged_to_merged;
 mod test_non_merged_to_split;
 mod test_nothing_to_do;
