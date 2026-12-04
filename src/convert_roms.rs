@@ -117,10 +117,9 @@ pub fn subcommand() -> Command {
                 .action(ArgAction::SetTrue),
         )
         .arg(
-            Arg::new("CHECK")
-                .short('c')
-                .long("check")
-                .help("Check ROM files after conversion")
+            Arg::new("NO_CHECK")
+                .long("no-check")
+                .help("Skip the integrity check that runs after conversion by default")
                 .required(false)
                 .action(ArgAction::SetTrue),
         )
@@ -448,7 +447,7 @@ pub async fn main(
     let opts = ConvertOpts {
         recompress: matches.get_flag("RECOMPRESS"),
         diff: matches.get_flag("DIFF"),
-        check: matches.get_flag("CHECK"),
+        check: !matches.get_flag("NO_CHECK"),
         prompt_for_parents: matches.get_flag("PARENTS"),
     };
     let save = matches.get_flag("SAVE");

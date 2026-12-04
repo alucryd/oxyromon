@@ -33,9 +33,7 @@ async fn test() {
         Some(system.id),
     )
     .await;
-    env.run(&["convert-roms", "-f", "ORE", "-a", "-c"])
-        .await
-        .unwrap();
+    env.run(&["convert-roms", "-f", "ORE", "-a"]).await.unwrap();
 
     // when the MCP builds the payload of `get_system` for the system
     let system = find_system_by_id_opt(&mut env.connection, system.id)

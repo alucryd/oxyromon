@@ -39,9 +39,7 @@ async fn test() {
         .unwrap();
 
     // when every game of both systems becomes a thin ORE of their one store
-    env.run(&["convert-roms", "-f", "ORE", "-a", "-c"])
-        .await
-        .unwrap();
+    env.run(&["convert-roms", "-f", "ORE", "-a"]).await.unwrap();
 
     // then each system's savings are its own, not the store's shown twice
     let store = env.system_directory(base).await.join(ore_rs::STORE_DIR);

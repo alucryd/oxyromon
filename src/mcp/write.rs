@@ -383,7 +383,7 @@ impl OxyromonMcp {
     }
 
     #[tool(
-        description = "Convert one system's ROM files to a target format: ORIGINAL, 7Z, CHD, CSO, JB, NSZ, ORE, RVZ, WUX, ZIP or ZSO (the PREFER_FORMAT values; arcade systems take only ORIGINAL or ZIP; JB extracts a PS3 ISO to its JB folder, which ORIGINAL rebuilds). Long jobs.",
+        description = "Convert one system's ROM files to a target format: ORIGINAL, 7Z, CHD, CSO, JB, NSZ, ORE, RVZ, WUX, ZIP or ZSO (the PREFER_FORMAT values; arcade systems take only ORIGINAL or ZIP; JB extracts a PS3 ISO to its JB folder, which ORIGINAL rebuilds). Each converted file is integrity-checked and the conversion reverted on failure unless no_check is true. Long jobs.",
         annotations(read_only_hint = false)
     )]
     async fn convert_roms(
@@ -411,13 +411,16 @@ impl OxyromonMcp {
                 convert_roms::ARCADE_FORMATS
             )));
         }
-        let argv = vec![
+        let mut argv = vec![
             "convert-roms".to_string(),
             "--system".to_string(),
             system.name.clone(),
             "--format".to_string(),
             format.clone(),
         ];
+        if params.no_check.unwrap_or(false) {
+            argv.push("--no-check".to_string());
+        }
         let outcome = self
             .run_action(
                 format!("Converting the ROMs of \"{}\" to {format}", system.name),

@@ -155,6 +155,10 @@ pub(crate) struct ConvertRomsParams {
     /// "RVZ", "WUX", "ZIP" or "ZSO" — the same values as PREFER_FORMAT.
     /// "JB" extracts a PS3 ISO to its JB folder; "ORIGINAL" rebuilds it.
     pub format: String,
+    /// Skip the integrity check that runs after each conversion by default
+    /// and reverts it on failure.
+    #[serde(default)]
+    pub no_check: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

@@ -18,7 +18,7 @@ async fn test() {
     // when recompressed with Zstandard
     env.set_string("ORE_COMPRESSION_ALGORITHM", "zstd", system.id)
         .await;
-    env.run(&["convert-roms", "-f", "ORE", "-a", "-r", "-c"])
+    env.run(&["convert-roms", "-f", "ORE", "-a", "-r"])
         .await
         .unwrap();
 
