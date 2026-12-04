@@ -182,7 +182,7 @@ pub(crate) struct PurgeRomsParams {
     /// Forget ROM file records whose file is missing on disk.
     #[serde(default)]
     pub missing: bool,
-    /// Forget ROM file records that no imported ROM references.
+    /// Forget ROM file records that no imported ROM references, outside the Trash.
     #[serde(default)]
     pub orphan: bool,
     /// Delete the files currently in the Trash directories.
