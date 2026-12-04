@@ -408,7 +408,7 @@ impl FromPath<CommonRomfile> for CommonRomfile {
 
 impl fmt::Display for CommonRomfile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.path.as_os_str().to_str().unwrap())
+        write!(f, "{}", self.path.display())
     }
 }
 
@@ -424,7 +424,7 @@ impl CommonFile for CommonRomfile {
         let relative_path = self.path.strip_prefix(rom_directory).with_context(|| {
             format!(
                 "Failed to convert \"{}\"to relative path",
-                self.path.as_os_str().to_str().unwrap()
+                self.path.display()
             )
         })?;
         Ok(relative_path)
@@ -814,6 +814,25 @@ impl Check for CommonRomfile {
     }
 }
 
+/// The path as text for the database. A name that is not valid UTF-8 cannot
+/// be stored: a lossy stand-in would name a different file, so the file is
+/// skipped instead.
+fn utf8_db_path<'a>(progress_bar: &ProgressBar, path: &'a Path) -> Result<&'a str> {
+    match path.to_str() {
+        Some(path) => Ok(path),
+        None => {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "Skipping \"{}\", file name is not valid UTF-8",
+                    path.display()
+                ),
+            );
+            bail!("file name is not valid UTF-8");
+        }
+    }
+}
+
 impl Persist for CommonRomfile {
     async fn create(
         &self,
@@ -825,7 +844,7 @@ impl Persist for CommonRomfile {
         let romfile = self.clone().with_system(system_id);
         let path = romfile.get_relative_path(connection).await?;
         let size = romfile.get_size(connection, progress_bar).await?;
-        let path = path.as_os_str().to_str().unwrap();
+        let path = utf8_db_path(progress_bar, path)?;
         create_romfile(connection, path, size, romfile_type, system_id)
             .await
             .with_context(|| format!("Failed to store \"{path}\""))
@@ -845,7 +864,7 @@ impl Persist for CommonRomfile {
         let romfile = self.clone().with_system(system_id);
         let path = romfile.get_relative_path(connection).await?;
         let size = romfile.get_size(connection, progress_bar).await?;
-        let path = path.as_os_str().to_str().unwrap();
+        let path = utf8_db_path(progress_bar, path)?;
         update_romfile(connection, id, path, size, system_id)
             .await
             .with_context(|| format!("Failed to store \"{path}\""))

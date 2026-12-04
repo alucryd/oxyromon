@@ -3,6 +3,8 @@
 pub use super::*;
 
 mod test_compute_alpha_subfolder;
+#[cfg(unix)]
+mod test_non_utf8_filename;
 mod test_system_directory_custom_name;
 mod test_system_directory_group_non_redump;
 mod test_system_directory_group_subsystems;
