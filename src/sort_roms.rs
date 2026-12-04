@@ -19,7 +19,7 @@ use shiratsu_naming::naming::{FlagType, TokenizedName};
 use shiratsu_naming::region::Region;
 use sqlx::sqlite::SqliteConnection;
 use std::cmp::{Ordering, Reverse};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::LazyLock;
@@ -844,7 +844,7 @@ pub(crate) async fn sync_clone_stubs(
     system: &System,
     keep: bool,
 ) -> Result<()> {
-    let mut wanted: Vec<PathBuf> = Vec::new();
+    let mut wanted: BTreeSet<PathBuf> = BTreeSet::new();
     if keep
         && system.arcade
         && matches!(
@@ -906,21 +906,21 @@ pub(crate) async fn sync_clone_stubs(
                 continue;
             }
             if let Some(archive) = archives.get(&parent.id) {
-                wanted.push(archive.with_file_name(format!("{}.{}", clone.name, ZIP_EXTENSION)));
+                wanted.insert(archive.with_file_name(format!("{}.{}", clone.name, ZIP_EXTENSION)));
             }
         }
     }
 
     let system_directory = get_system_directory(connection, system).await?;
     let rom_directory = get_rom_directory(connection).await;
-    let mut existing: Vec<PathBuf> = Vec::new();
+    let mut existing: BTreeSet<PathBuf> = BTreeSet::new();
     for romfile in find_romfiles_owned_by_system_id(connection, system.id).await {
         if romfile.romfile_type != RomfileType::Stub as i64 {
             continue;
         }
         let path = romfile.as_common(connection).await?.path;
         if wanted.contains(&path) {
-            existing.push(path);
+            existing.insert(path);
             continue;
         }
         if path.is_file() {
@@ -937,7 +937,7 @@ pub(crate) async fn sync_clone_stubs(
             .await?;
         }
     }
-    for path in wanted.iter().filter(|path| !existing.contains(path)) {
+    for path in wanted.difference(&existing) {
         // a clone with an archive of its own needs no stub, and keeps it
         if path.exists() {
             print_skip(
