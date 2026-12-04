@@ -18,7 +18,7 @@ By default, the election only considers games you own.
 ### Without Parent-Clone data
 
 Without Parent-Clone data, as in Redump's DATs, every game is a group of its own.
-`INFER_CLONES` groups such a system's games by title instead, leaving out of a name its regions, languages, versions, release status, and the flags that only tell editions apart: budget lines and reissues, limited editions and bundles, serials, ring codes, and demos.
+`INFER_CLONES` groups such a system's games by title instead, leaving out of a name its regions, languages, versions, release status, and the flags that only tell editions apart: budget lines and reissues, limited editions and bundles, serials, ring codes, and demos. An update keeps its version, each version being installed in turn.
 A game's disc number and any other flag stay, so `Game (Europe) (Disc 2)` is grouped with `Game (USA) (Disc 2)`, and `Game (USA) (Bonus Disc)` has a group of its own.
 These groups have no parent, so `PREFER_PARENTS` doesn't apply to them.
 

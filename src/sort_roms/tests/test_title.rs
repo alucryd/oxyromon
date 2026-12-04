@@ -56,6 +56,20 @@ fn test() {
         "test game (premium pack bonus disc)"
     );
 
+    // an update keeps its version, each one being installed in turn
+    assert_eq!(
+        get_title("Test Game (USA) (v1.04) (Disc) (Update)"),
+        "test game (v1.04) (disc) (update)"
+    );
+    assert_ne!(
+        get_title("Test Game (USA) (v1.04) (Update)"),
+        get_title("Test Game (USA) (v1.05) (Update)")
+    );
+    assert_eq!(
+        get_title("Test Game (USA) (v1.04) (Update)"),
+        get_title("Test Game (Europe) (v1.04) (Update)")
+    );
+
     // a name outside No-Intro's convention is its own title
     assert_eq!(
         get_title("Test Game (1995)(Publisher)"),

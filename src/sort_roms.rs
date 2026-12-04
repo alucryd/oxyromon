@@ -1051,11 +1051,28 @@ fn get_search_term_title_and_editions(search_term: &str) -> (String, Vec<String>
 
 fn parse_title_and_editions(name: &str) -> Option<(String, Vec<String>)> {
     let parsed_name = NoIntroName::try_parse(name).ok()?;
+    // an update's versions install one after the other, so each is kept
+    let update = parsed_name
+        .iter()
+        .any(|token| matches!(token, NoIntroToken::Flag { flag: "Update", .. }));
     let mut title: Vec<String> = vec![];
     let mut editions: Vec<String> = vec![];
     for token in parsed_name.iter() {
         match token {
             NoIntroToken::Title(text) => title.push(text.to_lowercase()),
+            NoIntroToken::Version(versions) if update => {
+                for version in versions {
+                    title.push(format!(
+                        "({}{}{})",
+                        version.version_type,
+                        version.major,
+                        version
+                            .minor
+                            .map(|minor| format!(".{minor}"))
+                            .unwrap_or_default()
+                    ));
+                }
+            }
             NoIntroToken::Media { media_type, number } => {
                 title.push(format!("({media_type} {number})").to_lowercase())
             }
