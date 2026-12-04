@@ -2,4 +2,5 @@
 //! file's `use super::*;` pointing at the subcommand's namespace.
 pub use super::*;
 
+mod test_panic;
 mod test_write_lock;

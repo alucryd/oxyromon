@@ -15,10 +15,12 @@ use super::server::{SseMessage, sse_send};
 use super::sort_roms;
 use super::validator::*;
 use async_graphql::{Context, Object, Result};
+use futures::FutureExt;
 use futures::future::BoxFuture;
 use serde_json::json;
 use sqlx::SqliteConnection;
 use sqlx::SqlitePool;
+use std::panic::AssertUnwindSafe;
 use tokio::sync::broadcast;
 
 /// Spawn a background task that runs a CLI subcommand's `main()` and reports the
@@ -61,7 +63,19 @@ fn spawn_cli_action(
                 return;
             }
         };
-        match run(&mut connection).await {
+        // a panic would end the task without a word, leaving the page's spinner up
+        let result = AssertUnwindSafe(run(&mut connection))
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|panic| {
+                let reason = panic
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| panic.downcast_ref::<&str>().copied())
+                    .unwrap_or("unknown panic");
+                Err(anyhow::anyhow!("panicked: {reason}"))
+            });
+        match result {
             Ok(()) => {
                 log::info!("{complete_message}");
                 sse_send(
