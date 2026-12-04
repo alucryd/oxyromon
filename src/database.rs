@@ -17,26 +17,26 @@ static MIGRATOR: Migrator = sqlx::migrate!();
 pub async fn establish_connection(url: &str) -> SqlitePool {
     #[allow(clippy::needless_late_init)]
     let max_connections: u32;
-    #[allow(clippy::needless_late_init)]
-    let locking_mode: SqliteLockingMode;
     cfg_if! {
-        // long-lived processes — the web server and the MCP server — need a
-        // real pool and must not hold the database with EXCLUSIVE locking
+        // long-lived processes — the web server and the MCP server — need a real pool
         if #[cfg(any(feature = "server", feature = "mcp"))] {
             max_connections = 5;
-            locking_mode = SqliteLockingMode::Normal;
         } else {
             max_connections = 1;
-            locking_mode = SqliteLockingMode::Exclusive;
         }
     }
 
     // these pragmas only last for the connection they run on, so they go in
-    // the connect options, which the pool applies to every connection it opens
+    // the connect options, which the pool applies to every connection it opens.
+    // locking stays at Normal in every build: EXCLUSIVE is held until the
+    // connection closes, not just per transaction, so a CLI running next to a
+    // server would starve it for the length of its whole run. the busy timeout
+    // makes writers wait for the lock instead of failing with SQLITE_BUSY.
     let options = SqliteConnectOptions::from_str(url)
         .unwrap_or_else(|_| panic!("Error parsing {}", url))
         .foreign_keys(true)
-        .locking_mode(locking_mode)
+        .locking_mode(SqliteLockingMode::Normal)
+        .busy_timeout(Duration::from_secs(30))
         .synchronous(SqliteSynchronous::Normal)
         .pragma("temp_store", "MEMORY")
         .pragma("mmap_size", "268435456")
