@@ -1028,8 +1028,9 @@ async fn sort_game<'a>(
 /// regions, languages, versions, release status and edition flags, so that
 /// `Game (USA)`, `Game (Europe) (Rev 1)` and `Game (Japan) (Premium Box)` share
 /// one, while `Game (USA) (Disc 2)` and `Game (USA) (Bonus Disc)` have their own.
-/// A name that doesn't follow No-Intro's convention is its own title. The
-/// edition flags left out of the title come with it, lowercased.
+/// An update keeps its version, each version being installed in turn. A name
+/// that doesn't follow No-Intro's convention is its own title. The edition
+/// flags left out of the title come with it, lowercased.
 fn get_title_and_editions(name: &str) -> (String, Vec<String>) {
     parse_title_and_editions(name).unwrap_or_else(|| (name.to_owned(), vec![]))
 }
@@ -1051,11 +1052,31 @@ fn get_search_term_title_and_editions(search_term: &str) -> (String, Vec<String>
 
 fn parse_title_and_editions(name: &str) -> Option<(String, Vec<String>)> {
     let parsed_name = NoIntroName::try_parse(name).ok()?;
+    // an update's versions install one after the other, so each is kept
+    let update = parsed_name
+        .iter()
+        .any(|token| matches!(token, NoIntroToken::Flag { flag: "Update", .. }));
     let mut title: Vec<String> = vec![];
     let mut editions: Vec<String> = vec![];
     for token in parsed_name.iter() {
         match token {
             NoIntroToken::Title(text) => title.push(text.to_lowercase()),
+            NoIntroToken::Version(versions) if update => {
+                for version in versions {
+                    title.push(
+                        format!(
+                            "({}{}{})",
+                            version.version_type,
+                            version.major,
+                            version
+                                .minor
+                                .map(|minor| format!(".{minor}"))
+                                .unwrap_or_default()
+                        )
+                        .to_lowercase(),
+                    );
+                }
+            }
             NoIntroToken::Media { media_type, number } => {
                 title.push(format!("({media_type} {number})").to_lowercase())
             }
