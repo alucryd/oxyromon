@@ -1,5 +1,4 @@
 use super::model::*;
-use cfg_if::cfg_if;
 use itertools::Itertools;
 use sqlx::migrate::Migrator;
 use sqlx::prelude::*;
@@ -15,16 +14,12 @@ use std::time::Duration;
 static MIGRATOR: Migrator = sqlx::migrate!();
 
 pub async fn establish_connection(url: &str) -> SqlitePool {
-    #[allow(clippy::needless_late_init)]
-    let max_connections: u32;
-    cfg_if! {
-        // long-lived processes — the web server and the MCP server — need a real pool
-        if #[cfg(any(feature = "server", feature = "mcp"))] {
-            max_connections = 5;
-        } else {
-            max_connections = 1;
-        }
-    }
+    // long-lived processes — the web server and the MCP server — need a real pool
+    let max_connections = if cfg!(any(feature = "server", feature = "mcp")) {
+        5
+    } else {
+        1
+    };
 
     // these pragmas only last for the connection they run on, so they go in
     // the connect options, which the pool applies to every connection it opens.
