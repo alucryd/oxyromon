@@ -7,7 +7,7 @@ const GAME_B_DISK1: &[u8] = b"Another Test Game (Europe) first disk\n";
 #[tokio::test]
 async fn test() {
     // given two games whose loose ROMs share a name, which the library
-    // keeps apart in a folder a game
+    // keeps apart in a folder per game
     let mut env = TestEnv::with_dat("Test System (20261204) (Colliding Names).dat").await;
     set_string(&mut env.connection, "GAME_SUBFOLDERS", "always", None).await;
     let source_a = env.tmp_directory.join("source-a");
