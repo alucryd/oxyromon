@@ -2,8 +2,10 @@ use anyhow::Result;
 #[cfg(feature = "server")]
 use async_graphql::{Enum, SimpleObject};
 use num_derive::FromPrimitive;
+use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::{FromRow, Type};
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy, FromPrimitive, Type, Eq, PartialEq)]
 #[cfg_attr(feature = "server", derive(Enum))]
@@ -102,6 +104,73 @@ pub struct Game {
     // The DAT's categories, joined with `|`, for `DISCARD_CATEGORIES`.
     #[cfg_attr(feature = "server", graphql(skip))]
     pub categories: Option<String>,
+    #[cfg_attr(feature = "server", graphql(skip))]
+    #[sqlx(try_from = "String")]
+    pub serials: Serials,
+    #[cfg_attr(feature = "server", graphql(skip))]
+    pub version: Option<String>,
+}
+
+/// A game's serials, as `clean_serials` made them, stored in
+/// `games.serials` joined with `|`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Serials(pub Vec<String>);
+
+impl From<String> for Serials {
+    fn from(joined: String) -> Self {
+        Serials(
+            joined
+                .split('|')
+                .filter(|serial| !serial.is_empty())
+                .map(String::from)
+                .collect(),
+        )
+    }
+}
+
+impl std::ops::Deref for Serials {
+    type Target = Vec<String>;
+    fn deref(&self) -> &Vec<String> {
+        &self.0
+    }
+}
+
+/// A Sony serial, four letters and five digits whatever separates them, as
+/// the console names the game: `BLES-01763GH`, `BCUS: 90660` and
+/// `BLES -01772/ ANTHO#` are `BLES01763`, `BCUS90660` and `BLES01772`.
+static SONY_SERIAL_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([A-Z]{4})[^A-Z0-9]*([0-9]{5})").unwrap());
+
+/// A DAT's serials as they compare: each of a comma-separated list, uppercase,
+/// each once. A Sony serial is its letters and digits alone, as an IRD names
+/// it, and any other is without what follows a `/` or `#` (a region, an
+/// edition, or anything else) and without separators.
+pub fn clean_serials(serials: &str) -> Vec<String> {
+    let mut cleaned: Vec<String> = Vec::new();
+    for serial in serials.split(',') {
+        let serial = serial.trim().to_uppercase();
+        let serial: String = match SONY_SERIAL_REGEX.captures(&serial) {
+            Some(captures) => format!("{}{}", &captures[1], &captures[2]),
+            None => serial
+                .split(['/', '#'])
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .collect(),
+        };
+        if !serial.is_empty() && !cleaned.contains(&serial) {
+            cleaned.push(serial);
+        }
+    }
+    cleaned
+}
+
+fn deserialize_serials<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(clean_serials(&String::deserialize(deserializer)?))
 }
 
 #[cfg(feature = "server")]
@@ -312,6 +381,16 @@ pub struct GameXml {
     // No-Intro's schema allows any number, Redump DATs give one
     #[serde(rename = "category", default, skip_serializing)]
     pub categories: Vec<String>,
+    // Redump's, comma-separated, cleaned as they are read
+    #[serde(
+        rename = "serial",
+        default,
+        deserialize_with = "deserialize_serials",
+        skip_serializing
+    )]
+    pub serials: Vec<String>,
+    #[serde(skip_serializing)]
+    pub version: Option<String>,
     #[serde(rename = "@cloneof", skip_serializing)]
     pub cloneof: Option<String>,
     #[serde(rename = "@romof", skip_serializing)]
