@@ -561,12 +561,19 @@ impl CommonFile for CommonRomfile {
                 .with_extension(ext)
                 .to_string_lossy()
                 .into_owned(),
-            // a PSV or VCI dump holds the image its ROM names, a BlackFin
-            // dump is its ROM: either way, the ROM's name with its own extension
-            Some(ext @ (PSV_EXTENSION | VCI_EXTENSION)) => Path::new(&rom.name)
-                .with_extension(ext)
-                .to_string_lossy()
-                .into_owned(),
+            // a PSV or VCI dump holds the image its ROM names: the ROM's name
+            // with its own extension; a BlackFin dump is its ROM, named as any
+            Some(ext @ (PSV_EXTENSION | VCI_EXTENSION))
+                if Path::new(&rom.name)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    != Some(ext) =>
+            {
+                Path::new(&rom.name)
+                    .with_extension(ext)
+                    .to_string_lossy()
+                    .into_owned()
+            }
             Some(ext) if NON_ORIGINAL_EXTENSIONS.contains(&ext) => {
                 if system.arcade && !ARCHIVE_EXTENSIONS.contains(&ext) {
                     format!("{}.{}", rom.name, ext)

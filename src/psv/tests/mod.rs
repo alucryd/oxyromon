@@ -8,6 +8,7 @@ use sha1::Sha1;
 use std::path::{Path, PathBuf};
 
 mod test_blackfin;
+mod test_custom_extension;
 mod test_img;
 mod test_psv;
 mod test_vci;
@@ -18,6 +19,17 @@ pub const GAME: &str = "Test Game (USA)";
 /// `<GAME>.<extension>`, as No-Intro's PSVgameSD DAT lists an image and its
 /// BlackFin DAT a whole card.
 pub async fn setup(env: &mut TestEnv, system: &str, extension: &str, bytes: &[u8]) {
+    setup_with(env, system, extension, bytes, &[]).await
+}
+
+/// [`setup`], `import-dats` given `args` too.
+pub async fn setup_with(
+    env: &mut TestEnv,
+    system: &str,
+    extension: &str,
+    bytes: &[u8],
+    args: &[&str],
+) {
     let dat = env.tmp_directory.join(format!("{system}.dat"));
     std::fs::write(
         &dat,
@@ -42,9 +54,10 @@ pub async fn setup(env: &mut TestEnv, system: &str, extension: &str, bytes: &[u8
         ),
     )
     .unwrap();
-    env.run(&["import-dats", dat.to_str().unwrap()])
-        .await
-        .unwrap();
+    let mut argv = vec!["import-dats"];
+    argv.extend_from_slice(args);
+    argv.push(dat.to_str().unwrap());
+    env.run(&argv).await.unwrap();
 }
 
 /// `bytes` staged for import as `name`.
