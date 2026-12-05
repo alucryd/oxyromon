@@ -5,6 +5,7 @@ use super::database::*;
 use super::nsz;
 use super::ore;
 use super::progress::*;
+use super::psv;
 use super::rvz;
 use super::wbfs;
 use super::wux;
@@ -35,6 +36,7 @@ pub async fn dependencies() -> Vec<(&'static str, Result<String>)> {
         ("ore-rs", ore::get_version().await),
         ("rvz-rs", rvz::get_version().await),
         ("wbfs-rs", wbfs::get_version().await),
+        ("psv-rs", psv::get_version().await),
     ];
     deps.sort_by_key(|(name, _)| *name);
     deps
