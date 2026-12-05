@@ -1,0 +1,46 @@
+[package]
+name = "psv-rs"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "PlayStation Vita game cards: PSVgameSD, VCI and BlackFin dumps, their images, and the files of their exFAT partitions"
+# GPL-3.0-or-later but for the embedded card model, src/vita, which ore-rs
+# may read with, MIT OR Apache-2.0
+license = "GPL-3.0-or-later AND (MIT OR Apache-2.0)"
+repository.workspace = true
+keywords = ["vita", "psv", "psvgamesd", "exfat", "no-intro"]
+categories = ["command-line-utilities", "encoding"]
+# The tests build their card with test-support, an unpublished
+# dev-dependency, so they stay out of the package
+include = [
+    "src/**/*",
+    "LICENSE",
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+    "README.md",
+    "CHANGELOG.md",
+]
+
+[lib]
+name = "psv_rs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "psvrs"
+path = "src/bin/psvrs/main.rs"
+required-features = ["cli"]
+
+[dependencies]
+thiserror.workspace = true
+clap = { workspace = true, optional = true }
+console = { workspace = true, optional = true }
+indicatif = { workspace = true, optional = true }
+
+[dev-dependencies]
+# The synthetic card the tests run on.
+test-support = { path = "../test-support", features = ["vita"] }
+tempfile.workspace = true
+
+[features]
+default = ["cli"]
+cli = ["dep:clap", "dep:console", "dep:indicatif"]
