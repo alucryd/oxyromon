@@ -2474,6 +2474,7 @@ dependencies = [
  "oxyromon-rom-enclosure",
  "percent-encoding",
  "phf",
+ "psv-rs",
  "quick-xml",
  "rayon",
  "regex",

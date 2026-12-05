@@ -21,6 +21,7 @@ Set `PREFER_FORMAT` and imported ROMs are converted to it as they come in.
 | ISO (from CUE/BIN)                    |                  |         | ✔      |                                                              |
 | CIA                                   | ✔                |         |        | cia-rs                                                       |
 | [JB folders](ps3.md) (PS3)            | ✔                | ✔       |        | ird-rs, from IRD files                                       |
+| [PSV, VCI](vita.md) (PS Vita)         | ✔                |         |        | psv-rs                                                       |
 | BPS, IPS, XDELTA patches              | ✔                |         |        | xps-rs, xdelta-rs                                            |
 
 The crates without a link are oxyROMon's own, in [`crates/`](https://github.com/alucryd/oxyromon/tree/develop/crates).

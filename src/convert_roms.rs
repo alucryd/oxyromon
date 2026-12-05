@@ -525,11 +525,22 @@ async fn to_archive(
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[ZSO_EXTENSION]);
 
     // partition archives
-    let (archives, roms_by_game_id) = partition_games_by_extensions(
+    let (archives, mut roms_by_game_id) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[SEVENZIP_EXTENSION, ZIP_EXTENSION],
     );
+
+    // a PS Vita card's image behind a PSV or VCI header is no original to
+    // archive under its image's name; a BlackFin dump, also a .psv, is
+    roms_by_game_id.retain(|_, roms| {
+        roms.iter().all(|rom| {
+            let path = Path::new(&romfiles_by_id[&rom.romfile_id.unwrap()].path);
+            let extension = path.extension().and_then(|extension| extension.to_str());
+            !matches!(extension, Some(PSV_EXTENSION | VCI_EXTENSION))
+                || Path::new(&rom.name).extension().and_then(|e| e.to_str()) == extension
+        })
+    });
 
     // convert CHDs
     for roms in chds.values() {
