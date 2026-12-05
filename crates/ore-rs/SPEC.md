@@ -356,7 +356,7 @@ provenance = { tool: text, params: { codec: codec name, group: uint, level: uint
 input, and with what. A reader MUST NOT depend on either but to parse them;
 ore-rs's steps are `wii-decrypt`, `wii-hashes`, `gc-wii-filler-prng`, `zero`,
 `fill`, `mincdc-dedup`, `cd-sectors`, `wiiu-decrypt`, `wiiu-repeat`,
-`ps3-decrypt` and `psn-decrypt`, each
+`ps3-decrypt`, `psn-decrypt` and `vita-files`, each
 with the bytes it accounts for. `identity` is §10's.
 
 ## 8. Areas and how they read
@@ -577,7 +577,8 @@ report a mismatch as damage.
 **Identity** lists the hashes a DAT knows the input by, recorded as it was
 written: each an `algo`, `blake3-256`, `sha-1`, `md5` or `crc-32` (ISO-HDLC,
 the zlib one, 4 bytes big endian), and a `view`, what it covers: `logical`,
-the logical stream, or a file's name, for each file of a CD (its tracks, its
+the logical stream; `image`, a game card's image a dump holds behind a
+header (§11), as a DAT listing the image alone hashes it; or a file's name, for each file of a CD (its tracks, its
 cue sheet, its SBI), of a title (its files, its ticket) or of a set (its
 files). The `blake3-256`
 of the `logical` view is `logical_hash`. A stored hash is a claim: a check
@@ -586,6 +587,8 @@ that matters recomputes it.
 **Outputs.** What a reader writes the logical stream back out as:
 
 - a disc image or a ROM, the logical stream as one file; a cartridge's ROM
+  SHOULD take its first area's `file` as its name;
+- a game card's dump, of class 96, the logical stream as one file, which
   SHOULD take its first area's `file` as its name;
 - a set, of class 16 or 17, whose areas name more than one `file`: a game's
   ROMs, a floppy game's disks or a cartridge's chips, a folder of its files,
@@ -615,12 +618,13 @@ holding no directory, or that another file of the same output takes.
 | 33 | `cd-mixed` | a CD with audio tracks | `cd` | `cd-data`, `cd-audio` |
 | 48 | `gd-rom` | a GD-ROM: a CD's single-density area and its high-density area | `gd-rom` | `cd-data`, `cd-audio` |
 | 64 | `dvd-2048` | a disc image of 2,048-byte sectors, or a Wii U disc's of 32 KiB | `gamecube`, `wii`, `ps2`, `ps3`, `psp`, `wiiu`, `xbox`, `xbox360` | `raw`, `wii-partition`, `wiiu`, `repeat`, `ps3` |
+| 96 | `gamecard` | a game card's dump, as its DAT lists it: a PS Vita card whole, its image, or its image behind a PSV or VCI header | `vita` | `raw` |
 | 97 | `cdn-title` | an eShop title as its CDN delivers it: a Wii U NUS folder | `wiiu` | `raw`, `wiiu` |
 | 98 | `psn-package` | a PlayStation Network entry as its CDN delivers it: a PKG, its licence beside it when there is one | `ps3` | `raw`, `ctr` |
 
 The class tells a reader what an emulator is handed: sectors of 2,352 bytes
 with a cue sheet's tracks, an image, a ROM, or a folder of files. Ids the
-draft's registry names and 1.0 does not build are reserved: 0 `opaque`, 49 `gdr1`, 65 `dvd-raw-2352`, 80 `bd-2048`, 96 `gamecard`, 112
+draft's registry names and 1.0 does not build are reserved: 0 `opaque`, 49 `gdr1`, 65 `dvd-raw-2352`, 80 `bd-2048`, 112
 `nand`, 128-130 `hdd-512`, `hdd-4096`, `mo`, 144 `av-frames`, 160
 `folder`, 240 `flux-track`, 241 `tape-pulse`.
 

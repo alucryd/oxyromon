@@ -319,21 +319,41 @@ impl OreRomfile {
         Ok(())
     }
 
+    /// Whether it holds a PS Vita game card's dump whose ROM, its image, lies
+    /// behind a PSV or VCI header, which its `image` identity names.
+    pub fn is_headered_card(&self) -> Result<bool> {
+        Ok(holds_card_image(&Reader::inspect(&self.romfile.path)?))
+    }
+
     /// Whether it holds a cartridge's ROM rather than a disc.
     pub fn is_rom(&self) -> Result<bool> {
         Ok(Reader::inspect(&self.romfile.path)?.file_name().is_some())
     }
 
-    /// Write a cartridge's ORE out as its ROM, named `name`.
+    /// Write a cartridge's ORE out as its ROM, named `name`; a game card's
+    /// dump holding its ROM, an image, behind a header under `name` with the
+    /// dump's own extension, as it was imported.
     pub async fn to_rom<P: AsRef<Path>>(
         &self,
         progress_bar: &ProgressBar,
         destination_directory: &P,
         name: &str,
     ) -> Result<CommonRomfile> {
+        let reader = Reader::inspect(&self.romfile.path)?;
+        let extension = reader
+            .file_name()
+            .and_then(|file_name| Path::new(file_name).extension())
+            .and_then(|extension| extension.to_str());
+        let name = match extension {
+            Some(extension) if holds_card_image(&reader) => Path::new(name)
+                .with_extension(extension)
+                .to_string_lossy()
+                .into_owned(),
+            _ => name.to_owned(),
+        };
         progress_bar.set_message("Extracting ore");
         print_action(progress_bar, &format!("Extracting \"{}\"", self.romfile));
-        let path = destination_directory.as_ref().join(name);
+        let path = destination_directory.as_ref().join(&name);
         let (input, output) = (self.romfile.path.clone(), path.clone());
         run_blocking(progress_bar, input.metadata()?.len(), move |progress| {
             ore_rs::decompress(&input, &output, progress)
@@ -602,6 +622,12 @@ pub fn cartridge_platform(system: &System) -> Option<&'static str> {
         "Sega - Master System - Mark III" => "sms",
         "Sega - Mega Drive - Genesis" => "md",
         "Sega - SG-1000" | "Sega - SG-1000 - SC-3000" => "sg1000",
+        // A game card's dump, which ore-rs tells by what it holds
+        "Sony - PlayStation Vita"
+            if system.name.contains("(BlackFinPSV)") || system.name.contains("(PSVgameSD)") =>
+        {
+            "vita"
+        }
         _ => return None,
     })
 }
@@ -1502,17 +1528,16 @@ fn load_wii_keys() -> Result<Vec<ore_rs::Key>> {
     ore_rs::load_keys(&path).with_context(|| format!("Failed to read \"{}\"", path.display()))
 }
 
-/// An ORE's disc as a stream, for hashing.
+/// An ORE's disc as a stream, from `offset` to `end`, for hashing.
 struct DiscReader {
     reader: Reader,
     offset: u64,
+    end: u64,
 }
 
 impl Read for DiscReader {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let len = buf
-            .len()
-            .min(self.reader.size().saturating_sub(self.offset) as usize);
+        let len = buf.len().min(self.end.saturating_sub(self.offset) as usize);
         self.reader
             .read_at(self.offset, &mut buf[..len])
             .map_err(std::io::Error::other)?;
@@ -1531,21 +1556,50 @@ async fn hash_disc(
     let hash_algorithm = *hash_algorithm;
     let progress_bar = progress_bar.clone();
     spawn_blocking(move || {
-        let reader = Reader::open(&source)
+        let mut reader = Reader::open(&source)
             .with_context(|| format!("Failed to open \"{}\"", source.display()))?;
         if reader.is_cd() {
             bail!("\"{}\" holds a CD, not yet supported", source.display());
         }
+        // a game card's image behind a header, as its DAT lists it
+        let (offset, end) = match card_image(&mut reader) {
+            Some(image) => image,
+            None => (0, reader.size()),
+        };
         progress_bar.set_style(get_bytes_progress_style());
-        progress_bar.set_length(reader.size());
+        progress_bar.set_length(end - offset);
         hash_reader(
-            &mut DiscReader { reader, offset: 0 },
+            &mut DiscReader {
+                reader,
+                offset,
+                end,
+            },
             &progress_bar,
             &hash_algorithm,
         )
     })
     .await
     .context("Disc reader task failed")?
+}
+
+/// Whether an ORE holds a PS Vita game card's dump whose image, its ROM,
+/// lies behind a PSV or VCI header, which its `image` identity names.
+fn holds_card_image(reader: &Reader) -> bool {
+    reader.identity().any(|(view, _, _)| view == "image")
+}
+
+/// Where a PS Vita game card's image lies in an ORE of its dump, when the dump
+/// holds it behind a PSV or VCI header, which its DAT leaves out: its
+/// `image` identity says so, and the card's first sector, after the header,
+/// how long the image is.
+fn card_image(reader: &mut Reader) -> Option<(u64, u64)> {
+    if !holds_card_image(reader) {
+        return None;
+    }
+    let mut sector = [0; 512];
+    reader.read_at(psv_rs::HEADER as u64, &mut sector).ok()?;
+    let card = psv_rs::card::parse(&sector).ok()?;
+    Some((psv_rs::HEADER as u64, psv_rs::HEADER as u64 + card.size))
 }
 
 /// Reported by `info`.

@@ -8,9 +8,11 @@ use sha1::Sha1;
 use std::path::{Path, PathBuf};
 
 mod test_blackfin;
+mod test_blackfin_to_ore;
 mod test_custom_extension;
 mod test_img;
 mod test_psv;
+mod test_psv_to_ore;
 mod test_vci;
 
 pub const GAME: &str = "Test Game (USA)";

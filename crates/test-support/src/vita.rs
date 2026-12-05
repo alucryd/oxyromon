@@ -36,9 +36,17 @@ pub struct Card {
     pub files: Vec<(String, Vec<u8>)>,
 }
 
+/// `length` bytes of noise, which neither compress nor chunk alike
+/// wherever they lie, as a card's encrypted files.
 fn bytes(seed: u8, length: usize) -> Vec<u8> {
+    let mut x = (seed as u32 + 1).wrapping_mul(2_654_435_761);
     (0..length)
-        .map(|i| (i as u32).wrapping_mul(31).wrapping_add(seed as u32 * 7) as u8)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
         .collect()
 }
 

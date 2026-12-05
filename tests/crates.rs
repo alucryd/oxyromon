@@ -44,7 +44,10 @@ const EMBEDDED: &[(&str, &[&str])] = &[
         "crates/ps3",
         &["crates/ird-rs/src/ps3", "crates/ore-rs/src/ps3"],
     ),
-    ("crates/vita", &["crates/psv-rs/src/vita"]),
+    (
+        "crates/vita",
+        &["crates/ore-rs/src/vita", "crates/psv-rs/src/vita"],
+    ),
     (
         "crates/wiiu",
         &["crates/ore-rs/src/wiiu", "crates/wux-rs/src/wiiu"],
