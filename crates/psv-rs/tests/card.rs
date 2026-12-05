@@ -177,6 +177,47 @@ fn a_size_past_the_partition_fails_before_writing_it() {
 }
 
 #[test]
+fn a_crafted_file_system_fails_and_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    // the partition, at 0x8000; the title's directory, cluster 5, its first
+    // entry set eboot.bin's: its stream entry, then its name's
+    let partition = 0x8000;
+    let title = partition + 64 * 512 + 3 * 32768;
+    let name = |img: &mut Vec<u8>, units: &[u16]| {
+        img[title + 32 + 3] = units.len() as u8;
+        for (i, unit) in units.iter().enumerate() {
+            img[title + 66 + 2 * i..title + 68 + 2 * i].copy_from_slice(&unit.to_le_bytes());
+        }
+    };
+    for (why, case) in [
+        // a name that climbs out of its directory
+        ("unsafe exFAT name", 0),
+        // a name holding a separator
+        ("unsafe exFAT name", 1),
+        // a name that is not UTF-16
+        ("not UTF-16", 2),
+        // a cluster heap past the partition
+        ("past its partition", 3),
+    ] {
+        let mut img = vita::card().img;
+        match case {
+            0 => name(&mut img, &[b'.' as u16, b'.' as u16]),
+            1 => name(&mut img, &[b'a' as u16, b'/' as u16, b'b' as u16]),
+            2 => name(&mut img, &[0xD800]),
+            _ => img[partition + 0x5C..partition + 0x60]
+                .copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes()),
+        }
+        let input = write(dir.path(), "card.img", &img);
+        let output = dir.path().join("card");
+        let error = psv_rs::extract(&input, &output, &mut |_| {}).unwrap_err();
+        assert!(matches!(error, Error::Corrupt(_)), "{error}");
+        assert!(error.to_string().contains(why), "{why}: {error}");
+        assert!(!output.exists());
+        assert!(!dir.path().join("card.part").exists());
+    }
+}
+
+#[test]
 fn a_header_comes_off_and_goes_back() {
     let dir = tempfile::tempdir().unwrap();
     let card = vita::card();

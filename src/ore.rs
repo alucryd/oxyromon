@@ -322,9 +322,7 @@ impl OreRomfile {
     /// Whether it holds a PS Vita game card's dump whose ROM, its image, lies
     /// behind a PSV or VCI header, which its `image` identity names.
     pub fn is_headered_card(&self) -> Result<bool> {
-        Ok(Reader::inspect(&self.romfile.path)?
-            .identity()
-            .any(|(view, _, _)| view == "image"))
+        Ok(holds_card_image(&Reader::inspect(&self.romfile.path)?))
     }
 
     /// Whether it holds a cartridge's ROM rather than a disc.
@@ -347,7 +345,7 @@ impl OreRomfile {
             .and_then(|file_name| Path::new(file_name).extension())
             .and_then(|extension| extension.to_str());
         let name = match extension {
-            Some(extension) if self.is_headered_card()? => Path::new(name)
+            Some(extension) if holds_card_image(&reader) => Path::new(name)
                 .with_extension(extension)
                 .to_string_lossy()
                 .into_owned(),
@@ -1584,12 +1582,18 @@ async fn hash_disc(
     .context("Disc reader task failed")?
 }
 
+/// Whether an ORE holds a PS Vita game card's dump whose image, its ROM,
+/// lies behind a PSV or VCI header, which its `image` identity names.
+fn holds_card_image(reader: &Reader) -> bool {
+    reader.identity().any(|(view, _, _)| view == "image")
+}
+
 /// Where a PS Vita game card's image lies in an ORE of its dump, when the dump
 /// holds it behind a PSV or VCI header, which its DAT leaves out: its
 /// `image` identity says so, and the card's first sector, after the header,
 /// how long the image is.
 fn card_image(reader: &mut Reader) -> Option<(u64, u64)> {
-    if !reader.identity().any(|(view, _, _)| view == "image") {
+    if !holds_card_image(reader) {
         return None;
     }
     let mut sector = [0; 512];
