@@ -93,13 +93,14 @@ async fn test() {
         )
         .await;
 
-        // then the import is refused, naming the offender
+        // then the import is refused, naming the offender, a ROM's `\`
+        // read as the `/` it separates folders with
         let err = format!("{:#}", result.unwrap_err());
         assert!(
-            err.contains(if game_name == legitimate {
-                rom_name
+            err.contains(&if game_name == legitimate {
+                rom_name.replace('\\', "/")
             } else {
-                game_name
+                game_name.to_owned()
             }),
             "{err}"
         );

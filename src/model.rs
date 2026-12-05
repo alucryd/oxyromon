@@ -425,10 +425,20 @@ where
     s.parse::<i64>().or_else(|_| Ok(0))
 }
 
+/// A ROM's name with `/` for its separators: a Windows tool's DAT, such as
+/// No-Intro's NoNpDrm one, writes `PCSG00102\eboot.bin` for a file in a
+/// folder, which Unix would take for one name.
+fn deserialize_rom_name<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(String::deserialize(deserializer)?.replace('\\', "/"))
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename = "rom")]
 pub struct RomXml {
-    #[serde(rename = "@name")]
+    #[serde(rename = "@name", deserialize_with = "deserialize_rom_name")]
     pub name: String,
     #[serde(rename = "@merge", skip_serializing)]
     pub merge: Option<String>,

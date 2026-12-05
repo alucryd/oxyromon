@@ -5,6 +5,7 @@ pub use super::*;
 mod test_dat;
 mod test_dat_arcade;
 mod test_dat_as_is;
+mod test_dat_backslash_names;
 mod test_dat_categories;
 mod test_dat_categories_updated;
 mod test_dat_custom_name;
