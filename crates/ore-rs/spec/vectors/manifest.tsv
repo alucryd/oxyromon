@@ -39,6 +39,8 @@ file	wiiu-title.ore	Vector (Wii U Title)/title.tik	676	c37351d72cf3600b67eb1ca37
 file	wiiu-title.ore	Vector (Wii U Title)/title.tmd	2964	23965a0591fa923b34333ba30f09aaf0cec564ce
 vector	ps3.ore	ok	225280	0d1f416f86000f353ec05a0d81b822c7f5ee5113a73bec1e532a64a8eec6205c	class 64, ps3 between raw regions
 file	ps3.ore	Vector (PS3).iso	225280	6e5b64ad74dbe457ef2f936bcf8e73628fa4aa70
+vector	vita.ore	ok	594432	f19c396869914521f8ee41ca7db3c1cb6905f6ec84f14ac92221a4007931f950	class 96, a game card's files and what lies between them
+file	vita.ore	Vector (Vita).psv	594432	82a7be41c5526d75a82f34a79d6795188aa25207
 vector	store/Vector A.ore	ok	524288	a61f6baf393f3202d494cc07ba1e95d24fc5c43c9017c6977289cc2e72d6059e	a thin ORE, STORE records, a sealed segment's parity
 file	store/Vector A.ore	Vector A.gb	524288	4282acbe81c5a533fa85d6c69c93f63f6c7a7eaa
 vector	store/Vector B.ore	ok	524288	ae0ca82e4934266454cf83c780cd5533caec544886ae021363402d0bba55dee2	a thin ORE, STORE records, a sealed segment's parity

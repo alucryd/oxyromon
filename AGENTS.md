@@ -169,7 +169,7 @@ for its reader, what it builds without its default `write` feature, MIT OR
 Apache-2.0 file by file (SPDX headers), so smelt can be linked anywhere:
 keep GPL code, and code ported from GPL projects, out of those files;
 used by oxyromon for GameCube, Wii, Wii U, PlayStation 2 and PSP discs, Wii U
-eShop titles, CDs, GD-ROMs and cartridge ROMs,
+eShop titles, CDs, GD-ROMs, cartridge ROMs and PS Vita game cards,
 an ORE a disc. Every crate follows these, and a new one must too:
 
 - **Library first, CLI behind a default `cli` feature.** oxyromon depends on a
@@ -233,8 +233,8 @@ embeds, and `ps3`, the PS3 disc model, its regions, their encryption, the
 disc key and the Joliet file system, embedded by `ird-rs` and `ore-rs`,
 MIT OR Apache-2.0 so that ore-rs's reader may put a disc's encryption back,
 and `vita`, the PS Vita game card's header, partitions, the regions unique to
-each card and its exFAT file system, embedded by `psv-rs`, MIT OR Apache-2.0
-so that ore-rs's reader may embed it too.
+each card and its exFAT file system, embedded by `psv-rs` and `ore-rs`, MIT
+OR Apache-2.0 so that ore-rs's reader may embed it too.
 Each format crate embeds it, so that the crate it publishes
 holds a copy and stands alone:
 

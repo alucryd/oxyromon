@@ -2,6 +2,7 @@
 
 ## Features
 
+- PS Vita game cards convert to and from ORE, as BlackFin, PSVgameSD or VCI dumps or images alone, each file of the card cut apart so that a store shares it; a dump with a header is matched by the image it holds, as the PSVgameSD DAT lists it, and comes back under its own extension
 - PS Vita game cards import against No-Intro's PSVgameSD DAT from a PSVgameSD or VCI dump, matched by the image behind its header and kept whole, as a `.psv` or `.vci` under its game's name; a BlackFin dump imports against the BlackFin DAT as it is, as before
 - `ARCADE_CLONE_STUBS` has `sort-roms` write an empty ZIP for each clone of a merged arcade set, beside its parent's, so that RetroArch lists the clones as well: MAME, HBMAME and FBNeo cores load them from their parent's ZIP
 - The web UI follows changes to the collection from anywhere, the command line and MCP over stdio included, a few seconds after they settle and at least every 30 seconds during a long job

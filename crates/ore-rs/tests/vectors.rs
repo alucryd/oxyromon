@@ -256,6 +256,8 @@ use test_support::gcwii;
 #[cfg(feature = "write")]
 use test_support::ps3;
 #[cfg(feature = "write")]
+use test_support::vita;
+#[cfg(feature = "write")]
 use test_support::wiiu;
 
 #[cfg(feature = "write")]
@@ -1047,6 +1049,18 @@ mod write {
             "class 64, ps3 between raw regions",
             &disc,
             &image("Vector (PS3).iso", &disc),
+        );
+
+        // A PS Vita game card behind a PSV header, cut by its exFAT
+        let card = vita::psv(&vita::card().img, b"PSV\0");
+        let input = tmp.join("Vector (Vita).psv");
+        std::fs::write(&input, &card).unwrap();
+        v.compress(&input, "vita.ore", &Options::default(), &[]);
+        v.ok(
+            "vita.ore",
+            "class 96, a game card's files and what lies between them",
+            &card,
+            &image("Vector (Vita).psv", &card),
         );
 
         // A store, its segments sealed, and two ROMs sharing their text

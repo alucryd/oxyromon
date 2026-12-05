@@ -35,6 +35,9 @@ pub const MEDIA_CD_MIXED: u16 = 33;
 /// sector 45,000, of 2352-byte sectors as a CD's.
 pub const MEDIA_GD_ROM: u16 = 48;
 pub const MEDIA_DVD_2048: u16 = 64;
+/// A game card's dump, as its DAT lists it: a PS Vita card whole, its image
+/// alone, or its image behind a PSV or VCI header.
+pub const MEDIA_GAMECARD: u16 = 96;
 /// A title as a CDN delivers it, its files: a Wii U eShop game, update or
 /// DLC as a NUS folder.
 pub const MEDIA_CDN_TITLE: u16 = 97;
@@ -264,6 +267,7 @@ impl Header {
             MEDIA_CD_MIXED,
             MEDIA_GD_ROM,
             MEDIA_DVD_2048,
+            MEDIA_GAMECARD,
             MEDIA_CDN_TITLE,
             MEDIA_PSN_PACKAGE,
         ]

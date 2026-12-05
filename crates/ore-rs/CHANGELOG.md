@@ -12,6 +12,8 @@
 
 ## Features
 
+- Class 96 `gamecard`, platform `vita`: a PS Vita game card's dump, the whole card as a BlackFin dumper writes it, its image alone, or its image behind a PSV or VCI header, as its DAT lists it, cut by its exFAT, an area for each extent of each file and one for each stretch between them, so that a file's chunks are those it makes anywhere else; a dump with a header also names its image's hashes under the identity view `image`; the `vita` crate, MIT OR Apache-2.0, is copied into `src/`, and SPEC.md §7, §10 and §11 say so, with a conformance vector
+
 - `Reader::wiiu_tree` lists a Wii U title's own files and directories, `code`, `content` and `meta`, from the contents an eShop title or a disc's game partition stores decrypted, and `Reader::read_tree` reads them, a hashed content's data without its hashes: what an emulator mounts as an unpacked title, with no key and no AES; a title written without its ticket, and any other ORE, has none
 - `Reader::set_decrypted` reads a PS3 disc as a decrypted ISO, its encrypted regions as the ORE stores them rather than encrypted back, for an emulator that would decrypt them again; a disc written without its key, and every other ORE, read as before
 - Added PlayStation 3 discs, by their sector 1: each region sector 0 lists an area, the encrypted ones stored decrypted with the disc key found among the keys by what EBOOT.BIN decrypts to, which the ORE keeps to encrypt them back, a new `ps3` area kind (SPEC.md §8.8), and as they are without it; Disgaea 3 (USA) is 66% of its ISO, 94% of it without its key
