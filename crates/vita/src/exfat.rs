@@ -35,6 +35,8 @@ pub struct File {
 }
 
 struct Volume {
+    /// The file system's size, which no file may exceed.
+    size: u64,
     cluster: u64,
     heap: u64,
     count: u32,
@@ -150,6 +152,7 @@ pub fn files<R: Read + Seek>(reader: &mut R, offset: u64, size: u64) -> io::Resu
         .map(|entry| u32::from_le_bytes(*entry))
         .collect();
     let volume = Volume {
+        size,
         cluster,
         heap,
         count,
@@ -252,6 +255,14 @@ fn walk<R: Read + Seek>(
         } else {
             if valid > size || (valid > 0 && start == 0) {
                 return Err(invalid(format!("{path:?} holds more than its clusters")));
+            }
+            // a file's zeros past its valid data are written out: bound them
+            // by the partition, not by the field
+            if size > volume.size {
+                return Err(invalid(format!(
+                    "{path:?} is {size} bytes, past its partition's {}",
+                    volume.size
+                )));
             }
             let clusters = volume.clusters(start, contiguous, Some(valid))?;
             files.push(File {

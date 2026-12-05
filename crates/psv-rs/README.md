@@ -32,7 +32,8 @@ psv_rs::extract(Path::new("Game.psv"), Path::new("Game"), &mut |_| {}).unwrap();
 Not done: a NoNpDrm folder, whose `work.bin` license needs the title's key,
 and rebuilding an image from its files.
 
-Nothing is loaded whole. Output is written to `<output>.part` and renamed into
+No image is loaded whole, only what follows one, which a PSV or VCI dump
+seldom has. Output is written to `<output>.part` and renamed into
 place once complete, so a failed run leaves nothing behind.
 
 ## CLI

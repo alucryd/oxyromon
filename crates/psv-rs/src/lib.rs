@@ -76,7 +76,8 @@ impl Image {
         let mut file = fs::File::open(path)?;
         let size = file.metadata()?.len();
         let mut first = [0u8; HEADER];
-        file.read_exact(&mut first).map_err(|_| too_short(size))?;
+        file.read_exact(&mut first)
+            .map_err(|e| too_short(e, size))?;
         let (header, offset) = if &first[..4] == PSV_MAGIC || &first[..4] == VCI_MAGIC {
             (Some(first), HEADER as u64)
         } else {
@@ -84,7 +85,8 @@ impl Image {
         };
         let mut sector = [0u8; HEADER];
         file.seek(SeekFrom::Start(offset))?;
-        file.read_exact(&mut sector).map_err(|_| too_short(size))?;
+        file.read_exact(&mut sector)
+            .map_err(|e| too_short(e, size))?;
         if &sector[..card::MAGIC.len()] != card::MAGIC {
             return Err(Error::BadMagic {
                 expected: "a PlayStation Vita card image".into(),
@@ -127,10 +129,14 @@ impl Image {
     }
 }
 
-fn too_short(size: u64) -> Error {
-    Error::Corrupt(format!(
-        "a dump of {size} bytes, too short for a card image"
-    ))
+/// A read of a dump's first sectors that failed: short, or for another reason.
+fn too_short(error: std::io::Error, size: u64) -> Error {
+    match error.kind() {
+        std::io::ErrorKind::UnexpectedEof => Error::Corrupt(format!(
+            "a dump of {size} bytes, too short for a card image"
+        )),
+        _ => Error::Io(error),
+    }
 }
 
 /// Every file of the card's exFAT partitions, each extent from the start of
@@ -138,7 +144,11 @@ fn too_short(size: u64) -> Error {
 /// under the partition's device, such as `grw0/`, when the card has more than
 /// one.
 pub fn files(input: &Path) -> Result<Vec<File>> {
-    let image = Image::open(input)?;
+    files_of(&Image::open(input)?, input)
+}
+
+/// The files of `image`, which `input` holds.
+fn files_of(image: &Image, input: &Path) -> Result<Vec<File>> {
     let mut reader = BufReader::new(fs::File::open(input)?);
     let partitions: Vec<&card::Partition> = image.card.exfat_partitions().collect();
     let mut files = vec![];
@@ -205,7 +215,7 @@ pub fn extract(input: &Path, output: &Path, progress: &mut dyn FnMut(u64)) -> Re
         )));
     }
     let image = Image::open(input)?;
-    let files = files(input)?;
+    let files = files_of(&image, input)?;
     let part = part(output);
     if part.exists() {
         fs::remove_dir_all(&part)?;

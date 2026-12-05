@@ -160,6 +160,23 @@ fn a_broken_chain_fails_and_leaves_nothing() {
 }
 
 #[test]
+fn a_size_past_the_partition_fails_before_writing_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut img = vita::card().img;
+    // save.dat's stream entry, the 14th entry of the title's directory, in
+    // cluster 5: its data length, which its zeros past its 2000 valid bytes
+    // would be written out to
+    let stream = 0x8000 + 64 * 512 + 3 * 32768 + 13 * 32;
+    img[stream + 0x18..stream + 0x20].copy_from_slice(&(1u64 << 62).to_le_bytes());
+    let input = write(dir.path(), "card.img", &img);
+    let output = dir.path().join("card");
+    let error = psv_rs::extract(&input, &output, &mut |_| {}).unwrap_err();
+    assert!(error.to_string().contains("past its partition"), "{error}");
+    assert!(!output.exists());
+    assert!(!dir.path().join("card.part").exists());
+}
+
+#[test]
 fn a_header_comes_off_and_goes_back() {
     let dir = tempfile::tempdir().unwrap();
     let card = vita::card();

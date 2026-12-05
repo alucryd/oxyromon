@@ -105,6 +105,10 @@ pub fn parse(sector: &[u8; 512]) -> io::Result<Header> {
         return Err(invalid("not a PlayStation Vita card image".into()));
     }
     let version = u32_at(sector, 0x20);
+    // the only layout known, every card's
+    if version != 3 {
+        return Err(invalid(format!("card image layout version {version}")));
+    }
     let size = u32_at(sector, 0x24) as u64 * SECTOR;
     let mut partitions: Vec<Partition> = Vec::new();
     for i in 0..ENTRIES {
@@ -180,6 +184,10 @@ mod tests {
     #[test]
     fn refuses_what_is_not_a_card() {
         assert!(parse(&[0; 512]).is_err());
+        // another layout
+        let mut other = sector(&[(64, 100, GAME_RO, 0x07)], 172);
+        other[0x20] = 4;
+        assert!(parse(&other).is_err());
         // past the image
         assert!(parse(&sector(&[(64, 200, GAME_RO, 0x07)], 172)).is_err());
         // overlapping
