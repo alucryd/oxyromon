@@ -491,7 +491,7 @@ pub async fn import_dat_into(
     progress_bar: &ProgressBar,
     datfile_xml: &DatfileXml,
     into: &str,
-) -> Result<Option<ImportSummary>> {
+) -> Result<ImportSummary> {
     let system = find_system_by_name(connection, into)
         .await
         .ok_or_else(|| anyhow!("Unknown system \"{}\"", into))?;
@@ -547,11 +547,11 @@ pub async fn import_dat_into(
 
     commit_transaction(transaction).await;
 
-    Ok(Some(ImportSummary {
+    Ok(ImportSummary {
         system_name: system.name.clone(),
         system_version: system.version.clone(),
         game_count,
-    }))
+    })
 }
 
 fn get_regions_from_game_name(name: &str) -> Result<String> {
@@ -721,7 +721,7 @@ async fn create_or_update_games(
         let game_id = match game {
             Some(game) => {
                 update_game_from_xml(
-                    connection, game.id, game_xml, &regions, system_id, None, None,
+                    connection, game.id, game_xml, &regions, system_id, None, None, custom,
                 )
                 .await;
                 game.id
@@ -896,6 +896,7 @@ async fn create_or_update_games(
                         system_id,
                         parent_game.map(|game| game.id),
                         bios_game.map(|game| game.id),
+                        custom,
                     )
                     .await;
                     game.id
@@ -1154,12 +1155,12 @@ fn rom_signature(
 }
 
 /// A game's ROM set: its ROM signatures in order, so two games' sets compare whatever order
-/// they came in. None when a ROM has no hash at all: such a game is no other game's double,
-/// whatever else they share.
+/// they came in. None when a ROM has no hash at all, or when there is no ROM: such a game is no
+/// other game's double, whatever else they share.
 fn game_signature(
     mut signatures: Vec<Option<(u8, String, i64)>>,
 ) -> Option<Vec<(u8, String, i64)>> {
-    if signatures.iter().any(Option::is_none) {
+    if signatures.is_empty() || signatures.iter().any(Option::is_none) {
         return None;
     }
     let mut signatures: Vec<(u8, String, i64)> = signatures.drain(..).flatten().collect();
@@ -1551,10 +1552,7 @@ async fn process_single_dat(
         let (datfile_xml, _) = parse_dat(progress_bar, dat_path, true).await?;
         return import_dat_into(connection, progress_bar, &datfile_xml, into)
             .await
-            .map(|opt| match opt {
-                Some(summary) => ImportDatResult::Imported(summary),
-                None => ImportDatResult::Skipped,
-            });
+            .map(ImportDatResult::Imported);
     }
     let (datfile_xml, detector_xml) = parse_dat(progress_bar, dat_path, false).await?;
     if update

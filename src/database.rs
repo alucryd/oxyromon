@@ -449,6 +449,7 @@ pub async fn create_game_from_xml(
     .last_insert_rowid()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn update_game_from_xml(
     connection: &mut SqliteConnection,
     id: i64,
@@ -457,13 +458,14 @@ pub async fn update_game_from_xml(
     system_id: i64,
     parent_id: Option<i64>,
     bios_id: Option<i64>,
+    custom: bool,
 ) {
     let categories = join_categories(&game_xml.categories);
     let serials = game_xml.serials.join("|");
     sqlx::query!(
         "
         UPDATE games
-        SET name = ?, description = ?, comment = ?, device = ?, bios = ?, regions = ?, system_id = ?, parent_id = ?, bios_id = ?, categories = ?, serials = ?, version = ?
+        SET name = ?, description = ?, comment = ?, device = ?, bios = ?, regions = ?, system_id = ?, parent_id = ?, bios_id = ?, categories = ?, serials = ?, version = ?, custom = ?
         WHERE id = ?
         ",
         game_xml.name,
@@ -478,6 +480,7 @@ pub async fn update_game_from_xml(
         categories,
         serials,
         game_xml.version,
+        custom,
         id,
     )
     .execute(connection)

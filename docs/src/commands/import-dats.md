@@ -15,6 +15,7 @@ oxyROMon falls back to its own when it is missing.
 When a system's DAT is incomplete, `--into` adds the games of a supplement DAT of your own to that system as custom games.
 The system's name, version and header are left alone, and official DAT updates keep the custom games, files included.
 One goes only when an update starts listing a game with the same ROM set: the official game then takes the custom one's place, and its files are matched to it.
+An update that lists a custom game under its own name makes it an official game.
 A custom game cannot take the name of a game the official DAT has.
 
 MAME, HBMAME and FBNeo DATs are covered in [Arcade](../arcade.md#importing-dats).

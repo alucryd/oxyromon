@@ -30,8 +30,14 @@ async fn test() {
         .unwrap();
 
     // then
+    // the update's new game has another ROM set: both stay
     let games = find_games(&mut env.connection).await;
     assert_eq!(games.len(), 4);
+    assert!(
+        games
+            .iter()
+            .any(|game| game.name == "Updated Test Game (Japan)" && !game.custom)
+    );
 
     let custom_game = games
         .iter()
