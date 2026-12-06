@@ -58,7 +58,7 @@ impl OxyromonMcp {
 #[tool_router(router = write_router, vis = "pub(crate)")]
 impl OxyromonMcp {
     #[tool(
-        description = "Import Logiqx DAT files (or ZIP archives of them), creating or refreshing systems and their game/ROM catalogs. Existing systems are skipped unless update: true. This defines what import_roms can match.",
+        description = "Import Logiqx DAT files (or ZIP archives of them), creating or refreshing systems and their game/ROM catalogs. Existing systems are skipped unless update: true. This defines what import_roms can match. With into, the DAT's games are imported into that existing system as custom games instead, which its official DAT updates keep.",
         annotations(read_only_hint = false, idempotent_hint = true)
     )]
     async fn import_dats(
@@ -76,6 +76,14 @@ impl OxyromonMcp {
         let mut argv = vec!["import-dats".to_string()];
         if update {
             argv.push("--update".to_string());
+        }
+        if let Some(into) = params
+            .into
+            .as_deref()
+            .filter(|into| !into.trim().is_empty())
+        {
+            argv.push("--into".to_string());
+            argv.push(into.to_string());
         }
         if params.arcade.unwrap_or(false) {
             argv.push("--arcade".to_string());

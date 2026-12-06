@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO games (name, description, comment, device, bios, regions, system_id, parent_id, bios_id, categories, serials, version, custom)\n        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 13
+    },
+    "nullable": []
+  },
+  "hash": "9a3312094a6a4761781980f919bc1c4a49f37b3b35b59b1785fc6463a48ec850"
+}

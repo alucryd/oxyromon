@@ -200,6 +200,17 @@
             "name": "version"
           }
         }
+      },
+      {
+        "name": "custom",
+        "ordinal": 18,
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "custom"
+          }
+        }
       }
     ],
     "parameters": {
@@ -223,7 +234,8 @@
       false,
       true,
       false,
-      true
+      true,
+      false
     ]
   },
   "hash": "217db4a45cefc581a724adbf83cd6eab9a9361a5b2cecad8e9e8f94995062aaa"

@@ -20,6 +20,7 @@ fn game(id: i64, name: &str) -> Game {
         categories: None,
         serials: Serials::default(),
         version: None,
+        custom: false,
     }
 }
 

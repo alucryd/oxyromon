@@ -69,6 +69,14 @@ pub fn subcommand() -> Command {
                 .action(ArgAction::SetTrue),
         )
         .arg(
+            Arg::new("INTO")
+                .long("into")
+                .help("Import the DAT's games into an existing system as custom games, which its official DAT updates keep")
+                .required(false)
+                .num_args(1)
+                .conflicts_with_all(["UPDATE", "NAME", "EXTENSION", "ARCADE", "FORCE"]),
+        )
+        .arg(
             Arg::new("SKIP_HEADER")
                 .short('s')
                 .long("skip-header")
@@ -153,6 +161,14 @@ pub async fn main(
     dat_paths.dedup();
 
     let update = matches.get_flag("UPDATE");
+    let into = matches.get_one::<String>("INTO");
+
+    if let Some(into) = into
+        && find_system_by_name(connection, into).await.is_none()
+    {
+        print_error(progress_bar, &format!("Unknown system \"{}\"", into));
+        return Ok(());
+    }
 
     let custom_name = matches.get_one::<String>("NAME");
     if let Some(custom_name) = custom_name {
@@ -192,7 +208,7 @@ pub async fn main(
         let (datfile_xml, detector_xml) = parse_dat(
             progress_bar,
             &get_canonicalized_path(&dat_path).await?,
-            matches.get_flag("SKIP_HEADER"),
+            matches.get_flag("SKIP_HEADER") || into.is_some(),
         )
         .await?;
 
@@ -228,17 +244,24 @@ pub async fn main(
         }
 
         if !matches.get_flag("INFO") {
-            import_dat(
-                connection,
-                progress_bar,
-                &datfile_xml,
-                &detector_xml,
-                custom_name,
-                custom_extension,
-                matches.get_flag("FORCE"),
-                matches.get_flag("ARCADE"),
-            )
-            .await?;
+            match into {
+                Some(into) => {
+                    import_dat_into(connection, progress_bar, &datfile_xml, into).await?;
+                }
+                None => {
+                    import_dat(
+                        connection,
+                        progress_bar,
+                        &datfile_xml,
+                        &detector_xml,
+                        custom_name,
+                        custom_extension,
+                        matches.get_flag("FORCE"),
+                        matches.get_flag("ARCADE"),
+                    )
+                    .await?;
+                }
+            }
         }
         print_separator(progress_bar);
     }
@@ -420,6 +443,7 @@ pub async fn import_dat(
             arcade,
             progress_bar,
             &mut deleted_roms,
+            false,
         )
         .await?,
     );
@@ -456,6 +480,78 @@ pub async fn import_dat(
         system_version: datfile_xml.system.version.clone(),
         game_count,
     }))
+}
+
+/// Imports a supplement DAT's games into an existing system as custom games: the system's name,
+/// version and header are left alone, the DAT's version decides nothing, and no game is deleted
+/// — a supplement lists what to add, not what the system holds. A game whose name is already an
+/// official game of the system is refused.
+pub async fn import_dat_into(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    datfile_xml: &DatfileXml,
+    into: &str,
+) -> Result<ImportSummary> {
+    let system = find_system_by_name(connection, into)
+        .await
+        .ok_or_else(|| anyhow!("Unknown system \"{}\"", into))?;
+
+    let games_xml = if !datfile_xml.machines.is_empty() {
+        &datfile_xml.machines
+    } else {
+        &datfile_xml.games
+    };
+    let game_count = games_xml.len();
+
+    let mut transaction = begin_transaction(connection).await;
+
+    progress_bar.set_style(get_count_progress_style());
+    progress_bar.set_length(game_count as u64);
+
+    let mut orphan_romfile_ids: Vec<i64> = vec![];
+    let mut deleted_roms: Vec<Rom> = vec![];
+    print_subheader(progress_bar, "Processing games");
+    orphan_romfile_ids.append(
+        &mut create_or_update_games(
+            &mut transaction,
+            games_xml,
+            system.id,
+            system.arcade,
+            progress_bar,
+            &mut deleted_roms,
+            true,
+        )
+        .await?,
+    );
+
+    progress_bar.set_style(get_none_progress_style());
+    progress_bar.reset();
+
+    if !orphan_romfile_ids.is_empty() {
+        print_subheader(progress_bar, "Processing orphan romfiles");
+        orphan_romfile_ids.dedup();
+        reimport_orphan_romfiles(
+            &mut transaction,
+            progress_bar,
+            system.id,
+            orphan_romfile_ids,
+            &deleted_roms,
+        )
+        .await?;
+    }
+
+    let system = find_system_by_id(&mut transaction, system.id).await;
+    get_system_directory(&mut transaction, &system).await?;
+    get_trash_directory(&mut transaction, Some(&system)).await?;
+    compute_system_completion(&mut transaction, progress_bar, &system).await?;
+
+    commit_transaction(transaction).await;
+
+    Ok(ImportSummary {
+        system_name: system.name.clone(),
+        system_version: system.version.clone(),
+        game_count,
+    })
 }
 
 fn get_regions_from_game_name(name: &str) -> Result<String> {
@@ -561,7 +657,10 @@ async fn create_or_update_header(
     }
 }
 
-/// Returns the ROM files left without a ROM, and adds the ROMs it deletes to `deleted_roms`
+/// Returns the ROM files left without a ROM, and adds the ROMs it deletes to `deleted_roms`.
+/// In `custom` mode the games are created as custom: a name that is already an official game of
+/// the system is refused, a name that parses as no region gets none rather than being dropped,
+/// and a clone may name a parent the supplement doesn't list as long as the system has it.
 async fn create_or_update_games(
     connection: &mut SqliteConnection,
     games_xml: &[GameXml],
@@ -569,6 +668,7 @@ async fn create_or_update_games(
     arcade: bool,
     progress_bar: &ProgressBar,
     deleted_roms: &mut Vec<Rom>,
+    custom: bool,
 ) -> Result<Vec<i64>> {
     // a game's name becomes a directory under the system one: one that
     // climbs out must fail the import, not follow the files into it
@@ -593,27 +693,44 @@ async fn create_or_update_games(
             system_id,
         )
         .await;
+        if custom && game.as_ref().is_some_and(|game| !game.custom) {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "Game \"{}\" is already an official game, it cannot be added as a custom game",
+                    game_xml.name
+                ),
+            );
+            progress_bar.inc(1);
+            continue;
+        }
         let mut regions = String::new();
         if !arcade {
             match get_regions_from_game_name(&game_xml.name) {
                 Ok(s) => regions.push_str(&s),
-                Err(err) => {
+                Err(err) if !custom => {
                     print_warning(progress_bar, &format!("{:#}", err));
                     progress_bar.inc(1);
                     continue;
                 }
+                // A supplement names its games as its owner pleases: regions are a bonus there,
+                // not a gate.
+                Err(_) => {}
             }
         }
         let game_id = match game {
             Some(game) => {
                 update_game_from_xml(
-                    connection, game.id, game_xml, &regions, system_id, None, None,
+                    connection, game.id, game_xml, &regions, system_id, None, None, custom,
                 )
                 .await;
                 game.id
             }
             None => {
-                create_game_from_xml(connection, game_xml, &regions, system_id, None, None).await
+                create_game_from_xml(
+                    connection, game_xml, &regions, system_id, None, None, custom,
+                )
+                .await
             }
         };
         if !game_xml.roms.is_empty() {
@@ -656,6 +773,31 @@ async fn create_or_update_games(
         deleted_roms.extend(old_roms);
         progress_bar.inc(1)
     }
+    // A supplement clones from games the system already has as often as from its own: a parent
+    // it doesn't list still resolves, it is simply not one this import creates.
+    let mut known_parent_names: HashSet<String> = HashSet::new();
+    if custom {
+        let game_names: HashSet<&str> = games_xml
+            .iter()
+            .map(|game_xml| game_xml.name.as_str())
+            .collect();
+        let unlisted_parent_names: HashSet<&String> = child_games_xml
+            .iter()
+            .filter_map(|game_xml| game_xml.cloneof.as_ref().or(game_xml.romof.as_ref()))
+            .filter(|name| !game_names.contains(name.as_str()))
+            .collect();
+        for name in unlisted_parent_names {
+            if find_game_by_name_and_bios_and_system_id(connection, name, false, system_id)
+                .await
+                .is_some()
+                || find_game_by_name_and_bios_and_system_id(connection, name, true, system_id)
+                    .await
+                    .is_some()
+            {
+                known_parent_names.insert(name.clone());
+            }
+        }
+    }
     while !child_games_xml.is_empty() {
         let parent_game_names: Vec<&str> = parent_games_xml
             .par_iter()
@@ -663,14 +805,13 @@ async fn create_or_update_games(
             .collect();
         parent_games_xml = child_games_xml
             .e_drain_where(|&mut child_game_xml| {
-                parent_game_names.contains(
-                    &child_game_xml
-                        .cloneof
-                        .as_ref()
-                        .or(child_game_xml.romof.as_ref())
-                        .unwrap()
-                        .as_str(),
-                )
+                let parent_name = child_game_xml
+                    .cloneof
+                    .as_ref()
+                    .or(child_game_xml.romof.as_ref())
+                    .unwrap()
+                    .as_str();
+                parent_game_names.contains(&parent_name) || known_parent_names.contains(parent_name)
             })
             .collect();
         if parent_games_xml.is_empty() {
@@ -699,6 +840,17 @@ async fn create_or_update_games(
                 system_id,
             )
             .await;
+            if custom && game.as_ref().is_some_and(|game| !game.custom) {
+                print_warning(
+                    progress_bar,
+                    &format!(
+                        "Game \"{}\" is already an official game, it cannot be added as a custom game",
+                        game_xml.name
+                    ),
+                );
+                progress_bar.inc(1);
+                continue;
+            }
             // sometimes romof refers to games that aren't bioses
             let parent_game = match game_xml.cloneof.as_ref() {
                 Some(name) => {
@@ -724,11 +876,14 @@ async fn create_or_update_games(
             if !arcade {
                 match get_regions_from_game_name(&game_xml.name) {
                     Ok(s) => regions.push_str(&s),
-                    Err(err) => {
+                    Err(err) if !custom => {
                         print_warning(progress_bar, &format!("{:#}", err));
                         progress_bar.inc(1);
                         continue;
                     }
+                    // A supplement names its games as its owner pleases: regions are a bonus
+                    // there, not a gate.
+                    Err(_) => {}
                 }
             }
             let game_id = match game {
@@ -741,6 +896,7 @@ async fn create_or_update_games(
                         system_id,
                         parent_game.map(|game| game.id),
                         bios_game.map(|game| game.id),
+                        custom,
                     )
                     .await;
                     game.id
@@ -753,6 +909,7 @@ async fn create_or_update_games(
                         system_id,
                         parent_game.map(|game| game.id),
                         bios_game.map(|game| game.id),
+                        custom,
                     )
                     .await
                 }
@@ -913,24 +1070,102 @@ async fn create_or_update_roms(
     Ok(orphan_romfile_ids)
 }
 
-/// Deletes the games the DAT no longer lists, returning their ROMs
+/// Deletes the games the DAT no longer lists, returning their ROMs. Custom games are kept: the
+/// user added them to fill a gap in the DAT, and an update must not delete what the DAT never
+/// listed. One goes only when the update introduces, under a name the system doesn't have, a
+/// game with the same ROM set: the official game takes the custom one's place, and its files are
+/// re-matched as the orphans of an update always are.
 async fn delete_old_games(
     connection: &mut SqliteConnection,
     games_xml: &[GameXml],
     system_id: i64,
 ) -> Vec<Rom> {
     let mut deleted_roms: Vec<Rom> = vec![];
-    let game_names_xml: Vec<&String> = games_xml.iter().map(|game_xml| &game_xml.name).collect();
-    let games: Vec<Game> = find_games_by_system_id(connection, system_id)
-        .await
-        .into_par_iter()
-        .filter(|game| !game_names_xml.contains(&&game.name))
+    let games: Vec<Game> = find_games_by_system_id(connection, system_id).await;
+    let game_names_xml: HashSet<&String> =
+        games_xml.iter().map(|game_xml| &game_xml.name).collect();
+    let game_names: HashSet<&String> = games.iter().map(|game| &game.name).collect();
+    let introduced: Vec<Vec<(u8, String, i64)>> = games_xml
+        .iter()
+        .filter(|game_xml| !game_names.contains(&game_xml.name))
+        .filter_map(|game_xml| {
+            game_signature(
+                game_xml
+                    .roms
+                    .iter()
+                    .chain(game_xml.disks.iter())
+                    // nodump ROMs never make it to the database either
+                    .filter(|rom_xml| rom_xml.status.as_deref() != Some("nodump"))
+                    .map(|rom_xml| {
+                        rom_signature(
+                            rom_xml.sha1.as_ref(),
+                            rom_xml.md5.as_ref(),
+                            rom_xml.crc.as_ref(),
+                            rom_xml.size,
+                        )
+                    })
+                    .collect(),
+            )
+        })
         .collect();
-    for game in games {
-        deleted_roms.append(&mut find_roms_by_game_id_no_parents(connection, game.id).await);
+    for game in games
+        .iter()
+        .filter(|game| !game_names_xml.contains(&&game.name))
+    {
+        let mut roms = find_roms_by_game_id_no_parents(connection, game.id).await;
+        if game.custom {
+            let signature = game_signature(
+                roms.iter()
+                    .map(|rom| {
+                        rom_signature(
+                            rom.sha1.as_ref(),
+                            rom.md5.as_ref(),
+                            rom.crc.as_ref(),
+                            rom.size,
+                        )
+                    })
+                    .collect(),
+            );
+            if signature.is_none_or(|signature| !introduced.contains(&signature)) {
+                continue;
+            }
+        }
+        deleted_roms.append(&mut roms);
         delete_game_by_name_and_system_id(connection, &game.name, system_id).await;
     }
     deleted_roms
+}
+
+/// A ROM's strongest hash and its size: SHA1 when it has one, MD5 else, CRC else. The kind of
+/// hash is part of the signature: two games that give a different kind for the same ROM merely
+/// fail to disagree about it, they do not describe the same content.
+fn rom_signature(
+    sha1: Option<&String>,
+    md5: Option<&String>,
+    crc: Option<&String>,
+    size: i64,
+) -> Option<(u8, String, i64)> {
+    let (kind, hash) = match (sha1, md5, crc) {
+        (Some(sha1), _, _) => (0, sha1),
+        (None, Some(md5), _) => (1, md5),
+        (None, None, Some(crc)) => (2, crc),
+        (None, None, None) => return None,
+    };
+    Some((kind, hash.to_lowercase(), size))
+}
+
+/// A game's ROM set: its ROM signatures in order, so two games' sets compare whatever order
+/// they came in. None when a ROM has no hash at all, or when there is no ROM: such a game is no
+/// other game's double, whatever else they share.
+fn game_signature(
+    mut signatures: Vec<Option<(u8, String, i64)>>,
+) -> Option<Vec<(u8, String, i64)>> {
+    if signatures.is_empty() || signatures.iter().any(Option::is_none) {
+        return None;
+    }
+    let mut signatures: Vec<(u8, String, i64)> = signatures.drain(..).flatten().collect();
+    signatures.sort();
+    Some(signatures)
 }
 
 /// Deletes the ROMs of a game the DAT no longer lists, returning them
@@ -1240,6 +1475,7 @@ pub async fn process_dat_upload(
     file_path: &PathBuf,
     update: bool,
     arcade: bool,
+    into: Option<&str>,
 ) -> Vec<Result<ImportDatResult>> {
     let mut results = vec![];
 
@@ -1288,11 +1524,13 @@ pub async fn process_dat_upload(
         dat_paths.sort();
         for dat_path in dat_paths {
             results.push(
-                process_single_dat(connection, progress_bar, &dat_path, update, arcade).await,
+                process_single_dat(connection, progress_bar, &dat_path, update, arcade, into).await,
             );
         }
     } else {
-        results.push(process_single_dat(connection, progress_bar, file_path, update, arcade).await);
+        results.push(
+            process_single_dat(connection, progress_bar, file_path, update, arcade, into).await,
+        );
     }
     results.retain(|r| !matches!(r, Ok(ImportDatResult::Skipped)));
 
@@ -1306,7 +1544,16 @@ async fn process_single_dat(
     dat_path: &PathBuf,
     update: bool,
     arcade: bool,
+    into: Option<&str>,
 ) -> Result<ImportDatResult> {
+    if let Some(into) = into {
+        // A supplement's header describes the DAT, not the system: parse it for the games, and
+        // nothing else.
+        let (datfile_xml, _) = parse_dat(progress_bar, dat_path, true).await?;
+        return import_dat_into(connection, progress_bar, &datfile_xml, into)
+            .await
+            .map(ImportDatResult::Imported);
+    }
     let (datfile_xml, detector_xml) = parse_dat(progress_bar, dat_path, false).await?;
     if update
         && find_system_by_name(connection, &datfile_xml.system.name)

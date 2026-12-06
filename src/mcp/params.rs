@@ -90,6 +90,12 @@ pub(crate) struct ImportDatsParams {
     /// arcade. An update keeps a system arcade once it is.
     #[serde(default)]
     pub arcade: Option<bool>,
+    /// Exact name of an existing system, as returned by list_systems: import
+    /// the DAT's games into it as custom games, which its official DAT updates
+    /// keep. The system's name, version and header are left alone. Conflicts
+    /// with update and arcade.
+    #[serde(default)]
+    pub into: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

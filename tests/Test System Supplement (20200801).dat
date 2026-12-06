@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<!DOCTYPE datafile PUBLIC "-//Logiqx//DTD ROM Management Datafile//EN" "http://www.logiqx.com/Dats/datafile.dtd">
+<datafile>
+	<header>
+		<name>Test System Supplement</name>
+		<description>Test System Supplement</description>
+		<version>20200801</version>
+		<date>20200801</date>
+		<author>Maxime Gauduin</author>
+	</header>
+	<game name="Another Test Game (USA, Europe)">
+		<description>Another Test Game (USA, Europe)</description>
+		<release name="Another Test Game (USA, Europe)" region="USA" />
+		<rom name="Another Test Game (USA, Europe).rom" size="256" crc="6ce4d2d6"
+			md5="051590b60b856b9ea5df1715f7a6b969" sha1="79042aad92ac640f218f2e157fcb461714f8d6e7"
+			status="verified" />
+	</game>
+</datafile>
