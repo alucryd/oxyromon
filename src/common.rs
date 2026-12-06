@@ -956,12 +956,17 @@ pub async fn find_romfile_by_file(
             let relative_path = relative_path
                 .to_str()
                 .with_context(|| format!("Failed to convert \"{}\" to UTF-8", path.display()))?;
-            if let Some(romfile) = find_romfile_by_path(connection, relative_path).await
-                && (romfile.system_id == system_id
-                    || resolve_romfile_path(connection, romfile.system_id, &romfile.path).await
-                        == path)
+            let mut romfiles = find_romfiles_by_path(connection, relative_path).await;
+            if system_id.is_some()
+                && let Some(pos) = romfiles.iter().position(|r| r.system_id == system_id)
             {
-                return Ok(Some(romfile));
+                return Ok(Some(romfiles.swap_remove(pos)));
+            }
+            for romfile in romfiles {
+                if resolve_romfile_path(connection, romfile.system_id, &romfile.path).await == path
+                {
+                    return Ok(Some(romfile));
+                }
             }
         }
     }

@@ -151,17 +151,15 @@ async fn process_system(
         writer.flush().await.expect("Failed to write to M3U file");
 
         let playlist_id =
-            match find_romfile_by_path(connection, playlist_path.as_os_str().to_str().unwrap())
-                .await
-            {
+            match find_romfile_by_file(connection, Some(system.id), &playlist_path).await? {
                 Some(playlist) => {
-                    playlist
-                        .as_common(connection)
-                        .await?
+                    let existing_path = playlist.as_common(connection).await?.path;
+                    CommonRomfile::from_path(&playlist_path)?
+                        .with_system(Some(system.id))
                         .update(connection, progress_bar, playlist.id)
                         .await?;
-                    if playlist.path != playlist_path.as_os_str().to_str().unwrap() {
-                        remove_file(progress_bar, &playlist.path, true).await?;
+                    if existing_path != playlist_path {
+                        remove_file(progress_bar, &existing_path, true).await?;
                     }
                     playlist.id
                 }
