@@ -210,4 +210,34 @@ async fn test_extension_guards_and_uppercase_zip() {
     let romfiles = find_romfiles_by_system_id(&mut env.connection, system.id).await;
     assert_eq!(romfiles.len(), 1, "parent.bak must not be adopted");
     assert_eq!(romfiles[0].path, "bios.ZIP");
+
+    env.run(&["check-roms", "-s", &system.name]).await.unwrap();
+    let romfiles_after_check = find_romfiles_by_system_id(&mut env.connection, system.id).await;
+    assert_eq!(romfiles_after_check.len(), 1);
+    assert_eq!(romfiles_after_check[0].path, "bios.ZIP");
+
+    let out_dir = env.tmp_directory.join("out_upper");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    env.run(&[
+        "export-roms",
+        "-f",
+        "ORIGINAL",
+        "-s",
+        &system.name,
+        "-d",
+        out_dir.to_str().unwrap(),
+    ])
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::read(out_dir.join("bios").join("bios.rom")).unwrap(),
+        BIOS_ROM
+    );
+
+    env.run(&["convert-roms", "-f", "ORIGINAL", "-s", &system.name])
+        .await
+        .unwrap();
+    let converted_roms = find_romfiles_by_system_id(&mut env.connection, system.id).await;
+    assert_eq!(converted_roms.len(), 1);
+    assert!(converted_roms[0].path.ends_with("bios.rom"));
 }

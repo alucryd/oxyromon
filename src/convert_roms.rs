@@ -4187,7 +4187,8 @@ async fn to_original(
             .iter()
             .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
             .filter(|romfile| {
-                romfile.path.ends_with(SEVENZIP_EXTENSION) || romfile.path.ends_with(ZIP_EXTENSION)
+                let lower = romfile.path.to_lowercase();
+                lower.ends_with(SEVENZIP_EXTENSION) || lower.ends_with(ZIP_EXTENSION)
             })
             .collect();
         romfiles.dedup();

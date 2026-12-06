@@ -140,9 +140,22 @@ pub async fn rename_file<P: AsRef<Path>, Q: AsRef<Path>>(
         }
         let result = fs::rename(old_path, new_path).await;
         // rename doesn't work across filesystems, use copy/remove as fallback
-        if result.is_err() {
-            copy_file(progress_bar, old_path, new_path, quiet).await?;
-            remove_file(progress_bar, old_path, quiet).await?;
+        if let Err(err) = result {
+            if err.kind() == std::io::ErrorKind::CrossesDevices {
+                copy_file(progress_bar, old_path, new_path, quiet).await?;
+                if let Err(remove_err) = remove_file(progress_bar, old_path, quiet).await {
+                    let _ = fs::remove_file(new_path).await;
+                    return Err(remove_err);
+                }
+            } else {
+                return Err(err).with_context(|| {
+                    format!(
+                        "Failed to move \"{}\" to \"{}\"",
+                        old_path.as_ref().display(),
+                        new_path.as_ref().display()
+                    )
+                });
+            }
         }
     }
     Ok(())

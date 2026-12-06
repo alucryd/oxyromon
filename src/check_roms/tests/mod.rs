@@ -1,5 +1,6 @@
 mod test_check_by_name;
 mod test_cso;
+mod test_in_place_merged_read_only;
 mod test_iso_chd;
 mod test_multiple_tracks_chd;
 mod test_multiple_tracks_ore;
