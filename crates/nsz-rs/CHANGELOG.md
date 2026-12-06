@@ -1,3 +1,14 @@
+# 0.4.0
+
+## Features
+
+- `describe` reads what an NSP or NSZ holds: each title's id, its application's id, version and kind (application, patch or add-on) from its CNMT, and an application's or a patch's names per language and display version from the NACP in its control NCA
+- `format::romfs` finds a file of a RomFS's root directory, and `format::nacp` parses a NACP
+
+## Changes
+
+- `Cnmt` has an `application_id`: a patch's or an add-on's application, from its extended header, or an application's own id
+
 # 0.3.1
 
 ## Changes

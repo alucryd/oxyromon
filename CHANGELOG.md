@@ -8,6 +8,7 @@
 - `ARCADE_CLONE_STUBS` has `sort-roms` write an empty ZIP for each clone of a merged arcade set, beside its parent's, so that RetroArch lists the clones as well: MAME, HBMAME and FBNeo cores load them from their parent's ZIP
 - The web UI follows changes to the collection from anywhere, the command line and MCP over stdio included, a few seconds after they settle and at least every 30 seconds during a long job
 - The ORE cores workflow also builds the libretro cores' `.info` files with `ore` added, which RetroArch needs to offer a core an ORE
+- `create-dats` names a Switch NSP or NSZ after the title it holds, read with your Switch keys: `<Name> [<title ID>]`, plus `(Update) (v<version>)` or `(DLC)`, an update or DLC the clone of its game, its title ID the serial and its version number the version, and lists an NSZ as the NSP it holds (#424)
 
 ## Improvements
 
@@ -31,6 +32,8 @@
 - Fixed `INFER_CLONES` grouping every version of an update together, so 1G1R kept only the newest while the console installs each in turn: an update's version is now part of its title
 - Fixed `rebuild-roms -m MERGED` leaving out a parent or clone whose files are loose, as a merged ZIP imports them, so a clone listing a sibling's ROM as its own, as HBMAME's hacks do, kept its own files in a folder of its own; and `sort-roms` writing a clone stub for a clone whose files, CHDs aside, are not all in its parent's archive (#410)
 - Fixed `purge-roms --orphan` taking the files in the Trash for orphans, so it deleted them even when emptying the Trash was declined: only `--trash` deletes them now
+- Fixed `create-dats -o` failing on every run, its output directory read as the wrong type
+- Fixed an NSZ decompressing to another NSP than the one compressed when its dumper did not pad its header to 0x20 as nxdumptool does: it was re-padded, so its hashes changed, `import-roms` and `check-roms` missed it, and converting such an NSP to NSZ failed its check; an NSZ imported before as the re-padded NSP is flagged by `check-roms`, and matches a DAT of the original NSPs, or one created again from the NSZs (#432)
 
 # 0.26.0
 

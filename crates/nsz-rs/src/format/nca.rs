@@ -17,6 +17,7 @@ pub const HEADER_ENCRYPTED_SIZE: usize = 0xC00;
 
 pub const CONTENT_PROGRAM: u8 = 0;
 pub const CONTENT_META: u8 = 1;
+pub const CONTENT_CONTROL: u8 = 2;
 pub const CONTENT_PUBLIC_DATA: u8 = 5;
 
 /// Section crypto types that are AES-CTR on disk (3 = CTR, 4 = BKTR).

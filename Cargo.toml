@@ -104,7 +104,7 @@ infer = "0.22.0"
 itertools = "0.15.0"
 log = "0.4.35"
 md-5.workspace = true
-nsz-rs = { path = "crates/nsz-rs", version = "0.3.1", default-features = false }
+nsz-rs = { path = "crates/nsz-rs", version = "0.4.0", default-features = false }
 ore-rs = { package = "oxyromon-rom-enclosure", path = "crates/ore-rs", version = "0.1.0", default-features = false, features = ["write"] }
 ird-rs = { path = "crates/ird-rs", version = "0.1.0", default-features = false }
 psv-rs = { path = "crates/psv-rs", version = "0.1.0", default-features = false }
@@ -165,7 +165,7 @@ zip = { version = "9.9.0", features = [
 
 [dev-dependencies]
 # The synthetic PS3 disc and IRD the PS3 tests run on; publishing drops it
-test-support = { path = "crates/test-support", features = ["ps3", "vita"] }
+test-support = { path = "crates/test-support", features = ["ps3", "switch", "vita"] }
 wiremock = "0.6.5"
 
 [[bin]]

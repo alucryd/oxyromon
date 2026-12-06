@@ -426,7 +426,7 @@ fn member_progress(progress: &mut dyn FnMut(u64)) -> impl FnMut(u64) + '_ {
 }
 
 /// Stem of an `.nca` / `.ncz` member name.
-fn nca_stem(name: &str) -> Option<&str> {
+pub(crate) fn nca_stem(name: &str) -> Option<&str> {
     name.strip_suffix(".nca")
         .or_else(|| name.strip_suffix(".ncz"))
 }
@@ -457,7 +457,7 @@ fn parse_nca_header(hdr: &[u8], keys: &Keys, title_keys: &TitleKeys) -> Result<N
 }
 
 /// Parse the PFS0 header, returning its entries and header size.
-fn read_pfs0(f: &mut File) -> Result<(Vec<Pfs0Entry>, u64)> {
+pub(crate) fn read_pfs0(f: &mut File) -> Result<(Vec<Pfs0Entry>, u64)> {
     let reader = Pfs0Reader::new(BufReader::new(f))?;
     Ok((reader.entries, reader.header_size))
 }
@@ -533,7 +533,7 @@ fn finish<T>(part: &Path, output: &Path, result: Result<T>) -> Result<T> {
 
 /// Collect the title keys from every `.tik` member. Unparseable tickets are
 /// skipped (nsz does the same).
-fn collect_title_keys(f: &mut File, entries: &[Pfs0Entry]) -> Result<TitleKeys> {
+pub(crate) fn collect_title_keys(f: &mut File, entries: &[Pfs0Entry]) -> Result<TitleKeys> {
     let mut title_keys = TitleKeys::new();
     for e in entries.iter().filter(|e| e.name.ends_with(".tik")) {
         let mut tik = Vec::new();
@@ -585,48 +585,32 @@ fn collect_content_hashes(
     Ok(hashes)
 }
 
-/// Read the CNMT inside one Meta NCA member (a PFS0 in its first section) and
-/// return its content-entry hashes (lowercase hex).
+/// Read the CNMT inside one Meta NCA member and return its content-entry
+/// hashes (lowercase hex).
 fn cnmt_hashes(
     f: &mut File,
     entry: &Pfs0Entry,
     keys: &Keys,
     title_keys: &TitleKeys,
 ) -> Result<Vec<String>> {
-    let mut sub = SubReader::new(f, entry);
-    let mut bytes = Vec::new();
-    if entry.name.ends_with(".ncz") {
-        // A Meta NCA is a few KiB; don't let a crafted header inflate it.
-        let (sections, _, _) = read_ncz_header(&mut sub)?;
-        let size = sections
-            .iter()
-            .try_fold(INCOMPRESSIBLE_HEADER_SIZE as i64, |acc, s| {
-                acc.checked_add(s.size)
-            });
-        if !size.is_some_and(|size| size <= MAX_META_NCA_SIZE) {
-            return Err(Error::Corrupt(format!("{}: implausible size", entry.name)));
-        }
-        decompress_ncz(&mut sub, &mut bytes)?;
-    } else {
-        sub.read_to_end(&mut bytes)?;
-    }
+    Ok(read_cnmt(f, entry, keys, title_keys)?
+        .content_entries
+        .iter()
+        .map(|c| hex::encode(c.hash))
+        .collect())
+}
 
-    let mut nca = Cursor::new(&bytes);
-    let hdr = decrypt_nca_header(&mut nca, keys)?;
-    if hdr[0x205] != nca::CONTENT_META {
-        return Err(Error::Corrupt(format!("{} is not a Meta NCA", entry.name)));
-    }
-    let header = parse_nca_header(&hdr, keys, title_keys)?;
-    let st = header.section_tables[0];
-    let mut section = bytes
-        .get(st.offset as usize..st.end_offset as usize)
-        .ok_or_else(|| Error::Corrupt("cnmt section beyond NCA".into()))?
-        .to_vec();
+/// Read the CNMT inside one Meta NCA member: a PFS0 in its first section.
+pub(crate) fn read_cnmt(
+    f: &mut File,
+    entry: &Pfs0Entry,
+    keys: &Keys,
+    title_keys: &TitleKeys,
+) -> Result<Cnmt> {
+    // A Meta NCA is a few KiB; don't let a crafted header inflate it.
+    let bytes = read_member(f, entry, MAX_META_NCA_SIZE)?;
+    let (hdr, section) = first_section(&bytes, &entry.name, nca::CONTENT_META, keys, title_keys)?;
     let fs_hdr = &hdr[nca::fs_header_offset(0)..];
-    if nca::is_ctr(fs_hdr[0x4] as i64) {
-        let counter = nca::section_counter(&hdr, 0);
-        ctr::keystream_xor(&header.title_key_dec, &counter, st.offset, &mut section);
-    }
 
     // The section holds a PFS0 at the superblock's offset, containing `*.cnmt`.
     let pfs0_offset = u64::from_le_bytes(fs_hdr[0x40..0x48].try_into().unwrap()) as usize;
@@ -640,12 +624,63 @@ fn cnmt_hashes(
         .find(|e| e.name.ends_with(".cnmt"))
         .cloned()
         .ok_or_else(|| Error::Corrupt("no .cnmt file in Meta NCA".into()))?;
-    let cnmt = Cnmt::parse(&reader.read_file(&cnmt_entry)?)?;
-    Ok(cnmt
-        .content_entries
-        .iter()
-        .map(|c| hex::encode(c.hash))
-        .collect())
+    Cnmt::parse(&reader.read_file(&cnmt_entry)?)
+}
+
+/// Read a whole NCA member, decompressing an NCZ, refusing one over
+/// `max_size` bytes.
+pub(crate) fn read_member(f: &mut File, entry: &Pfs0Entry, max_size: i64) -> Result<Vec<u8>> {
+    let mut sub = SubReader::new(f, entry);
+    let mut bytes = Vec::new();
+    let size = if entry.name.ends_with(".ncz") {
+        let (sections, _, _) = read_ncz_header(&mut sub)?;
+        sections
+            .iter()
+            .try_fold(INCOMPRESSIBLE_HEADER_SIZE as i64, |acc, s| {
+                acc.checked_add(s.size)
+            })
+    } else {
+        i64::try_from(entry.size).ok()
+    };
+    if !size.is_some_and(|size| size <= max_size) {
+        return Err(Error::Corrupt(format!("{}: implausible size", entry.name)));
+    }
+    if entry.name.ends_with(".ncz") {
+        decompress_ncz(&mut sub, &mut bytes)?;
+    } else {
+        sub.read_to_end(&mut bytes)?;
+    }
+    Ok(bytes)
+}
+
+/// Decrypt an NCA's header and its first section, checking its content type.
+pub(crate) fn first_section(
+    bytes: &[u8],
+    name: &str,
+    content_type: u8,
+    keys: &Keys,
+    title_keys: &TitleKeys,
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    let mut nca = Cursor::new(bytes);
+    let hdr = decrypt_nca_header(&mut nca, keys)?;
+    if hdr[0x205] != content_type {
+        return Err(Error::Corrupt(format!(
+            "{name}: content type {}, expected {content_type}",
+            hdr[0x205]
+        )));
+    }
+    let header = parse_nca_header(&hdr, keys, title_keys)?;
+    let st = header.section_tables[0];
+    let mut section = bytes
+        .get(st.offset as usize..st.end_offset as usize)
+        .ok_or_else(|| Error::Corrupt(format!("{name}: section beyond NCA")))?
+        .to_vec();
+    let fs_hdr = &hdr[nca::fs_header_offset(0)..];
+    if nca::is_ctr(fs_hdr[0x4] as i64) {
+        let counter = nca::section_counter(&hdr, 0);
+        ctr::keystream_xor(&header.title_key_dec, &counter, st.offset, &mut section);
+    }
+    Ok((hdr, section))
 }
 
 /// Copy a whole member to `out`, returning its hex SHA-256. `progress` is

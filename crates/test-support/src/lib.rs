@@ -12,6 +12,8 @@
 pub mod gcwii;
 #[cfg(feature = "ps3")]
 pub mod ps3;
+#[cfg(feature = "switch")]
+pub mod switch;
 #[cfg(feature = "vita")]
 pub mod vita;
 #[cfg(feature = "wiiu")]

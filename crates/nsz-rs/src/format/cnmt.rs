@@ -16,9 +16,20 @@ pub struct ContentEntry {
     pub content_type: u8,
 }
 
+/// CNMT title types (`ContentMetaType`).
+pub const TITLE_APPLICATION: i8 = 0x80u8 as i8;
+pub const TITLE_PATCH: i8 = 0x81u8 as i8;
+pub const TITLE_ADD_ON_CONTENT: i8 = 0x82u8 as i8;
+
+/// Content entry types (`ContentType`).
+pub const CONTENT_CONTROL: u8 = 3;
+
 #[derive(Debug, Clone)]
 pub struct Cnmt {
     pub title_id: String,
+    /// The application a patch or add-on belongs to, from the extended
+    /// header; an application's own title id otherwise.
+    pub application_id: u64,
     pub version: u32,
     pub title_type: i8,
     pub header_offset: u16,
@@ -39,6 +50,16 @@ impl Cnmt {
         let header_offset = u16::from_le_bytes(buf[14..16].try_into().unwrap());
         let content_entry_count = u16::from_le_bytes(buf[16..18].try_into().unwrap()) as usize;
         // metaEntryCount at 18..20 (ignored)
+
+        let title_id_raw = u64::from_le_bytes(buf[0..8].try_into().unwrap());
+        // A patch's and an add-on's extended header starts with their
+        // application's id.
+        let application_id = match (title_type, buf.get(0x20..0x28)) {
+            (TITLE_PATCH | TITLE_ADD_ON_CONTENT, Some(id)) if header_offset >= 8 => {
+                u64::from_le_bytes(id.try_into().unwrap())
+            }
+            _ => title_id_raw,
+        };
 
         let base = 0x20 + header_offset as usize;
         let need = base + content_entry_count * 56;
@@ -67,6 +88,7 @@ impl Cnmt {
         }
         Ok(Cnmt {
             title_id,
+            application_id,
             version,
             title_type,
             header_offset,
