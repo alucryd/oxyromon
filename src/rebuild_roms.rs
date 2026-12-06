@@ -247,7 +247,10 @@ async fn rebuild_system(
 
     if merging == Merging::Merged {
         let mut skipped = 0;
-        for game in find_games_by_system_id(connection, system.id).await {
+        let mut games = find_games_by_system_id(connection, system.id).await;
+        // parents first, so a clone's file whose name its parent uses goes under `<clone>/`
+        games.sort_by_key(|game| game.parent_id.is_some());
+        for game in games {
             if !merge_game(connection, progress_bar, system, &game).await? {
                 skipped += 1;
             }
@@ -256,7 +259,7 @@ async fn rebuild_system(
             print_warning(
                 progress_bar,
                 &format!(
-                    "{} clone(s) left in their own sets: convert them to ZIP first",
+                    "{} game(s) left in their own sets: convert them to ZIP first",
                     skipped
                 ),
             );

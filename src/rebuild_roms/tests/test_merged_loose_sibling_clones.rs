@@ -1,6 +1,7 @@
 // Two clones list the same ROM as their own, with no merge attribute, as
 // HBMAME's hack families do. A ClrMamePro merged ZIP stores it once, under the
-// first clone, so the second is imported incomplete and left loose.
+// first clone, so the second is imported incomplete and left loose. The second
+// also has a file whose name its parent uses with other contents.
 
 use super::merged_set::entry_names;
 use super::*;
@@ -30,7 +31,7 @@ const DAT: &str = r#"<?xml version="1.0"?>
 	<machine name="Test Clone 2" cloneof="Test Parent" romof="Test Parent">
 		<description>Test Clone 2</description>
 		<rom name="Test Clones.rom" size="256" crc="e2565a1f" sha1="91a6396e9069879aa6e6cc18efc15429d219d4e0" />
-		<rom name="Test Clone 2.rom" size="256" crc="8df2464e" sha1="668978723ef37f0f76738a9ac037ab38b3dc6864" />
+		<rom name="Test Program.rom" size="256" crc="8df2464e" sha1="668978723ef37f0f76738a9ac037ab38b3dc6864" />
 	</machine>
 </datafile>
 "#;
@@ -64,7 +65,7 @@ async fn merge(convert: bool) {
             "Test Game (USA, Europe) (Beta).rom",
         ),
         (
-            "Test Clone 2/Test Clone 2.rom",
+            "Test Clone 2/Test Program.rom",
             "Test Game (USA) (Rev 1).rom",
         ),
     ] {
@@ -106,7 +107,7 @@ async fn merge(convert: bool) {
     assert_eq!(
         entry_names(&system_directory.join("Test Parent.zip")),
         [
-            "Test Clone 2.rom",
+            "Test Clone 2/Test Program.rom",
             "Test Clones.rom",
             "Test Common.rom",
             "Test Program.rom"
