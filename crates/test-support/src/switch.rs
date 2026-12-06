@@ -50,20 +50,40 @@ fn hex(bytes: &[u8]) -> String {
 
 /// An NSP holding `title`.
 pub fn nsp(title: &Title) -> Vec<u8> {
+    nsp_of(std::slice::from_ref(title))
+}
+
+/// An NSP holding `titles`, as a merged NSP holds a game with its update and
+/// DLC. Its header ends on 0x10 but not 0x20, as dumps from other tools than
+/// nxdumptool do.
+pub fn nsp_of(titles: &[Title]) -> Vec<u8> {
     let keys = keys();
+    let mut members: Vec<(String, Vec<u8>)> = vec![];
+    for (i, title) in titles.iter().enumerate() {
+        members.extend(title_members(&keys, title, i as u8));
+    }
+    let files: Vec<(&str, &[u8])> = members
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    pfs0(&files, false)
+}
+
+/// The members of one title, the `i`th of its NSP: its NCAs and ticket.
+fn title_members(keys: &Keys, title: &Title, i: u8) -> Vec<(String, Vec<u8>)> {
     let mut members: Vec<(String, Vec<u8>)> = vec![];
     // (nca, content id, content type in the CNMT)
     let mut contents: Vec<(Vec<u8>, [u8; 16], u8)> = vec![];
 
     let program_plain: Vec<u8> = (0..0x8000u32).map(|i| (i / 7) as u8).collect();
     let program = build_nca(
-        &keys,
+        keys,
         nca::CONTENT_PROGRAM,
         [0; 16],
         [0x21; 16],
         &[section(0xC00, program_plain, 3, vec![])],
     );
-    contents.push((program, [0x11; 16], 1));
+    contents.push((program, [0x11 + i; 16], 1));
 
     let mut ticket = None;
     if let Some((names, display_version)) = title.nacp {
@@ -75,7 +95,7 @@ pub fn nsp(title: &Title) -> Vec<u8> {
         plain.extend_from_slice(&romfs);
         plain.resize(plain.len().next_multiple_of(0x200), 0);
         let control = build_nca(
-            &keys,
+            keys,
             nca::CONTENT_CONTROL,
             rights_id,
             title_key,
@@ -86,8 +106,8 @@ pub fn nsp(title: &Title) -> Vec<u8> {
                 vec![(0x90, 0x200u64.to_le_bytes().to_vec())],
             )],
         );
-        contents.push((control, [0x22; 16], 3));
-        ticket = Some((rights_id, build_ticket(&keys, rights_id, title_key)));
+        contents.push((control, [0x22 + i; 16], 3));
+        ticket = Some((rights_id, build_ticket(keys, rights_id, title_key)));
     }
 
     let mut cnmt = vec![0u8; 0x30];
@@ -108,25 +128,23 @@ pub fn nsp(title: &Title) -> Vec<u8> {
         cnmt.extend_from_slice(&entry);
         members.push((format!("{}.nca", hex(id)), bytes.clone()));
     }
-    let mut meta_section = pfs0(&[(&format!("Application_{:016x}.cnmt", title.title_id), &cnmt)]);
+    let mut meta_section = pfs0(
+        &[(&format!("Application_{:016x}.cnmt", title.title_id), &cnmt)],
+        true,
+    );
     meta_section.resize(meta_section.len().next_multiple_of(0x200), 0);
     let meta = build_nca(
-        &keys,
+        keys,
         nca::CONTENT_META,
         [0; 16],
         [0x42; 16],
         &[section(0xC00, meta_section, 3, vec![])],
     );
-    members.push((format!("{}.cnmt.nca", hex(&[0x33; 16])), meta));
+    members.push((format!("{}.cnmt.nca", hex(&[0x33 + i; 16])), meta));
     if let Some((rights_id, ticket)) = ticket {
         members.push((format!("{}.tik", hex(&rights_id)), ticket));
     }
-
-    let files: Vec<(&str, &[u8])> = members
-        .iter()
-        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
-        .collect();
-    pfs0(&files)
+    members
 }
 
 /// A title's rights id: its title id, then its key generation.
@@ -261,10 +279,23 @@ fn build_ticket(keys: &Keys, rights_id: [u8; 16], title_key: [u8; 16]) -> Vec<u8
     ticket
 }
 
-/// A PFS0 of (name, bytes) pairs.
-fn pfs0(files: &[(&str, &[u8])]) -> Vec<u8> {
+/// A PFS0 of (name, bytes) pairs, its header padded to 0x20 as nxdumptool
+/// pads it, or else ending on 0x10 but not 0x20.
+fn pfs0(files: &[(&str, &[u8])], nxdumptool: bool) -> Vec<u8> {
     let names: Vec<&str> = files.iter().map(|(name, _)| *name).collect();
-    let string_table_size = pfs0::padded_string_table_size(&names);
+    let string_table_size = match nxdumptool {
+        true => pfs0::padded_string_table_size(&names),
+        false => {
+            let fixed = 0x10 + files.len() * 0x18;
+            let size = (fixed + names.iter().map(|name| name.len() + 1).sum::<usize>())
+                .next_multiple_of(0x10)
+                - fixed;
+            match (fixed + size) % 0x20 {
+                0 => size + 0x10,
+                _ => size,
+            }
+        }
+    };
     let mut at = (0x10 + files.len() * 0x18 + string_table_size) as u64;
     let mut laid = vec![];
     for (name, bytes) in files {

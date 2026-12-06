@@ -20,7 +20,7 @@ md-5 = { workspace = true, optional = true }
 nsz-rs = { path = "../nsz-rs", default-features = false, optional = true }
 ps3 = { path = "../ps3", optional = true }
 sha1 = { workspace = true, optional = true }
-sha2 = { version = "0.11", optional = true }
+sha2 = { workspace = true, optional = true }
 
 [features]
 # The synthetic GameCube and Wii discs, as rvz-rs, wbfs-rs and ore-rs are

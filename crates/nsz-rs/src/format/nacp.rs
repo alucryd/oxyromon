@@ -82,12 +82,4 @@ impl Nacp {
             display_version: string(&buf[DISPLAY_VERSION..DISPLAY_VERSION + DISPLAY_VERSION_SIZE]),
         })
     }
-
-    /// The name in `language`, if it has one.
-    pub fn name(&self, language: Language) -> Option<&str> {
-        self.names
-            .iter()
-            .find(|(l, _)| *l == language)
-            .map(|(_, name)| name.as_str())
-    }
 }

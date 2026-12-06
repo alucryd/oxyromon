@@ -33,6 +33,7 @@
 - Fixed `rebuild-roms -m MERGED` leaving out a parent or clone whose files are loose, as a merged ZIP imports them, so a clone listing a sibling's ROM as its own, as HBMAME's hacks do, kept its own files in a folder of its own; and `sort-roms` writing a clone stub for a clone whose files, CHDs aside, are not all in its parent's archive (#410)
 - Fixed `purge-roms --orphan` taking the files in the Trash for orphans, so it deleted them even when emptying the Trash was declined: only `--trash` deletes them now
 - Fixed `create-dats -o` failing on every run, its output directory read as the wrong type
+- Fixed an NSZ decompressing to another NSP than the one compressed when its dumper did not pad its header to 0x20 as nxdumptool does: it was re-padded, so its hashes changed, `import-roms` and `check-roms` missed it, and converting such an NSP to NSZ failed its check; an NSZ imported before as the re-padded NSP is flagged by `check-roms`, and matches a DAT of the original NSPs, or one created again from the NSZs (#432)
 
 # 0.26.0
 
