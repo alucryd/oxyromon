@@ -871,6 +871,11 @@ pub(crate) async fn sync_clone_stubs(
             .unique()
             .collect();
         let parent_roms = find_roms_with_romfile_by_game_ids(connection, &parent_ids).await;
+        let clone_roms = find_roms_with_romfile_by_game_ids(
+            connection,
+            &clones.iter().map(|game| game.id).collect::<Vec<i64>>(),
+        )
+        .await;
         let romfile_ids: Vec<i64> = parent_roms
             .iter()
             .filter_map(|rom| rom.romfile_id)
@@ -881,8 +886,8 @@ pub(crate) async fn sync_clone_stubs(
             .into_iter()
             .map(|romfile| (romfile.id, romfile))
             .collect();
-        // each parent's own archive, named after it, where it is now
-        let mut archives: HashMap<i64, PathBuf> = HashMap::new();
+        // each parent's own archive, named after it, its romfile and where it is now
+        let mut archives: HashMap<i64, (i64, PathBuf)> = HashMap::new();
         for rom in &parent_roms {
             let Some(romfile) = rom.romfile_id.and_then(|id| romfiles_by_id.get(&id)) else {
                 continue;
@@ -898,14 +903,26 @@ pub(crate) async fn sync_clone_stubs(
             {
                 continue;
             }
-            archives.insert(rom.game_id, romfile.as_common(connection).await?.path);
+            archives.insert(
+                rom.game_id,
+                (romfile.id, romfile.as_common(connection).await?.path),
+            );
         }
         for clone in clones {
             let parent = games_by_id[&clone.parent_id.unwrap()];
             if parent.sorting == Sorting::Ignored as i64 {
                 continue;
             }
-            if let Some(archive) = archives.get(&parent.id) {
+            if let Some((archive_id, archive)) = archives.get(&parent.id) {
+                // a stub launches the clone from its parent's archive alone
+                if clone_roms.iter().any(|rom| {
+                    rom.game_id == clone.id
+                        && rom.parent_id.is_none()
+                        && !rom.disk
+                        && rom.romfile_id != Some(*archive_id)
+                }) {
+                    continue;
+                }
                 wanted.insert(archive.with_file_name(format!("{}.{}", clone.name, ZIP_EXTENSION)));
             }
         }
