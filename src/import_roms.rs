@@ -492,7 +492,7 @@ pub async fn import_rom<P: AsRef<Path>>(
     // abort if the romfile is already in the database, not merely another
     // system's row stored at the same relative path
     if !force
-        && find_romfile_by_file(&mut transaction, None, &romfile.path)
+        && find_romfile_by_file(&mut transaction, system.map(|s| s.id), &romfile.path)
             .await?
             .is_some()
     {
@@ -1164,8 +1164,8 @@ async fn import_jbfolder<P: AsRef<Path>>(
     let sfb_romfile_path = path.as_ref().join(PS3_DISC_SFB);
 
     // abort if the romfile is already in the database
-    if find_romfile_by_path(connection, sfb_romfile_path.as_os_str().to_str().unwrap())
-        .await
+    if find_romfile_by_file(connection, Some(system.id), &sfb_romfile_path)
+        .await?
         .is_some()
     {
         print_skip(progress_bar, "Already in database");
@@ -3650,7 +3650,7 @@ async fn trash_or_delete_romfile(
                 .rename(progress_bar, &new_path, false)
                 .await?
                 .with_system(system_id);
-            match find_romfile_by_path(connection, new_path.as_os_str().to_str().unwrap()).await {
+            match find_romfile_by_file(connection, system_id, &new_path).await? {
                 Some(romfile) => {
                     new_romfile
                         .update(connection, progress_bar, romfile.id)

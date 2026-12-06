@@ -40,6 +40,7 @@ mod test_ore_store_recompress_keeps_the_sizes;
 mod test_ore_store_to_original_removes_the_store;
 mod test_original_to_sevenzip_zstd;
 mod test_original_to_zip_multiple_roms;
+mod test_original_to_zip_updates_existing_archive;
 mod test_original_to_zip_with_correct_name;
 mod test_original_to_zip_with_incorrect_name;
 mod test_original_to_zip_zstd;

@@ -1478,13 +1478,24 @@ async fn to_archive(
                 }
             }
 
-            let archive_romfile_id = match find_romfile_by_path(
+            let archive_romfile_id = match find_romfile_by_file(
                 &mut transaction,
-                &archive_romfiles.first().unwrap().romfile.to_string(),
+                Some(system.id),
+                &archive_romfiles.first().unwrap().romfile.path,
             )
-            .await
+            .await?
             {
-                Some(romfile) => romfile.id,
+                Some(romfile) => {
+                    archive_romfiles
+                        .first()
+                        .unwrap()
+                        .romfile
+                        .clone()
+                        .with_system(Some(system.id))
+                        .update(&mut transaction, progress_bar, romfile.id)
+                        .await?;
+                    romfile.id
+                }
                 None => {
                     archive_romfiles
                         .first()

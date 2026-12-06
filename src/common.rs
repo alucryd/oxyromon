@@ -951,21 +951,33 @@ pub async fn find_romfile_by_file(
     if directories[0] != rom_directory {
         directories.push(rom_directory);
     }
-    for directory in directories {
+    let mut exact_other: Option<Romfile> = None;
+    let mut system_match: Option<Romfile> = None;
+    for (index, directory) in directories.into_iter().enumerate() {
         if let Ok(relative_path) = path.strip_prefix(&directory) {
             let relative_path = relative_path
                 .to_str()
                 .with_context(|| format!("Failed to convert \"{}\" to UTF-8", path.display()))?;
-            if let Some(romfile) = find_romfile_by_path(connection, relative_path).await
-                && (romfile.system_id == system_id
-                    || resolve_romfile_path(connection, romfile.system_id, &romfile.path).await
-                        == path)
-            {
-                return Ok(Some(romfile));
+            for romfile in find_romfiles_by_path(connection, relative_path).await {
+                if resolve_romfile_path(connection, romfile.system_id, &romfile.path).await == path
+                {
+                    if romfile.system_id == system_id {
+                        return Ok(Some(romfile));
+                    }
+                    if exact_other.is_none() {
+                        exact_other = Some(romfile);
+                    }
+                } else if index == 0
+                    && system_id.is_some()
+                    && romfile.system_id == system_id
+                    && system_match.is_none()
+                {
+                    system_match = Some(romfile);
+                }
             }
         }
     }
-    Ok(None)
+    Ok(exact_other.or(system_match))
 }
 
 // === CONVERSION IMPLEMENTATIONS ===

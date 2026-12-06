@@ -56,6 +56,7 @@ mod test_sevenzip_single_file;
 mod test_sevenzip_single_file_headered;
 mod test_single_track_chd;
 mod test_skips_only_its_own_row;
+mod test_skips_only_its_own_row_with_system;
 mod test_unattended_first_closest;
 mod test_unknown_system;
 mod test_wua;

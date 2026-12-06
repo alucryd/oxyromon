@@ -5,7 +5,6 @@ use super::mimetype::*;
 use super::model::*;
 use super::progress::*;
 use super::prompt::*;
-use super::util::*;
 use anyhow::Result;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use indicatif::ProgressBar;
@@ -151,18 +150,12 @@ async fn process_system(
         writer.flush().await.expect("Failed to write to M3U file");
 
         let playlist_id =
-            match find_romfile_by_path(connection, playlist_path.as_os_str().to_str().unwrap())
-                .await
-            {
+            match find_romfile_by_file(connection, Some(system.id), &playlist_path).await? {
                 Some(playlist) => {
-                    playlist
-                        .as_common(connection)
-                        .await?
+                    CommonRomfile::from_path(&playlist_path)?
+                        .with_system(Some(system.id))
                         .update(connection, progress_bar, playlist.id)
                         .await?;
-                    if playlist.path != playlist_path.as_os_str().to_str().unwrap() {
-                        remove_file(progress_bar, &playlist.path, true).await?;
-                    }
                     playlist.id
                 }
                 None => {

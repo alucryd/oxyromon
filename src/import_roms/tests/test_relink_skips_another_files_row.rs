@@ -32,10 +32,15 @@ async fn test() {
     )
     .await;
 
-    // then it is refused, as the path is taken, rather than relinking the
-    // row of a file it is not
-    assert!(result.is_err());
-    let after = env.single_romfile().await;
-    assert_eq!(after.path, before.path);
-    assert_eq!(after.system_id, Some(system.id));
+    // then it creates a distinct global row rather than relinking the row of
+    // the file in the system's own directory
+    assert!(result.is_ok());
+    let romfiles = find_romfiles(&mut env.connection).await;
+    assert_eq!(romfiles.len(), 2);
+    let original = romfiles.iter().find(|r| r.id == before.id).unwrap();
+    assert_eq!(original.path, before.path);
+    assert_eq!(original.system_id, Some(system.id));
+    let created = romfiles.iter().find(|r| r.id != before.id).unwrap();
+    assert_eq!(created.path, before.path);
+    assert_eq!(created.system_id, None);
 }

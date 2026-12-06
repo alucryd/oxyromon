@@ -42,10 +42,10 @@ async fn test() {
     // when it is split
     let result = env.run(&["rebuild-roms", "--all", "-m", "SPLIT"]).await;
 
-    // then the split stops at the clone, whose ZIP's path the other system's
-    // row holds, and that ZIP and its row are left as they were
-    let error = result.unwrap_err();
-    assert!(error.to_string().contains("Test Clone 1.zip"), "{error:#}");
+    // then the split succeeds under the system's own ROM_DIRECTORY, creating a
+    // distinct system-scoped row while leaving the other system's ZIP and row
+    // untouched
+    result.unwrap();
     assert_eq!(entry_names(&other_path), ["Test Game (USA, Europe).rom"]);
     let other_after = find_romfile_by_id(&mut env.connection, other_id).await;
     assert_eq!(other_after.path, other_before.path);
@@ -56,4 +56,14 @@ async fn test() {
             .await
             .is_empty()
     );
+    let system_clone_zip = system_directory.join("Test Clone 1.zip");
+    assert!(system_clone_zip.is_file());
+    let system_clone_row =
+        find_romfile_by_file(&mut env.connection, Some(system.id), &system_clone_zip)
+            .await
+            .unwrap()
+            .unwrap();
+    assert_ne!(system_clone_row.id, other_id);
+    assert_eq!(system_clone_row.path, other_before.path);
+    assert_eq!(system_clone_row.system_id, Some(system.id));
 }
