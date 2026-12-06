@@ -11,7 +11,7 @@ use std::path::Path;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
-fn write_zip(env: &TestEnv, path: &Path, entries: &[(&str, &str)]) {
+pub fn write_zip(env: &TestEnv, path: &Path, entries: &[(&str, &str)]) {
     let mut writer = ZipWriter::new(File::create(path).unwrap());
     for (name, fixture) in entries {
         writer
@@ -59,7 +59,7 @@ pub async fn import_split_set_beneath(env: &mut TestEnv, name: &str) -> (System,
     (import_split_zips(env, &system).await, system_rom_directory)
 }
 
-async fn import_merged_dat(env: &mut TestEnv) -> System {
+pub async fn import_merged_dat(env: &mut TestEnv) -> System {
     env.import_dats(&["Test System (20200721) (MAME Merged).dat"])
         .await;
     find_arcade_systems(&mut env.connection).await.remove(0)

@@ -40,6 +40,6 @@ With both empty, everything stays in the system directory, and otherwise the typ
 RetroArch lists a game per file, so a merged set's clones, whose files are in their parent's ZIP, never appear in its playlists.
 MAME, HBMAME and FBNeo cores only need a clone's name: given an empty ZIP named after the clone beside its parent's, they load the clone from the parent's ZIP.
 
-With `ARCADE_CLONE_STUBS` on for a merged arcade system, [`sort-roms`](commands/sort-roms.md) writes such a stub, 22 bytes, for each complete clone it keeps, beside its parent's ZIP wherever that goes, `1G1R` included.
+With `ARCADE_CLONE_STUBS` on for a merged arcade system, [`sort-roms`](commands/sort-roms.md) writes such a stub, 22 bytes, for each complete clone it keeps whose own files are all in its parent's ZIP, beside that ZIP wherever it goes, `1G1R` included.
 It moves them along with their parents, deletes those of clones or parents it discards, and deletes them all once the setting is off or the set is no longer merged.
 [`purge-roms`](commands/purge-roms.md) leaves them, and [`rebuild-roms`](commands/rebuild-roms.md) puts each clone's own ZIP in its stub's place when it unmerges a set.

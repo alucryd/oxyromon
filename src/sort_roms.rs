@@ -871,11 +871,16 @@ pub(crate) async fn sync_clone_stubs(
             .unique()
             .collect();
         let parent_roms = find_roms_with_romfile_by_game_ids(connection, &parent_ids).await;
-        let clone_roms = find_roms_with_romfile_by_game_ids(
+        // where each clone's own files are, CHDs aside
+        let clone_romfile_ids: HashMap<i64, Vec<Option<i64>>> = find_roms_with_romfile_by_game_ids(
             connection,
             &clones.iter().map(|game| game.id).collect::<Vec<i64>>(),
         )
-        .await;
+        .await
+        .into_iter()
+        .filter(|rom| rom.parent_id.is_none() && !rom.disk)
+        .map(|rom| (rom.game_id, rom.romfile_id))
+        .into_group_map();
         let romfile_ids: Vec<i64> = parent_roms
             .iter()
             .filter_map(|rom| rom.romfile_id)
@@ -915,12 +920,10 @@ pub(crate) async fn sync_clone_stubs(
             }
             if let Some((archive_id, archive)) = archives.get(&parent.id) {
                 // a stub launches the clone from its parent's archive alone
-                if clone_roms.iter().any(|rom| {
-                    rom.game_id == clone.id
-                        && rom.parent_id.is_none()
-                        && !rom.disk
-                        && rom.romfile_id != Some(*archive_id)
-                }) {
+                if clone_romfile_ids
+                    .get(&clone.id)
+                    .is_some_and(|ids| ids.iter().any(|id| *id != Some(*archive_id)))
+                {
                     continue;
                 }
                 wanted.insert(archive.with_file_name(format!("{}.{}", clone.name, ZIP_EXTENSION)));
