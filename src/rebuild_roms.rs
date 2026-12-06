@@ -247,7 +247,10 @@ async fn rebuild_system(
 
     if merging == Merging::Merged {
         let mut skipped = 0;
-        for game in find_games_by_system_id(connection, system.id).await {
+        let mut games = find_games_by_system_id(connection, system.id).await;
+        // parents first, so a clone's file whose name its parent uses goes under `<clone>/`
+        games.sort_by_key(|game| game.parent_id.is_some());
+        for game in games {
             if !merge_game(connection, progress_bar, system, &game).await? {
                 skipped += 1;
             }
@@ -256,7 +259,7 @@ async fn rebuild_system(
             print_warning(
                 progress_bar,
                 &format!(
-                    "{} clone(s) left in their own sets: convert them to ZIP first",
+                    "{} game(s) left in their own sets: convert them to ZIP first",
                     skipped
                 ),
             );
@@ -485,11 +488,12 @@ async fn find_or_create_archive_romfile(
     Ok(romfile.as_ref().unwrap().id)
 }
 
-/// Moves a clone's own ROMs from its ZIP into its parent's, as a merged set
-/// files them. One its parent's ZIP already holds is not copied again, and one
-/// whose name it holds with other contents goes under `<clone>/`, as
-/// ClrMamePro does. Returns false when the clone is left as it is, because one
-/// of its files is not in a ZIP.
+/// Moves a clone's own ROMs from its ZIP or loose files into its parent's ZIP,
+/// as a merged set files them, and a parent's loose files into its own ZIP.
+/// One the ZIP already holds is not copied again, and one whose name it holds
+/// with other contents goes under `<clone>/`, as ClrMamePro does. Returns
+/// false when the game is left as it is, because one of its files is in an
+/// archive other than a ZIP.
 ///
 /// Files are copied outside the transaction, so a failure leaves copies in the
 /// parent's ZIP that the database does not know about. Running it again
@@ -500,10 +504,8 @@ async fn merge_game(
     system: &System,
     game: &Game,
 ) -> Result<bool> {
-    let Some(parent_id) = game.parent_id else {
-        return Ok(true);
-    };
-    let parent = find_game_by_id(connection, parent_id).await;
+    // a parent's archive is its own
+    let parent = find_game_by_id(connection, game.parent_id.unwrap_or(game.id)).await;
     let (parent_path, mut parent_romfile) = find_game_archive(connection, system, &parent).await?;
     let parent_romfile_id = parent_romfile.as_ref().map(|romfile| romfile.id);
     let roms: Vec<Rom> = find_roms_by_game_id_no_parents(connection, game.id)
@@ -517,17 +519,24 @@ async fn merge_game(
     }
     print_subheader(progress_bar, &format!("Processing \"{}\"", game.name));
 
-    let mut sources: Vec<(Rom, CommonRomfile)> = vec![];
+    // a ZIP, or a loose file, as a merged ZIP is imported or a missing file
+    // is copied from another game
+    let mut sources: Vec<(Rom, CommonRomfile, bool)> = vec![];
     for rom in roms {
         let source = find_romfile_by_id(connection, rom.romfile_id.unwrap())
             .await
             .as_common(connection)
             .await?;
-        if source
+        let extension = source
             .path
             .extension()
             .and_then(|extension| extension.to_str())
-            != Some(ZIP_EXTENSION)
+            .map(str::to_lowercase);
+        let zip = extension.as_deref() == Some(ZIP_EXTENSION);
+        if !zip
+            && extension
+                .as_deref()
+                .is_some_and(|extension| ARCHIVE_EXTENSIONS.contains(&extension))
         {
             print_warning(
                 progress_bar,
@@ -535,8 +544,10 @@ async fn merge_game(
             );
             return Ok(false);
         }
-        sources.push((rom, source));
+        sources.push((rom, source, zip));
     }
+    let tmp_directory = create_tmp_directory(connection).await?;
+    let compression = get_archive_compression(connection, &ArchiveType::Zip, Some(system.id)).await;
 
     let mut entries: Vec<(String, u64, String)> = if parent_path.is_file() {
         CommonRomfile::from_path(&parent_path)?
@@ -547,12 +558,22 @@ async fn merge_game(
     };
 
     let mut transaction = begin_transaction(connection).await;
-    for (rom, source) in &sources {
-        let (source_name, size, crc) = rom_entry(
-            &source.parse_archive(progress_bar, None).await?,
-            rom,
-            &source.path,
-        )?;
+    for (rom, source, zip) in &sources {
+        let (source_name, size, crc) = if *zip {
+            rom_entry(
+                &source.parse_archive(progress_bar, None).await?,
+                rom,
+                &source.path,
+            )?
+        } else {
+            // a loose file was matched on import, so it holds the DAT's CRC
+            let crc = rom
+                .crc
+                .as_ref()
+                .with_context(|| format!("\"{}\" has no CRC", rom.name))?
+                .to_lowercase();
+            (rom.name.clone(), rom.size as u64, crc)
+        };
         let mut destination_name = rom.name.clone();
         if entries
             .iter()
@@ -570,7 +591,7 @@ async fn merge_game(
                 parent_path.display(),
                 destination_name
             ),
-            None => {
+            None if *zip => {
                 copy_files_between_archives(
                     progress_bar,
                     &source.path,
@@ -579,6 +600,23 @@ async fn merge_game(
                     &[&destination_name],
                 )
                 .await?;
+                entries.push((destination_name, size, crc));
+            }
+            None => {
+                // staged under its entry name, which the archive takes from its path
+                let staged = tmp_directory.path().join(&destination_name);
+                copy_file(progress_bar, &source.path, &staged, true).await?;
+                CommonRomfile::from_path(&staged)?
+                    .to_archive(
+                        progress_bar,
+                        &tmp_directory.path(),
+                        &parent_path.parent().unwrap(),
+                        &parent.name,
+                        &ArchiveType::Zip,
+                        &compression,
+                        false,
+                    )
+                    .await?;
                 entries.push((destination_name, size, crc));
             }
         }
@@ -595,7 +633,7 @@ async fn merge_game(
 
     let mut source_ids: Vec<i64> = sources
         .iter()
-        .map(|(rom, _)| rom.romfile_id.unwrap())
+        .map(|(rom, _, _)| rom.romfile_id.unwrap())
         .collect();
     source_ids.sort_unstable();
     source_ids.dedup();
@@ -604,6 +642,17 @@ async fn merge_game(
     }
     prune_archive(&mut transaction, progress_bar, parent_romfile.unwrap().id).await?;
     commit_transaction(transaction).await;
+
+    // the loose files' game directory, once nothing is left in it
+    for (_, source, _) in sources.iter().filter(|(_, _, zip)| !zip) {
+        let directory = source.path.parent().unwrap();
+        if directory
+            .read_dir()
+            .is_ok_and(|mut entries| entries.next().is_none())
+        {
+            remove_directory(progress_bar, &directory, true).await?;
+        }
+    }
     Ok(true)
 }
 
