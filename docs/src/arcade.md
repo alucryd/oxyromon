@@ -20,6 +20,20 @@ Arcade systems accept uncompressed files, ZIP and CHD.
 `PREFER_FORMAT` takes only `ORIGINAL` and `ZIP` for them.
 Arcade games stored as archives stay as they are in the [directory layout](directory-layout.md).
 
+### Adopting merged sets in place
+
+If you already have a merged arcade ZIP collection (for example, from RomVault or ClrMamePro, including Zstandard-compressed ZIPs) stored beneath the system's or global `ROM_DIRECTORY`, you can adopt it directly with [`import-roms`](commands/import-roms.md) `--in-place` instead of extracting and re-merging every archive:
+
+```sh
+oxyromon import-roms -s "FBNeo" --in-place /path/to/rom/directory
+```
+
+`--in-place` requires `-s` matching a single Split or Merged arcade system. It stream-verifies every ZIP member's decompressed bytes against all DAT hashes (CRC32, MD5, and SHA1) in memory without writing temporary files, and registers parent, clone, and BIOS ROMs directly against their existing ZIP paths. When clone ROMs are adopted inside a parent's ZIP, the system's merging strategy updates from `Split` to `Merged` automatically.
+
+Incomplete sets, extra unmatched members, and conflicts are reported as warnings without falling back to loose extraction. Re-running `--in-place` skips already-registered archives cleanly; pass `--force` to re-verify a replaced archive and update or clear stale ROM links.
+
+Once adopted, each ZIP is an ordinary managed oxyROMon file: [`sort-roms`](commands/sort-roms.md) will move or rename it into the expected layout (and generate clone stubs when `ARCADE_CLONE_STUBS` is enabled), and [`rebuild-roms`](commands/rebuild-roms.md) can rebuild or split it normally. `PREFER_FORMAT` auto-conversion is skipped during `--in-place` adoption so existing archives remain untouched.
+
 ## Sorting
 
 Arcade systems sort by set type instead of region.

@@ -13,4 +13,5 @@ Options:
   -u, --unattended <MODE>  Handle ROM files that require human intervention (skip: skip, first: auto-select first match) [default: none] [possible values: none, skip, first]
   -x, --extract            Extract top-level archives before importing their contents
   -a, --as-is              Import ROM files as-is without converting them
+      --in-place           Adopt existing merged arcade ZIPs inside ROM_DIRECTORY without extracting them
   -h, --help               Print help

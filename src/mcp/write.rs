@@ -230,7 +230,7 @@ impl OxyromonMcp {
     }
 
     #[tool(
-        description = "Hash ROM files (or directories of them) and match them against the catalog, importing the matches. Unambiguous files import silently; `unattended` decides between skipping and auto-picking for ambiguous ones.",
+        description = "Hash ROM files (or directories of them) and match them against the catalog, importing the matches. Unambiguous files import silently; `unattended` decides between skipping and auto-picking for ambiguous ones, and `in_place` adopts existing arcade ZIPs already inside ROM_DIRECTORY without extracting them.",
         annotations(read_only_hint = false, idempotent_hint = true)
     )]
     async fn import_roms(
@@ -266,6 +266,9 @@ impl OxyromonMcp {
         }
         if params.extract.unwrap_or(false) {
             argv.push("--extract".to_string());
+        }
+        if params.in_place.unwrap_or(false) {
+            argv.push("--in-place".to_string());
         }
 
         let system_id = system.as_ref().map(|system| system.id);

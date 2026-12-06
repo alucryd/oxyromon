@@ -11,6 +11,7 @@ Files needing a choice, such as JB folders or ambiguous matches, prompt by defau
 
 Consoles accept every No-Intro and Redump format, 7Z, ZIP, CHD, CIA, CSO, NSZ, ORE, RVZ, WUX, ZSO, [JB folders](../ps3.md) and [Wii U title folders](../wii-u.md#updates-and-dlc).
 Arcade systems accept uncompressed files, ZIP and CHD.
+With `--in-place` (requires `-s` matching a single Split or Merged arcade system), existing merged arcade ZIPs already stored beneath the system's or global `ROM_DIRECTORY` are stream-verified and registered where they sit instead of being extracted to split; once adopted they behave as ordinary managed files for `sort-roms` and `rebuild-roms`. Pass `--force` with `--in-place` to re-verify an already-registered archive and refresh its ROM links. See [Arcade](../arcade.md#adopting-merged-sets-in-place).
 A PS3 system update is imported as [PlayStation 3](../ps3.md#rebuilding-the-redump-iso) describes.
 
 ```text

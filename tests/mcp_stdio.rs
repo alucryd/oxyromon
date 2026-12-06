@@ -348,3 +348,119 @@ fn read_only_hides_and_refuses_the_write_tools() {
     }
     client.close();
 }
+
+#[test]
+fn import_roms_in_place_over_mcp() {
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    let mut client = Client::spawn(&[]);
+    let work = TempDir::new().expect("temp work directory");
+    let rom_dir = work.path().join("roms");
+    std::fs::create_dir_all(&rom_dir).unwrap();
+
+    let set_dir = client.call(
+        "set_setting",
+        json!({"key": "ROM_DIRECTORY", "value": rom_dir.to_str().unwrap()}),
+    );
+    assert_ne!(
+        set_dir["isError"].as_bool(),
+        Some(true),
+        "{}",
+        text(&set_dir)
+    );
+
+    let payload = b"mcp-in-place-bios-rom-bytes";
+    let crc = format!("{:08x}", crc32fast::hash(payload));
+    let dat_xml = format!(
+        r#"<?xml version="1.0"?>
+<!DOCTYPE datafile PUBLIC "-//Logiqx//DTD ROM Management Datafile//EN" "http://www.logiqx.com/Dats/datafile.dtd">
+<datafile>
+	<header>
+		<name>MCP Arcade</name>
+		<description>MCP Arcade</description>
+		<version>20261206</version>
+		<date>20261206</date>
+		<author>Test</author>
+	</header>
+	<machine name="bios" isbios="yes">
+		<description>Test BIOS</description>
+		<rom name="bios.rom" size="{}" crc="{crc}" status="verified" />
+	</machine>
+</datafile>
+"#,
+        payload.len()
+    );
+    let dat_path = work.path().join("mcp_arcade.dat");
+    std::fs::write(&dat_path, dat_xml).unwrap();
+
+    let imported_dat = client.call(
+        "import_dats",
+        json!({"paths": [dat_path.to_str().unwrap()], "arcade": true}),
+    );
+    assert_ne!(
+        imported_dat["isError"].as_bool(),
+        Some(true),
+        "{}",
+        text(&imported_dat)
+    );
+
+    let systems = client.call("list_systems", json!({}));
+    let system_id = systems["structuredContent"]["systems"][0]["id"]
+        .as_i64()
+        .expect("system id");
+
+    let bios_zip = rom_dir.join("bios.zip");
+    {
+        let file = std::fs::File::create(&bios_zip).unwrap();
+        let mut writer = ZipWriter::new(file);
+        writer
+            .start_file(
+                "bios.rom",
+                SimpleFileOptions::default().compression_method(CompressionMethod::Zstd),
+            )
+            .unwrap();
+        writer.write_all(payload).unwrap();
+        writer.finish().unwrap();
+    }
+
+    // Missing system_id must fail
+    let missing_sys = client.call(
+        "import_roms",
+        json!({"paths": [bios_zip.to_str().unwrap()], "in_place": true}),
+    );
+    assert_eq!(missing_sys["isError"].as_bool(), Some(true));
+
+    // Conflicting extract: true + in_place: true must fail clap validation
+    let conflict = client.call(
+        "import_roms",
+        json!({
+            "paths": [bios_zip.to_str().unwrap()],
+            "system_id": system_id,
+            "in_place": true,
+            "extract": true
+        }),
+    );
+    assert_eq!(conflict["isError"].as_bool(), Some(true));
+
+    // Valid in_place adoption succeeds over MCP
+    let adopted = client.call(
+        "import_roms",
+        json!({
+            "paths": [bios_zip.to_str().unwrap()],
+            "system_id": system_id,
+            "in_place": true
+        }),
+    );
+    assert_ne!(
+        adopted["isError"].as_bool(),
+        Some(true),
+        "{}",
+        text(&adopted)
+    );
+
+    let detail = client.call("get_system", json!({"system_id": system_id}));
+    assert_eq!(detail["structuredContent"]["games_complete"], 1);
+    assert_eq!(detail["structuredContent"]["games_total"], 1);
+    client.close();
+}
