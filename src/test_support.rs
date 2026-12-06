@@ -591,3 +591,48 @@ impl TestEnv {
         }
     }
 }
+
+/// Computes `(size, crc32_hex, md5_hex, sha1_hex)` for `data`.
+pub fn rom_hashes(data: &[u8]) -> (usize, String, String, String) {
+    use digest::Digest;
+    let crc = format!("{:08x}", crc32fast::hash(data));
+    let md5 = super::common::to_hex(&md5::Md5::digest(data));
+    let sha1 = super::common::to_hex(&sha1::Sha1::digest(data));
+    (data.len(), crc, md5, sha1)
+}
+
+/// Appends 4 bytes to `prefix` so the IEEE CRC-32 of the result equals `target_crc`.
+pub fn with_target_crc32(prefix: &[u8], target_crc: u32) -> Vec<u8> {
+    let mut table = [0u32; 256];
+    for (i, slot) in table.iter_mut().enumerate() {
+        let mut c = i as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+        }
+        *slot = c;
+    }
+    let mut state = !target_crc;
+    let mut indices = [0u8; 4];
+    for slot in indices.iter_mut().rev() {
+        let top = state >> 24;
+        let idx = table
+            .iter()
+            .position(|&entry| (entry >> 24) == top)
+            .unwrap();
+        *slot = idx as u8;
+        state = (state ^ table[idx]) << 8;
+    }
+    let mut s = !crc32fast::hash(prefix);
+    let mut out = prefix.to_vec();
+    for idx in indices {
+        let byte = (s as u8) ^ idx;
+        out.push(byte);
+        s = (s >> 8) ^ table[idx as usize];
+    }
+    assert_eq!(crc32fast::hash(&out), target_crc);
+    out
+}

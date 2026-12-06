@@ -1017,8 +1017,10 @@ pub async fn find_games_by_system_id_paged(
     .unwrap_or_else(|_| panic!("Error while finding games with system id {}", system_id))
 }
 
-#[cfg(any(test, feature = "mcp"))]
 pub async fn find_games_by_ids(connection: &mut SqliteConnection, ids: &[i64]) -> Vec<Game> {
+    if ids.is_empty() {
+        return vec![];
+    }
     let sql = format!(
         "
         SELECT *

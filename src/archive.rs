@@ -4,7 +4,7 @@ use super::mimetype::*;
 use super::model::*;
 use super::progress::*;
 use super::util::*;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use indicatif::ProgressBar;
 use sevenz_rust2::encoder_options::{Lzma2Options, ZstandardOptions};
 use sevenz_rust2::{
@@ -483,7 +483,7 @@ pub async fn get_version() -> Result<String> {
     Ok(String::from("built-in"))
 }
 
-fn type_of(path: &Path) -> Result<ArchiveType> {
+pub(crate) fn type_of(path: &Path) -> Result<ArchiveType> {
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
@@ -496,7 +496,8 @@ fn type_of(path: &Path) -> Result<ArchiveType> {
 /// itself or, as merged arcade sets file a clone's ROM whose name its parent
 /// already uses, under `<clone>/<name>`. Every archive lookup goes through this,
 /// so in any archive `<folder>/<name>` is a candidate for a ROM named `<name>`;
-/// `rom_entries` and `check-roms` tell same-name candidates apart by CRC.
+/// `rom_entries` and `resolve_rom_entry` tell same-name candidates apart by
+/// size, CRC32, MD5/SHA1, and game folder.
 pub fn entry_matches(entry: &str, name: &str) -> bool {
     entry == name
         || entry
@@ -511,19 +512,200 @@ pub fn crc_matches(rom: &Rom, crc: &str) -> bool {
         .is_some_and(|rom_crc| rom_crc.eq_ignore_ascii_case(crc))
 }
 
+/// Whether `rom` matches a decompressed payload's size and every hash field
+/// present on `rom` (CRC32, MD5, SHA1, case-insensitive).
+pub fn rom_matches_hashes(
+    rom: &Rom,
+    size: u64,
+    crc: &str,
+    md5: Option<&str>,
+    sha1: Option<&str>,
+) -> bool {
+    if rom.size < 0 || size != rom.size as u64 {
+        return false;
+    }
+    if let Some(expected) = rom.crc.as_deref()
+        && !expected.eq_ignore_ascii_case(crc)
+    {
+        return false;
+    }
+    if let Some(expected) = rom.md5.as_deref()
+        && !md5.is_some_and(|actual| expected.eq_ignore_ascii_case(actual))
+    {
+        return false;
+    }
+    if let Some(expected) = rom.sha1.as_deref()
+        && !sha1.is_some_and(|actual| expected.eq_ignore_ascii_case(actual))
+    {
+        return false;
+    }
+    true
+}
+
 /// The entries holding `rom`, its exact name first. Several can match in a
-/// merged set, which then tells them apart by CRC.
+/// merged set, which then tells them apart by size and CRC.
 pub fn rom_entries(entries: &[(String, u64, String)], rom: &Rom) -> Vec<(String, u64, String)> {
     let mut entries: Vec<(String, u64, String)> = entries
         .iter()
         .filter(|(path, _, _)| entry_matches(path, &rom.name))
         .cloned()
         .collect();
+    if entries.len() > 1
+        && rom.size >= 0
+        && entries.iter().any(|(_, size, _)| *size == rom.size as u64)
+    {
+        entries.retain(|(_, size, _)| *size == rom.size as u64);
+    }
     if entries.len() > 1 && entries.iter().any(|(_, _, crc)| crc_matches(rom, crc)) {
         entries.retain(|(_, _, crc)| crc_matches(rom, crc));
     }
     entries.sort_by_key(|(path, _, _)| path != &rom.name);
     entries
+}
+
+/// List entries as `(path, size, crc)`, the CRC as eight lowercase hex digits.
+pub async fn parse_archive_entries<P: AsRef<Path>>(path: P) -> Result<Vec<(String, u64, String)>> {
+    parse(path).await
+}
+
+/// Whether an archive entry `(path, size, crc)` in `archive_path` matches
+/// `rom`'s size, CRC32, and (when present on `rom`) MD5 and SHA1.
+pub async fn archive_entry_matches_rom<P: AsRef<Path>>(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    archive_path: P,
+    entry: &(String, u64, String),
+    rom: &Rom,
+) -> Result<bool> {
+    let (entry_path, size, crc) = entry;
+    if rom.size < 0 || *size != rom.size as u64 {
+        return Ok(false);
+    }
+    if rom.crc.is_some() && !crc_matches(rom, crc) {
+        return Ok(false);
+    }
+    if rom.md5.is_none() && rom.sha1.is_none() {
+        return Ok(true);
+    }
+    let archive_path = archive_path.as_ref();
+    let archive_romfile = ArchiveRomfile {
+        romfile: CommonRomfile::from_path(&archive_path)?,
+        path: entry_path.clone(),
+        archive_type: type_of(archive_path)?,
+        size: *size,
+        crc: crc.clone(),
+    };
+    let tmp_directory = create_tmp_directory(connection).await?;
+    let extracted = archive_romfile
+        .to_common(progress_bar, &tmp_directory)
+        .await?;
+    let hashes = hash_file_multi(
+        &extracted.path,
+        progress_bar,
+        false,
+        rom.md5.is_some(),
+        rom.sha1.is_some(),
+    )
+    .await?;
+    if hashes.size != *size {
+        return Ok(false);
+    }
+    Ok(rom_matches_hashes(
+        rom,
+        hashes.size,
+        crc,
+        hashes.md5.as_deref(),
+        hashes.sha1.as_deref(),
+    ))
+}
+
+/// Resolve the exact archive entry for `rom` using size, CRC32, MD5/SHA1
+/// disambiguation when multiple candidates collide, and `<game_name>/<rom.name>`
+/// preference.
+pub async fn resolve_rom_entry<P: AsRef<Path>>(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    path: P,
+    entries: &[(String, u64, String)],
+    rom: &Rom,
+    game_name: Option<&str>,
+) -> Result<(String, u64, String)> {
+    let path = path.as_ref();
+    let mut candidates: Vec<(String, u64, String)> = entries
+        .iter()
+        .filter(|(entry_path, _, _)| entry_matches(entry_path, &rom.name))
+        .cloned()
+        .collect();
+    if candidates.is_empty() {
+        bail!("Failed to find \"{}\" in \"{}\"", rom.name, path.display());
+    }
+
+    if candidates.len() > 1 {
+        if rom.size < 0 {
+            bail!(
+                "Size mismatch for \"{}\" in \"{}\"",
+                rom.name,
+                path.display()
+            );
+        }
+        candidates.retain(|(_, size, _)| *size == rom.size as u64);
+        if candidates.is_empty() {
+            bail!(
+                "Size mismatch for \"{}\" in \"{}\"",
+                rom.name,
+                path.display()
+            );
+        }
+    }
+
+    if candidates.len() > 1 && rom.crc.is_some() {
+        candidates.retain(|(_, _, crc)| crc_matches(rom, crc));
+        if candidates.is_empty() {
+            bail!(
+                "CRC mismatch for \"{}\" in \"{}\"",
+                rom.name,
+                path.display()
+            );
+        }
+    }
+
+    if candidates.len() > 1 && (rom.md5.is_some() || rom.sha1.is_some()) {
+        let mut matched = Vec::new();
+        for candidate in candidates {
+            if archive_entry_matches_rom(connection, progress_bar, path, &candidate, rom).await? {
+                matched.push(candidate);
+            }
+        }
+        candidates = matched;
+        if candidates.is_empty() {
+            bail!(
+                "Hash mismatch for \"{}\" in \"{}\"",
+                rom.name,
+                path.display()
+            );
+        }
+    }
+
+    if candidates.len() > 1 {
+        let game_scoped = game_name.map(|g| format!("{g}/{}", rom.name));
+        candidates.sort_by(|(a, _, _), (b, _, _)| {
+            let rank = |p: &str| {
+                if game_scoped.as_deref() == Some(p) {
+                    0u8
+                } else if p == rom.name {
+                    1u8
+                } else {
+                    2u8
+                }
+            };
+            rank(a).cmp(&rank(b)).then_with(|| a.cmp(b))
+        });
+    }
+
+    candidates
+        .into_iter()
+        .next()
+        .with_context(|| format!("Failed to find \"{}\" in \"{}\"", rom.name, path.display()))
 }
 
 /// The entry holding `rom`, failing when `archive` has none.

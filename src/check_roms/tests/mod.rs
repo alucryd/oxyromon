@@ -1,6 +1,7 @@
 mod test_check_by_name;
 mod test_cso;
 mod test_iso_chd;
+mod test_merged_member_resolution;
 mod test_multiple_tracks_chd;
 mod test_multiple_tracks_ore;
 mod test_nus;

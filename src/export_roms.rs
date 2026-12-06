@@ -1,5 +1,8 @@
 use super::archive;
-use super::archive::{ArchiveCompression, AsArchive, ToArchive};
+use super::archive::{
+    ArchiveCompression, ArchiveRomfile, AsArchive, ToArchive, parse_archive_entries,
+    resolve_rom_entry, type_of as archive_type_of,
+};
 use super::chd::{ChdType, ToChd, ToRdsk, ToRiff};
 use super::common::*;
 use super::config::*;
@@ -20,14 +23,14 @@ use super::wux::{
     is_nus_title, is_tmd_name, to_plain_wua, write_missing_h3,
 };
 use super::xso::{AsXso, ToXso, XsoType};
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use indexmap::map::IndexMap;
 use indicatif::ProgressBar;
 use rayon::prelude::*;
 use sqlx::sqlite::SqliteConnection;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem::drop;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -694,30 +697,63 @@ async fn to_archive(
     }
 
     // export archives
+    let mut copied_romfile_ids: HashSet<i64> = HashSet::new();
+    let mut entries_by_romfile_id: HashMap<i64, Vec<(String, u64, String)>> = HashMap::new();
     for roms in archives.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
         for rom in roms {
             let game = games_by_id.get(&rom.game_id).unwrap();
             let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-            let archive_romfile = romfile
-                .as_common(connection)
-                .await?
-                .as_archive(progress_bar, Some(rom))
-                .await?
-                .pop()
-                .unwrap();
+            let common_romfile = romfile.as_common(connection).await?;
+            let source_archive_type = archive_type_of(&common_romfile.path)?;
             // skip archives that are the same type
-            if archive_romfile.archive_type == archive_type {
-                copy_file(
-                    progress_bar,
-                    &archive_romfile.romfile.path,
-                    &destination_directory.join(archive_romfile.romfile.path.file_name().unwrap()),
-                    false,
-                )
-                .await?;
+            if source_archive_type == archive_type {
+                if copied_romfile_ids.insert(romfile.id) {
+                    copy_file(
+                        progress_bar,
+                        &common_romfile.path,
+                        &destination_directory.join(common_romfile.path.file_name().unwrap()),
+                        false,
+                    )
+                    .await?;
+                }
                 continue;
             }
-            archive_romfile
+            let entries = match entries_by_romfile_id.entry(romfile.id) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(parse_archive_entries(&common_romfile.path).await?)
+                }
+            };
+            let (entry_path, size, crc) = resolve_rom_entry(
+                connection,
+                progress_bar,
+                &common_romfile.path,
+                entries,
+                rom,
+                Some(game.name.as_str()),
+            )
+            .await?;
+            let archive_romfile = ArchiveRomfile {
+                romfile: common_romfile,
+                path: entry_path,
+                archive_type: source_archive_type,
+                size,
+                crc,
+            };
+            let extracted = archive_romfile
+                .to_common(progress_bar, &tmp_directory)
+                .await?;
+            let target_path = tmp_directory.path().join(&rom.name);
+            let extracted = if extracted.path != target_path {
+                if let Some(parent) = target_path.parent() {
+                    create_directory(progress_bar, &parent, true).await?;
+                }
+                extracted.rename(progress_bar, &target_path, true).await?
+            } else {
+                extracted
+            };
+            extracted
                 .to_archive(
                     progress_bar,
                     &tmp_directory.path(),
@@ -728,6 +764,7 @@ async fn to_archive(
                     solid,
                 )
                 .await?;
+            extracted.delete(progress_bar, true).await?;
         }
     }
 
@@ -2172,6 +2209,9 @@ async fn to_original(
             .collect();
         // extracted there first: a merged arcade set can file a ROM under `<clone>/`
         let tmp_directory = create_tmp_directory(connection).await?;
+        let common_romfile = romfile.as_common(connection).await?;
+        let archive_type = archive_type_of(&common_romfile.path)?;
+        let entries = parse_archive_entries(&common_romfile.path).await?;
         for rom in &roms {
             let game = games_by_id.get(&rom.game_id).unwrap();
             let destination_directory = if system.arcade || nus_title {
@@ -2187,19 +2227,26 @@ async fn to_original(
                 destination_directory.join(&rom.name),
                 &romfile.path,
             )?;
-            romfile
-                .as_common(connection)
-                .await?
-                .as_archive(progress_bar, Some(rom))
-                .await?
-                .first()
-                .with_context(|| {
-                    format!("Failed to find \"{}\" in \"{}\"", rom.name, romfile.path)
-                })?
-                .to_common(progress_bar, &tmp_directory)
-                .await?
-                .rename(progress_bar, &destination_directory.join(&rom.name), true)
-                .await?;
+            let (entry_path, size, crc) = resolve_rom_entry(
+                connection,
+                progress_bar,
+                &common_romfile.path,
+                &entries,
+                rom,
+                Some(game.name.as_str()),
+            )
+            .await?;
+            ArchiveRomfile {
+                romfile: common_romfile.clone(),
+                path: entry_path,
+                archive_type,
+                size,
+                crc,
+            }
+            .to_common(progress_bar, &tmp_directory)
+            .await?
+            .rename(progress_bar, &destination_directory.join(&rom.name), true)
+            .await?;
         }
     }
 

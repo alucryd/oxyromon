@@ -661,6 +661,78 @@ pub fn hash_reader<R: Read + ?Sized>(
     Ok((hash, size))
 }
 
+/// Hashes and byte count computed from a file in a single sequential read.
+pub struct FileHashes {
+    pub size: u64,
+    pub crc: Option<String>,
+    pub md5: Option<String>,
+    pub sha1: Option<String>,
+}
+
+/// Compute any requested subset of CRC32, MD5, and SHA1 for `path` in a single
+/// sequential read pass, advancing `progress_bar` once.
+pub async fn hash_file_multi<P: AsRef<Path>>(
+    path: P,
+    progress_bar: &ProgressBar,
+    need_crc: bool,
+    need_md5: bool,
+    need_sha1: bool,
+) -> Result<FileHashes> {
+    let path = path.as_ref().to_path_buf();
+    let bar = progress_bar.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut file = open_file_sync(&path)?;
+        let total_size = file.metadata()?.len();
+        if !need_crc && !need_md5 && !need_sha1 {
+            return Ok(FileHashes {
+                size: total_size,
+                crc: None,
+                md5: None,
+                sha1: None,
+            });
+        }
+        bar.reset();
+        bar.set_style(get_bytes_progress_style());
+        bar.set_length(total_size);
+        bar.set_message("Computing hashes");
+
+        let mut crc = need_crc.then(Crc32::new);
+        let mut md5 = need_md5.then(Md5::new);
+        let mut sha1 = need_sha1.then(Sha1::new);
+
+        let mut buf = [0u8; 64 * 1024];
+        let mut size: u64 = 0;
+        loop {
+            let read = file.read(&mut buf).context("Failed to read file")?;
+            if read == 0 {
+                break;
+            }
+            let chunk = &buf[..read];
+            if let Some(ref mut hasher) = crc {
+                Digest::update(hasher, chunk);
+            }
+            if let Some(ref mut hasher) = md5 {
+                Digest::update(hasher, chunk);
+            }
+            if let Some(ref mut hasher) = sha1 {
+                Digest::update(hasher, chunk);
+            }
+            size += read as u64;
+            bar.inc(read as u64);
+        }
+
+        bar.set_message("");
+        Ok(FileHashes {
+            size,
+            crc: crc.map(|h| to_hex(&h.finalize())),
+            md5: md5.map(|h| to_hex(&h.finalize())),
+            sha1: sha1.map(|h| to_hex(&h.finalize())),
+        })
+    })
+    .await
+    .context("Hash task failed")?
+}
+
 /// The algorithm to verify `rom` with, picked from whichever checksum the
 /// database holds for it.
 pub fn get_hash_algorithm(rom: &Rom) -> Result<HashAlgorithm> {
