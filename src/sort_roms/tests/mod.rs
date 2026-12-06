@@ -8,6 +8,7 @@ mod test_all_regions_from_matches;
 mod test_legacy_row_keeps_global_directory;
 mod test_merged;
 mod test_merged_clone_stubs;
+mod test_merged_clone_stubs_unmerged_clone;
 mod test_one_region_from_db;
 mod test_one_region_from_matches;
 mod test_order_no_prefer_parents_clone_vs_clone;

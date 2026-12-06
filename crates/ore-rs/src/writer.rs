@@ -895,6 +895,7 @@ impl Drop for StoreBatch {
 // A Wii U disc, laid out by wiiu's plan, or eShop title
 mod ps3_disc;
 mod psn_package;
+mod vita_card;
 mod wiiu_disc;
 pub use psn_package::is_psn_folder;
 pub use wiiu_disc::is_title_folder;
@@ -927,6 +928,9 @@ fn encode(
     }
     if options.platform.is_none() && ps3_disc::is_ps3(input) {
         return ps3_disc::encode(input, part, options, keys, store, progress);
+    }
+    if matches!(options.platform, None | Some("vita")) && vita_card::card_offset(input).is_some() {
+        return vita_card::encode(input, part, options, store, progress);
     }
     let mut iso = Iso::open(input)?;
     let size = iso.size();

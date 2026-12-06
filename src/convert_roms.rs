@@ -16,6 +16,7 @@ use super::ore::{
 use super::progress::*;
 use super::prompt::*;
 use super::ps3;
+use super::psv::AsPsv;
 use super::rvz::{AsRvz, RvzCompressionAlgorithm, ToRvz};
 use super::transcode::*;
 use super::util::*;
@@ -525,11 +526,22 @@ async fn to_archive(
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[ZSO_EXTENSION]);
 
     // partition archives
-    let (archives, roms_by_game_id) = partition_games_by_extensions(
+    let (archives, mut roms_by_game_id) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[SEVENZIP_EXTENSION, ZIP_EXTENSION],
     );
+
+    // a PS Vita card's image behind a PSV or VCI header is no original to
+    // archive under its image's name; a BlackFin dump, also a .psv, is
+    roms_by_game_id.retain(|_, roms| {
+        roms.iter().all(|rom| {
+            let path = Path::new(&romfiles_by_id[&rom.romfile_id.unwrap()].path);
+            let extension = path.extension().and_then(|extension| extension.to_str());
+            !matches!(extension, Some(PSV_EXTENSION | VCI_EXTENSION))
+                || Path::new(&rom.name).extension().and_then(|e| e.to_str()) == extension
+        })
+    });
 
     // convert CHDs
     for roms in chds.values() {
@@ -989,6 +1001,10 @@ async fn to_archive(
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let ore_romfile = romfile.as_common(&mut transaction).await?.as_ore()?;
+        // as a PSV or VCI dump is, an ORE of one is no image to archive
+        if ore_romfile.is_headered_card()? {
+            continue;
+        }
         let directory = ore_romfile.romfile.path.parent().unwrap();
         // the game's other OREs, a disk each, for a game of several
         let mut others: Vec<(i64, OreRomfile)> = Vec::new();
@@ -4583,19 +4599,39 @@ async fn to_original(
             } else {
                 ore_romfile.to_iso(progress_bar, &directory).await?.romfile
             };
-            if check_and_persist(
-                &mut transaction,
-                progress_bar,
-                &[rom],
-                &ore_romfile.romfile,
-                &original,
-                romfile.id,
-                check,
-                false,
-                false,
-            )
-            .await?
-            {
+            // a game card's dump holding its ROM, an image, behind a header
+            // is checked by the image
+            let persisted = match original.clone().as_psv() {
+                Ok(psv_romfile) => {
+                    check_and_persist(
+                        &mut transaction,
+                        progress_bar,
+                        &[rom],
+                        &ore_romfile.romfile,
+                        &psv_romfile,
+                        romfile.id,
+                        check,
+                        false,
+                        false,
+                    )
+                    .await?
+                }
+                Err(_) => {
+                    check_and_persist(
+                        &mut transaction,
+                        progress_bar,
+                        &[rom],
+                        &ore_romfile.romfile,
+                        &original,
+                        romfile.id,
+                        check,
+                        false,
+                        false,
+                    )
+                    .await?
+                }
+            };
+            if persisted {
                 commit_transaction(transaction).await;
             }
             continue;

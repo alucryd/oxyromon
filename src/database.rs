@@ -3374,6 +3374,9 @@ pub async fn find_orphan_romfiles(connection: &mut SqliteConnection) -> Vec<Romf
         )
         -- clone stubs hold no ROM: sort-roms keeps them
         AND rf.romfile_type != 3
+        -- trashed files hold none either: only emptying the trash deletes them
+        AND rf.path NOT LIKE '%/Trash/%'
+        AND rf.path NOT LIKE 'Trash/%'
         ORDER BY path
         ",
     )

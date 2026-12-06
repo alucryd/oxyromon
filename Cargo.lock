@@ -2474,6 +2474,7 @@ dependencies = [
  "oxyromon-rom-enclosure",
  "percent-encoding",
  "phf",
+ "psv-rs",
  "quick-xml",
  "rayon",
  "regex",
@@ -2758,6 +2759,18 @@ checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
 dependencies = [
  "ar_archive_writer",
  "cc",
+]
+
+[[package]]
+name = "psv-rs"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "console",
+ "indicatif",
+ "tempfile",
+ "test-support",
+ "thiserror",
 ]
 
 [[package]]
@@ -4364,6 +4377,10 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vita"
+version = "0.0.0"
 
 [[package]]
 name = "walkdir"

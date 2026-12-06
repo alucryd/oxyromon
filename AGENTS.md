@@ -156,7 +156,10 @@ run (chdman, ctrtool, gdidrop, nsz, Dolphin, wit, xdelta3, Flips, maxcso),
 published on its own and keeping its upstream's license — MIT for `cia-rs`, whose upstream shipped none. `wux-rs`
 follows wudd and Cemu instead, under wudd's GPL-3.0+, and ships no key. `ird-rs`
 rebuilds Redump's PS3 ISOs from a JB folder and its IRD and extracts them back,
-oxyROMon's own, under GPL-3.0+, and ships no key either. `ore-rs`
+oxyROMon's own, under GPL-3.0+, and ships no key either. `psv-rs`
+reads PS Vita game card dumps (PSVgameSD, VCI, BlackFin), takes a PSV or VCI
+header off and puts it back, and extracts a card's files, oxyROMon's own,
+under GPL-3.0+, petra (GPL-3.0-only) its reference but never its source. `ore-rs`
 is oxyROMon's own format, ORE 1.0, specified in `crates/ore-rs/SPEC.md`,
 published as `oxyromon-rom-enclosure`, `ore-rs` being taken on crates.io,
 its library still `ore_rs` (`cargo test -p oxyromon-rom-enclosure`),
@@ -166,7 +169,7 @@ for its reader, what it builds without its default `write` feature, MIT OR
 Apache-2.0 file by file (SPDX headers), so smelt can be linked anywhere:
 keep GPL code, and code ported from GPL projects, out of those files;
 used by oxyromon for GameCube, Wii, Wii U, PlayStation 2 and PSP discs, Wii U
-eShop titles, CDs, GD-ROMs and cartridge ROMs,
+eShop titles, CDs, GD-ROMs, cartridge ROMs and PS Vita game cards,
 an ORE a disc. Every crate follows these, and a new one must too:
 
 - **Library first, CLI behind a default `cli` feature.** oxyromon depends on a
@@ -228,7 +231,10 @@ TMDs, tickets, keys, the WUD and WUX image and a disc's layout, embedded by
 `wux-rs` and `ore-rs`, under its GPL-3.0+, which only ore-rs's writer
 embeds, and `ps3`, the PS3 disc model, its regions, their encryption, the
 disc key and the Joliet file system, embedded by `ird-rs` and `ore-rs`,
-MIT OR Apache-2.0 so that ore-rs's reader may put a disc's encryption back.
+MIT OR Apache-2.0 so that ore-rs's reader may put a disc's encryption back,
+and `vita`, the PS Vita game card's header, partitions, the regions unique to
+each card and its exFAT file system, embedded by `psv-rs` and `ore-rs`, MIT
+OR Apache-2.0 so that ore-rs's reader may embed it too.
 Each format crate embeds it, so that the crate it publishes
 holds a copy and stands alone:
 

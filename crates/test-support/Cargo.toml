@@ -3,7 +3,7 @@ name = "test-support"
 version = "0.0.0"
 edition.workspace = true
 rust-version.workspace = true
-description = "Synthetic discs and titles for the format crates' tests: GameCube and Wii discs under one feature, Wii U discs and NUS titles under another, PlayStation 3 discs and their IRDs under a third"
+description = "Synthetic discs and titles for the format crates' tests: GameCube and Wii discs under one feature, Wii U discs and NUS titles under another, PlayStation 3 discs and their IRDs under a third, PlayStation Vita game cards under a fourth"
 # The gcwii family ports Dolphin's junk generator and Wii hashing, GPL-2.0
 # or later; the wiiu family is that crate's disc model, GPL-3.0 or later
 license = "GPL-2.0-or-later AND GPL-3.0-or-later"
@@ -30,3 +30,5 @@ wiiu = ["dep:sha1"]
 # The synthetic PlayStation 3 disc and its IRD, as ird-rs and oxyromon are
 # tested on them
 ps3 = ["dep:crc32fast", "dep:flate2", "dep:md-5", "dep:ps3"]
+# The synthetic PlayStation Vita game card, as psv-rs is tested on it
+vita = []

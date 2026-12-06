@@ -653,7 +653,7 @@ impl OxyromonMcp {
     }
 
     #[tool(
-        description = "Forget ROM-file records whose files are gone (missing), records no ROM references (orphan), the Trash directories' files (trash), or files oxyromon does not know in the ROM directories (foreign). Any of trash/foreign deletes files: needs confirm: true.",
+        description = "Forget ROM-file records whose files are gone (missing), records no ROM references outside the Trash (orphan), the Trash directories' files (trash), or files oxyromon does not know in the ROM directories (foreign). Any of trash/foreign deletes files: needs confirm: true.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn purge_roms(

@@ -20,7 +20,7 @@ async fn test() {
         .unwrap();
     delete_game_by_name_and_system_id(&mut env.connection, "Test Game (USA, Europe)", system.id)
         .await;
-    let trashed = find_orphan_romfiles(&mut env.connection).await;
+    let trashed = find_romfiles_in_trash(&mut env.connection).await;
     assert_eq!(trashed.len(), 1);
     assert!(trashed[0].path.starts_with("Test System/Trash/"));
     assert_eq!(trashed[0].system_id, Some(system.id));

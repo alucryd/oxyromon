@@ -1,0 +1,11 @@
+# 0.1.0
+
+## Features
+
+- Added reading PlayStation Vita game card dumps, told apart by their first bytes: the image alone, the whole card as a BlackFin dumper writes it, and the image behind PSVgameSD's `PSV\0` header or a `VCI\0` one, each bounded by the image size its first sector gives
+- Added listing and extracting a card's files from its exFAT partitions, contiguous or chained through the FAT, the bytes past a file's valid data written as zeros, a broken or looping chain failing the extraction without leaving anything behind
+- Added taking a PSV or VCI header off, leaving the image alone as No-Intro's PSVgameSD DAT lists it, with what followed the image, and putting both back byte for byte
+- The card model, its header, partitions, the regions unique to each card and its exFAT file system, is `vita`, a crate embedded in the source, MIT OR Apache-2.0
+- Added a progress callback to the library API, reporting input bytes consumed
+- Added writing to `<output>.part`, renamed into place once complete, so a failed run leaves nothing behind
+- Added the `psvrs` CLI, which writes each PSV or VCI dump as its image with its header in a `.hdr` beside it and what followed it in a `.ftr`, each image with its `.hdr` back to its dump, and with `--extract` any dump's files to a folder, in oxyROMon's look, refusing to write over another output or an input; it sits behind the default `cli` feature

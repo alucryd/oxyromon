@@ -32,7 +32,7 @@ pub fn subcommand() -> Command {
             Arg::new("ORPHAN")
                 .short('o')
                 .long("orphan")
-                .help("Delete ROM files without an associated ROM from the database")
+                .help("Delete ROM files without an associated ROM from the database, outside the trash")
                 .required(false)
                 .action(ArgAction::SetTrue),
         )

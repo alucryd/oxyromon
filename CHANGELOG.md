@@ -3,6 +3,8 @@
 ## Features
 
 - `import-dats --into <SYSTEM>` adds the games of a supplement DAT to an existing system as custom games, which its official DAT updates keep, so the games that fill a gap in an incomplete DAT survive them; an update listing a custom game's ROM set again replaces it with the official game, and MCP's `import_dats` takes `into`
+- PS Vita game cards convert to and from ORE, as BlackFin, PSVgameSD or VCI dumps or images alone, each file of the card cut apart so that a store shares it; a dump with a header is matched by the image it holds, as the PSVgameSD DAT lists it, and comes back under its own extension
+- PS Vita game cards import against No-Intro's PSVgameSD DAT from a PSVgameSD or VCI dump, matched by the image behind its header and kept whole, as a `.psv` or `.vci` under its game's name; a BlackFin dump imports against the BlackFin DAT as it is, as before
 - `ARCADE_CLONE_STUBS` has `sort-roms` write an empty ZIP for each clone of a merged arcade set, beside its parent's, so that RetroArch lists the clones as well: MAME, HBMAME and FBNeo cores load them from their parent's ZIP
 - The web UI follows changes to the collection from anywhere, the command line and MCP over stdio included, a few seconds after they settle and at least every 30 seconds during a long job
 - The ORE cores workflow also builds the libretro cores' `.info` files with `ore` added, which RetroArch needs to offer a core an ORE
@@ -25,6 +27,10 @@
 - Fixed the web UI staying out of date once its event stream reconnects, as after the computer sleeps or the server restarts: it now refreshes what is on screen
 - Fixed DAT and IRD imports accepting system, game, ROM and disc-file names that climb out of the directory they belong in: a crafted DAT could write outside the managed tree, and such names now fail the import before anything is written
 - Fixed `sort-roms` moving the ORE of a Wii U update, DLC or eShop title, or of a PS3 JB folder, into a folder named after its game: it now stays at the system's root or in its 1G1R folder, as any ORE does
+- Fixed DAT ROM names whose folders a Windows tool separated with `\`, as No-Intro's NoNpDrm DAT does, being taken for one file name and their files stored flat with a `\` in their name: they read with `/`, ROMs already imported are renamed, and `sort-roms` moves their files into their folders
+- Fixed `INFER_CLONES` grouping every version of an update together, so 1G1R kept only the newest while the console installs each in turn: an update's version is now part of its title
+- Fixed `rebuild-roms -m MERGED` leaving out a parent or clone whose files are loose, as a merged ZIP imports them, so a clone listing a sibling's ROM as its own, as HBMAME's hacks do, kept its own files in a folder of its own; and `sort-roms` writing a clone stub for a clone whose files, CHDs aside, are not all in its parent's archive (#410)
+- Fixed `purge-roms --orphan` taking the files in the Trash for orphans, so it deleted them even when emptying the Trash was declined: only `--trash` deletes them now
 
 # 0.26.0
 

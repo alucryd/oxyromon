@@ -871,6 +871,16 @@ pub(crate) async fn sync_clone_stubs(
             .unique()
             .collect();
         let parent_roms = find_roms_with_romfile_by_game_ids(connection, &parent_ids).await;
+        // where each clone's own files are, CHDs aside
+        let clone_romfile_ids: HashMap<i64, Vec<Option<i64>>> = find_roms_with_romfile_by_game_ids(
+            connection,
+            &clones.iter().map(|game| game.id).collect::<Vec<i64>>(),
+        )
+        .await
+        .into_iter()
+        .filter(|rom| rom.parent_id.is_none() && !rom.disk)
+        .map(|rom| (rom.game_id, rom.romfile_id))
+        .into_group_map();
         let romfile_ids: Vec<i64> = parent_roms
             .iter()
             .filter_map(|rom| rom.romfile_id)
@@ -881,8 +891,8 @@ pub(crate) async fn sync_clone_stubs(
             .into_iter()
             .map(|romfile| (romfile.id, romfile))
             .collect();
-        // each parent's own archive, named after it, where it is now
-        let mut archives: HashMap<i64, PathBuf> = HashMap::new();
+        // each parent's own archive, named after it, its romfile and where it is now
+        let mut archives: HashMap<i64, (i64, PathBuf)> = HashMap::new();
         for rom in &parent_roms {
             let Some(romfile) = rom.romfile_id.and_then(|id| romfiles_by_id.get(&id)) else {
                 continue;
@@ -898,14 +908,24 @@ pub(crate) async fn sync_clone_stubs(
             {
                 continue;
             }
-            archives.insert(rom.game_id, romfile.as_common(connection).await?.path);
+            archives.insert(
+                rom.game_id,
+                (romfile.id, romfile.as_common(connection).await?.path),
+            );
         }
         for clone in clones {
             let parent = games_by_id[&clone.parent_id.unwrap()];
             if parent.sorting == Sorting::Ignored as i64 {
                 continue;
             }
-            if let Some(archive) = archives.get(&parent.id) {
+            if let Some((archive_id, archive)) = archives.get(&parent.id) {
+                // a stub launches the clone from its parent's archive alone
+                if clone_romfile_ids
+                    .get(&clone.id)
+                    .is_some_and(|ids| ids.iter().any(|id| *id != Some(*archive_id)))
+                {
+                    continue;
+                }
                 wanted.insert(archive.with_file_name(format!("{}.{}", clone.name, ZIP_EXTENSION)));
             }
         }
@@ -1028,8 +1048,9 @@ async fn sort_game<'a>(
 /// regions, languages, versions, release status and edition flags, so that
 /// `Game (USA)`, `Game (Europe) (Rev 1)` and `Game (Japan) (Premium Box)` share
 /// one, while `Game (USA) (Disc 2)` and `Game (USA) (Bonus Disc)` have their own.
-/// A name that doesn't follow No-Intro's convention is its own title. The
-/// edition flags left out of the title come with it, lowercased.
+/// An update keeps its version, each version being installed in turn. A name
+/// that doesn't follow No-Intro's convention is its own title. The edition
+/// flags left out of the title come with it, lowercased.
 fn get_title_and_editions(name: &str) -> (String, Vec<String>) {
     parse_title_and_editions(name).unwrap_or_else(|| (name.to_owned(), vec![]))
 }
@@ -1051,11 +1072,31 @@ fn get_search_term_title_and_editions(search_term: &str) -> (String, Vec<String>
 
 fn parse_title_and_editions(name: &str) -> Option<(String, Vec<String>)> {
     let parsed_name = NoIntroName::try_parse(name).ok()?;
+    // an update's versions install one after the other, so each is kept
+    let update = parsed_name
+        .iter()
+        .any(|token| matches!(token, NoIntroToken::Flag { flag: "Update", .. }));
     let mut title: Vec<String> = vec![];
     let mut editions: Vec<String> = vec![];
     for token in parsed_name.iter() {
         match token {
             NoIntroToken::Title(text) => title.push(text.to_lowercase()),
+            NoIntroToken::Version(versions) if update => {
+                for version in versions {
+                    title.push(
+                        format!(
+                            "({}{}{})",
+                            version.version_type,
+                            version.major,
+                            version
+                                .minor
+                                .map(|minor| format!(".{minor}"))
+                                .unwrap_or_default()
+                        )
+                        .to_lowercase(),
+                    );
+                }
+            }
             NoIntroToken::Media { media_type, number } => {
                 title.push(format!("({media_type} {number})").to_lowercase())
             }

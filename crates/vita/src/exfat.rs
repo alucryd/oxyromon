@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Reading an exFAT file system, as a game card's partitions hold one: its
+//! files, their sizes, and where their bytes lie, never their contents, so a
+//! host reads them however suits it.
+//!
+//! The root directory is followed through the FAT; every other directory
+//! and file through the FAT too, unless its stream flags it contiguous, as a
+//! card's are. Bytes past a file's valid data
+//! length read as zeros, whatever its clusters hold there.
+
+use std::collections::HashSet;
+use std::io::{self, Read, Seek, SeekFrom};
+
+const FILE: u8 = 0x85;
+const STREAM: u8 = 0xC0;
+const NAME: u8 = 0xC1;
+const DIRECTORY: u16 = 0x10;
+const NO_FAT_CHAIN: u8 = 0x02;
+const ENTRY: usize = 32;
+/// Directories deeper than this are refused, as a loop would nest forever.
+const DEPTH: usize = 64;
+
+/// A file of the file system.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct File {
+    /// Its path from the root, `/`-separated, without a leading `/`.
+    pub path: String,
+    /// Its size, the bytes past `valid` reading as zeros.
+    pub size: u64,
+    /// How many of its bytes its clusters hold.
+    pub valid: u64,
+    /// Where its `valid` bytes lie, as `(offset, length)` from the start of
+    /// the file system, in order.
+    pub extents: Vec<(u64, u64)>,
+}
+
+struct Volume {
+    /// The file system's size, which no file may exceed.
+    size: u64,
+    cluster: u64,
+    heap: u64,
+    count: u32,
+    fat: Vec<u32>,
+}
+
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
+
+fn read_at<R: Read + Seek>(reader: &mut R, at: u64, buf: &mut [u8]) -> io::Result<()> {
+    reader.seek(SeekFrom::Start(at))?;
+    reader.read_exact(buf)
+}
+
+impl Volume {
+    /// The clusters of a chain of `length` bytes, or of the whole chain when
+    /// `length` is `None`, as a directory's is followed.
+    fn clusters(&self, first: u32, contiguous: bool, length: Option<u64>) -> io::Result<Vec<u32>> {
+        let needed = length.map(|length| length.div_ceil(self.cluster));
+        if first == 0 || needed == Some(0) {
+            return Ok(vec![]);
+        }
+        let valid = |cluster: u32| cluster >= 2 && cluster - 2 < self.count;
+        let mut clusters = vec![];
+        if contiguous {
+            let needed = needed.ok_or_else(|| invalid("a contiguous chain needs its length"))?;
+            for i in 0..needed {
+                let cluster = u32::try_from(first as u64 + i)
+                    .ok()
+                    .filter(|&cluster| valid(cluster))
+                    .ok_or_else(|| invalid("a file runs past the cluster heap"))?;
+                clusters.push(cluster);
+            }
+            return Ok(clusters);
+        }
+        let mut cluster = first;
+        loop {
+            if !valid(cluster) {
+                return Err(invalid(format!("cluster {cluster} is outside the heap")));
+            }
+            if clusters.len() as u64 >= self.count as u64 {
+                return Err(invalid("a cluster chain loops"));
+            }
+            clusters.push(cluster);
+            if needed.is_some_and(|needed| clusters.len() as u64 == needed) {
+                return Ok(clusters);
+            }
+            let next = self.fat[cluster as usize];
+            if next >= 0xFFFF_FFF8 {
+                return match needed {
+                    Some(_) => Err(invalid("a cluster chain ends before its file")),
+                    None => Ok(clusters),
+                };
+            }
+            cluster = next;
+        }
+    }
+
+    fn offset(&self, cluster: u32) -> u64 {
+        self.heap + (cluster as u64 - 2) * self.cluster
+    }
+
+    /// `length` bytes from `clusters`, as extents merging adjacent clusters.
+    fn extents(&self, clusters: &[u32], length: u64) -> Vec<(u64, u64)> {
+        let mut extents: Vec<(u64, u64)> = vec![];
+        let mut left = length;
+        for &cluster in clusters {
+            if left == 0 {
+                break;
+            }
+            let take = left.min(self.cluster);
+            let offset = self.offset(cluster);
+            match extents.last_mut() {
+                Some((start, len)) if *start + *len == offset => *len += take,
+                _ => extents.push((offset, take)),
+            }
+            left -= take;
+        }
+        extents
+    }
+}
+
+/// Every file of the exFAT file system `size` bytes long at `offset` in
+/// `reader`, in directory order, depth first.
+pub fn files<R: Read + Seek>(reader: &mut R, offset: u64, size: u64) -> io::Result<Vec<File>> {
+    let mut boot = [0u8; 512];
+    read_at(reader, offset, &mut boot)?;
+    if &boot[3..11] != b"EXFAT   " {
+        return Err(invalid("not an exFAT file system"));
+    }
+    let u32_at = |at: usize| u32::from_le_bytes(boot[at..at + 4].try_into().unwrap());
+    let (sector_shift, cluster_shift) = (boot[0x6C], boot[0x6D]);
+    if !(9..=12).contains(&sector_shift) || sector_shift as u32 + cluster_shift as u32 > 25 {
+        return Err(invalid("an exFAT sector or cluster size out of range"));
+    }
+    let sector = 1u64 << sector_shift;
+    let cluster = sector << cluster_shift;
+    let fat_offset = u32_at(0x50) as u64 * sector;
+    let heap = u32_at(0x58) as u64 * sector;
+    let count = u32_at(0x5C);
+    let root = u32_at(0x60);
+    let fat_bytes = (count as u64 + 2) * 4;
+    if fat_offset + fat_bytes > size || heap + count as u64 * cluster > size {
+        return Err(invalid("an exFAT FAT or cluster heap past its partition"));
+    }
+    let mut raw = vec![0u8; fat_bytes as usize];
+    read_at(reader, offset + fat_offset, &mut raw)?;
+    let fat = raw
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|entry| u32::from_le_bytes(*entry))
+        .collect();
+    let volume = Volume {
+        size,
+        cluster,
+        heap,
+        count,
+        fat,
+    };
+    let mut files = vec![];
+    let mut seen = HashSet::new();
+    // the root alone has no stream entry: its chain is the FAT's
+    let clusters = volume.clusters(root, false, None)?;
+    walk(
+        reader, offset, &volume, &clusters, "", 0, &mut seen, &mut files,
+    )?;
+    Ok(files)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk<R: Read + Seek>(
+    reader: &mut R,
+    offset: u64,
+    volume: &Volume,
+    clusters: &[u32],
+    prefix: &str,
+    depth: usize,
+    seen: &mut HashSet<u32>,
+    files: &mut Vec<File>,
+) -> io::Result<()> {
+    if depth > DEPTH || clusters.first().is_some_and(|&first| !seen.insert(first)) {
+        return Err(invalid("exFAT directories loop"));
+    }
+    let mut entries = vec![0u8; clusters.len() * volume.cluster as usize];
+    for (i, &cluster) in clusters.iter().enumerate() {
+        let at = i * volume.cluster as usize;
+        read_at(
+            reader,
+            offset + volume.offset(cluster),
+            &mut entries[at..at + volume.cluster as usize],
+        )?;
+    }
+    let entry = |i: usize| &entries[i * ENTRY..(i + 1) * ENTRY];
+    let total = entries.len() / ENTRY;
+    let mut i = 0;
+    while i < total {
+        let kind = entry(i)[0];
+        if kind == 0 {
+            break;
+        }
+        if kind != FILE {
+            i += 1;
+            continue;
+        }
+        let secondary = entry(i)[1] as usize;
+        let attributes = u16::from_le_bytes([entry(i)[4], entry(i)[5]]);
+        if secondary < 2 || i + secondary >= total || entry(i + 1)[0] != STREAM {
+            return Err(invalid(format!("a malformed exFAT entry in {prefix:?}")));
+        }
+        let stream = entry(i + 1);
+        let contiguous = stream[1] & NO_FAT_CHAIN != 0;
+        let name_length = stream[3] as usize;
+        let valid = u64::from_le_bytes(stream[8..16].try_into().unwrap());
+        let start = u32::from_le_bytes(stream[0x14..0x18].try_into().unwrap());
+        let size = u64::from_le_bytes(stream[0x18..0x20].try_into().unwrap());
+        let mut name = vec![];
+        for j in i + 2..=i + secondary {
+            if entry(j)[0] != NAME {
+                return Err(invalid(format!("a malformed exFAT name in {prefix:?}")));
+            }
+            name.extend(
+                entry(j)[2..]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|unit| u16::from_le_bytes(*unit)),
+            );
+        }
+        name.truncate(name_length);
+        let name = String::from_utf16(&name)
+            .map_err(|_| invalid(format!("an exFAT name that is not UTF-16 in {prefix:?}")))?;
+        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+            return Err(invalid(format!(
+                "an unsafe exFAT name {name:?} in {prefix:?}"
+            )));
+        }
+        let path = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        if attributes & DIRECTORY != 0 {
+            let clusters = volume.clusters(start, contiguous, Some(size))?;
+            walk(
+                reader,
+                offset,
+                volume,
+                &clusters,
+                &path,
+                depth + 1,
+                seen,
+                files,
+            )?;
+        } else {
+            if valid > size || (valid > 0 && start == 0) {
+                return Err(invalid(format!("{path:?} holds more than its clusters")));
+            }
+            // a file's zeros past its valid data are written out: bound them
+            // by the partition, not by the field
+            if size > volume.size {
+                return Err(invalid(format!(
+                    "{path:?} is {size} bytes, past its partition's {}",
+                    volume.size
+                )));
+            }
+            let clusters = volume.clusters(start, contiguous, Some(valid))?;
+            files.push(File {
+                extents: volume.extents(&clusters, valid),
+                path,
+                size,
+                valid,
+            });
+        }
+        i += 1 + secondary;
+    }
+    Ok(())
+}

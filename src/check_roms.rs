@@ -8,6 +8,7 @@ use super::nsz::AsNsz;
 use super::ore::{AsOre, check_store, system_store};
 use super::progress::*;
 use super::prompt::*;
+use super::psv::AsPsv;
 use super::rvz::AsRvz;
 use super::transcode::romfile_as_chd;
 use super::util::*;
@@ -203,6 +204,22 @@ async fn check_system(
             match common.clone().as_wua() {
                 Ok(wua_romfile) => {
                     wua_romfile
+                        .check(&mut transaction, progress_bar, &header, &romfile_roms)
+                        .await
+                }
+                Err(_) => {
+                    common
+                        .check(&mut transaction, progress_bar, &header, &romfile_roms)
+                        .await
+                }
+            }
+        } else if PSV_EXTENSION == romfile_extension || VCI_EXTENSION == romfile_extension {
+            // a card's image behind a PSV or VCI header; a BlackFin dump is
+            // checked as it is
+            let common = romfile.as_common(&mut transaction).await?;
+            match common.clone().as_psv() {
+                Ok(psv_romfile) => {
+                    psv_romfile
                         .check(&mut transaction, progress_bar, &header, &romfile_roms)
                         .await
                 }

@@ -1,0 +1,16 @@
+[package]
+name = "vita"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "PlayStation Vita game card specifics shared by psv-rs: the card's header and partitions, where a dump keeps what is unique to its card, and the exFAT file system"
+# oxyROMon's own code, permissive so that ore-rs's reader may embed it
+license = "MIT OR Apache-2.0"
+repository.workspace = true
+# Never published: each crate using it embeds a copy of its source, so that
+# each publishes standalone
+publish = false
+
+[lib]
+name = "vita"
+path = "src/lib.rs"
