@@ -1,0 +1,279 @@
+//! A synthetic Nintendo Switch NSP: one title, its CNMT in a Meta NCA, a
+//! Program NCA for an NSZ to compress, and for an application or a patch a
+//! rights-managed control NCA whose RomFS holds its NACP, with the ticket
+//! granting its title key. Keys made up, as nsz-rs's tests use them, built
+//! with nsz-rs's own crypto.
+
+use nsz_rs::crypto::{ctr, ecb, xtsn};
+use nsz_rs::format::nacp::Language;
+use nsz_rs::format::{nca, pfs0};
+use nsz_rs::keys::Keys;
+use sha2::{Digest, Sha256};
+
+/// A `prod.keys` with made-up values: the sources, master key 0 and the
+/// header key are all a synthetic NSP needs.
+pub const KEYS: &str = "\
+aes_kek_generation_source = 222930373e454c535a61686f767d848b
+aes_key_generation_source = 41484f565d646b727980878e959ca3aa
+titlekek_source = 60676e757c838a91989fa6adb4bbc2c9
+key_area_key_application_source = 7f868d949ba2a9b0b7bec5ccd3dae1e8
+key_area_key_ocean_source = 9ea5acb3bac1c8cfd6dde4ebf2f90007
+key_area_key_system_source = bdc4cbd2d9e0e7eef5fc030a11181f26
+master_key_00 = f3fa01080f161d242b323940474e555c
+header_key = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+";
+
+pub const APPLICATION: u8 = 0x80;
+pub const PATCH: u8 = 0x81;
+pub const ADD_ON_CONTENT: u8 = 0x82;
+
+/// [`KEYS`], unchecked: made-up keys fail the real ones' CRCs.
+pub fn keys() -> Keys {
+    Keys::from_str(KEYS, false).expect("synthetic keys parse")
+}
+
+/// One title of an NSP.
+pub struct Title<'a> {
+    pub title_id: u64,
+    pub application_id: u64,
+    pub version: u32,
+    /// [`APPLICATION`], [`PATCH`] or [`ADD_ON_CONTENT`].
+    pub title_type: u8,
+    /// Names per language and display version, for its NACP; an add-on has
+    /// none.
+    pub nacp: Option<(&'a [(Language, &'a str)], &'a str)>,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// An NSP holding `title`.
+pub fn nsp(title: &Title) -> Vec<u8> {
+    let keys = keys();
+    let mut members: Vec<(String, Vec<u8>)> = vec![];
+    // (nca, content id, content type in the CNMT)
+    let mut contents: Vec<(Vec<u8>, [u8; 16], u8)> = vec![];
+
+    let program_plain: Vec<u8> = (0..0x8000u32).map(|i| (i / 7) as u8).collect();
+    let program = build_nca(
+        &keys,
+        nca::CONTENT_PROGRAM,
+        [0; 16],
+        [0x21; 16],
+        &[section(0xC00, program_plain, 3, vec![])],
+    );
+    contents.push((program, [0x11; 16], 1));
+
+    let mut ticket = None;
+    if let Some((names, display_version)) = title.nacp {
+        let rights_id = rights_id(title.title_id);
+        let title_key = [0x5A; 16];
+        let romfs = romfs(&nacp(names, display_version));
+        // the RomFS behind a level of hashes, as the IVFC's last level
+        let mut plain = vec![0u8; 0x200];
+        plain.extend_from_slice(&romfs);
+        plain.resize(plain.len().next_multiple_of(0x200), 0);
+        let control = build_nca(
+            &keys,
+            nca::CONTENT_CONTROL,
+            rights_id,
+            title_key,
+            &[section(
+                0xC00,
+                plain,
+                3,
+                vec![(0x90, 0x200u64.to_le_bytes().to_vec())],
+            )],
+        );
+        contents.push((control, [0x22; 16], 3));
+        ticket = Some((rights_id, build_ticket(&keys, rights_id, title_key)));
+    }
+
+    let mut cnmt = vec![0u8; 0x30];
+    cnmt[0..8].copy_from_slice(&title.title_id.to_le_bytes());
+    cnmt[8..12].copy_from_slice(&title.version.to_le_bytes());
+    cnmt[12] = title.title_type;
+    cnmt[14..16].copy_from_slice(&0x10u16.to_le_bytes());
+    cnmt[16..18].copy_from_slice(&(contents.len() as u16).to_le_bytes());
+    if title.title_type != APPLICATION {
+        cnmt[0x20..0x28].copy_from_slice(&title.application_id.to_le_bytes());
+    }
+    for (bytes, id, content_type) in &contents {
+        let mut entry = [0u8; 0x38];
+        entry[..32].copy_from_slice(&Sha256::digest(bytes));
+        entry[32..48].copy_from_slice(id);
+        entry[48..54].copy_from_slice(&(bytes.len() as u64).to_le_bytes()[..6]);
+        entry[54] = *content_type;
+        cnmt.extend_from_slice(&entry);
+        members.push((format!("{}.nca", hex(id)), bytes.clone()));
+    }
+    let mut meta_section = pfs0(&[(&format!("Application_{:016x}.cnmt", title.title_id), &cnmt)]);
+    meta_section.resize(meta_section.len().next_multiple_of(0x200), 0);
+    let meta = build_nca(
+        &keys,
+        nca::CONTENT_META,
+        [0; 16],
+        [0x42; 16],
+        &[section(0xC00, meta_section, 3, vec![])],
+    );
+    members.push((format!("{}.cnmt.nca", hex(&[0x33; 16])), meta));
+    if let Some((rights_id, ticket)) = ticket {
+        members.push((format!("{}.tik", hex(&rights_id)), ticket));
+    }
+
+    let files: Vec<(&str, &[u8])> = members
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    pfs0(&files)
+}
+
+/// A title's rights id: its title id, then its key generation.
+fn rights_id(title_id: u64) -> [u8; 16] {
+    let mut rights_id = [0u8; 16];
+    rights_id[..8].copy_from_slice(&title_id.to_be_bytes());
+    rights_id
+}
+
+/// A 0x4000-byte NACP.
+fn nacp(names: &[(Language, &str)], display_version: &str) -> Vec<u8> {
+    let mut nacp = vec![0u8; 0x4000];
+    for (language, name) in names {
+        let index = Language::ALL.iter().position(|l| l == language).unwrap();
+        nacp[index * 0x300..index * 0x300 + name.len()].copy_from_slice(name.as_bytes());
+    }
+    nacp[0x3060..0x3060 + display_version.len()].copy_from_slice(display_version.as_bytes());
+    nacp
+}
+
+/// A RomFS whose root holds `control.nacp` alone.
+fn romfs(nacp: &[u8]) -> Vec<u8> {
+    const META: usize = 0x60;
+    const DATA: usize = 0x200;
+    let name = b"control.nacp";
+    let mut romfs = vec![0u8; DATA];
+    let fields: [(usize, u64); 4] = [
+        (0x0, 0x50),
+        (0x38, META as u64),
+        (0x40, (0x20 + name.len()) as u64),
+        (0x48, DATA as u64),
+    ];
+    for (at, value) in fields {
+        romfs[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    let entry = &mut romfs[META..META + 0x20 + name.len()];
+    entry[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+    entry[0x10..0x18].copy_from_slice(&(nacp.len() as u64).to_le_bytes());
+    entry[0x18..0x1C].copy_from_slice(&u32::MAX.to_le_bytes());
+    entry[0x1C..0x20].copy_from_slice(&(name.len() as u32).to_le_bytes());
+    entry[0x20..].copy_from_slice(name);
+    romfs.extend_from_slice(nacp);
+    romfs
+}
+
+/// One NCA section: plaintext at `offset`, CTR-encrypted for crypto type 3,
+/// with bytes of its FS header patched.
+struct Section {
+    offset: u64,
+    plain: Vec<u8>,
+    crypto_type: u8,
+    fs_header: Vec<(usize, Vec<u8>)>,
+}
+
+fn section(
+    offset: u64,
+    plain: Vec<u8>,
+    crypto_type: u8,
+    fs_header: Vec<(usize, Vec<u8>)>,
+) -> Section {
+    Section {
+        offset,
+        plain,
+        crypto_type,
+        fs_header,
+    }
+}
+
+/// An NCA with master key 0: a rights-managed one (non-zero `rights_id`)
+/// needs a ticket for `title_key`, others carry it in their key area.
+fn build_nca(
+    keys: &Keys,
+    content_type: u8,
+    rights_id: [u8; 16],
+    title_key: [u8; 16],
+    sections: &[Section],
+) -> Vec<u8> {
+    let mut header = vec![0u8; 0xC00];
+    header[0x200..0x204].copy_from_slice(b"NCA3");
+    header[0x205] = content_type;
+    header[0x206] = 1;
+    header[0x230..0x240].copy_from_slice(&rights_id);
+    for slot in 0..4u8 {
+        let plain = if slot == 2 {
+            title_key
+        } else {
+            [0x30 + slot; 16]
+        };
+        let at = 0x300 + slot as usize * 0x10;
+        header[at..at + 0x10].copy_from_slice(&keys.wrap_title_key(&plain, 0).unwrap());
+    }
+    for (i, s) in sections.iter().enumerate() {
+        let table = 0x240 + i * 0x10;
+        let end = s.offset + s.plain.len() as u64;
+        header[table..table + 4].copy_from_slice(&((s.offset / 0x200) as u32).to_le_bytes());
+        header[table + 4..table + 8].copy_from_slice(&((end / 0x200) as u32).to_le_bytes());
+        let fs = nca::fs_header_offset(i);
+        header[fs + 0x3] = 3;
+        header[fs + 0x4] = s.crypto_type;
+        header[fs + 0x140..fs + 0x148].copy_from_slice(&[0x10 + i as u8; 8]);
+        for (at, bytes) in &s.fs_header {
+            header[fs + at..fs + at + bytes.len()].copy_from_slice(bytes);
+        }
+    }
+    let mut out = header.clone();
+    for (i, s) in sections.iter().enumerate() {
+        out.resize(s.offset as usize, 0);
+        let mut data = s.plain.clone();
+        if nca::is_ctr(s.crypto_type as i64) {
+            ctr::keystream_xor(
+                &title_key,
+                &nca::section_counter(&header, i),
+                s.offset,
+                &mut data,
+            );
+        }
+        out.extend_from_slice(&data);
+    }
+    let header_key = keys.header_key().unwrap();
+    xtsn::crypt_with_32byte_key(&header_key, 0x200, 0, &mut out[..0xC00], false);
+    out
+}
+
+/// A common ticket (RSA-2048) granting `title_key`, encrypted with titlekek 0.
+fn build_ticket(keys: &Keys, rights_id: [u8; 16], title_key: [u8; 16]) -> Vec<u8> {
+    let mut ticket = vec![0u8; 0x2C0];
+    ticket[..4].copy_from_slice(&0x010004u32.to_le_bytes());
+    let mut encrypted = title_key;
+    ecb::encrypt_block(&keys.title_kek(0).unwrap(), &mut encrypted);
+    ticket[0x180..0x190].copy_from_slice(&encrypted);
+    ticket[0x2A0..0x2B0].copy_from_slice(&rights_id);
+    ticket
+}
+
+/// A PFS0 of (name, bytes) pairs.
+fn pfs0(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let names: Vec<&str> = files.iter().map(|(name, _)| *name).collect();
+    let string_table_size = pfs0::padded_string_table_size(&names);
+    let mut at = (0x10 + files.len() * 0x18 + string_table_size) as u64;
+    let mut laid = vec![];
+    for (name, bytes) in files {
+        laid.push((name.to_string(), at, bytes.len() as u64));
+        at += bytes.len() as u64;
+    }
+    let mut out = pfs0::build_header(&laid, string_table_size);
+    for (_, bytes) in files {
+        out.extend_from_slice(bytes);
+    }
+    out
+}

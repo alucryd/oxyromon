@@ -3,5 +3,8 @@
 pub use super::*;
 
 mod test_dat;
+mod test_switch;
+mod test_switch_no_keys;
+mod test_switch_nsz;
 mod test_wua;
 mod test_wux_and_nus;

@@ -26,6 +26,7 @@ async fn test() {
         Some(&String::from("42")),
         None,
         None,
+        load_keys,
     )
     .await
     .unwrap();

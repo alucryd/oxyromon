@@ -55,7 +55,7 @@ fn keys_path() -> Option<(PathBuf, bool)> {
 /// tampered `prod.keys` is rejected rather than producing garbage output. The
 /// imported file holds `title.keys` too, and when it holds nothing else, the
 /// keys derive from `~/.switch/prod.keys`.
-fn load_keys() -> nsz_rs::Result<Keys> {
+pub fn load_keys() -> nsz_rs::Result<Keys> {
     let (path, imported) = keys_path().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,

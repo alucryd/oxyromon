@@ -1,7 +1,8 @@
-use super::common::to_hex;
+use super::common::{CommonRomfile, FromPath, to_hex};
 use super::crc32::Crc32;
-use super::mimetype::{ISO_EXTENSION, WUA_EXTENSION, WUX_EXTENSION};
+use super::mimetype::{ISO_EXTENSION, NSP_EXTENSION, NSZ_EXTENSION, WUA_EXTENSION, WUX_EXTENSION};
 use super::model::*;
+use super::nsz::{AsNsz, ToNsp, load_keys};
 use super::progress::*;
 use super::util::*;
 use super::wux::has_extension;
@@ -11,10 +12,13 @@ use clap::value_parser;
 use clap::{Arg, ArgMatches, Command};
 use indicatif::ProgressBar;
 use md5::Md5;
+use nsz_rs::describe::{Kind, Title, describe};
+use nsz_rs::keys::Keys;
 use quick_xml::se;
 use serde::Serialize;
 use sha1::{Digest, Sha1};
 use sqlx::sqlite::SqliteConnection;
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
 use std::path::PathBuf;
@@ -84,7 +88,8 @@ pub fn subcommand() -> Command {
                 .long("output")
                 .help("Customize the output directory")
                 .required(false)
-                .num_args(1),
+                .num_args(1)
+                .value_parser(value_parser!(PathBuf)),
         )
 }
 
@@ -116,6 +121,7 @@ pub async fn main(
             matches.get_one::<String>("VERSION"),
             matches.get_one::<String>("AUTHOR"),
             matches.get_one::<String>("URL"),
+            load_keys,
         )
         .await?;
         print_separator(progress_bar);
@@ -125,7 +131,7 @@ pub async fn main(
 
 #[allow(clippy::too_many_arguments)]
 pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
-    _connection: &mut SqliteConnection,
+    connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     input_directory: P,
     output_directory: Option<Q>,
@@ -134,6 +140,7 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
     version: Option<&String>,
     author: Option<&String>,
     url: Option<&String>,
+    load_switch_keys: fn() -> nsz_rs::Result<Keys>,
 ) -> Result<()> {
     let system_name = input_directory
         .as_ref()
@@ -159,9 +166,15 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
     // One game per file, except that a WUX or a legacy lossless WUA is listed as
     // the disc it holds, an ISO as Redump lists it, and a NUS title's folder, an
     // update or DLC as Nintendo's servers deliver it, as one game whose ROMs
-    // are its files, as No-Intro lists them.
+    // are its files, as No-Intro lists them. A Switch NSP or NSZ is named after
+    // the title it holds once they are all read, an NSZ listed as its NSP.
     let mut games_xml: Vec<GameXml> = vec![];
-    let mut walker = WalkDir::new(&input_directory).into_iter();
+    let mut switch_games: Vec<(String, RomXml, Option<Title>)> = vec![];
+    // loaded on the first NSP, None once they failed to
+    let mut switch_keys: Option<Option<Keys>> = None;
+    let mut walker = WalkDir::new(&input_directory)
+        .sort_by_file_name()
+        .into_iter();
     while let Some(entry) = walker.next() {
         let Ok(entry) = entry else { continue };
         let path = entry.path();
@@ -197,6 +210,40 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
                     .with_context(|| format!("Failed to read \"{}\"", path.display()))?,
                 false => None,
             };
+            if is(NSP_EXTENSION) || is(NSZ_EXTENSION) {
+                let keys = switch_keys.get_or_insert_with(|| match load_switch_keys() {
+                    Ok(keys) => Some(keys),
+                    Err(error) => {
+                        print_warning(
+                            progress_bar,
+                            &format!(
+                                "Failed to load the Switch keys, NSPs are named after their files: {error}"
+                            ),
+                        );
+                        None
+                    }
+                });
+                let title = keys
+                    .as_ref()
+                    .and_then(|keys| switch_title(progress_bar, path, keys));
+                let rom = match is(NSZ_EXTENSION) {
+                    true => {
+                        let tmp_directory = create_tmp_directory(connection).await?;
+                        let nsp = CommonRomfile::from_path(&path)?
+                            .as_nsz()?
+                            .to_nsp(progress_bar, &tmp_directory.path())
+                            .await?;
+                        rom_xml(
+                            progress_bar,
+                            &nsp.romfile.path,
+                            format!("{game_name}.{NSP_EXTENSION}"),
+                        )?
+                    }
+                    false => rom_xml(progress_bar, path, file_name)?,
+                };
+                switch_games.push((game_name, rom, title));
+                continue;
+            }
             let rom = match wua {
                 Some(info) => disc_rom_xml(disc_name, &info),
                 None if is(WUX_EXTENSION) => rom_xml(progress_bar, path, disc_name)?,
@@ -205,6 +252,8 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
             games_xml.push(game_xml(game_name, vec![rom]));
         }
     }
+
+    games_xml.append(&mut switch_games_xml(progress_bar, switch_games));
 
     let datfile_xml = DatfileXml {
         system: system_xml,
@@ -268,6 +317,112 @@ fn game_xml(name: String, roms: Vec<RomXml>) -> GameXml {
         serials: vec![],
         version: None,
     }
+}
+
+/// The one title an NSP or NSZ holds, or None, with a warning, when it holds
+/// another number or cannot be read.
+fn switch_title(progress_bar: &ProgressBar, path: &Path, keys: &Keys) -> Option<Title> {
+    match describe(path, keys) {
+        Ok(mut titles) if titles.len() == 1 => titles.pop(),
+        Ok(titles) => {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "\"{}\" holds {} titles, it is named after its file",
+                    path.display(),
+                    titles.len()
+                ),
+            );
+            None
+        }
+        Err(error) => {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "Failed to read \"{}\", it is named after its file: {error}",
+                    path.display()
+                ),
+            );
+            None
+        }
+    }
+}
+
+/// A Switch title's name made fit for a file name, as No-Intro writes them:
+/// "Title: Subtitle" as "Title - Subtitle".
+fn switch_name(name: &str) -> String {
+    name.replace(": ", " - ")
+        .replace(':', "-")
+        .chars()
+        .filter(|c| !matches!(c, '/' | '\\' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// The Switch games, each named `<Name> [<title ID>]` after the title it
+/// holds, an update's with `(Update) (v<display version>)` and a DLC's with
+/// `(DLC)` and its base game's name, the base game their parent when it is
+/// there too. Those not read, and a second file of the same title, keep their
+/// file's name.
+fn switch_games_xml(
+    progress_bar: &ProgressBar,
+    switch_games: Vec<(String, RomXml, Option<Title>)>,
+) -> Vec<GameXml> {
+    let names: HashMap<u64, String> = switch_games
+        .iter()
+        .filter_map(|(_, _, title)| title.as_ref())
+        .filter(|title| title.kind == Kind::Application)
+        .filter_map(|title| Some((title.title_id, switch_name(title.name()?))))
+        .collect();
+    let mut games_xml: Vec<GameXml> = vec![];
+    for (file_name, rom, title) in switch_games {
+        let Some(title) = title else {
+            games_xml.push(game_xml(file_name, vec![rom]));
+            continue;
+        };
+        if games_xml
+            .iter()
+            .any(|game| game.serials.contains(&format!("{:016X}", title.title_id)))
+        {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "\"{}\" holds a title already listed, it is named after its file",
+                    rom.name
+                ),
+            );
+            games_xml.push(game_xml(file_name, vec![rom]));
+            continue;
+        }
+        let name = title
+            .name()
+            .map(switch_name)
+            .or_else(|| names.get(&title.application_id).cloned())
+            .unwrap_or(file_name);
+        let name = match title.kind {
+            Kind::Application => format!("{name} [{:016X}]", title.title_id),
+            Kind::Patch => format!(
+                "{name} [{:016X}] (Update) (v{})",
+                title.title_id,
+                title
+                    .display_version
+                    .clone()
+                    .unwrap_or(title.version.to_string())
+            ),
+            Kind::AddOnContent => format!("{name} [{:016X}] (DLC)", title.title_id),
+        };
+        let mut game = game_xml(name, vec![rom]);
+        game.version = Some(title.version.to_string());
+        game.serials = vec![format!("{:016X}", title.title_id)];
+        if title.kind != Kind::Application {
+            game.cloneof = names
+                .get(&title.application_id)
+                .map(|name| format!("{name} [{:016X}]", title.application_id));
+        }
+        games_xml.push(game);
+    }
+    games_xml
 }
 
 /// A lossless WUA's disc as a ROM named `name`, from what the WUA keeps.

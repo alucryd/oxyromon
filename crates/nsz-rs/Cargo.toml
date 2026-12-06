@@ -1,6 +1,6 @@
 [package]
 name = "nsz-rs"
-version = "0.3.1"
+version = "0.4.0"
 edition.workspace = true
 description = "Nintendo Switch NSP to NSZ zstd compression and back, interchangeable with nsz"
 license = "MIT"
@@ -8,7 +8,19 @@ rust-version.workspace = true
 repository.workspace = true
 keywords = ["nintendo-switch", "nsz", "nsp", "zstd", "compression"]
 categories = ["compression", "command-line-utilities"]
-include = ["src/**/*", "tests/**/*", "LICENSE", "README.md", "CHANGELOG.md"]
+# describe.rs builds its NSP with test-support, an unpublished
+# dev-dependency, so it stays out of the package
+include = [
+    "src/**/*",
+    "tests/common/**/*",
+    "tests/malformed.rs",
+    "tests/pipeline.rs",
+    "tests/roundtrip.rs",
+    "tests/vectors.rs",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md",
+]
 
 [lib]
 name = "nsz_rs"
@@ -34,6 +46,7 @@ indicatif = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
+test-support = { path = "../test-support", features = ["switch"] }
 
 [features]
 default = ["cli"]

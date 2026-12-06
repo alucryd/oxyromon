@@ -388,16 +388,17 @@ pub struct GameXml {
     #[serde(rename = "category", default, skip_serializing)]
     pub categories: Vec<String>,
     // Redump's, comma-separated, cleaned as they are read
+    // written by create-dats for the Switch titles it reads, at most one
     #[serde(
         rename = "serial",
         default,
         deserialize_with = "deserialize_serials",
-        skip_serializing
+        skip_serializing_if = "Vec::is_empty"
     )]
     pub serials: Vec<String>,
-    #[serde(skip_serializing)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
-    #[serde(rename = "@cloneof", skip_serializing)]
+    #[serde(rename = "@cloneof", skip_serializing_if = "Option::is_none")]
     pub cloneof: Option<String>,
     #[serde(rename = "@romof", skip_serializing)]
     pub romof: Option<String>,
