@@ -469,10 +469,21 @@ pub async fn compute_system_completion(
     progress_bar: &ProgressBar,
     system: &System,
 ) -> Result<()> {
+    compute_system_completion_with_options(connection, progress_bar, system, true).await
+}
+
+pub async fn compute_system_completion_with_options(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &System,
+    create_empty_files: bool,
+) -> Result<()> {
     start_action(progress_bar, Some("Computing completion"));
 
-    // Create missing empty files for partial games
-    create_missing_empty_files(connection, progress_bar, system).await?;
+    // Create missing empty files for partial games unless operating read-only
+    if create_empty_files {
+        create_missing_empty_files(connection, progress_bar, system).await?;
+    }
 
     if system.arcade {
         let merging = Merging::from_i64(system.merging).unwrap();

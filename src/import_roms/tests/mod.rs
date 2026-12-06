@@ -2,6 +2,7 @@
 //! file's `use super::*;` pointing at the subcommand's namespace.
 pub use super::*;
 
+pub(crate) mod merged_fixture;
 mod test_cia;
 mod test_cso;
 mod test_gb_ore;
@@ -11,6 +12,10 @@ mod test_identical_tracks_loose;
 mod test_identical_tracks_loose_partial;
 mod test_identical_tracks_ore;
 mod test_identical_tracks_surplus;
+mod test_in_place_incomplete_and_retry;
+mod test_in_place_merged_read_only;
+mod test_in_place_per_system_same_path;
+mod test_in_place_validation_and_guards;
 mod test_iso_chd;
 mod test_mame;
 mod test_mame_chd;
