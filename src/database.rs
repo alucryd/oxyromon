@@ -420,13 +420,14 @@ pub async fn create_game_from_xml(
     system_id: i64,
     parent_id: Option<i64>,
     bios_id: Option<i64>,
+    custom: bool,
 ) -> i64 {
     let categories = join_categories(&game_xml.categories);
     let serials = game_xml.serials.join("|");
     sqlx::query!(
         "
-        INSERT INTO games (name, description, comment, device, bios, regions, system_id, parent_id, bios_id, categories, serials, version)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO games (name, description, comment, device, bios, regions, system_id, parent_id, bios_id, categories, serials, version, custom)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ",
         game_xml.name,
         game_xml.description,
@@ -440,6 +441,7 @@ pub async fn create_game_from_xml(
         categories,
         serials,
         game_xml.version,
+        custom,
     )
     .execute(connection)
     .await

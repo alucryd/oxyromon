@@ -109,6 +109,10 @@ pub struct Game {
     pub serials: Serials,
     #[cfg_attr(feature = "server", graphql(skip))]
     pub version: Option<String>,
+    // Whether the game came from an `import-dats --into` supplement instead of
+    // an official DAT: an official import never deletes it, unless it now
+    // lists a game with the same ROM set, which replaces it.
+    pub custom: bool,
 }
 
 /// A game's serials, as `clean_serials` made them, stored in

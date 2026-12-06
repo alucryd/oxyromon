@@ -23,6 +23,7 @@ async fn test() {
             categories: Some(String::from("Games")),
             serials: Serials::default(),
             version: None,
+            custom: false,
         },
         Game {
             id: 2,
@@ -43,6 +44,7 @@ async fn test() {
             categories: Some(String::from("Demos")),
             serials: Serials::default(),
             version: None,
+            custom: false,
         },
         Game {
             id: 3,
@@ -63,6 +65,7 @@ async fn test() {
             categories: Some(String::from("Games|Preproduction")),
             serials: Serials::default(),
             version: None,
+            custom: false,
         },
         Game {
             id: 4,
@@ -83,6 +86,7 @@ async fn test() {
             categories: None,
             serials: Serials::default(),
             version: None,
+            custom: false,
         },
     ];
 

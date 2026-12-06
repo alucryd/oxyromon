@@ -40,6 +40,7 @@ async fn test() {
         categories: None,
         serials: Serials::default(),
         version: None,
+        custom: false,
     };
 
     // when

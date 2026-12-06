@@ -40,6 +40,7 @@ async fn test() {
         categories: None,
         serials: Serials::default(),
         version: None,
+        custom: false,
     };
     let rom = Rom {
         id: 1,
