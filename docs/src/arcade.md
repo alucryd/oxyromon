@@ -33,7 +33,7 @@ With both empty, everything stays in the system directory, and otherwise the typ
 - **Split:** each set holds only its own files.
 - **Non-merged:** each set also holds its parent's files.
 - **Full non-merged:** each set also holds its parent's files and the BIOS files it needs.
-- **Merged:** a parent's ZIP also holds its clones' files, each stored once. A clone's file whose name the parent already uses with other contents goes under `<clone>/`, as ClrMamePro does. Clones in ZIPs or loose files are merged; convert 7z sets to ZIP with `convert-roms` first.
+- **Merged:** a parent's ZIP also holds its clones' files, each stored once. A clone's file whose name the parent already uses with other contents goes under `<clone>/`, as ClrMamePro does. Games in ZIPs or loose files are merged, a loose parent into a ZIP of its own; convert 7z sets to ZIP with `convert-roms` first.
 
 ## Clone stubs
 

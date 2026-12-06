@@ -486,10 +486,11 @@ async fn find_or_create_archive_romfile(
 }
 
 /// Moves a clone's own ROMs from its ZIP or loose files into its parent's ZIP,
-/// as a merged set files them. One its parent's ZIP already holds is not
-/// copied again, and one whose name it holds with other contents goes under
-/// `<clone>/`, as ClrMamePro does. Returns false when the clone is left as it
-/// is, because one of its files is in an archive other than a ZIP.
+/// as a merged set files them, and a parent's loose files into its own ZIP.
+/// One the ZIP already holds is not copied again, and one whose name it holds
+/// with other contents goes under `<clone>/`, as ClrMamePro does. Returns
+/// false when the game is left as it is, because one of its files is in an
+/// archive other than a ZIP.
 ///
 /// Files are copied outside the transaction, so a failure leaves copies in the
 /// parent's ZIP that the database does not know about. Running it again
@@ -500,10 +501,8 @@ async fn merge_game(
     system: &System,
     game: &Game,
 ) -> Result<bool> {
-    let Some(parent_id) = game.parent_id else {
-        return Ok(true);
-    };
-    let parent = find_game_by_id(connection, parent_id).await;
+    // a parent's archive is its own
+    let parent = find_game_by_id(connection, game.parent_id.unwrap_or(game.id)).await;
     let (parent_path, mut parent_romfile) = find_game_archive(connection, system, &parent).await?;
     let parent_romfile_id = parent_romfile.as_ref().map(|romfile| romfile.id);
     let roms: Vec<Rom> = find_roms_by_game_id_no_parents(connection, game.id)

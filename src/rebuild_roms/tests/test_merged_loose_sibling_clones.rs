@@ -36,8 +36,17 @@ const DAT: &str = r#"<?xml version="1.0"?>
 "#;
 
 #[tokio::test]
-async fn test() {
-    // given the merged ZIP imported, then converted to ZIP
+async fn test_converted() {
+    merge(true).await;
+}
+
+#[tokio::test]
+async fn test_loose() {
+    merge(false).await;
+}
+
+async fn merge(convert: bool) {
+    // given the merged ZIP imported, as loose files, then maybe converted to ZIP
     let mut env = TestEnv::new().await;
     let dat_path = env.tmp_directory.join("Test System.dat");
     std::fs::write(&dat_path, DAT).unwrap();
@@ -70,7 +79,9 @@ async fn test() {
     env.run(&["import-roms", "-u", "skip", zip_path.to_str().unwrap()])
         .await
         .unwrap();
-    env.run(&["convert-roms", "-a", "-f", "ZIP"]).await.unwrap();
+    if convert {
+        env.run(&["convert-roms", "-a", "-f", "ZIP"]).await.unwrap();
+    }
 
     let system = find_arcade_systems(&mut env.connection).await.remove(0);
     set_bool(
@@ -101,6 +112,7 @@ async fn test() {
             "Test Program.rom"
         ]
     );
+    assert!(!system_directory.join("Test Parent").exists());
     assert!(!system_directory.join("Test Clone 1").exists());
     assert!(!system_directory.join("Test Clone 2").exists());
     for game in find_games_by_system_id(&mut env.connection, system.id).await {
