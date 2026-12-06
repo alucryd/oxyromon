@@ -894,7 +894,11 @@ pub(crate) async fn sync_clone_stubs(
                 || !path
                     .extension()
                     .and_then(|extension| extension.to_str())
-                    .is_some_and(|extension| ARCHIVE_EXTENSIONS.contains(&extension))
+                    .is_some_and(|extension| {
+                        ARCHIVE_EXTENSIONS
+                            .iter()
+                            .any(|archive_ext| extension.eq_ignore_ascii_case(archive_ext))
+                    })
             {
                 continue;
             }
@@ -987,7 +991,11 @@ async fn sort_game<'a>(
             && Path::new(&romfile.path)
                 .extension()
                 .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| ARCHIVE_EXTENSIONS.contains(&extension))
+                .is_some_and(|extension| {
+                    ARCHIVE_EXTENSIONS
+                        .iter()
+                        .any(|archive_ext| extension.eq_ignore_ascii_case(archive_ext))
+                })
         {
             continue;
         }

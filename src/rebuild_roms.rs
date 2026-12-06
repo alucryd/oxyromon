@@ -452,14 +452,39 @@ async fn add_rom(
     Ok(())
 }
 
-/// A game's ZIP and the romfile tracking it, if one does: the file is where
-/// that romfile resolves, which can be the global directory, else where the
-/// system's files go.
+/// A game's ZIP and the romfile tracking it, if one does: first checks the
+/// game's own linked `.zip` romfiles (supporting flat in-place adopted archives
+/// directly under `ROM_DIRECTORY`), then falls back to where the system's files
+/// go.
 async fn find_game_archive(
     connection: &mut SqliteConnection,
     system: &System,
     game: &Game,
 ) -> Result<(PathBuf, Option<Romfile>)> {
+    let own_roms = find_roms_by_game_id_no_parents(connection, game.id).await;
+    let mut seen_ids = std::collections::HashSet::new();
+    for rom in own_roms {
+        if rom.disk {
+            continue;
+        }
+        let Some(romfile_id) = rom.romfile_id else {
+            continue;
+        };
+        if !seen_ids.insert(romfile_id) {
+            continue;
+        }
+        let romfile = find_romfile_by_id(connection, romfile_id).await;
+        let common = romfile.as_common(connection).await?;
+        let is_game_zip = common
+            .path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(ZIP_EXTENSION))
+            && common.path.file_stem().and_then(|stem| stem.to_str()) == Some(game.name.as_str());
+        if is_game_zip {
+            return Ok((common.path, Some(romfile)));
+        }
+    }
     let path = get_system_directory(connection, system)
         .await?
         .join(format!("{}.{}", game.name, ZIP_EXTENSION));
@@ -634,12 +659,16 @@ async fn unmerge_game(
     print_subheader(progress_bar, &format!("Processing \"{}\"", game.name));
 
     let (game_path, mut game_romfile) = find_game_archive(connection, system, game).await?;
+    if let Some(parent_dir) = game_path.parent() {
+        create_directory(progress_bar, &parent_dir, true).await?;
+    }
     let entries = CommonRomfile::from_path(&parent_path)?
         .parse_archive(progress_bar, None)
         .await?;
     let mut transaction = begin_transaction(connection).await;
     for rom in &roms {
-        let (entry_name, _, _) = rom_entry(&entries, rom, &parent_path)?;
+        let (entry_name, _, _) =
+            resolve_rom_entry(&parent_path, &entries, rom, Some(game.name.as_str())).await?;
         copy_files_between_archives(
             progress_bar,
             &parent_path,
@@ -686,11 +715,24 @@ async fn prune_archive(
         .iter()
         .map(|entry| (entry.path.clone(), entry.size, entry.crc.clone()))
         .collect();
-    let used: HashSet<String> = roms
-        .iter()
-        .filter_map(|rom| rom_entries(&entries, rom).into_iter().next())
-        .map(|(path, _, _)| path)
-        .collect();
+    let mut game_ids: Vec<i64> = roms.iter().map(|rom| rom.game_id).collect();
+    game_ids.sort_unstable();
+    game_ids.dedup();
+    let games_by_id: std::collections::HashMap<i64, Game> =
+        find_games_by_ids(connection, &game_ids)
+            .await
+            .into_iter()
+            .map(|game| (game.id, game))
+            .collect();
+    let mut used: HashSet<String> = HashSet::new();
+    for rom in &roms {
+        let game_name = games_by_id.get(&rom.game_id).map(|g| g.name.as_str());
+        if let Ok((path, _, _)) =
+            resolve_rom_entry(&common_romfile.path, &entries, rom, game_name).await
+        {
+            used.insert(path);
+        }
+    }
     for archive_romfile in archive_romfiles
         .iter()
         .filter(|entry| !used.contains(&entry.path))

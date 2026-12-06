@@ -163,7 +163,11 @@ pub fn partition_games_by_extensions(
 ) -> (IndexMap<i64, Vec<Rom>>, IndexMap<i64, Vec<Rom>>) {
     roms_by_game_id.into_iter().partition(|(_, roms)| {
         roms.par_iter().any(|rom| {
-            let path = &romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap().path;
+            let path = romfiles_by_id
+                .get(&rom.romfile_id.unwrap())
+                .unwrap()
+                .path
+                .to_lowercase();
             extensions.iter().any(|extension| path.ends_with(extension))
         })
     })
@@ -518,7 +522,11 @@ impl CommonFile for CommonRomfile {
         // games as GAME_SUBFOLDERS says: every one, or those of several files, so a game stays
         // together. The discs of a game share one, named as their playlist is. An ORE is a
         // container as an archive is: a JB folder's or a NUS title's sits where its game's would
-        let is_archive = extension.is_some_and(|ext| ARCHIVE_EXTENSIONS.contains(&ext));
+        let is_archive = extension.is_some_and(|ext| {
+            ARCHIVE_EXTENSIONS
+                .iter()
+                .any(|archive_ext| ext.eq_ignore_ascii_case(archive_ext))
+        });
         let is_container = is_archive || extension == Some(ORE_EXTENSION);
         if (system.arcade && !is_archive)
             || (game.jbfolder && rom.parent_id.is_some() && !is_container)
@@ -956,12 +964,17 @@ pub async fn find_romfile_by_file(
             let relative_path = relative_path
                 .to_str()
                 .with_context(|| format!("Failed to convert \"{}\" to UTF-8", path.display()))?;
-            if let Some(romfile) = find_romfile_by_path(connection, relative_path).await
-                && (romfile.system_id == system_id
-                    || resolve_romfile_path(connection, romfile.system_id, &romfile.path).await
-                        == path)
+            let mut romfiles = find_romfiles_by_path(connection, relative_path).await;
+            if system_id.is_some()
+                && let Some(pos) = romfiles.iter().position(|r| r.system_id == system_id)
             {
-                return Ok(Some(romfile));
+                return Ok(Some(romfiles.swap_remove(pos)));
+            }
+            for romfile in romfiles {
+                if resolve_romfile_path(connection, romfile.system_id, &romfile.path).await == path
+                {
+                    return Ok(Some(romfile));
+                }
             }
         }
     }

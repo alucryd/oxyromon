@@ -1478,11 +1478,12 @@ async fn to_archive(
                 }
             }
 
-            let archive_romfile_id = match find_romfile_by_path(
+            let archive_romfile_id = match find_romfile_by_file(
                 &mut transaction,
-                &archive_romfiles.first().unwrap().romfile.to_string(),
+                Some(system.id),
+                &archive_romfiles.first().unwrap().romfile.path,
             )
-            .await
+            .await?
             {
                 Some(romfile) => romfile.id,
                 None => {
@@ -4186,7 +4187,8 @@ async fn to_original(
             .iter()
             .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
             .filter(|romfile| {
-                romfile.path.ends_with(SEVENZIP_EXTENSION) || romfile.path.ends_with(ZIP_EXTENSION)
+                let lower = romfile.path.to_lowercase();
+                lower.ends_with(SEVENZIP_EXTENSION) || lower.ends_with(ZIP_EXTENSION)
             })
             .collect();
         romfiles.dedup();

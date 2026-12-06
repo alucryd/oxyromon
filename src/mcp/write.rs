@@ -213,6 +213,9 @@ impl OxyromonMcp {
         if params.extract.unwrap_or(false) {
             argv.push("--extract".to_string());
         }
+        if params.in_place.unwrap_or(false) {
+            argv.push("--in-place".to_string());
+        }
 
         let system_id = system.as_ref().map(|system| system.id);
         let label = match &system {

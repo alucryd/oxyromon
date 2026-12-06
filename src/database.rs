@@ -963,7 +963,6 @@ pub async fn find_games_by_system_id_paged(
     .unwrap_or_else(|_| panic!("Error while finding games with system id {}", system_id))
 }
 
-#[cfg(any(test, feature = "mcp"))]
 pub async fn find_games_by_ids(connection: &mut SqliteConnection, ids: &[i64]) -> Vec<Game> {
     let sql = format!(
         "
@@ -3454,11 +3453,8 @@ pub async fn find_patch_romfiles_by_system_id(
     })
 }
 
-pub async fn find_romfile_by_path(
-    connection: &mut SqliteConnection,
-    path: &str,
-) -> Option<Romfile> {
-    sqlx::query_as!(
+pub async fn find_romfiles_by_path(connection: &mut SqliteConnection, path: &str) -> Vec<Romfile> {
+    let mut romfiles = sqlx::query_as!(
         Romfile,
         "
         SELECT *
@@ -3467,9 +3463,11 @@ pub async fn find_romfile_by_path(
         ",
         path,
     )
-    .fetch_optional(connection)
+    .fetch_all(connection)
     .await
-    .unwrap_or_else(|_| panic!("Error while finding romfile with path {}", path))
+    .unwrap_or_else(|_| panic!("Error while finding romfiles with path {}", path));
+    romfiles.sort_by_key(|romfile| romfile.id);
+    romfiles
 }
 
 pub async fn find_romfile_by_id(connection: &mut SqliteConnection, id: i64) -> Romfile {

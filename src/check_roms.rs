@@ -1,4 +1,7 @@
-use super::archive::{AsArchive, crc_matches, entry_matches};
+use super::archive::{
+    AsArchive, ZipEntryHash, crc_matches, entry_matches, hash_zip_entries_by_names,
+    parse_archive_entries, resolve_rom_entry, rom_matches_hashes,
+};
 use super::common::*;
 use super::config::*;
 use super::database::*;
@@ -132,11 +135,13 @@ async fn check_system(
             .or_default();
         group.push(rom);
     });
+    let games_by_id: HashMap<i64, &Game> = games.iter().map(|game| (game.id, game)).collect();
     let header = find_header_by_system_id(connection, system.id).await;
 
     let mut transaction = begin_transaction(connection).await;
 
     let mut errors = 0;
+    let mut trashed = 0;
 
     for romfile in &romfiles {
         let romfile_path = romfile.as_common(&mut transaction).await?.path;
@@ -144,7 +149,9 @@ async fn check_system(
         let romfile_extension = romfile_path
             .extension()
             .and_then(|extension| extension.to_str())
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .to_lowercase();
+        let romfile_extension = romfile_extension.as_str();
         let romfile_roms = roms_by_romfile_id.remove(&romfile.id).unwrap();
 
         print_subheader(
@@ -159,6 +166,8 @@ async fn check_system(
             check_archive(
                 &mut transaction,
                 progress_bar,
+                system,
+                &games_by_id,
                 &header,
                 romfile,
                 romfile_roms,
@@ -261,7 +270,9 @@ async fn check_system(
                     romfile_path.file_name().unwrap().to_str().unwrap()
                 ),
             );
-            move_to_trash(&mut transaction, progress_bar, system, romfile).await?;
+            if move_to_trash(&mut transaction, progress_bar, system, romfile).await? {
+                trashed += 1;
+            }
         } else {
             print_success(
                 progress_bar,
@@ -283,14 +294,21 @@ async fn check_system(
     let checked = romfiles.len();
     let passed = checked - errors;
     if errors > 0 {
-        print_warning(
-            progress_bar,
-            &format!(
+        let message = if trashed == errors {
+            format!(
                 "{}/{} files passed, {} moved to trash",
-                passed, checked, errors
-            ),
-        );
-        compute_system_completion(&mut transaction, progress_bar, system).await?;
+                passed, checked, trashed
+            )
+        } else {
+            format!(
+                "{}/{} files passed, {} failed ({} moved to trash)",
+                passed, checked, errors, trashed
+            )
+        };
+        print_warning(progress_bar, &message);
+        if trashed > 0 {
+            compute_system_completion(&mut transaction, progress_bar, system).await?;
+        }
     } else {
         print_success(
             progress_bar,
@@ -306,10 +324,93 @@ async fn check_system(
 async fn check_archive(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
+    system: &System,
+    games_by_id: &HashMap<i64, &Game>,
     header: &Option<Header>,
     romfile: &Romfile,
     roms: Vec<&Rom>,
 ) -> Result<()> {
+    let romfile_path = romfile.as_common(connection).await?.path;
+    let is_zip = romfile_path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(ZIP_EXTENSION));
+
+    // For unheadered arcade ZIPs, resolve each checked ROM with game+hash
+    // disambiguation and stream-verify only the matched members (zero temp
+    // files, safe for read-only libraries and -g single-game checks).
+    if system.arcade && header.is_none() && is_zip {
+        let entries = parse_archive_entries(&romfile_path).await?;
+        let mut resolved_by_rom_id: HashMap<i64, String> = HashMap::with_capacity(roms.len());
+        let mut matched_entry_set: HashSet<String> = HashSet::new();
+        let mut matched_entry_names: Vec<String> = Vec::new();
+
+        for rom in &roms {
+            let game_name = games_by_id.get(&rom.game_id).map(|game| game.name.as_str());
+            let (entry_name, _, _) =
+                resolve_rom_entry(&romfile_path, &entries, rom, game_name).await?;
+            if matched_entry_set.insert(entry_name.clone()) {
+                matched_entry_names.push(entry_name.clone());
+            }
+            resolved_by_rom_id.insert(rom.id, entry_name);
+        }
+
+        let hashed = hash_zip_entries_by_names(&romfile_path, &matched_entry_names).await?;
+        let hashed_by_name: HashMap<&str, &ZipEntryHash> =
+            hashed.iter().map(|h| (h.path.as_str(), h)).collect();
+
+        for rom in &roms {
+            let entry_name = &resolved_by_rom_id[&rom.id];
+            let entry_hash = hashed_by_name.get(entry_name.as_str()).ok_or_else(|| {
+                anyhow!(
+                    "Failed to hash \"{}\" in \"{}\"",
+                    entry_name,
+                    romfile_path.display()
+                )
+            })?;
+            if !rom_matches_hashes(
+                rom,
+                entry_hash.size,
+                &entry_hash.crc,
+                Some(&entry_hash.md5),
+                Some(&entry_hash.sha1),
+            ) {
+                bail!(
+                    "Hash or size mismatch for \"{}\" in \"{}\"",
+                    rom.name,
+                    romfile_path.display()
+                );
+            }
+        }
+
+        let unclaimed: Vec<&(String, u64, String)> = entries
+            .iter()
+            .filter(|(path, _, _)| !matched_entry_set.contains(path))
+            .collect();
+        if !unclaimed.is_empty() {
+            let all_linked_roms = find_roms_by_romfile_id(connection, romfile.id).await;
+            for (entry_path, entry_size, entry_crc) in unclaimed {
+                let claimed_by_other_linked_rom = all_linked_roms.iter().any(|r| {
+                    entry_matches(entry_path, &r.name)
+                        && (r.size < 0 || *entry_size == r.size as u64)
+                        && (r.crc.is_none() || crc_matches(r, entry_crc))
+                });
+                if !claimed_by_other_linked_rom {
+                    print_warning(
+                        progress_bar,
+                        &format!(
+                            "Unregistered archive member \"{}\" in \"{}\"",
+                            entry_path,
+                            romfile_path.display()
+                        ),
+                    );
+                }
+            }
+        }
+
+        return Ok(());
+    }
+
     let archive_romfiles = romfile
         .as_common(connection)
         .await?
@@ -350,20 +451,51 @@ async fn check_archive(
     Ok(())
 }
 
+fn is_read_only_error(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io_err| {
+                matches!(
+                    io_err.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+                )
+            })
+    })
+}
+
 async fn move_to_trash(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     system: &System,
     romfile: &Romfile,
-) -> Result<()> {
+) -> Result<bool> {
     let common_romfile = romfile.as_common(connection).await?;
-    let new_path = get_trash_path(connection, Some(system), &common_romfile.path).await?;
-    common_romfile
-        .rename(progress_bar, &new_path, false)
-        .await?
-        .update(connection, progress_bar, romfile.id)
-        .await?;
-    Ok(())
+    let move_result = async {
+        let new_path = get_trash_path(connection, Some(system), &common_romfile.path).await?;
+        common_romfile
+            .rename(progress_bar, &new_path, false)
+            .await?
+            .update(connection, progress_bar, romfile.id)
+            .await?;
+        Ok::<(), anyhow::Error>(())
+    }
+    .await;
+
+    match move_result {
+        Ok(()) => Ok(true),
+        Err(err) if is_read_only_error(&err) => {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "Could not move \"{}\" to trash (read-only), leaving in place",
+                    common_romfile.path.display()
+                ),
+            );
+            Ok(false)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 #[cfg(test)]

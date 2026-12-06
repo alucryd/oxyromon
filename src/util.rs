@@ -140,9 +140,22 @@ pub async fn rename_file<P: AsRef<Path>, Q: AsRef<Path>>(
         }
         let result = fs::rename(old_path, new_path).await;
         // rename doesn't work across filesystems, use copy/remove as fallback
-        if result.is_err() {
-            copy_file(progress_bar, old_path, new_path, quiet).await?;
-            remove_file(progress_bar, old_path, quiet).await?;
+        if let Err(err) = result {
+            if err.kind() == std::io::ErrorKind::CrossesDevices {
+                copy_file(progress_bar, old_path, new_path, quiet).await?;
+                if let Err(remove_err) = remove_file(progress_bar, old_path, quiet).await {
+                    let _ = fs::remove_file(new_path).await;
+                    return Err(remove_err);
+                }
+            } else {
+                return Err(err).with_context(|| {
+                    format!(
+                        "Failed to move \"{}\" to \"{}\"",
+                        old_path.as_ref().display(),
+                        new_path.as_ref().display()
+                    )
+                });
+            }
         }
     }
     Ok(())
@@ -469,10 +482,21 @@ pub async fn compute_system_completion(
     progress_bar: &ProgressBar,
     system: &System,
 ) -> Result<()> {
+    compute_system_completion_with_options(connection, progress_bar, system, true).await
+}
+
+pub async fn compute_system_completion_with_options(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &System,
+    create_empty_files: bool,
+) -> Result<()> {
     start_action(progress_bar, Some("Computing completion"));
 
-    // Create missing empty files for partial games
-    create_missing_empty_files(connection, progress_bar, system).await?;
+    // Create missing empty files for partial games unless operating read-only
+    if create_empty_files {
+        create_missing_empty_files(connection, progress_bar, system).await?;
+    }
 
     if system.arcade {
         let merging = Merging::from_i64(system.merging).unwrap();

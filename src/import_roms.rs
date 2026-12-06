@@ -22,6 +22,7 @@ use anyhow::{Result, bail};
 use clap::value_parser;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use indicatif::ProgressBar;
+use num_traits::FromPrimitive;
 use rayon::prelude::*;
 use sqlx::sqlite::SqliteConnection;
 use std::collections::{HashMap, HashSet};
@@ -56,6 +57,8 @@ impl UnattendedMode {
         }
     }
 }
+
+mod in_place;
 
 struct MatchResult {
     state: MatchState,
@@ -135,6 +138,14 @@ pub fn subcommand() -> Command {
                 .required(false)
                 .action(ArgAction::SetTrue),
         )
+        .arg(
+            Arg::new("IN_PLACE")
+                .long("in-place")
+                .help("Adopt existing merged arcade ZIPs inside ROM_DIRECTORY without moving, modifying, or extracting them")
+                .required(false)
+                .action(ArgAction::SetTrue)
+                .conflicts_with_all(["EXTRACT", "TRASH", "DELETE", "AS_IS"]),
+        )
 }
 
 pub async fn main(
@@ -166,6 +177,23 @@ pub async fn main(
     let unattended_mode =
         UnattendedMode::from_str(matches.get_one::<String>("UNATTENDED").unwrap().as_str());
     let as_is = matches.get_flag("AS_IS");
+    let in_place = matches.get_flag("IN_PLACE");
+
+    if in_place {
+        if systems.len() != 1 || systems[0].is_none() {
+            bail!("--in-place requires --system (-s) matching a single arcade system");
+        }
+        let target = systems[0].as_ref().unwrap();
+        if !target.arcade {
+            bail!("--in-place is only supported for arcade systems");
+        }
+        if !matches!(
+            Merging::from_i64(target.merging),
+            Some(Merging::Split | Merging::Merged)
+        ) {
+            bail!("--in-place requires a Split or Merged arcade system");
+        }
+    }
 
     let mut system_ids: HashSet<i64> = HashSet::new();
     let mut game_ids: HashSet<i64> = HashSet::new();
@@ -218,23 +246,28 @@ pub async fn main(
         .collect();
 
     for path in sorted_paths {
-        let tmp_directory = create_tmp_directory(connection).await?;
+        let tmp_directory = if in_place {
+            None
+        } else {
+            Some(create_tmp_directory(connection).await?)
+        };
         let mut path = get_canonicalized_path(&path).await?;
-        if !path.is_dir() {
+        if !in_place && !path.is_dir() {
             let mimetype = get_mimetype(&path).await?;
             if matches.get_flag("EXTRACT")
                 && mimetype.is_some()
                 && ARCHIVE_EXTENSIONS.contains(&mimetype.as_ref().unwrap().extension())
             {
+                let tmp_dir = tmp_directory.as_ref().unwrap();
                 for archive_romfile in CommonRomfile::from_path(&path)?
                     .as_archive(progress_bar, None)
                     .await?
                 {
                     archive_romfile
-                        .to_common(progress_bar, &tmp_directory.path())
+                        .to_common(progress_bar, &tmp_dir.path())
                         .await?;
                 }
-                path = tmp_directory.path().to_path_buf();
+                path = tmp_dir.path().to_path_buf();
             }
         }
         for system in &systems {
@@ -246,7 +279,7 @@ pub async fn main(
                 None => None,
             };
             if path.is_dir() {
-                if wux_rs::tmd_path(&path).is_some() {
+                if !in_place && wux_rs::tmd_path(&path).is_some() {
                     print_subheader(
                         progress_bar,
                         &format!(
@@ -266,7 +299,7 @@ pub async fn main(
                         system_ids.insert(system_id);
                         game_ids.insert(game_id);
                     }
-                } else if path.join(PS3_DISC_SFB).is_file() {
+                } else if !in_place && path.join(PS3_DISC_SFB).is_file() {
                     print_subheader(
                         progress_bar,
                         &format!(
@@ -319,7 +352,10 @@ pub async fn main(
                             continue;
                         }
                         // a NUS title's folder is imported whole
-                        if entry.path().is_dir() && wux_rs::tmd_path(entry.path()).is_some() {
+                        if !in_place
+                            && entry.path().is_dir()
+                            && wux_rs::tmd_path(entry.path()).is_some()
+                        {
                             walker.skip_current_dir();
                             print_subheader(
                                 progress_bar,
@@ -347,7 +383,7 @@ pub async fn main(
                             continue;
                         }
                         if entry.path().is_file() {
-                            let result = import_rom(
+                            let result = import_rom_with_options(
                                 connection,
                                 progress_bar,
                                 &system.as_ref(),
@@ -358,6 +394,7 @@ pub async fn main(
                                 force,
                                 unattended_mode,
                                 as_is,
+                                in_place,
                             )
                             .await;
                             let (new_system_ids, new_game_ids) = match result {
@@ -376,7 +413,7 @@ pub async fn main(
                     }
                 }
             } else {
-                let (new_system_ids, new_game_ids) = import_rom(
+                let (new_system_ids, new_game_ids) = import_rom_with_options(
                     connection,
                     progress_bar,
                     &system.as_ref(),
@@ -387,6 +424,7 @@ pub async fn main(
                     force,
                     unattended_mode,
                     as_is,
+                    in_place,
                 )
                 .await?;
                 system_ids.extend(new_system_ids);
@@ -396,13 +434,14 @@ pub async fn main(
         }
     }
 
-    if !as_is {
+    if !as_is && !in_place {
         auto_convert(connection, progress_bar, &system_ids, &game_ids).await?;
     }
 
     for system_id in system_ids {
         let system = find_system_by_id(connection, system_id).await;
-        compute_system_completion(connection, progress_bar, &system).await?;
+        compute_system_completion_with_options(connection, progress_bar, &system, !in_place)
+            .await?;
     }
 
     Ok(())
@@ -468,6 +507,36 @@ pub async fn import_rom<P: AsRef<Path>>(
     unattended_mode: UnattendedMode,
     as_is: bool,
 ) -> Result<(HashSet<i64>, HashSet<i64>)> {
+    import_rom_with_options(
+        connection,
+        progress_bar,
+        system,
+        header,
+        path,
+        trash,
+        delete,
+        force,
+        unattended_mode,
+        as_is,
+        false,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn import_rom_with_options<P: AsRef<Path>>(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &Option<&System>,
+    header: &Option<Header>,
+    path: &P,
+    trash: bool,
+    delete: bool,
+    force: bool,
+    unattended_mode: UnattendedMode,
+    as_is: bool,
+    in_place: bool,
+) -> Result<(HashSet<i64>, HashSet<i64>)> {
     print_subheader(
         progress_bar,
         &format!(
@@ -480,19 +549,24 @@ pub async fn import_rom<P: AsRef<Path>>(
     let mut system_ids: HashSet<i64> = HashSet::new();
     let mut game_ids: HashSet<i64> = HashSet::new();
 
-    // delete empty files immediately
+    // delete empty files immediately unless adopting in place
     let romfile = CommonRomfile::from_path(path)?;
     let size = romfile.get_size(&mut transaction, progress_bar).await?;
     if size == 0 {
-        print_skip(progress_bar, "Empty file, deleting");
-        romfile.delete(progress_bar, false).await?;
+        if in_place {
+            print_warning(progress_bar, "Empty file, skipping");
+        } else {
+            print_skip(progress_bar, "Empty file, deleting");
+            romfile.delete(progress_bar, false).await?;
+        }
         return Ok((system_ids, game_ids));
     }
 
     // abort if the romfile is already in the database, not merely another
     // system's row stored at the same relative path
-    if !force
-        && find_romfile_by_file(&mut transaction, None, &romfile.path)
+    if !in_place
+        && !force
+        && find_romfile_by_file(&mut transaction, system.map(|s| s.id), &romfile.path)
             .await?
             .is_some()
     {
@@ -510,10 +584,30 @@ pub async fn import_rom<P: AsRef<Path>>(
         .to_lowercase();
     let extension = match mimetype {
         // A WUA's magic is at its end; it starts with a zstd block.
-        _ if path_extension == WUA_EXTENSION => path_extension,
+        _ if path_extension == WUA_EXTENSION => path_extension.clone(),
         Some(mimetype) => mimetype.extension().to_string(),
-        None => path_extension,
+        None => path_extension.clone(),
     };
+
+    if in_place {
+        if path_extension != ZIP_EXTENSION || extension != ZIP_EXTENSION {
+            print_warning(progress_bar, "Skipping non-ZIP file in --in-place mode");
+            return Ok((system_ids, game_ids));
+        }
+        let target_system = system.expect("--in-place requires a target arcade system");
+        let (new_system_ids, new_game_ids) = in_place::import_archive_in_place(
+            &mut transaction,
+            progress_bar,
+            target_system,
+            romfile,
+            force,
+        )
+        .await?;
+        system_ids.extend(new_system_ids);
+        game_ids.extend(new_game_ids);
+        commit_transaction(transaction).await;
+        return Ok((system_ids, game_ids));
+    }
 
     if ARCHIVE_EXTENSIONS.contains(&extension.as_str()) && !as_is {
         let (new_system_ids, new_game_ids) = import_archive(
@@ -1164,8 +1258,8 @@ async fn import_jbfolder<P: AsRef<Path>>(
     let sfb_romfile_path = path.as_ref().join(PS3_DISC_SFB);
 
     // abort if the romfile is already in the database
-    if find_romfile_by_path(connection, sfb_romfile_path.as_os_str().to_str().unwrap())
-        .await
+    if find_romfile_by_file(connection, Some(system.id), &sfb_romfile_path)
+        .await?
         .is_some()
     {
         print_skip(progress_bar, "Already in database");
@@ -3650,7 +3744,7 @@ async fn trash_or_delete_romfile(
                 .rename(progress_bar, &new_path, false)
                 .await?
                 .with_system(system_id);
-            match find_romfile_by_path(connection, new_path.as_os_str().to_str().unwrap()).await {
+            match find_romfile_by_file(connection, system_id, &new_path).await? {
                 Some(romfile) => {
                     new_romfile
                         .update(connection, progress_bar, romfile.id)
@@ -3668,4 +3762,4 @@ async fn trash_or_delete_romfile(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

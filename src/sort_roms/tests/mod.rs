@@ -5,6 +5,7 @@ pub use super::*;
 mod matrix;
 mod test_all_regions_from_db;
 mod test_all_regions_from_matches;
+mod test_in_place_merged_clone_stubs;
 mod test_legacy_row_keeps_global_directory;
 mod test_merged;
 mod test_merged_clone_stubs;
