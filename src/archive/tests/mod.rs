@@ -9,6 +9,7 @@ mod test_resolve_rom_entry_errors_and_hash_multi;
 mod test_resolve_rom_entry_name_collision;
 mod test_resolve_rom_entry_same_crc_sha1;
 mod test_rewrite;
+mod test_zip_streaming_hashing;
 
 fn make_rom(name: &str, data: &[u8]) -> Rom {
     let (size, crc, md5, sha1) = crate::test_support::rom_hashes(data);

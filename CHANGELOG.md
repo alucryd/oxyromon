@@ -13,6 +13,7 @@
 
 ## Improvements
 
+- ZIP archive hashing and unheadered integrity checks (Zstandard included) now stream in memory in a single pass with no temporary files
 - DAT imports keep Redump's serials and version for each game, and `import-irds` matches an IRD to its game by serial, then version, rather than by title alone, so releases sharing a title no longer need picking by hand
 - The ORE documentation says what ORE is for, how much it saves per system, measured and across a whole library, and which libretro cores play it
 - The documentation has pages for GameCube and Wii, the 3DS, and the PlayStation, PS2 and PSP
