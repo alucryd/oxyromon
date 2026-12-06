@@ -3,3 +3,4 @@
 pub use super::*;
 
 mod test_rewrite;
+mod test_zip_streaming_and_disambiguation;
