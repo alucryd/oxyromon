@@ -46,10 +46,11 @@ async fn test() {
             .fetch_one(&mut **connection)
             .await
             .unwrap();
-        if cfg!(any(feature = "server", feature = "mcp")) {
-            assert_eq!(locking_mode, "normal");
-        } else {
-            assert_eq!(locking_mode, "exclusive");
-        }
+        assert_eq!(locking_mode, "normal");
+        let busy_timeout: i64 = sqlx::query_scalar("PRAGMA busy_timeout")
+            .fetch_one(&mut **connection)
+            .await
+            .unwrap();
+        assert_eq!(busy_timeout, 30000);
     }
 }

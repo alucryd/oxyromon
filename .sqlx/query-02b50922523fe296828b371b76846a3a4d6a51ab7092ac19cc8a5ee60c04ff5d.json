@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE games\n        SET parent_id = CASE WHEN parent_id = ?1 THEN NULL ELSE parent_id END,\n            bios_id = CASE WHEN bios_id = ?1 THEN NULL ELSE bios_id END\n        WHERE custom = true\n        AND (parent_id = ?1 OR bios_id = ?1)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "02b50922523fe296828b371b76846a3a4d6a51ab7092ac19cc8a5ee60c04ff5d"
+}

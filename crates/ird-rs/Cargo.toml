@@ -1,6 +1,6 @@
 [package]
 name = "ird-rs"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 description = "PlayStation 3 discs: Redump ISOs rebuilt from a JB folder and its IRD, and JB folders extracted from an ISO"

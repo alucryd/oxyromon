@@ -22,7 +22,7 @@ impl Patch for XdeltaRomfile {
             progress_bar,
             &format!(
                 "Patching \"{}\"",
-                romfile.path.file_name().unwrap().to_str().unwrap()
+                romfile.path.file_name().unwrap().to_string_lossy()
             ),
         );
 

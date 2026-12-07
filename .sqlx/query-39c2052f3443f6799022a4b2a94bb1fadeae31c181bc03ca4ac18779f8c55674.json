@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT pending FROM unsafe_names_check",
+  "describe": {
+    "columns": [
+      {
+        "name": "pending",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "unsafe_names_check",
+            "name": "pending"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "39c2052f3443f6799022a4b2a94bb1fadeae31c181bc03ca4ac18779f8c55674"
+}

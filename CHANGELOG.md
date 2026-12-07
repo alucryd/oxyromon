@@ -8,7 +8,7 @@
 - `ARCADE_CLONE_STUBS` has `sort-roms` write an empty ZIP for each clone of a merged arcade set, beside its parent's, so that RetroArch lists the clones as well: MAME, HBMAME and FBNeo cores load them from their parent's ZIP
 - The web UI follows changes to the collection from anywhere, the command line and MCP over stdio included, a few seconds after they settle and at least every 30 seconds during a long job
 - The ORE cores workflow also builds the libretro cores' `.info` files with `ore` added, which RetroArch needs to offer a core an ORE
-- `create-dats` names a Switch NSP or NSZ after the title it holds, read with your Switch keys: `<Name> [<title ID>]`, plus `(Update) (v<version>)` or `(DLC)`, an update or DLC the clone of its game, its title ID the serial and its version number the version, and lists an NSZ as the NSP it holds (#424)
+- `create-dats` names a Switch NSP or NSZ after the title it holds, read with your Switch keys: `<Name> [<title ID>]`, plus its file name's region tag and `(Update) (v<version>)` or `(DLC)`, an update or DLC the clone of its game, its title ID the serial and its version number the version, and lists an NSZ as the NSP it holds (#424)
 
 ## Improvements
 
@@ -19,15 +19,20 @@
 
 ## Changes
 
+- `ELECTION_ORDER` replaces `LANGUAGE_FIRST` with the ordered criteria of the 1G1R election, `region`, `language` and `refresh_rate` (inert until it lands), and `LANGUAGES` and `PREFERRED_LANGUAGES` are renamed to `LANGUAGES_ALL` and `LANGUAGES_ONE` to match `REGIONS_ALL` and `REGIONS_ONE`: `LANGUAGES_ALL` now filters every election, but demotes rather than drops a group's last releases, so a game whose only releases speak unwanted languages still makes 1G1R; a saved `LANGUAGE_FIRST` migrates to `language|region`, or to `region`, its default (#427)
 - `convert-roms` integrity-checks every converted file by default and reverts the conversion when the check fails, so a lossless original is never deleted on a bad output; `--check` is replaced by `--no-check` to skip it, and MCP's `convert_roms` and the `convertRoms` mutation take `noCheck` (#398)
 
 ## Fixes
 
 - Fixed `romfiles.path` enforcing global uniqueness across systems, which prevented two systems with separate per-system `ROM_DIRECTORY` paths from tracking files at the same relative path (such as `neogeo.zip`)
+- Fixed `export-roms --format ORIGINAL` writing two games' ROMs of the same name onto one path, the second silently overwriting the first: the export now bails naming both sources and the shared path, as sorting does
+- Fixed a command-line build without the `server` or `mcp` feature holding the database in exclusive locking for its whole run, which failed a server or second command sharing it with "database is locked": every build now locks per transaction and waits for the write lock up to 30 seconds instead of failing after five
+- Fixed `import-roms` aborting on a plain file or a zip/7z whose name is not valid UTF-8, which killed the run
+- Fixed the remaining commands aborting on a file name that is not valid UTF-8: messages show it lossily, trashing keeps its raw bytes with the hash appended, a name that cannot be stored in the database or written to a DAT skips with a warning, and `import-patches` refuses a patch it cannot name
 - Fixed the web UI flashing white on every load with the dark theme, which is now applied before the first paint
 - Fixed the web UI missing DAT and ROM imports made through MCP, and store compactions made through MCP or GraphQL: it now reports them and refreshes, as it does for its own actions
 - Fixed the web UI staying out of date once its event stream reconnects, as after the computer sleeps or the server restarts: it now refreshes what is on screen
-- Fixed DAT and IRD imports accepting system, game, ROM and disc-file names that climb out of the directory they belong in: a crafted DAT could write outside the managed tree, and such names now fail the import before anything is written
+- Fixed DAT and IRD imports accepting system, game, ROM and disc-file names that climb out of the directory they belong in: a crafted DAT could write outside the managed tree, and such names, including the `.. ` and `.. .` that Windows reads as `..`, now fail the import before anything is written; upgrading deletes the systems, games and ROMs an older version imported with such names, or with `\` that now reads as `/`
 - Fixed `sort-roms` moving the ORE of a Wii U update, DLC or eShop title, or of a PS3 JB folder, into a folder named after its game: it now stays at the system's root or in its 1G1R folder, as any ORE does
 - Fixed DAT ROM names whose folders a Windows tool separated with `\`, as No-Intro's NoNpDrm DAT does, being taken for one file name and their files stored flat with a `\` in their name: they read with `/`, ROMs already imported are renamed, and `sort-roms` moves their files into their folders
 - Fixed `INFER_CLONES` grouping every version of an update together, so 1G1R kept only the newest while the console installs each in turn: an update's version is now part of its title

@@ -231,9 +231,13 @@ pub async fn main(
             .into_iter()
             .map(|s| ArcadeRomType::from_str(s.as_str()).unwrap())
             .collect_vec();
-        let languages = get_list(connection, "LANGUAGES", system_id).await;
-        let language_first = get_bool(connection, "LANGUAGE_FIRST", system_id).await;
-        let preferred_languages = get_list(connection, "PREFERRED_LANGUAGES", system_id).await;
+        let languages = get_list(connection, "LANGUAGES_ALL", system_id).await;
+        let election_order = get_list(connection, "ELECTION_ORDER", system_id)
+            .await
+            .into_iter()
+            .map(|criterion| ElectionCriterion::from_str(criterion.as_str()).unwrap())
+            .collect_vec();
+        let preferred_languages = get_list(connection, "LANGUAGES_ONE", system_id).await;
         let ignored_releases = get_list(connection, "DISCARD_RELEASES", system_id).await;
         let ignored_flags = get_list(connection, "DISCARD_FLAGS", system_id).await;
         let ignored_categories = get_list(connection, "DISCARD_CATEGORIES", system_id).await;
@@ -276,7 +280,7 @@ pub async fn main(
             &one_regions_subfolders,
             one_regions_strict,
             infer_clones,
-            language_first,
+            &election_order,
             &preferred_languages.iter().map(String::as_str).collect_vec(),
         )
         .await?;
@@ -333,7 +337,7 @@ async fn sort_system(
     one_regions_subfolders: &Option<SubfolderScheme>,
     one_regions_strict: bool,
     infer_clones: bool,
-    language_first: bool,
+    election_order: &[ElectionCriterion],
     preferred_languages: &[&str],
 ) -> Result<()> {
     progress_bar.enable_steady_tick(Duration::from_millis(100));
@@ -400,40 +404,49 @@ async fn sort_system(
 
         let priority = |game: &Game| priorities.get(&game.id).copied().unwrap_or(1);
         // ranking languages only means something with languages to rank
-        let language_first = language_first && !preferred_languages.is_empty();
+        let rank_languages = election_order.contains(&ElectionCriterion::Language)
+            && !preferred_languages.is_empty();
         for group in groups {
             games = group;
-            // the higher-ranked region wins, unless languages rank, in which
-            // case they win over the region, and within a region the lower
-            // clone list priority wins, then newer releases
+            // each criterion of ELECTION_ORDER ranks in the order it is listed,
+            // then the clone list priority, then the weights: a criterion left
+            // out doesn't rank, and refresh_rate is inert until its own issue
             games.sort_by(|a, b| {
-                if language_first {
-                    language_rank(a, preferred_languages)
-                        .cmp(&language_rank(b, preferred_languages))
-                } else {
-                    Ordering::Equal
-                }
-                .then_with(|| region_rank(a, one_regions).cmp(&region_rank(b, one_regions)))
-                .then_with(|| priority(a).cmp(&priority(b)))
-                .then_with(|| {
-                    sort_games_by_weight(
-                        a,
-                        b,
-                        // an inferred group has no parent to favor
-                        prefer_parents && !inferred,
-                        preferred_regions,
-                        preferred_versions,
-                        preferred_flags,
-                    )
-                })
+                election_order
+                    .iter()
+                    .fold(Ordering::Equal, |ordering, criterion| {
+                        ordering.then_with(|| match criterion {
+                            ElectionCriterion::Language if rank_languages => {
+                                language_rank(a, preferred_languages)
+                                    .cmp(&language_rank(b, preferred_languages))
+                            }
+                            ElectionCriterion::Region => {
+                                region_rank(a, one_regions).cmp(&region_rank(b, one_regions))
+                            }
+                            _ => Ordering::Equal,
+                        })
+                    })
+                    .then_with(|| priority(a).cmp(&priority(b)))
+                    .then_with(|| {
+                        sort_games_by_weight(
+                            a,
+                            b,
+                            // an inferred group has no parent to favor
+                            prefer_parents && !inferred,
+                            preferred_regions,
+                            preferred_versions,
+                            preferred_flags,
+                        )
+                    })
             });
 
-            // trim ignored games; languages rank when language_first is set,
-            // so it opts out of the language filter and a game whose only
-            // releases speak unwanted languages is kept, not discarded
+            // trim ignored games: releases, flags and categories discard, but
+            // LANGUAGES_ALL demotes rather than drops a group's last releases:
+            // a game whose only releases all speak unwanted languages is kept
+            // rather than trimmed, so it still makes 1G1R
             let (mut left_games, right_games) = trim_ignored_games(
                 games,
-                if language_first { &[] } else { languages },
+                &[],
                 ignored_releases,
                 ignored_flags,
                 ignored_categories,
@@ -441,6 +454,14 @@ async fn sort_system(
             );
             ignored_games.append(&mut left_games);
             games = right_games;
+            let (mut left_games, right_games) =
+                trim_ignored_games(games, languages, &[], &[], &[], system.arcade);
+            games = if right_games.is_empty() && !left_games.is_empty() {
+                left_games
+            } else {
+                ignored_games.append(&mut left_games);
+                right_games
+            };
 
             // find the one game we want to keep, if any: the best-ranked game
             // in a preferred region, games in no preferred region being left
@@ -762,7 +783,7 @@ async fn sort_system(
                         .unwrap()
                         .to_str()
                         .unwrap(),
-                    romfile_move.1.as_os_str().to_str().unwrap()
+                    romfile_move.1.display()
                 ),
             );
         }
@@ -939,7 +960,8 @@ pub(crate) async fn sync_clone_stubs(
             continue;
         }
         let path = romfile.as_common(connection).await?.path;
-        if wanted.contains(&path) {
+        // a stub deleted by hand loses its record below, and is written again
+        if wanted.contains(&path) && path.is_file() {
             existing.insert(path);
             continue;
         }
@@ -1377,7 +1399,8 @@ fn trim_ignored_names(
 }
 
 /// The languages of a parsed No-Intro name, tags that don't look like language
-/// codes dropped, shared by the language filter and the language-first ranking
+/// codes dropped, shared by the `LANGUAGES_ALL` filter and the language
+/// ranking of the election
 fn clean_languages(name: &NoIntroName) -> Vec<String> {
     name.iter()
         .filter_map(|token| match token {

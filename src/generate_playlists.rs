@@ -11,7 +11,7 @@ use indicatif::ProgressBar;
 use regex::Regex;
 use sqlx::sqlite::SqliteConnection;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::LazyLock;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
@@ -132,15 +132,15 @@ async fn process_system(
         print_action(progress_bar, &format!("Creating \"{}\"", playlist_name));
 
         for romfile in existing_romfiles {
+            // romfile.path is database text, so its file name is valid UTF-8
             writer
                 .write_all(
                     format!(
                         "{}\n",
-                        PathBuf::from(&romfile.path)
+                        Path::new(&romfile.path)
                             .file_name()
-                            .unwrap()
-                            .to_str()
-                            .unwrap()
+                            .unwrap_or_default()
+                            .to_string_lossy()
                     )
                     .as_bytes(),
                 )

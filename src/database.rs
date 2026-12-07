@@ -1,5 +1,5 @@
 use super::model::*;
-use cfg_if::cfg_if;
+use super::util::is_safe_relative_name;
 use itertools::Itertools;
 use sqlx::migrate::Migrator;
 use sqlx::prelude::*;
@@ -15,28 +15,26 @@ use std::time::Duration;
 static MIGRATOR: Migrator = sqlx::migrate!();
 
 pub async fn establish_connection(url: &str) -> SqlitePool {
-    #[allow(clippy::needless_late_init)]
-    let max_connections: u32;
-    #[allow(clippy::needless_late_init)]
-    let locking_mode: SqliteLockingMode;
-    cfg_if! {
-        // long-lived processes — the web server and the MCP server — need a
-        // real pool and must not hold the database with EXCLUSIVE locking
-        if #[cfg(any(feature = "server", feature = "mcp"))] {
-            max_connections = 5;
-            locking_mode = SqliteLockingMode::Normal;
-        } else {
-            max_connections = 1;
-            locking_mode = SqliteLockingMode::Exclusive;
-        }
-    }
+    // long-lived processes — the web server and the MCP server — need a real pool
+    let max_connections = if cfg!(any(feature = "server", feature = "mcp")) {
+        5
+    } else {
+        1
+    };
 
     // these pragmas only last for the connection they run on, so they go in
-    // the connect options, which the pool applies to every connection it opens
+    // the connect options, which the pool applies to every connection it opens.
+    // locking stays at Normal in every build: EXCLUSIVE is held until the
+    // connection closes, not just per transaction, so a CLI running next to a
+    // server would starve it for the length of its whole run. the busy timeout
+    // makes most writers wait for the lock instead of failing with SQLITE_BUSY:
+    // a deferred transaction that read before another connection committed
+    // still fails at once, as WAL can't wait out a stale snapshot.
     let options = SqliteConnectOptions::from_str(url)
         .unwrap_or_else(|_| panic!("Error parsing {}", url))
         .foreign_keys(true)
-        .locking_mode(locking_mode)
+        .locking_mode(SqliteLockingMode::Normal)
+        .busy_timeout(Duration::from_secs(30))
         .synchronous(SqliteSynchronous::Normal)
         .pragma("temp_store", "MEMORY")
         .pragma("mmap_size", "268435456")
@@ -61,8 +59,58 @@ pub async fn establish_connection(url: &str) -> SqlitePool {
         .run(&pool)
         .await
         .expect("Failed to run database migrations");
+    // imports refuse unsafe names now: only an upgrade, which sets the flag,
+    // can bring old ones, and the flag only clears with them gone
+    let mut connection = pool.acquire().await.expect("Failed to acquire connection");
+    let pending = sqlx::query!("SELECT pending FROM unsafe_names_check")
+        .fetch_optional(&mut *connection)
+        .await
+        .expect("Error while reading the unsafe names check");
+    if pending.is_some() {
+        let mut transaction = begin_transaction(&mut connection).await;
+        delete_unsafe_names(&mut transaction).await;
+        sqlx::query!("DELETE FROM unsafe_names_check")
+            .execute(&mut *transaction)
+            .await
+            .expect("Error while clearing the unsafe names check");
+        commit_transaction(transaction).await;
+    }
+    drop(connection);
 
     pool
+}
+
+/// Delete the systems, games and ROMs whose names climb out of the directory
+/// they are joined to, which older versions imported from crafted DATs and
+/// IRDs, and which a migration turning `\` into `/` would otherwise arm.
+pub async fn delete_unsafe_names(connection: &mut SqliteConnection) {
+    let systems = sqlx::query!("SELECT id, name FROM systems")
+        .fetch_all(&mut *connection)
+        .await
+        .expect("Error while finding systems");
+    for system in systems.iter().filter(|s| !is_safe_relative_name(&s.name)) {
+        log::warn!("Deleting system \"{}\": its name is unsafe", system.name);
+        delete_system_by_id(connection, system.id).await;
+    }
+    let games = sqlx::query!("SELECT id, name FROM games")
+        .fetch_all(&mut *connection)
+        .await
+        .expect("Error while finding games");
+    for game in games.iter().filter(|g| !is_safe_relative_name(&g.name)) {
+        log::warn!("Deleting game \"{}\": its name is unsafe", game.name);
+        sqlx::query!("DELETE FROM games WHERE id = ?", game.id)
+            .execute(&mut *connection)
+            .await
+            .unwrap_or_else(|_| panic!("Error while deleting game with id {}", game.id));
+    }
+    let roms = sqlx::query!("SELECT id, name FROM roms")
+        .fetch_all(&mut *connection)
+        .await
+        .expect("Error while finding roms");
+    for rom in roms.iter().filter(|r| !is_safe_relative_name(&r.name)) {
+        log::warn!("Deleting ROM \"{}\": its name is unsafe", rom.name);
+        delete_rom_by_id(connection, rom.id).await;
+    }
 }
 
 pub async fn begin_transaction(connection: &mut SqliteConnection) -> Transaction<'_, Sqlite> {
@@ -1228,6 +1276,36 @@ pub async fn delete_game_by_name_and_system_id(
             name, system_id
         )
     });
+}
+
+/// Unlink the custom games that hang off a game, and their merged ROMs, so
+/// that deleting it does not cascade to them.
+pub async fn detach_custom_children(connection: &mut SqliteConnection, game_id: i64) {
+    sqlx::query!(
+        "
+        UPDATE roms
+        SET parent_id = NULL
+        WHERE parent_id IN (SELECT id FROM roms WHERE game_id = ?)
+        AND game_id IN (SELECT id FROM games WHERE custom = true)
+        ",
+        game_id,
+    )
+    .execute(&mut *connection)
+    .await
+    .unwrap_or_else(|_| panic!("Error while detaching custom roms from game {}", game_id));
+    sqlx::query!(
+        "
+        UPDATE games
+        SET parent_id = CASE WHEN parent_id = ?1 THEN NULL ELSE parent_id END,
+            bios_id = CASE WHEN bios_id = ?1 THEN NULL ELSE bios_id END
+        WHERE custom = true
+        AND (parent_id = ?1 OR bios_id = ?1)
+        ",
+        game_id,
+    )
+    .execute(connection)
+    .await
+    .unwrap_or_else(|_| panic!("Error while detaching custom games from game {}", game_id));
 }
 
 pub async fn create_rom(

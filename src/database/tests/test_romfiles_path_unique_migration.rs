@@ -13,7 +13,7 @@ async fn test() {
         .connect_with(options)
         .await
         .unwrap();
-    MIGRATOR.run_to(20261206000002, &pool).await.unwrap();
+    MIGRATOR.run_to(20261207000002, &pool).await.unwrap();
 
     let system_id: i64 = sqlx::query_scalar(
         "INSERT INTO systems (name, description, version, arcade) VALUES ('Test', 'Test', '1', 1) RETURNING id",

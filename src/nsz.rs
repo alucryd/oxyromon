@@ -156,7 +156,7 @@ impl ToNsp for NszRomfile {
             progress_bar,
             &format!(
                 "Extracting \"{}\"",
-                self.romfile.path.file_name().unwrap().to_str().unwrap()
+                self.romfile.path.file_name().unwrap().to_string_lossy()
             ),
         );
 
@@ -202,7 +202,7 @@ impl ToNsz for NspRomfile {
             progress_bar,
             &format!(
                 "Creating \"{}\"",
-                path.file_name().unwrap().to_str().unwrap()
+                path.file_name().unwrap().to_string_lossy()
             ),
         );
 

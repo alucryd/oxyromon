@@ -28,7 +28,7 @@ pub async fn get_canonicalized_path<P: AsRef<Path>>(path: &P) -> Result<PathBuf>
     let canonicalized_path = path.as_ref().canonicalize().with_context(|| {
         format!(
             "Failed to get canonicalized path for \"{}\"",
-            path.as_ref().as_os_str().to_str().unwrap()
+            path.as_ref().display()
         )
     })?;
     Ok(canonicalized_path)
@@ -36,22 +36,15 @@ pub async fn get_canonicalized_path<P: AsRef<Path>>(path: &P) -> Result<PathBuf>
 
 #[cfg(test)]
 pub async fn open_file<P: AsRef<Path>>(path: &P) -> Result<File> {
-    let file = File::open(path.as_ref()).await.with_context(|| {
-        format!(
-            "Failed to open \"{}\"",
-            path.as_ref().as_os_str().to_str().unwrap()
-        )
-    })?;
+    let file = File::open(path.as_ref())
+        .await
+        .with_context(|| format!("Failed to open \"{}\"", path.as_ref().display()))?;
     Ok(file)
 }
 
 pub fn open_file_sync<P: AsRef<Path>>(path: &P) -> Result<std::fs::File> {
-    let file = std::fs::File::open(path.as_ref()).with_context(|| {
-        format!(
-            "Failed to open \"{}\"",
-            path.as_ref().as_os_str().to_str().unwrap()
-        )
-    })?;
+    let file = std::fs::File::open(path.as_ref())
+        .with_context(|| format!("Failed to open \"{}\"", path.as_ref().display()))?;
     Ok(file)
 }
 
@@ -68,22 +61,16 @@ pub async fn create_file<P: AsRef<Path>>(
     if !quiet {
         print_action(
             progress_bar,
-            &format!(
-                "Creating \"{}\"",
-                path.as_ref().as_os_str().to_str().unwrap()
-            ),
+            &format!("Creating \"{}\"", path.as_ref().display()),
         );
     }
     let directory = path.as_ref().parent().unwrap();
     if !directory.is_dir() {
         create_directory(progress_bar, &directory, quiet).await?;
     }
-    let file = File::create(path).await.with_context(|| {
-        format!(
-            "Failed to create \"{}\"",
-            path.as_ref().as_os_str().to_str().unwrap()
-        )
-    })?;
+    let file = File::create(path)
+        .await
+        .with_context(|| format!("Failed to create \"{}\"", path.as_ref().display()))?;
     Ok(file)
 }
 
@@ -101,17 +88,14 @@ pub async fn copy_file<P: AsRef<Path>, Q: AsRef<Path>>(
         if !quiet {
             print_action(
                 progress_bar,
-                &format!(
-                    "Copying to \"{}\"",
-                    new_path.as_ref().as_os_str().to_str().unwrap()
-                ),
+                &format!("Copying to \"{}\"", new_path.as_ref().display()),
             );
         }
         fs::copy(old_path, new_path).await.with_context(|| {
             format!(
                 "Failed to copy \"{}\" to \"{}\"",
-                old_path.as_ref().as_os_str().to_str().unwrap(),
-                new_path.as_ref().as_os_str().to_str().unwrap()
+                old_path.as_ref().display(),
+                new_path.as_ref().display()
             )
         })?;
     }
@@ -132,10 +116,7 @@ pub async fn rename_file<P: AsRef<Path>, Q: AsRef<Path>>(
         if !quiet {
             print_action(
                 progress_bar,
-                &format!(
-                    "Moving to \"{}\"",
-                    new_path.as_ref().as_os_str().to_str().unwrap()
-                ),
+                &format!("Moving to \"{}\"", new_path.as_ref().display()),
             );
         }
         let result = fs::rename(old_path, new_path).await;
@@ -156,18 +137,12 @@ pub async fn remove_file<P: AsRef<Path>>(
     if !quiet {
         print_action(
             progress_bar,
-            &format!(
-                "Deleting \"{}\"",
-                path.as_ref().as_os_str().to_str().unwrap()
-            ),
+            &format!("Deleting \"{}\"", path.as_ref().display()),
         );
     }
-    fs::remove_file(path).await.with_context(|| {
-        format!(
-            "Failed to delete \"{}\"",
-            path.as_ref().as_os_str().to_str().unwrap()
-        )
-    })?;
+    fs::remove_file(path)
+        .await
+        .with_context(|| format!("Failed to delete \"{}\"", path.as_ref().display()))?;
     Ok(())
 }
 
@@ -179,19 +154,13 @@ pub async fn create_directory<P: AsRef<Path>>(
     if !quiet {
         print_action(
             progress_bar,
-            &format!(
-                "Creating \"{}\"",
-                path.as_ref().as_os_str().to_str().unwrap()
-            ),
+            &format!("Creating \"{}\"", path.as_ref().display()),
         );
     }
     if !path.as_ref().is_dir() {
-        fs::create_dir_all(path).await.with_context(|| {
-            format!(
-                "Failed to create \"{}\"",
-                path.as_ref().as_os_str().to_str().unwrap()
-            )
-        })?;
+        fs::create_dir_all(path)
+            .await
+            .with_context(|| format!("Failed to create \"{}\"", path.as_ref().display()))?;
     }
     Ok(())
 }
@@ -210,18 +179,12 @@ pub async fn remove_directory<P: AsRef<Path>>(
     if !quiet {
         print_action(
             progress_bar,
-            &format!(
-                "Deleting \"{}\"",
-                path.as_ref().as_os_str().to_str().unwrap()
-            ),
+            &format!("Deleting \"{}\"", path.as_ref().display()),
         );
     }
-    fs::remove_dir_all(path).await.with_context(|| {
-        format!(
-            "Failed to delete \"{}\"",
-            path.as_ref().as_os_str().to_str().unwrap()
-        )
-    })?;
+    fs::remove_dir_all(path)
+        .await
+        .with_context(|| format!("Failed to delete \"{}\"", path.as_ref().display()))?;
     Ok(())
 }
 
@@ -242,7 +205,8 @@ pub fn is_safe_relative_name(name: &str) -> bool {
         && name.split('\\').all(|part| !part.is_empty())
         && !name
             .split(['/', '\\'])
-            .any(|part| part == "." || part == "..")
+            // Windows trims a part's trailing dots and spaces: `.. ` is `..` there
+            .any(|part| !part.is_empty() && part.trim_end_matches(['.', ' ']).is_empty())
 }
 
 pub async fn get_system_directory(

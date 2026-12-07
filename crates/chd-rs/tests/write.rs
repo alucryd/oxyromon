@@ -6,8 +6,9 @@
 
 #![cfg(feature = "cli")]
 
+mod common;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// Locate the reference `chdman` binary through `$CHDMAN`, then `$PATH`, or
 /// `None` when it is not available.
@@ -22,10 +23,7 @@ fn chdman_binary() -> Option<PathBuf> {
 }
 
 fn expect_ok(bin: &Path, args: &[&str]) {
-    let out = Command::new(bin)
-        .args(args)
-        .output()
-        .expect("failed to run");
+    let out = common::output(bin, None, args);
     assert!(
         out.status.success(),
         "{} {:?} failed: {}{}",

@@ -55,3 +55,13 @@ fn windows_separators_are_refused() {
     // is at least never an empty or dotted part
     assert!(!is_safe_relative_name("C:\\"));
 }
+
+#[test]
+fn windows_trimmed_traversal_is_refused() {
+    // Windows trims trailing dots and spaces before resolving `..`
+    assert!(!is_safe_relative_name(".. /.. /evil.bin"));
+    assert!(!is_safe_relative_name("PS3_GAME/.. /evil.bin"));
+    assert!(!is_safe_relative_name("a\\.. .\\b"));
+    assert!(!is_safe_relative_name("... /x"));
+    assert!(!is_safe_relative_name(". /x"));
+}

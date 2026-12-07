@@ -7,7 +7,7 @@ const PARENT_CLONE_DAT: &str = "Test System (20200721) (Parent-Clone).dat";
 const CATEGORIES_DAT: &str = "Test System (20261109) (Parent-Clone) (Categories).dat";
 /// The dat with revisions alongside the parent.
 const REVISIONS_DAT: &str = "Test System (20230112) (Parent-Clone) (Revisions).dat";
-/// The dat for the language-first cells.
+/// The dat for the election-order cells.
 const LANGUAGE_DAT: &str = "Language Test System (20200721).dat";
 
 /// One value a sort cell writes into the system's settings before running.
@@ -327,16 +327,16 @@ test_cases! {
         ],
         ..CATEGORIES
     },
-    // Language-first ranking.
-    sort_1g1r_language_first: SortCase {
+    // Election order.
+    sort_1g1r_language_then_region: SortCase {
         roms: &[
             "Language Game (USA).rom",
             "Language Game (Europe) (En,Fr).rom",
         ],
         settings: &[
             Setting::Bool("INFER_CLONES", true),
-            Setting::Bool("LANGUAGE_FIRST", true),
-            Setting::List("PREFERRED_LANGUAGES", &["Fr"]),
+            Setting::Str("ELECTION_ORDER", "language|region"),
+            Setting::List("LANGUAGES_ONE", &["Fr"]),
         ],
         args: &["--1g1r", "US", "EU"],
         expected: &[
@@ -345,27 +345,94 @@ test_cases! {
         ],
         ..LANGUAGE
     },
-    sort_1g1r_language_first_demote_not_discard: SortCase {
+    sort_1g1r_region_then_language: SortCase {
+        roms: &[
+            "Language Game (USA).rom",
+            "Language Game (Europe) (En,Fr).rom",
+        ],
+        settings: &[
+            Setting::Bool("INFER_CLONES", true),
+            Setting::Str("ELECTION_ORDER", "region|language"),
+            Setting::List("LANGUAGES_ONE", &["Fr"]),
+        ],
+        args: &["--1g1r", "US", "EU"],
+        expected: &[
+            ("Language Game (USA).rom", &["1G1R"]),
+            ("Language Game (Europe) (En,Fr).rom", &["Trash"]),
+        ],
+        ..LANGUAGE
+    },
+    sort_1g1r_language_only: SortCase {
+        roms: &[
+            "Language Game (USA).rom",
+            "Language Game (Europe) (En,Fr).rom",
+        ],
+        settings: &[
+            Setting::Bool("INFER_CLONES", true),
+            Setting::Str("ELECTION_ORDER", "language"),
+            Setting::List("LANGUAGES_ONE", &["Fr"]),
+        ],
+        args: &["--1g1r", "US", "EU"],
+        expected: &[
+            ("Language Game (Europe) (En,Fr).rom", &["1G1R"]),
+            ("Language Game (USA).rom", &["Trash"]),
+        ],
+        ..LANGUAGE
+    },
+    sort_1g1r_language_demote_not_discard: SortCase {
         roms: &["Other Game (Europe) (De).rom"],
         settings: &[
             Setting::Bool("INFER_CLONES", true),
-            Setting::Bool("LANGUAGE_FIRST", true),
-            Setting::List("LANGUAGES", &["Fr"]),
-            Setting::List("PREFERRED_LANGUAGES", &["Fr"]),
+            Setting::Str("ELECTION_ORDER", "language|region"),
+            Setting::List("LANGUAGES_ALL", &["Fr"]),
+            Setting::List("LANGUAGES_ONE", &["Fr"]),
         ],
         args: &["--1g1r", "EU"],
         expected: &[("Other Game (Europe) (De).rom", &["1G1R"])],
         ..LANGUAGE
     },
-    sort_1g1r_language_first_empty: SortCase {
+    sort_1g1r_last_release_demoted_not_discarded: SortCase {
+        // the language filter rules even without language ranking, but a
+        // group's last releases are demoted, not dropped
+        roms: &["Other Game (Europe) (De).rom"],
+        settings: &[
+            Setting::Bool("INFER_CLONES", true),
+            Setting::List("LANGUAGES_ALL", &["Fr"]),
+        ],
+        args: &["--1g1r", "EU"],
+        expected: &[("Other Game (Europe) (De).rom", &["1G1R"])],
+        ..LANGUAGE
+    },
+    sort_1g1r_language_filter_overrides_ranking: SortCase {
+        // LANGUAGES_ALL trims before the election: France speaks the top-ranked
+        // language, but it is declared and unwanted, so the filter leaves the
+        // language-unknown USA to be elected
+        roms: &[
+            "Language Game (France) (Fr).rom",
+            "Language Game (USA).rom",
+        ],
+        settings: &[
+            Setting::Bool("INFER_CLONES", true),
+            Setting::Str("ELECTION_ORDER", "language|region"),
+            Setting::List("LANGUAGES_ALL", &["En"]),
+            Setting::List("LANGUAGES_ONE", &["Fr"]),
+        ],
+        args: &["--1g1r", "FR", "US"],
+        expected: &[
+            ("Language Game (USA).rom", &["1G1R"]),
+            ("Language Game (France) (Fr).rom", &["Trash"]),
+        ],
+        ..LANGUAGE
+    },
+    sort_1g1r_language_order_empty: SortCase {
         roms: &[
             "Language Game (USA).rom",
             "Language Game (Europe) (En,Fr).rom",
         ],
         settings: &[
             Setting::Bool("INFER_CLONES", true),
-            Setting::Bool("LANGUAGE_FIRST", true),
-            Setting::List("LANGUAGES", &["Fr"]),
+            Setting::Str("ELECTION_ORDER", "language|region"),
+            Setting::List("LANGUAGES_ALL", &["Fr"]),
         ],
         args: &["--1g1r", "US", "EU"],
         expected: &[
@@ -374,14 +441,14 @@ test_cases! {
         ],
         ..LANGUAGE
     },
-    sort_1g1r_language_first_off: SortCase {
+    sort_1g1r_language_unranked: SortCase {
         roms: &[
             "Language Game (USA).rom",
             "Language Game (Europe) (En,Fr).rom",
         ],
         settings: &[
             Setting::Bool("INFER_CLONES", true),
-            Setting::List("PREFERRED_LANGUAGES", &["Fr"]),
+            Setting::List("LANGUAGES_ONE", &["Fr"]),
         ],
         args: &["--1g1r", "US", "EU"],
         expected: &[
@@ -390,15 +457,15 @@ test_cases! {
         ],
         ..LANGUAGE
     },
-    sort_1g1r_language_first_region_tiebreak: SortCase {
+    sort_1g1r_language_then_region_tiebreak: SortCase {
         roms: &[
             "Language Game (France) (Fr).rom",
             "Language Game (Europe) (En,Fr).rom",
         ],
         settings: &[
             Setting::Bool("INFER_CLONES", true),
-            Setting::Bool("LANGUAGE_FIRST", true),
-            Setting::List("PREFERRED_LANGUAGES", &["Fr"]),
+            Setting::Str("ELECTION_ORDER", "language|region"),
+            Setting::List("LANGUAGES_ONE", &["Fr"]),
         ],
         args: &["--1g1r", "FR", "EU"],
         expected: &[
@@ -407,16 +474,16 @@ test_cases! {
         ],
         ..LANGUAGE
     },
-    sort_1g1r_language_first_revisions: SortCase {
+    sort_1g1r_language_then_region_revisions: SortCase {
         roms: &[
             "Revision Game (USA) (En).rom",
             "Revision Game (USA) (Rev 1) (En).rom",
         ],
         settings: &[
             Setting::Bool("INFER_CLONES", true),
-            Setting::Bool("LANGUAGE_FIRST", true),
+            Setting::Str("ELECTION_ORDER", "language|region"),
             Setting::Str("PREFER_VERSIONS", "new"),
-            Setting::List("PREFERRED_LANGUAGES", &["En"]),
+            Setting::List("LANGUAGES_ONE", &["En"]),
         ],
         args: &["--1g1r", "US"],
         expected: &[

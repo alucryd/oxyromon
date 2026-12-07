@@ -820,7 +820,11 @@ async fn import_rom_source(
         }
     };
 
-    let path = path.as_os_str().to_str().unwrap().to_string();
+    // import-roms takes its argument as text
+    let path = match path.into_os_string().into_string() {
+        Ok(path) => path,
+        Err(path) => bail!("Import path \"{}\" is not valid UTF-8", path.display()),
+    };
     let mut arguments = vec![
         "import-roms".to_string(),
         "-u".to_string(),
@@ -899,7 +903,8 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
 
         match field_name.as_deref() {
             Some("file") => {
-                filename = file_name;
+                // the client's name is joined to the temp directory below
+                filename = file_name.as_deref().map(safe_filename);
                 match field.bytes().await {
                     Ok(bytes) => data = Some(bytes),
                     Err(e) => {

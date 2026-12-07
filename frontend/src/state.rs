@@ -22,9 +22,9 @@ use crate::notify::Notifier;
 // Setting keys (mirror store.js).
 pub const ONE_REGIONS_KEY: &str = "REGIONS_ONE";
 pub const ALL_REGIONS_KEY: &str = "REGIONS_ALL";
-pub const LANGUAGES_KEY: &str = "LANGUAGES";
-pub const LANGUAGE_FIRST_KEY: &str = "LANGUAGE_FIRST";
-pub const PREFERRED_LANGUAGES_KEY: &str = "PREFERRED_LANGUAGES";
+pub const LANGUAGES_ALL_KEY: &str = "LANGUAGES_ALL";
+pub const LANGUAGES_ONE_KEY: &str = "LANGUAGES_ONE";
+pub const ELECTION_ORDER_KEY: &str = "ELECTION_ORDER";
 pub const DISCARD_RELEASES_KEY: &str = "DISCARD_RELEASES";
 pub const DISCARD_FLAGS_KEY: &str = "DISCARD_FLAGS";
 pub const DISCARD_CATEGORIES_KEY: &str = "DISCARD_CATEGORIES";

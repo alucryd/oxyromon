@@ -18,6 +18,7 @@ mod test_dat_headered_duplicate_clrmamepro;
 mod test_dat_headered_embedded;
 mod test_dat_headered_skipped_header;
 mod test_dat_into_custom_adopted_by_official;
+mod test_dat_into_custom_clone_survives_parent_removal;
 mod test_dat_into_custom_replaced_by_official;
 mod test_dat_into_custom_survives_update;
 mod test_dat_into_name_clash_refused;

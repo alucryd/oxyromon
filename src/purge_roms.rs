@@ -242,10 +242,7 @@ async fn purge_foreign_romfiles(
             {
                 print_action(
                     progress_bar,
-                    &format!(
-                        "Foreign file found: \"{}\"",
-                        relative_path.as_os_str().to_str().unwrap()
-                    ),
+                    &format!("Foreign file found: \"{}\"", relative_path.display()),
                 );
                 if answer_yes || confirm(true)? {
                     if let Some(store) = store_of_ore(&path) {
@@ -386,7 +383,7 @@ async fn purge_unused_update_partitions(
                 progress_bar,
                 &format!(
                     "Unused update partition found: \"{}\"",
-                    relative_path.as_os_str().to_str().unwrap()
+                    relative_path.display()
                 ),
             );
             if answer_yes || confirm(true)? {

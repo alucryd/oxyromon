@@ -70,12 +70,21 @@ pub enum ArcadeRomType {
     Parent,
 }
 
+/// One criterion of the 1G1R election, ranked by `ELECTION_ORDER` in the
+/// order it lists them.
+#[derive(Clone, Copy, PartialEq, Eq, EnumString, VariantNames)]
+#[strum(serialize_all = "snake_case")]
+pub enum ElectionCriterion {
+    Region,
+    Language,
+    RefreshRate,
+}
+
 pub(crate) const BOOLEANS: &[&str] = &[
     "ARCADE_CLONE_STUBS",
     "CHD_PARENTS",
     "GROUP_SUBSYSTEMS",
     "INFER_CLONES",
-    "LANGUAGE_FIRST",
     "ORE_STORE",
     "PREFER_PARENTS",
     "REGIONS_ONE_STRICT",
@@ -105,6 +114,7 @@ fn choice_list_options(key: &str) -> Option<&[&str]> {
         "CHD_DVD_COMPRESSION_ALGORITHMS" => Some(ChdDvdCompressionAlgorithm::VARIANTS),
         "CHD_HD_COMPRESSION_ALGORITHMS" => Some(ChdHdCompressionAlgorithm::VARIANTS),
         "CHD_LD_COMPRESSION_ALGORITHMS" => Some(ChdLdCompressionAlgorithm::VARIANTS),
+        "ELECTION_ORDER" => Some(ElectionCriterion::VARIANTS),
         "REGIONS_ALL_ARCADE" => Some(ArcadeRomType::VARIANTS),
         "REGIONS_ONE_ARCADE" => Some(ArcadeRomType::VARIANTS),
         _ => None,
@@ -131,9 +141,9 @@ pub(crate) const LISTS: &[&str] = &[
     "DISCARD_CATEGORIES",
     "DISCARD_FLAGS",
     "DISCARD_RELEASES",
-    "LANGUAGES",
+    "LANGUAGES_ALL",
+    "LANGUAGES_ONE",
     "PREFER_FLAGS",
-    "PREFERRED_LANGUAGES",
     "REGIONS_ALL",
     "REGIONS_ONE",
 ];
@@ -151,10 +161,10 @@ pub(crate) const NULLABLES: &[&str] = &[
     "DISCARD_CATEGORIES",
     "DISCARD_FLAGS",
     "DISCARD_RELEASES",
-    "LANGUAGES",
+    "LANGUAGES_ALL",
+    "LANGUAGES_ONE",
     "PREFER_FLAGS",
     "PREFER_FORMAT",
-    "PREFERRED_LANGUAGES",
     "REGIONS_ALL",
     "REGIONS_ALL_ARCADE",
     "REGIONS_ONE",
@@ -170,7 +180,8 @@ const SORTED_LISTS: &[&str] = &[
     "CHD_DVD_COMPRESSION_ALGORITHMS",
     "CHD_HD_COMPRESSION_ALGORITHMS",
     "CHD_LD_COMPRESSION_ALGORITHMS",
-    "PREFERRED_LANGUAGES",
+    "ELECTION_ORDER",
+    "LANGUAGES_ONE",
     "REGIONS_ONE",
 ];
 const LIST_SEPARATOR: &str = "|";
@@ -395,6 +406,9 @@ pub async fn set_setting(
 ) -> Result<()> {
     if PATHS.contains(&key) {
         let p = get_canonicalized_path(&value.to_owned()).await?;
+        // the database stores text: the path must be valid UTF-8
+        p.to_str()
+            .with_context(|| format!("\"{}\" is not valid UTF-8", p.display()))?;
         create_directory(progress_bar, &p, false).await?;
         set_directory(connection, key, &p, system_id).await;
     } else if BOOLEANS.contains(&key) {
@@ -607,8 +621,16 @@ pub async fn set_directory<P: AsRef<Path>>(
     value: &P,
     system_id: Option<i64>,
 ) {
-    let value = value.as_ref().as_os_str().to_str().unwrap().to_owned();
-    upsert_setting(connection, key, Some(value), system_id).await;
+    // the database stores text: a path that is not valid UTF-8 cannot be
+    // stored, and a lossy stand-in would point somewhere else
+    let Some(value) = value.as_ref().to_str() else {
+        log::warn!(
+            "Refusing to store \"{key}\": \"{}\" is not valid UTF-8",
+            value.as_ref().display()
+        );
+        return;
+    };
+    upsert_setting(connection, key, Some(value.to_owned()), system_id).await;
 }
 
 pub async fn get_string(

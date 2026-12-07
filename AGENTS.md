@@ -79,8 +79,8 @@ lists go stale within days and installs then 404.
 - **Format modules do not spawn processes.** Every format is handled by a crate
   in-process, and modules are named after the format (`chd.rs`, `cia.rs`).
 - **Query changes need the offline sqlx data regenerated** in `.sqlx/`.
-- **The `server` and `mcp` features change the pool**: 5 connections with
-  NORMAL locking instead of 1 with EXCLUSIVE. Test with `--features server`.
+- **The `server` and `mcp` features change the pool size**: 5 connections
+  instead of 1. Test with `--features server`.
 - **Temp directories come from `create_tmp_directory()`**, which honours
   `TMP_DIRECTORY`.
 - **Cross-filesystem moves** go through `util::rename_file`, which falls back

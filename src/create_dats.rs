@@ -17,8 +17,11 @@ use nsz_rs::keys::Keys;
 use quick_xml::se;
 use serde::Serialize;
 use sha1::{Digest, Sha1};
+use shiratsu_naming::naming::TokenizedName;
+use shiratsu_naming::naming::nointro::{NoIntroName, NoIntroToken};
 use sqlx::sqlite::SqliteConnection;
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 use std::path::PathBuf;
@@ -108,7 +111,7 @@ pub async fn main(
             progress_bar,
             &format!(
                 "Processing \"{}\"",
-                directory.file_name().unwrap().to_str().unwrap()
+                directory.file_name().unwrap().to_string_lossy()
             ),
         );
         create_dat(
@@ -129,6 +132,15 @@ pub async fn main(
     Ok(())
 }
 
+/// Report a path whose name is not valid UTF-8: the DAT stores names as text,
+/// so a lossy stand-in would describe a different file. It is left as it is.
+fn skip_non_utf8(progress_bar: &ProgressBar, path: &Path) {
+    print_warning(
+        progress_bar,
+        &format!("Skipping \"{}\", name is not valid UTF-8", path.display()),
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
     connection: &mut SqliteConnection,
@@ -142,13 +154,13 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
     url: Option<&String>,
     load_switch_keys: fn() -> nsz_rs::Result<Keys>,
 ) -> Result<()> {
-    let system_name = input_directory
-        .as_ref()
-        .file_name()
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .to_string();
+    // a directory name that is not valid UTF-8 cannot be written to the DAT:
+    // a lossy stand-in would describe a different system
+    let Some(system_name) = input_directory.as_ref().file_name().and_then(OsStr::to_str) else {
+        skip_non_utf8(progress_bar, input_directory.as_ref());
+        return Ok(());
+    };
+    let system_name = system_name.to_string();
     let system_date = format!("{}", Local::now().format("%Y%m%d-%H%M%S"));
     let system_version = version.map(String::to_owned).unwrap_or(system_date.clone());
     let system_xml = SystemXml {
@@ -185,7 +197,13 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
         }
         if path.is_dir() && entry.depth() > 0 && wux_rs::tmd_path(path).is_some() {
             walker.skip_current_dir();
-            let game_name = path.file_name().unwrap().to_str().unwrap().to_string();
+            // a name that is not valid UTF-8 cannot be written to the DAT:
+            // a lossy stand-in would describe a different title
+            let Some(game_name) = path.file_name().and_then(OsStr::to_str) else {
+                skip_non_utf8(progress_bar, path);
+                continue;
+            };
+            let game_name = game_name.to_string();
             print_subheader(progress_bar, &format!("Processing \"{}\"", game_name));
             let mut files: Vec<PathBuf> = std::fs::read_dir(path)?
                 .filter_map(|entry| entry.ok().map(|entry| entry.path()))
@@ -194,20 +212,35 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
             files.sort();
             let mut roms = Vec::with_capacity(files.len());
             for file in files {
-                let rom_name = file.file_name().unwrap().to_str().unwrap().to_string();
+                let Some(rom_name) = file.file_name().and_then(OsStr::to_str) else {
+                    skip_non_utf8(progress_bar, &file);
+                    continue;
+                };
+                let rom_name = rom_name.to_string();
                 roms.push(rom_xml(progress_bar, &file, rom_name)?);
             }
             games_xml.push(game_xml(game_name, roms));
         } else if path.is_file() {
-            let file_name = path.file_name().unwrap().to_str().unwrap().to_string();
+            // the same for a file's name and the game name taken from it
+            let file_name = path.file_name().and_then(OsStr::to_str);
+            let game_name = path.file_stem().and_then(OsStr::to_str);
+            let (Some(file_name), Some(game_name)) = (file_name, game_name) else {
+                skip_non_utf8(progress_bar, path);
+                continue;
+            };
+            let file_name = file_name.to_string();
+            let game_name = game_name.to_string();
             print_subheader(progress_bar, &format!("Processing \"{}\"", file_name));
-            let game_name = path.file_stem().unwrap().to_str().unwrap().to_string();
             let is = |extension| has_extension(path, extension);
             let disc_name = format!("{game_name}.{ISO_EXTENSION}");
             // What a lossless WUA keeps of its disc needs no reading.
             let wua = match is(WUA_EXTENSION) {
-                true => wux_rs::disc_info(path)
-                    .with_context(|| format!("Failed to read \"{}\"", path.display()))?,
+                true => {
+                    let wua = path.to_path_buf();
+                    run_blocking(progress_bar, 0, move |_| wux_rs::disc_info(&wua))
+                        .await
+                        .with_context(|| format!("Failed to read \"{}\"", path.display()))?
+                }
                 false => None,
             };
             if is(NSP_EXTENSION) || is(NSZ_EXTENSION) {
@@ -223,9 +256,10 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
                         None
                     }
                 });
-                let title = keys
-                    .as_ref()
-                    .and_then(|keys| switch_title(progress_bar, path, keys));
+                let title = match keys {
+                    Some(keys) => switch_title(progress_bar, path, keys).await,
+                    None => None,
+                };
                 let rom = match is(NSZ_EXTENSION) {
                     true => {
                         let tmp_directory = create_tmp_directory(connection).await?;
@@ -321,8 +355,10 @@ fn game_xml(name: String, roms: Vec<RomXml>) -> GameXml {
 
 /// The one title an NSP or NSZ holds, or None, with a warning, when it holds
 /// another number or cannot be read.
-fn switch_title(progress_bar: &ProgressBar, path: &Path, keys: &Keys) -> Option<Title> {
-    match describe(path, keys) {
+async fn switch_title(progress_bar: &ProgressBar, path: &Path, keys: &Keys) -> Option<Title> {
+    let (owned_path, keys) = (path.to_path_buf(), keys.clone());
+    // describe reads and decrypts the control NCA: keep it off the async workers
+    match run_blocking(progress_bar, 0, move |_| describe(&owned_path, &keys)).await {
         Ok(mut titles) if titles.len() == 1 => titles.pop(),
         Ok(titles) => {
             print_warning(
@@ -350,6 +386,22 @@ fn switch_title(progress_bar: &ProgressBar, path: &Path, keys: &Keys) -> Option<
 
 /// A Switch title's name made fit for a file name, as No-Intro writes them:
 /// "Title: Subtitle" as "Title - Subtitle".
+/// A No-Intro name's region tag, as ` (USA, Europe)`, or nothing.
+fn region_suffix(name: &str) -> String {
+    let Ok(tokens) = NoIntroName::try_parse(name) else {
+        return String::new();
+    };
+    tokens
+        .iter()
+        .find_map(|token| match token {
+            NoIntroToken::Region { region_strings, .. } => {
+                Some(format!(" ({})", region_strings.join(", ")))
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
 fn switch_name(name: &str) -> String {
     name.replace(": ", " - ")
         .replace(':', "-")
@@ -369,12 +421,22 @@ fn switch_games_xml(
     progress_bar: &ProgressBar,
     switch_games: Vec<(String, RomXml, Option<Title>)>,
 ) -> Vec<GameXml> {
-    let names: HashMap<u64, String> = switch_games
-        .iter()
-        .filter_map(|(_, _, title)| title.as_ref())
-        .filter(|title| title.kind == Kind::Application)
-        .filter_map(|title| Some((title.title_id, switch_name(title.name()?))))
-        .collect();
+    // each base game's title name, and its full name, the first file's as below
+    let mut names: HashMap<u64, (String, String)> = HashMap::new();
+    for (file_name, _, title) in &switch_games {
+        if let Some(title) = title.as_ref().filter(|t| t.kind == Kind::Application)
+            && let Some(name) = title.name().map(switch_name)
+        {
+            names.entry(title.title_id).or_insert_with(|| {
+                let full = format!(
+                    "{name} [{:016X}]{}",
+                    title.title_id,
+                    region_suffix(file_name)
+                );
+                (name, full)
+            });
+        }
+    }
     let mut games_xml: Vec<GameXml> = vec![];
     for (file_name, rom, title) in switch_games {
         let Some(title) = title else {
@@ -395,22 +457,27 @@ fn switch_games_xml(
             games_xml.push(game_xml(file_name, vec![rom]));
             continue;
         }
-        let name = title
-            .name()
-            .map(switch_name)
-            .or_else(|| names.get(&title.application_id).cloned())
-            .unwrap_or(file_name);
+        // the title's own name has no region: keep the file name's, after the
+        // title ID, where a No-Intro name parser still finds it
+        let (name, region) = match title.name().map(switch_name).or_else(|| {
+            names
+                .get(&title.application_id)
+                .map(|(name, _)| name.clone())
+        }) {
+            Some(name) => (name, region_suffix(&file_name)),
+            None => (file_name, String::new()),
+        };
         let name = match title.kind {
-            Kind::Application => format!("{name} [{:016X}]", title.title_id),
+            Kind::Application => format!("{name} [{:016X}]{region}", title.title_id),
             Kind::Patch => format!(
-                "{name} [{:016X}] (Update) (v{})",
+                "{name} [{:016X}]{region} (Update) (v{})",
                 title.title_id,
                 title
                     .display_version
                     .clone()
                     .unwrap_or(title.version.to_string())
             ),
-            Kind::AddOnContent => format!("{name} [{:016X}] (DLC)", title.title_id),
+            Kind::AddOnContent => format!("{name} [{:016X}]{region} (DLC)", title.title_id),
         };
         let mut game = game_xml(name, vec![rom]);
         game.version = Some(title.version.to_string());
@@ -418,7 +485,7 @@ fn switch_games_xml(
         if title.kind != Kind::Application {
             game.cloneof = names
                 .get(&title.application_id)
-                .map(|name| format!("{name} [{:016X}]", title.application_id));
+                .map(|(_, full)| full.clone());
         }
         games_xml.push(game);
     }

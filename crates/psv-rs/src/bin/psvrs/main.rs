@@ -78,6 +78,9 @@ fn convert(
             if !stripped.footer.is_empty() {
                 std::fs::write(&ftr, &stripped.footer)
                     .map_err(|e| format!("{}: {e}", ftr.display()))?;
+            } else if ftr.is_file() {
+                // an earlier dump's footer would go back on this one
+                std::fs::remove_file(&ftr).map_err(|e| format!("{}: {e}", ftr.display()))?;
             }
             Ok(ui::wrote(&output))
         }

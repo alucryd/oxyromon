@@ -94,7 +94,7 @@ async fn write_wbfs(
         progress_bar,
         &format!(
             "Creating \"{}\"",
-            path.file_name().unwrap().to_str().unwrap()
+            path.file_name().unwrap().to_string_lossy()
         ),
     );
 

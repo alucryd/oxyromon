@@ -106,11 +106,11 @@ log = "0.4.35"
 md-5.workspace = true
 nsz-rs = { path = "crates/nsz-rs", version = "0.4.0", default-features = false }
 ore-rs = { package = "oxyromon-rom-enclosure", path = "crates/ore-rs", version = "0.1.0", default-features = false, features = ["write"] }
-ird-rs = { path = "crates/ird-rs", version = "0.1.0", default-features = false }
+ird-rs = { path = "crates/ird-rs", version = "0.1.1", default-features = false }
 psv-rs = { path = "crates/psv-rs", version = "0.1.0", default-features = false }
 rvz-rs = { path = "crates/rvz-rs", version = "0.1.1", default-features = false }
 wbfs-rs = { path = "crates/wbfs-rs", version = "0.1.1", default-features = false }
-wux-rs = { path = "crates/wux-rs", version = "0.1.1", default-features = false }
+wux-rs = { path = "crates/wux-rs", version = "0.1.2", default-features = false }
 xdelta-rs = { path = "crates/xdelta-rs", version = "0.1.0", default-features = false }
 xps-rs = { path = "crates/xps-rs", version = "0.1.0", default-features = false }
 num-derive = "0.5.1"

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM unsafe_names_check",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "ae243428857cb373f0f09cc6294fe41522de81c6cf3643701d2d68f8342bde02"
+}

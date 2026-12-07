@@ -138,6 +138,31 @@ fn an_extraction_never_writes_over_a_folder() {
 }
 
 #[test]
+fn an_extraction_never_clears_the_folder_its_dump_is_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let staging = dir.path().join("card.part");
+    std::fs::create_dir(&staging).unwrap();
+    let card = vita::card();
+    let input = write(&staging, "card.img", &card.img);
+    let output = dir.path().join("card");
+    assert!(psv_rs::extract(&input, &output, &mut |_| {}).is_err());
+    assert_eq!(std::fs::read(&input).unwrap(), card.img);
+}
+
+#[test]
+fn a_stale_staging_folder_is_cleared() {
+    let dir = tempfile::tempdir().unwrap();
+    let card = vita::card();
+    let input = write(dir.path(), "card.img", &card.img);
+    let output = dir.path().join("card");
+    let staging = dir.path().join("card.part");
+    std::fs::create_dir(&staging).unwrap();
+    write(&staging, "stale", b"x");
+    psv_rs::extract(&input, &output, &mut |_| {}).unwrap();
+    assert!(!output.join("stale").exists());
+}
+
+#[test]
 fn a_broken_chain_fails_and_leaves_nothing() {
     let dir = tempfile::tempdir().unwrap();
     // the FAT lies 24 sectors into the partition, at 0x8000

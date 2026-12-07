@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE roms\n        SET parent_id = NULL\n        WHERE parent_id IN (SELECT id FROM roms WHERE game_id = ?)\n        AND game_id IN (SELECT id FROM games WHERE custom = true)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "e43929cabda98b78df3c0e264c3c6465c74fcfad9f5c7a3caf1b9fb63485df7f"
+}
