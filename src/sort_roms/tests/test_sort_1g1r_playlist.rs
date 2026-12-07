@@ -52,7 +52,7 @@ async fn test() {
         &None,
         false,
         false,
-        false,
+        &[ElectionCriterion::Region],
         &[],
     )
     .await

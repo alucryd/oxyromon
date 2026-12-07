@@ -70,12 +70,21 @@ pub enum ArcadeRomType {
     Parent,
 }
 
+/// One criterion of the 1G1R election, ranked by `ELECTION_ORDER` in the
+/// order it lists them.
+#[derive(Clone, Copy, PartialEq, Eq, EnumString, VariantNames)]
+#[strum(serialize_all = "snake_case")]
+pub enum ElectionCriterion {
+    Region,
+    Language,
+    RefreshRate,
+}
+
 pub(crate) const BOOLEANS: &[&str] = &[
     "ARCADE_CLONE_STUBS",
     "CHD_PARENTS",
     "GROUP_SUBSYSTEMS",
     "INFER_CLONES",
-    "LANGUAGE_FIRST",
     "ORE_STORE",
     "PREFER_PARENTS",
     "REGIONS_ONE_STRICT",
@@ -105,6 +114,7 @@ fn choice_list_options(key: &str) -> Option<&[&str]> {
         "CHD_DVD_COMPRESSION_ALGORITHMS" => Some(ChdDvdCompressionAlgorithm::VARIANTS),
         "CHD_HD_COMPRESSION_ALGORITHMS" => Some(ChdHdCompressionAlgorithm::VARIANTS),
         "CHD_LD_COMPRESSION_ALGORITHMS" => Some(ChdLdCompressionAlgorithm::VARIANTS),
+        "ELECTION_ORDER" => Some(ElectionCriterion::VARIANTS),
         "REGIONS_ALL_ARCADE" => Some(ArcadeRomType::VARIANTS),
         "REGIONS_ONE_ARCADE" => Some(ArcadeRomType::VARIANTS),
         _ => None,
@@ -131,9 +141,9 @@ pub(crate) const LISTS: &[&str] = &[
     "DISCARD_CATEGORIES",
     "DISCARD_FLAGS",
     "DISCARD_RELEASES",
-    "LANGUAGES",
+    "LANGUAGES_ALL",
+    "LANGUAGES_ONE",
     "PREFER_FLAGS",
-    "PREFERRED_LANGUAGES",
     "REGIONS_ALL",
     "REGIONS_ONE",
 ];
@@ -151,10 +161,10 @@ pub(crate) const NULLABLES: &[&str] = &[
     "DISCARD_CATEGORIES",
     "DISCARD_FLAGS",
     "DISCARD_RELEASES",
-    "LANGUAGES",
+    "LANGUAGES_ALL",
+    "LANGUAGES_ONE",
     "PREFER_FLAGS",
     "PREFER_FORMAT",
-    "PREFERRED_LANGUAGES",
     "REGIONS_ALL",
     "REGIONS_ALL_ARCADE",
     "REGIONS_ONE",
@@ -170,7 +180,8 @@ const SORTED_LISTS: &[&str] = &[
     "CHD_DVD_COMPRESSION_ALGORITHMS",
     "CHD_HD_COMPRESSION_ALGORITHMS",
     "CHD_LD_COMPRESSION_ALGORITHMS",
-    "PREFERRED_LANGUAGES",
+    "ELECTION_ORDER",
+    "LANGUAGES_ONE",
     "REGIONS_ONE",
 ];
 const LIST_SEPARATOR: &str = "|";
