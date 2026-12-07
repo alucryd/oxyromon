@@ -8,8 +8,9 @@
 
 #![cfg(feature = "cli")]
 
+mod common;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const FIXTURES: &[&str] = &[
     "Test Game (USA, Europe) (ISO).chd",
@@ -60,10 +61,7 @@ struct Run {
 }
 
 fn run(bin: &str, args: &[&str]) -> Run {
-    let out = Command::new(bin)
-        .args(args)
-        .output()
-        .expect("failed to run chdrs");
+    let out = common::output(Path::new(bin), None, args);
     Run {
         success: out.status.success(),
         stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
