@@ -957,9 +957,11 @@ impl RomDirectories {
         system_rom_directory
     }
 
-    /// Whether the file at `path` under the global `rom_directory` is another
-    /// row's: one stored at `path` for that directory itself, global or of a
-    /// system without a directory of its own. The fallback must not take it.
+    /// Whether another row stored at `path` may own the file at `path` under
+    /// the global `rom_directory`: a global row, one of a system without a
+    /// directory of its own, or one of a system whose own file is missing too,
+    /// and so falls back to it as well. The fallback must not take that file:
+    /// left to neither row, it is reported missing rather than trashed.
     async fn owned_by_another(
         &mut self,
         connection: &mut SqliteConnection,
@@ -973,7 +975,11 @@ impl RomDirectories {
                 Some(id) => self.system(connection, id).await,
                 None => rom_directory.to_path_buf(),
             };
-            if directory == rom_directory {
+            if directory == rom_directory
+                || !tokio::fs::try_exists(directory.join(path))
+                    .await
+                    .unwrap_or(false)
+            {
                 return true;
             }
         }
