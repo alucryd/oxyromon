@@ -30,7 +30,7 @@ async fn test() {
 
     // when the store is on, the run one batch: written straight into it
     set_bool(&mut env.connection, "ORE_STORE", true, Some(system.id)).await;
-    let matches = subcommand().get_matches_from(["convert-roms", "-f", "ORE", "-a", "-c"]);
+    let matches = subcommand().get_matches_from(["convert-roms", "-f", "ORE", "-a"]);
     main(&mut env.connection, &matches, &env.progress_bar)
         .await
         .unwrap();

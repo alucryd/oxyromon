@@ -1,3 +1,9 @@
+# 0.1.2
+
+## Fixes
+
+- Fixed `to_nus` deleting the disc it reads when it lies inside a stale `.part` staging folder, which it clears: it now refuses
+
 # 0.1.1
 
 ## Features

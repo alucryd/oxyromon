@@ -51,6 +51,14 @@ pub fn to_nus(
 
     let part = part(output);
     if part.exists() {
+        // a stale run's leftovers go, but never with the disc read from them
+        if input.canonicalize()?.starts_with(part.canonicalize()?) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{} is inside {}", input.display(), part.display()),
+            )
+            .into());
+        }
         std::fs::remove_dir_all(&part)?;
     }
     let result = (|| {

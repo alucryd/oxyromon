@@ -882,6 +882,7 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
     let mut data = None;
     let mut update = false;
     let mut arcade = false;
+    let mut into: Option<String> = None;
 
     loop {
         let field = match multipart.next_field().await {
@@ -902,7 +903,8 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
 
         match field_name.as_deref() {
             Some("file") => {
-                filename = file_name;
+                // the client's name is joined to the temp directory below
+                filename = file_name.as_deref().map(safe_filename);
                 match field.bytes().await {
                     Ok(bytes) => data = Some(bytes),
                     Err(e) => {
@@ -921,6 +923,10 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
             Some("arcade") => match field.text().await {
                 Ok(text) => arcade = text.trim() == "true",
                 Err(e) => log::warn!("upload_dat: failed to read arcade field: {}", e),
+            },
+            Some("into") => match field.text().await {
+                Ok(text) => into = (!text.trim().is_empty()).then(|| text.trim().to_owned()),
+                Err(e) => log::warn!("upload_dat: failed to read into field: {}", e),
             },
             other => {
                 log::debug!("upload_dat: skipping unknown field {:?}", other);
@@ -941,10 +947,11 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
     };
 
     log::info!(
-        "upload_dat: queuing import for '{}' (update={}, arcade={})",
+        "upload_dat: queuing import for '{}' (update={}, arcade={}, into={:?})",
         filename,
         update,
-        arcade
+        arcade,
+        into
     );
 
     let sse_tx = state.sse_tx.clone();
@@ -1010,8 +1017,15 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
             return;
         }
 
-        let results =
-            process_dat_upload(&mut connection, &progress_bar, &upload_path, update, arcade).await;
+        let results = process_dat_upload(
+            &mut connection,
+            &progress_bar,
+            &upload_path,
+            update,
+            arcade,
+            into.as_deref(),
+        )
+        .await;
 
         for result in results {
             match result {

@@ -6,10 +6,20 @@ Each file becomes a game named after the file without its extension, with all th
 A file whose name is not valid UTF-8 is skipped with a warning, the DAT having no way to describe it.
 A directory whose name is not valid UTF-8 is skipped the same way, its name being the one the DAT would give the system.
 
-Files are hashed as they are and subdirectories are ignored, with two exceptions.
+Files are hashed as they are and subdirectories are ignored, with three exceptions.
 A WUX is listed as the WUD it holds, decompressed as it is hashed, so the DAT matches the disc in either format.
 A Wii U title's folder, found by its TMD, becomes one game whose ROMs are its files, as No-Intro lists updates and DLC.
+A Switch NSZ is listed as the NSP it holds, as `import-roms` hashes it.
 Otherwise, use original, uncompressed files if you plan to import the DAT and then convert or export its ROMs.
+
+## Switch
+
+A Switch NSP or NSZ is named after the title it holds, read with your Switch [keys](../keys.md), which helps when No-Intro's Switch DAT is out of reach.
+A game is `<Name> [<title ID>]`, its name in American English, else British English, else the first language it has, written `Title - Subtitle` where the game writes `Title: Subtitle`, followed by the region tag of its file's name, as in `(USA, Europe)`, if it has one, which sorting reads.
+An update adds `(Update) (v<version>)` and a DLC `(DLC)`, taking the name of its game, which becomes their parent when the same DAT lists it, so 1G1R and sorting keep them together.
+Each game's serial is its title ID and its version the title's version number.
+
+Without keys, after one warning, games are named after their files, as is an NSP or NSZ holding more than one title, or a second file of a title already listed.
 
 ```text
 {{#include help/create-dats.txt}}

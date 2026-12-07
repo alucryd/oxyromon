@@ -7,4 +7,5 @@ mod test_check;
 mod test_check_mismatch;
 mod test_hash_and_size;
 mod test_to_nsp;
+mod test_to_nsp_unaligned;
 mod test_to_nsz;

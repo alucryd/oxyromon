@@ -37,7 +37,7 @@ async fn test() {
         Some(system.id),
     )
     .await;
-    let matches = subcommand().get_matches_from(["convert-roms", "-f", "ORE", "-a", "-c"]);
+    let matches = subcommand().get_matches_from(["convert-roms", "-f", "ORE", "-a"]);
     main(&mut env.connection, &matches, &env.progress_bar)
         .await
         .unwrap();

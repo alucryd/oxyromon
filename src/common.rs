@@ -516,11 +516,13 @@ impl CommonFile for CommonRomfile {
 
         // arcade, jbfolder and NUS titles in subdirectories unless they are archives, and other
         // games as GAME_SUBFOLDERS says: every one, or those of several files, so a game stays
-        // together. The discs of a game share one, named as their playlist is
+        // together. The discs of a game share one, named as their playlist is. An ORE is a
+        // container as an archive is: a JB folder's or a NUS title's sits where its game's would
         let is_archive = extension.is_some_and(|ext| ARCHIVE_EXTENSIONS.contains(&ext));
+        let is_container = is_archive || extension == Some(ORE_EXTENSION);
         if (system.arcade && !is_archive)
-            || (game.jbfolder && rom.parent_id.is_some())
-            || (!is_archive && is_nus_title(connection, game).await)
+            || (game.jbfolder && rom.parent_id.is_some() && !is_container)
+            || (!is_container && is_nus_title(connection, game).await)
         {
             sorted_path.push(&game.name);
         } else if !system.arcade {
@@ -559,6 +561,19 @@ impl CommonFile for CommonRomfile {
                 .with_extension(ext)
                 .to_string_lossy()
                 .into_owned(),
+            // a PSV or VCI dump holds the image its ROM names: the ROM's name
+            // with its own extension; a BlackFin dump is its ROM, named as any
+            Some(ext @ (PSV_EXTENSION | VCI_EXTENSION))
+                if Path::new(&rom.name)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    != Some(ext) =>
+            {
+                Path::new(&rom.name)
+                    .with_extension(ext)
+                    .to_string_lossy()
+                    .into_owned()
+            }
             Some(ext) if NON_ORIGINAL_EXTENSIONS.contains(&ext) => {
                 if system.arcade && !ARCHIVE_EXTENSIONS.contains(&ext) {
                     format!("{}.{}", rom.name, ext)

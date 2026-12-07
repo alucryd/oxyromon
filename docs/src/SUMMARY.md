@@ -20,6 +20,7 @@
   - [Nintendo 3DS](3ds.md)
   - [PlayStation, PS2 and PSP](playstation.md)
   - [PlayStation 3](ps3.md)
+  - [PlayStation Vita](vita.md)
 - [Keys](keys.md)
 - [Arcade](arcade.md)
 - [Web UI and desktop app](web-ui.md)

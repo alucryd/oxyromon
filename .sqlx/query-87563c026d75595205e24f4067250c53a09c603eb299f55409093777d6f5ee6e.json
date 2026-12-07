@@ -178,6 +178,39 @@
             "name": "categories"
           }
         }
+      },
+      {
+        "name": "serials",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "serials"
+          }
+        }
+      },
+      {
+        "name": "version",
+        "ordinal": 17,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "name": "custom",
+        "ordinal": 18,
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "custom"
+          }
+        }
       }
     ],
     "parameters": {
@@ -199,7 +232,10 @@
       true,
       false,
       false,
-      true
+      true,
+      false,
+      true,
+      false
     ]
   },
   "hash": "87563c026d75595205e24f4067250c53a09c603eb299f55409093777d6f5ee6e"

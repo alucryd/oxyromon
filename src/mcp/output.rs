@@ -40,6 +40,7 @@ pub(crate) fn romfile_type_name(romfile_type: i64) -> &'static str {
         0 => "romfile",
         1 => "playlist",
         2 => "patch",
+        3 => "stub",
         _ => "unknown",
     }
 }

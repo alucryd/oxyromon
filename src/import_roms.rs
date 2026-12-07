@@ -13,6 +13,7 @@ use super::ore::{AsOre, OreRomfile};
 use super::progress::*;
 use super::prompt::*;
 use super::ps3;
+use super::psv::AsPsv;
 use super::rvz::AsRvz;
 use super::util::*;
 use super::wux::{AsWua, AsWux, find_store, store_ticket};
@@ -649,6 +650,29 @@ pub async fn import_rom<P: AsRef<Path>>(
             system,
             &game_ids,
             romfile,
+            trash,
+            delete,
+            unattended_mode,
+        )
+        .await?
+        {
+            system_ids.insert(ids[0]);
+            game_ids.insert(ids[1]);
+        };
+    } else if let Some(psv_romfile) = ([PSV_EXTENSION, VCI_EXTENSION].contains(&extension.as_str())
+        && !as_is)
+        .then(|| romfile.clone().as_psv().ok())
+        .flatten()
+    {
+        // a card's image behind a PSV or VCI header; a BlackFin dump, also
+        // a .psv, is imported as it is
+        if let Some(ids) = import_disc(
+            &mut transaction,
+            progress_bar,
+            system,
+            &game_ids,
+            psv_romfile,
+            &extension,
             trash,
             delete,
             unattended_mode,

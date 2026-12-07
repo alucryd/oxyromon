@@ -90,6 +90,12 @@ pub(crate) struct ImportDatsParams {
     /// arcade. An update keeps a system arcade once it is.
     #[serde(default)]
     pub arcade: Option<bool>,
+    /// Exact name of an existing system, as returned by list_systems: import
+    /// the DAT's games into it as custom games, which its official DAT updates
+    /// keep. The system's name, version and header are left alone. Conflicts
+    /// with update and arcade.
+    #[serde(default)]
+    pub into: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -155,6 +161,10 @@ pub(crate) struct ConvertRomsParams {
     /// "RVZ", "WUX", "ZIP" or "ZSO" — the same values as PREFER_FORMAT.
     /// "JB" extracts a PS3 ISO to its JB folder; "ORIGINAL" rebuilds it.
     pub format: String,
+    /// Skip the integrity check that runs after each conversion by default
+    /// and reverts it on failure.
+    #[serde(default)]
+    pub no_check: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -178,7 +188,7 @@ pub(crate) struct PurgeRomsParams {
     /// Forget ROM file records whose file is missing on disk.
     #[serde(default)]
     pub missing: bool,
-    /// Forget ROM file records that no imported ROM references.
+    /// Forget ROM file records that no imported ROM references, outside the Trash.
     #[serde(default)]
     pub orphan: bool,
     /// Delete the files currently in the Trash directories.

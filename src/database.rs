@@ -1,4 +1,5 @@
 use super::model::*;
+use super::util::is_safe_relative_name;
 use itertools::Itertools;
 use sqlx::migrate::Migrator;
 use sqlx::prelude::*;
@@ -58,8 +59,58 @@ pub async fn establish_connection(url: &str) -> SqlitePool {
         .run(&pool)
         .await
         .expect("Failed to run database migrations");
+    // imports refuse unsafe names now: only an upgrade, which sets the flag,
+    // can bring old ones, and the flag only clears with them gone
+    let mut connection = pool.acquire().await.expect("Failed to acquire connection");
+    let pending = sqlx::query!("SELECT pending FROM unsafe_names_check")
+        .fetch_optional(&mut *connection)
+        .await
+        .expect("Error while reading the unsafe names check");
+    if pending.is_some() {
+        let mut transaction = begin_transaction(&mut connection).await;
+        delete_unsafe_names(&mut transaction).await;
+        sqlx::query!("DELETE FROM unsafe_names_check")
+            .execute(&mut *transaction)
+            .await
+            .expect("Error while clearing the unsafe names check");
+        commit_transaction(transaction).await;
+    }
+    drop(connection);
 
     pool
+}
+
+/// Delete the systems, games and ROMs whose names climb out of the directory
+/// they are joined to, which older versions imported from crafted DATs and
+/// IRDs, and which a migration turning `\` into `/` would otherwise arm.
+pub async fn delete_unsafe_names(connection: &mut SqliteConnection) {
+    let systems = sqlx::query!("SELECT id, name FROM systems")
+        .fetch_all(&mut *connection)
+        .await
+        .expect("Error while finding systems");
+    for system in systems.iter().filter(|s| !is_safe_relative_name(&s.name)) {
+        log::warn!("Deleting system \"{}\": its name is unsafe", system.name);
+        delete_system_by_id(connection, system.id).await;
+    }
+    let games = sqlx::query!("SELECT id, name FROM games")
+        .fetch_all(&mut *connection)
+        .await
+        .expect("Error while finding games");
+    for game in games.iter().filter(|g| !is_safe_relative_name(&g.name)) {
+        log::warn!("Deleting game \"{}\": its name is unsafe", game.name);
+        sqlx::query!("DELETE FROM games WHERE id = ?", game.id)
+            .execute(&mut *connection)
+            .await
+            .unwrap_or_else(|_| panic!("Error while deleting game with id {}", game.id));
+    }
+    let roms = sqlx::query!("SELECT id, name FROM roms")
+        .fetch_all(&mut *connection)
+        .await
+        .expect("Error while finding roms");
+    for rom in roms.iter().filter(|r| !is_safe_relative_name(&r.name)) {
+        log::warn!("Deleting ROM \"{}\": its name is unsafe", rom.name);
+        delete_rom_by_id(connection, rom.id).await;
+    }
 }
 
 pub async fn begin_transaction(connection: &mut SqliteConnection) -> Transaction<'_, Sqlite> {
@@ -417,12 +468,14 @@ pub async fn create_game_from_xml(
     system_id: i64,
     parent_id: Option<i64>,
     bios_id: Option<i64>,
+    custom: bool,
 ) -> i64 {
     let categories = join_categories(&game_xml.categories);
+    let serials = game_xml.serials.join("|");
     sqlx::query!(
         "
-        INSERT INTO games (name, description, comment, device, bios, regions, system_id, parent_id, bios_id, categories)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO games (name, description, comment, device, bios, regions, system_id, parent_id, bios_id, categories, serials, version, custom)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ",
         game_xml.name,
         game_xml.description,
@@ -434,6 +487,9 @@ pub async fn create_game_from_xml(
         parent_id,
         bios_id,
         categories,
+        serials,
+        game_xml.version,
+        custom,
     )
     .execute(connection)
     .await
@@ -441,6 +497,7 @@ pub async fn create_game_from_xml(
     .last_insert_rowid()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn update_game_from_xml(
     connection: &mut SqliteConnection,
     id: i64,
@@ -449,12 +506,14 @@ pub async fn update_game_from_xml(
     system_id: i64,
     parent_id: Option<i64>,
     bios_id: Option<i64>,
+    custom: bool,
 ) {
     let categories = join_categories(&game_xml.categories);
+    let serials = game_xml.serials.join("|");
     sqlx::query!(
         "
         UPDATE games
-        SET name = ?, description = ?, comment = ?, device = ?, bios = ?, regions = ?, system_id = ?, parent_id = ?, bios_id = ?, categories = ?
+        SET name = ?, description = ?, comment = ?, device = ?, bios = ?, regions = ?, system_id = ?, parent_id = ?, bios_id = ?, categories = ?, serials = ?, version = ?, custom = ?
         WHERE id = ?
         ",
         game_xml.name,
@@ -467,6 +526,9 @@ pub async fn update_game_from_xml(
         parent_id,
         bios_id,
         categories,
+        serials,
+        game_xml.version,
+        custom,
         id,
     )
     .execute(connection)
@@ -1214,6 +1276,36 @@ pub async fn delete_game_by_name_and_system_id(
             name, system_id
         )
     });
+}
+
+/// Unlink the custom games that hang off a game, and their merged ROMs, so
+/// that deleting it does not cascade to them.
+pub async fn detach_custom_children(connection: &mut SqliteConnection, game_id: i64) {
+    sqlx::query!(
+        "
+        UPDATE roms
+        SET parent_id = NULL
+        WHERE parent_id IN (SELECT id FROM roms WHERE game_id = ?)
+        AND game_id IN (SELECT id FROM games WHERE custom = true)
+        ",
+        game_id,
+    )
+    .execute(&mut *connection)
+    .await
+    .unwrap_or_else(|_| panic!("Error while detaching custom roms from game {}", game_id));
+    sqlx::query!(
+        "
+        UPDATE games
+        SET parent_id = CASE WHEN parent_id = ?1 THEN NULL ELSE parent_id END,
+            bios_id = CASE WHEN bios_id = ?1 THEN NULL ELSE bios_id END
+        WHERE custom = true
+        AND (parent_id = ?1 OR bios_id = ?1)
+        ",
+        game_id,
+    )
+    .execute(connection)
+    .await
+    .unwrap_or_else(|_| panic!("Error while detaching custom games from game {}", game_id));
 }
 
 pub async fn create_rom(
@@ -3361,6 +3453,11 @@ pub async fn find_orphan_romfiles(connection: &mut SqliteConnection) -> Vec<Romf
             FROM games g
             WHERE g.playlist_id = rf.id
         )
+        -- clone stubs hold no ROM: sort-roms keeps them
+        AND rf.romfile_type != 3
+        -- trashed files hold none either: only emptying the trash deletes them
+        AND rf.path NOT LIKE '%/Trash/%'
+        AND rf.path NOT LIKE 'Trash/%'
         ORDER BY path
         ",
     )

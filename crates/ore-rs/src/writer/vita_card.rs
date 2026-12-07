@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! A PS Vita game card's dump written as an ORE, as its DAT lists it: the
+//! whole card as a BlackFin dumper writes it, its image alone, or its image
+//! behind a PSV or VCI header. Nothing is decrypted: the game's files stay
+//! as the card holds them. The dump is cut by the card's exFAT, an area
+//! for each extent of each file and one for each stretch between them, so
+//! that a file's first chunk starts with the file, as it does in the
+//! game's other copies, its NoNpDrm folder's and its package's.
+
+use std::io::{BufReader, Read};
+
+use super::*;
+use crate::vita::{card, exfat};
+
+/// A PSV or VCI header's size.
+const HEADER: u64 = 512;
+
+/// How much of an area is read at a time.
+const CARD_WINDOW: u64 = 4 << 20;
+
+/// The card model's error: a card that is not one is corrupt.
+fn card_error(error: std::io::Error) -> Error {
+    match error.kind() {
+        std::io::ErrorKind::InvalidData => Error::Corrupt(error.to_string()),
+        _ => Error::Io(error),
+    }
+}
+
+/// Where the card's image starts in `input`, if it is a PS Vita game
+/// card's dump: at 0, or behind a PSV or VCI header.
+pub(super) fn card_offset(input: &Path) -> Option<u64> {
+    let mut first = [0; HEADER as usize + 32];
+    File::open(input).ok()?.read_exact(&mut first).ok()?;
+    if first.starts_with(card::MAGIC) {
+        Some(0)
+    } else if (first.starts_with(b"PSV\0") || first.starts_with(b"VCI\0"))
+        && first[HEADER as usize..].starts_with(card::MAGIC)
+    {
+        Some(HEADER)
+    } else {
+        None
+    }
+}
+
+/// An area as planned: where it starts, how long it is, whether a file's.
+struct Cut {
+    start: u64,
+    len: u64,
+    file: bool,
+}
+
+/// The dump of `size` bytes cut at `bounds`, sorted, and around `extents`,
+/// the files' as `(offset, length)` sorted by offset: an extent another
+/// overlaps is cut to what it adds.
+fn cuts(size: u64, bounds: &[u64], extents: &[(u64, u64)]) -> Vec<Cut> {
+    let mut cuts = Vec::new();
+    let mut at = 0;
+    // what lies between the files, cut at the bounds within it
+    let between = |cuts: &mut Vec<Cut>, from: u64, to: u64| {
+        let mut from = from;
+        // the bounds are sorted: each one past `from` comes after the last
+        for &bound in bounds.iter().filter(|&&bound| bound < to) {
+            if bound <= from {
+                continue;
+            }
+            cuts.push(Cut {
+                start: from,
+                len: bound - from,
+                file: false,
+            });
+            from = bound;
+        }
+        if from < to {
+            cuts.push(Cut {
+                start: from,
+                len: to - from,
+                file: false,
+            });
+        }
+    };
+    for &(offset, len) in extents {
+        let end = offset + len;
+        if end <= at {
+            continue;
+        }
+        let start = offset.max(at);
+        between(&mut cuts, at, start);
+        cuts.push(Cut {
+            start,
+            len: end - start,
+            file: true,
+        });
+        at = end;
+    }
+    between(&mut cuts, at, size);
+    cuts
+}
+
+/// Write the PS Vita game card dump at `input` to `part`.
+pub(super) fn encode(
+    input: &Path,
+    part: &Path,
+    options: &Options,
+    store: Option<&mut StoreWriter>,
+    progress: &mut dyn FnMut(u64),
+) -> Result<Stats> {
+    let offset = card_offset(input)
+        .ok_or_else(|| Error::Unsupported("not a PS Vita game card's dump".into()))?;
+    let mut iso = Iso::open(input)?;
+    let size = iso.size();
+    let mut sector = [0; 512];
+    iso.read_at(offset, &mut sector)?;
+    let header = card::parse(&sector).map_err(card_error)?;
+    let image_end = offset + header.size;
+    if image_end > size {
+        return Err(Error::Corrupt(format!(
+            "a dump of {size} bytes holding a card image of {}",
+            header.size
+        )));
+    }
+    let mut extents = Vec::new();
+    let mut reader = BufReader::new(File::open(input)?);
+    for partition in header.exfat_partitions() {
+        let start = offset + partition.offset;
+        for file in exfat::files(&mut reader, start, partition.size).map_err(card_error)? {
+            extents.extend(file.extents.iter().map(|&(at, len)| (start + at, len)));
+        }
+    }
+    extents.sort_unstable();
+    let first_partition = header
+        .partitions
+        .iter()
+        .map(|partition| offset + partition.offset)
+        .min()
+        .unwrap_or(image_end);
+    let cuts = cuts(size, &[offset, first_partition, image_end], &extents);
+
+    let name = file_name(input);
+
+    (|| {
+        let mut encoder = Encoder::new(part, options, store)?;
+        encoder.set_codec(options.codec)?;
+        let mut hashes = Hashes::default();
+        // a PSV or VCI dump's image, which the PSVgameSD DAT lists
+        let mut image = (offset > 0).then(Hashes::default);
+        let mut areas = Vec::new();
+        let mut files = 0;
+        let mut buf = vec![0; CARD_WINDOW as usize];
+        for cut in &cuts {
+            let records = encoder.records;
+            let mut segmenter = Segmenter::without_padding(cut.start);
+            let mut at = 0;
+            while at < cut.len {
+                let length = (cut.len - at).min(CARD_WINDOW) as usize;
+                let buf = &mut buf[..length];
+                let from = cut.start + at;
+                iso.read_at(from, buf)?;
+                hashes.update(buf);
+                if let Some(image) = &mut image {
+                    let start = offset.saturating_sub(from).min(length as u64) as usize;
+                    let end = image_end.saturating_sub(from).min(length as u64) as usize;
+                    if start < end {
+                        image.update(&buf[start..end]);
+                    }
+                }
+                segmenter.feed(buf, at, None, &mut |run| encoder.push(run));
+                encoder.flush(false)?;
+                progress(length as u64);
+                at += length as u64;
+            }
+            segmenter.finish(&mut |run| encoder.push(run));
+            if cut.file {
+                files += cut.len;
+            }
+            areas.push(Area {
+                iv: None,
+                len: cut.len,
+                // the dump comes back under its name, a .psv, .vci or .img
+                file: Some(name.clone()),
+                kind: AreaKind::Raw,
+                frame: None,
+                start: cut.start,
+                keyreq: None,
+                records: encoder.records - records,
+                sectors: None,
+                title_key: None,
+                codec: None,
+                exceptions: Vec::new(),
+                wiiu: None,
+                period: None,
+            });
+        }
+
+        let views = |view: &str, hashes: Hashes| {
+            let Hashes {
+                crc32,
+                md5,
+                sha1,
+                blake3,
+            } = hashes;
+            let identity = |algo: &str, value: Vec<u8>| Identity {
+                algo: algo.into(),
+                view: view.into(),
+                value,
+            };
+            [
+                identity("blake3-256", blake3.finalize().as_bytes().to_vec()),
+                identity("sha-1", sha1.finalize().to_vec()),
+                identity("md5", md5.finalize().to_vec()),
+                identity("crc-32", crc32.finalize().to_be_bytes().to_vec()),
+            ]
+        };
+        let logical_hash: [u8; 32] = hashes.blake3.clone().finalize().into();
+        let mut identity = views("logical", hashes).to_vec();
+        if let Some(image) = image {
+            identity.extend(views("image", image));
+        }
+        let meta = Meta {
+            media: Media {
+                cue: None,
+                sbi: None,
+                ticket: None,
+                size,
+                areas,
+                class: MEDIA_GAMECARD,
+                platform: "vita".into(),
+            },
+            store: None,
+            ledger: vec![
+                step("vita-files", Some(files)),
+                step("zero", Some(encoder.zeros)),
+                step("mincdc-dedup", Some(encoder.deduped)),
+            ],
+            identity,
+            provenance: placeholder_provenance(options.codec),
+        };
+        Ok(Stats {
+            input_size: size,
+            output_size: encoder.finish(meta, options, logical_hash)?,
+        })
+    })()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dump_is_cut_around_its_files_and_at_its_bounds() {
+        let cuts: Vec<(u64, u64, bool)> = cuts(100, &[10, 20, 90], &[(30, 10), (35, 10), (50, 5)])
+            .iter()
+            .map(|cut| (cut.start, cut.len, cut.file))
+            .collect();
+        assert_eq!(
+            cuts,
+            [
+                (0, 10, false),
+                (10, 10, false),
+                (20, 10, false),
+                (30, 10, true),
+                // the overlapping extent, cut to what it adds
+                (40, 5, true),
+                (45, 5, false),
+                (50, 5, true),
+                (55, 35, false),
+                (90, 10, false),
+            ]
+        );
+        // a bound at 0 or at the end cuts nothing
+        assert_eq!(cuts_of(10, &[0, 10], &[]), [(0, 10, false)]);
+    }
+
+    fn cuts_of(size: u64, bounds: &[u64], extents: &[(u64, u64)]) -> Vec<(u64, u64, bool)> {
+        cuts(size, bounds, extents)
+            .iter()
+            .map(|cut| (cut.start, cut.len, cut.file))
+            .collect()
+    }
+}

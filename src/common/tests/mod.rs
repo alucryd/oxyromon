@@ -15,6 +15,7 @@ mod test_path_game_subfolders_arcade_archive;
 mod test_path_game_subfolders_disc;
 mod test_path_game_subfolders_multiple;
 mod test_path_game_subfolders_system;
+mod test_path_jbfolder_ore;
 mod test_path_original;
 mod test_path_playlist;
 mod test_path_playlist_game_subfolders;

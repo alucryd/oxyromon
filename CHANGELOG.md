@@ -2,14 +2,25 @@
 
 ## Features
 
+- `import-dats --into <SYSTEM>` adds the games of a supplement DAT to an existing system as custom games, which its official DAT updates keep, so the games that fill a gap in an incomplete DAT survive them; an update listing a custom game's ROM set again replaces it with the official game, and MCP's `import_dats` takes `into`
+- PS Vita game cards convert to and from ORE, as BlackFin, PSVgameSD or VCI dumps or images alone, each file of the card cut apart so that a store shares it; a dump with a header is matched by the image it holds, as the PSVgameSD DAT lists it, and comes back under its own extension
+- PS Vita game cards import against No-Intro's PSVgameSD DAT from a PSVgameSD or VCI dump, matched by the image behind its header and kept whole, as a `.psv` or `.vci` under its game's name; a BlackFin dump imports against the BlackFin DAT as it is, as before
+- `ARCADE_CLONE_STUBS` has `sort-roms` write an empty ZIP for each clone of a merged arcade set, beside its parent's, so that RetroArch lists the clones as well: MAME, HBMAME and FBNeo cores load them from their parent's ZIP
 - The web UI follows changes to the collection from anywhere, the command line and MCP over stdio included, a few seconds after they settle and at least every 30 seconds during a long job
 - The ORE cores workflow also builds the libretro cores' `.info` files with `ore` added, which RetroArch needs to offer a core an ORE
+- `create-dats` names a Switch NSP or NSZ after the title it holds, read with your Switch keys: `<Name> [<title ID>]`, plus its file name's region tag and `(Update) (v<version>)` or `(DLC)`, an update or DLC the clone of its game, its title ID the serial and its version number the version, and lists an NSZ as the NSP it holds (#424)
 
 ## Improvements
 
+- DAT imports keep Redump's serials and version for each game, and `import-irds` matches an IRD to its game by serial, then version, rather than by title alone, so releases sharing a title no longer need picking by hand
 - The ORE documentation says what ORE is for, how much it saves per system, measured and across a whole library, and which libretro cores play it
 - The documentation has pages for GameCube and Wii, the 3DS, and the PlayStation, PS2 and PSP
 - The documentation's pages are wider, so its tables fit a wide screen, and every system's page gives its ORE numbers and the core that plays them alike
+
+## Changes
+
+- `ELECTION_ORDER` replaces `LANGUAGE_FIRST` with the ordered criteria of the 1G1R election, `region`, `language` and `refresh_rate` (inert until it lands), and `LANGUAGES` and `PREFERRED_LANGUAGES` are renamed to `LANGUAGES_ALL` and `LANGUAGES_ONE` to match `REGIONS_ALL` and `REGIONS_ONE`: `LANGUAGES_ALL` now filters every election, but demotes rather than drops a group's last releases, so a game whose only releases speak unwanted languages still makes 1G1R; a saved `LANGUAGE_FIRST` migrates to `language|region`, or to `region`, its default (#427)
+- `convert-roms` integrity-checks every converted file by default and reverts the conversion when the check fails, so a lossless original is never deleted on a bad output; `--check` is replaced by `--no-check` to skip it, and MCP's `convert_roms` and the `convertRoms` mutation take `noCheck` (#398)
 
 ## Fixes
 
@@ -20,6 +31,14 @@
 - Fixed the web UI flashing white on every load with the dark theme, which is now applied before the first paint
 - Fixed the web UI missing DAT and ROM imports made through MCP, and store compactions made through MCP or GraphQL: it now reports them and refreshes, as it does for its own actions
 - Fixed the web UI staying out of date once its event stream reconnects, as after the computer sleeps or the server restarts: it now refreshes what is on screen
+- Fixed DAT and IRD imports accepting system, game, ROM and disc-file names that climb out of the directory they belong in: a crafted DAT could write outside the managed tree, and such names, including the `.. ` and `.. .` that Windows reads as `..`, now fail the import before anything is written; upgrading deletes the systems, games and ROMs an older version imported with such names, or with `\` that now reads as `/`
+- Fixed `sort-roms` moving the ORE of a Wii U update, DLC or eShop title, or of a PS3 JB folder, into a folder named after its game: it now stays at the system's root or in its 1G1R folder, as any ORE does
+- Fixed DAT ROM names whose folders a Windows tool separated with `\`, as No-Intro's NoNpDrm DAT does, being taken for one file name and their files stored flat with a `\` in their name: they read with `/`, ROMs already imported are renamed, and `sort-roms` moves their files into their folders
+- Fixed `INFER_CLONES` grouping every version of an update together, so 1G1R kept only the newest while the console installs each in turn: an update's version is now part of its title
+- Fixed `rebuild-roms -m MERGED` leaving out a parent or clone whose files are loose, as a merged ZIP imports them, so a clone listing a sibling's ROM as its own, as HBMAME's hacks do, kept its own files in a folder of its own; and `sort-roms` writing a clone stub for a clone whose files, CHDs aside, are not all in its parent's archive (#410)
+- Fixed `purge-roms --orphan` taking the files in the Trash for orphans, so it deleted them even when emptying the Trash was declined: only `--trash` deletes them now
+- Fixed `create-dats -o` failing on every run, its output directory read as the wrong type
+- Fixed an NSZ decompressing to another NSP than the one compressed when its dumper did not pad its header to 0x20 as nxdumptool does: it was re-padded, so its hashes changed, `import-roms` and `check-roms` missed it, and converting such an NSP to NSZ failed its check; an NSZ imported before as the re-padded NSP is flagged by `check-roms`, and matches a DAT of the original NSPs, or one created again from the NSZs (#432)
 
 # 0.26.0
 

@@ -1,12 +1,12 @@
 use super::common::*;
 use super::config::*;
 use super::database::*;
-use super::mimetype::ARCHIVE_EXTENSIONS;
+use super::mimetype::{ARCHIVE_EXTENSIONS, ZIP_EXTENSION};
 use super::model::*;
 use super::progress::*;
 use super::prompt::*;
 use super::util::*;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use indicatif::ProgressBar;
@@ -19,7 +19,7 @@ use shiratsu_naming::naming::{FlagType, TokenizedName};
 use shiratsu_naming::region::Region;
 use sqlx::sqlite::SqliteConnection;
 use std::cmp::{Ordering, Reverse};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::LazyLock;
@@ -231,9 +231,13 @@ pub async fn main(
             .into_iter()
             .map(|s| ArcadeRomType::from_str(s.as_str()).unwrap())
             .collect_vec();
-        let languages = get_list(connection, "LANGUAGES", system_id).await;
-        let language_first = get_bool(connection, "LANGUAGE_FIRST", system_id).await;
-        let preferred_languages = get_list(connection, "PREFERRED_LANGUAGES", system_id).await;
+        let languages = get_list(connection, "LANGUAGES_ALL", system_id).await;
+        let election_order = get_list(connection, "ELECTION_ORDER", system_id)
+            .await
+            .into_iter()
+            .map(|criterion| ElectionCriterion::from_str(criterion.as_str()).unwrap())
+            .collect_vec();
+        let preferred_languages = get_list(connection, "LANGUAGES_ONE", system_id).await;
         let ignored_releases = get_list(connection, "DISCARD_RELEASES", system_id).await;
         let ignored_flags = get_list(connection, "DISCARD_FLAGS", system_id).await;
         let ignored_categories = get_list(connection, "DISCARD_CATEGORIES", system_id).await;
@@ -276,7 +280,7 @@ pub async fn main(
             &one_regions_subfolders,
             one_regions_strict,
             infer_clones,
-            language_first,
+            &election_order,
             &preferred_languages.iter().map(String::as_str).collect_vec(),
         )
         .await?;
@@ -333,7 +337,7 @@ async fn sort_system(
     one_regions_subfolders: &Option<SubfolderScheme>,
     one_regions_strict: bool,
     infer_clones: bool,
-    language_first: bool,
+    election_order: &[ElectionCriterion],
     preferred_languages: &[&str],
 ) -> Result<()> {
     progress_bar.enable_steady_tick(Duration::from_millis(100));
@@ -400,40 +404,49 @@ async fn sort_system(
 
         let priority = |game: &Game| priorities.get(&game.id).copied().unwrap_or(1);
         // ranking languages only means something with languages to rank
-        let language_first = language_first && !preferred_languages.is_empty();
+        let rank_languages = election_order.contains(&ElectionCriterion::Language)
+            && !preferred_languages.is_empty();
         for group in groups {
             games = group;
-            // the higher-ranked region wins, unless languages rank, in which
-            // case they win over the region, and within a region the lower
-            // clone list priority wins, then newer releases
+            // each criterion of ELECTION_ORDER ranks in the order it is listed,
+            // then the clone list priority, then the weights: a criterion left
+            // out doesn't rank, and refresh_rate is inert until its own issue
             games.sort_by(|a, b| {
-                if language_first {
-                    language_rank(a, preferred_languages)
-                        .cmp(&language_rank(b, preferred_languages))
-                } else {
-                    Ordering::Equal
-                }
-                .then_with(|| region_rank(a, one_regions).cmp(&region_rank(b, one_regions)))
-                .then_with(|| priority(a).cmp(&priority(b)))
-                .then_with(|| {
-                    sort_games_by_weight(
-                        a,
-                        b,
-                        // an inferred group has no parent to favor
-                        prefer_parents && !inferred,
-                        preferred_regions,
-                        preferred_versions,
-                        preferred_flags,
-                    )
-                })
+                election_order
+                    .iter()
+                    .fold(Ordering::Equal, |ordering, criterion| {
+                        ordering.then_with(|| match criterion {
+                            ElectionCriterion::Language if rank_languages => {
+                                language_rank(a, preferred_languages)
+                                    .cmp(&language_rank(b, preferred_languages))
+                            }
+                            ElectionCriterion::Region => {
+                                region_rank(a, one_regions).cmp(&region_rank(b, one_regions))
+                            }
+                            _ => Ordering::Equal,
+                        })
+                    })
+                    .then_with(|| priority(a).cmp(&priority(b)))
+                    .then_with(|| {
+                        sort_games_by_weight(
+                            a,
+                            b,
+                            // an inferred group has no parent to favor
+                            prefer_parents && !inferred,
+                            preferred_regions,
+                            preferred_versions,
+                            preferred_flags,
+                        )
+                    })
             });
 
-            // trim ignored games; languages rank when language_first is set,
-            // so it opts out of the language filter and a game whose only
-            // releases speak unwanted languages is kept, not discarded
+            // trim ignored games: releases, flags and categories discard, but
+            // LANGUAGES_ALL demotes rather than drops a group's last releases:
+            // a game whose only releases all speak unwanted languages is kept
+            // rather than trimmed, so it still makes 1G1R
             let (mut left_games, right_games) = trim_ignored_games(
                 games,
-                if language_first { &[] } else { languages },
+                &[],
                 ignored_releases,
                 ignored_flags,
                 ignored_categories,
@@ -441,6 +454,14 @@ async fn sort_system(
             );
             ignored_games.append(&mut left_games);
             games = right_games;
+            let (mut left_games, right_games) =
+                trim_ignored_games(games, languages, &[], &[], &[], system.arcade);
+            games = if right_games.is_empty() && !left_games.is_empty() {
+                left_games
+            } else {
+                ignored_games.append(&mut left_games);
+                right_games
+            };
 
             // find the one game we want to keep, if any: the best-ranked game
             // in a preferred region, games in no preferred region being left
@@ -773,38 +794,208 @@ async fn sort_system(
                 let common_romfile = romfile_move.0.as_common(&mut transaction).await?;
                 // the directory it leaves, taken before the move: a file still
                 // in the global ROM directory only resolves there until then
-                let mut directory = common_romfile.path.parent().unwrap().to_path_buf();
+                let directory = common_romfile.path.parent().unwrap().to_path_buf();
                 common_romfile
                     .rename(progress_bar, &romfile_move.1, true)
                     .await?
                     .update(&mut transaction, progress_bar, romfile_move.0.id)
                     .await?;
-                // delete empty directories, up to the system directory, or the
-                // global ROM directory for a file moved out of it
-                while directory != system_directory
-                    && directory != rom_directory
-                    && directory
-                        .read_dir()
-                        .is_ok_and(|mut entries| entries.next().is_none())
-                {
-                    remove_directory(progress_bar, &directory, true).await?;
-                    directory = directory.parent().unwrap().to_path_buf();
-                }
+                remove_empty_directories(
+                    progress_bar,
+                    directory,
+                    &system_directory,
+                    &rom_directory,
+                )
+                .await?;
             }
             commit_transaction(transaction).await;
         } else {
             rollback_transaction(transaction).await;
+            return Ok(());
         }
     } else {
         commit_transaction(transaction).await;
         print_skip(progress_bar, "Already sorted, nothing to do");
     }
 
+    sync_clone_stubs(connection, progress_bar, system, true).await?;
+
     // update games and systems completion
     if changes > 0 {
         compute_system_completion(connection, progress_bar, system).await?;
     }
 
+    Ok(())
+}
+
+/// Deletes `directory` and its parents while they are empty, up to the system
+/// directory, or the global ROM directory for a file moved out of it.
+async fn remove_empty_directories(
+    progress_bar: &ProgressBar,
+    mut directory: PathBuf,
+    system_directory: &Path,
+    rom_directory: &Path,
+) -> Result<()> {
+    while directory != system_directory
+        && directory != rom_directory
+        && directory
+            .read_dir()
+            .is_ok_and(|mut entries| entries.next().is_none())
+    {
+        remove_directory(progress_bar, &directory, true).await?;
+        directory = directory.parent().unwrap().to_path_buf();
+    }
+    Ok(())
+}
+
+/// An empty ZIP: its end-of-central-directory record alone.
+const EMPTY_ZIP: [u8; 22] = [
+    0x50, 0x4B, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+/// With `ARCADE_CLONE_STUBS` on, writes an empty ZIP named after each complete
+/// clone of a merged arcade set beside its parent's archive, where MAME and
+/// FBNeo cores find the clone's files, so that a frontend listing a game per
+/// file lists the clones too; and deletes the stubs no longer wanted, as when
+/// their parent moved, their clone is ignored or the set is no longer merged.
+/// With `keep` false, every stub of the system goes.
+pub(crate) async fn sync_clone_stubs(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &System,
+    keep: bool,
+) -> Result<()> {
+    let mut wanted: BTreeSet<PathBuf> = BTreeSet::new();
+    if keep
+        && system.arcade
+        && matches!(
+            Merging::from_i64(system.merging),
+            Some(Merging::Merged | Merging::FullMerged)
+        )
+        && get_bool(connection, "ARCADE_CLONE_STUBS", Some(system.id)).await
+    {
+        let games = find_games_by_system_id(connection, system.id).await;
+        let games_by_id: HashMap<i64, &Game> = games.iter().map(|game| (game.id, game)).collect();
+        let clones: Vec<&Game> = games
+            .iter()
+            .filter(|game| {
+                game.parent_id.is_some()
+                    && !game.bios
+                    && !game.device
+                    && game.completion == Completion::Full as i64
+                    && game.sorting != Sorting::Ignored as i64
+            })
+            .collect();
+        let parent_ids: Vec<i64> = clones
+            .iter()
+            .filter_map(|game| game.parent_id)
+            .unique()
+            .collect();
+        let parent_roms = find_roms_with_romfile_by_game_ids(connection, &parent_ids).await;
+        // where each clone's own files are, CHDs aside
+        let clone_romfile_ids: HashMap<i64, Vec<Option<i64>>> = find_roms_with_romfile_by_game_ids(
+            connection,
+            &clones.iter().map(|game| game.id).collect::<Vec<i64>>(),
+        )
+        .await
+        .into_iter()
+        .filter(|rom| rom.parent_id.is_none() && !rom.disk)
+        .map(|rom| (rom.game_id, rom.romfile_id))
+        .into_group_map();
+        let romfile_ids: Vec<i64> = parent_roms
+            .iter()
+            .filter_map(|rom| rom.romfile_id)
+            .unique()
+            .collect();
+        let romfiles_by_id: HashMap<i64, Romfile> = find_romfiles_by_ids(connection, &romfile_ids)
+            .await
+            .into_iter()
+            .map(|romfile| (romfile.id, romfile))
+            .collect();
+        // each parent's own archive, named after it, its romfile and where it is now
+        let mut archives: HashMap<i64, (i64, PathBuf)> = HashMap::new();
+        for rom in &parent_roms {
+            let Some(romfile) = rom.romfile_id.and_then(|id| romfiles_by_id.get(&id)) else {
+                continue;
+            };
+            let path = Path::new(&romfile.path);
+            if archives.contains_key(&rom.game_id)
+                || path.file_stem().and_then(|stem| stem.to_str())
+                    != Some(games_by_id[&rom.game_id].name.as_str())
+                || !path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| ARCHIVE_EXTENSIONS.contains(&extension))
+            {
+                continue;
+            }
+            archives.insert(
+                rom.game_id,
+                (romfile.id, romfile.as_common(connection).await?.path),
+            );
+        }
+        for clone in clones {
+            let parent = games_by_id[&clone.parent_id.unwrap()];
+            if parent.sorting == Sorting::Ignored as i64 {
+                continue;
+            }
+            if let Some((archive_id, archive)) = archives.get(&parent.id) {
+                // a stub launches the clone from its parent's archive alone
+                if clone_romfile_ids
+                    .get(&clone.id)
+                    .is_some_and(|ids| ids.iter().any(|id| *id != Some(*archive_id)))
+                {
+                    continue;
+                }
+                wanted.insert(archive.with_file_name(format!("{}.{}", clone.name, ZIP_EXTENSION)));
+            }
+        }
+    }
+
+    let system_directory = get_system_directory(connection, system).await?;
+    let rom_directory = get_rom_directory(connection).await;
+    let mut existing: BTreeSet<PathBuf> = BTreeSet::new();
+    for romfile in find_romfiles_owned_by_system_id(connection, system.id).await {
+        if romfile.romfile_type != RomfileType::Stub as i64 {
+            continue;
+        }
+        let path = romfile.as_common(connection).await?.path;
+        // a stub deleted by hand loses its record below, and is written again
+        if wanted.contains(&path) && path.is_file() {
+            existing.insert(path);
+            continue;
+        }
+        if path.is_file() {
+            remove_file(progress_bar, &path, false).await?;
+        }
+        delete_romfile_by_id(connection, romfile.id).await;
+        if let Some(directory) = path.parent() {
+            remove_empty_directories(
+                progress_bar,
+                directory.to_path_buf(),
+                &system_directory,
+                &rom_directory,
+            )
+            .await?;
+        }
+    }
+    for path in wanted.difference(&existing) {
+        // a clone with an archive of its own needs no stub, and keeps it
+        if path.exists() {
+            print_skip(
+                progress_bar,
+                &format!("\"{}\" already exists, no stub written", path.display()),
+            );
+            continue;
+        }
+        print_action(progress_bar, &format!("Creating \"{}\"", path.display()));
+        tokio::fs::write(path, EMPTY_ZIP)
+            .await
+            .with_context(|| format!("Failed to write \"{}\"", path.display()))?;
+        CommonRomfile::from_path(path)?
+            .create(connection, progress_bar, RomfileType::Stub, Some(system.id))
+            .await?;
+    }
     Ok(())
 }
 
@@ -879,8 +1070,9 @@ async fn sort_game<'a>(
 /// regions, languages, versions, release status and edition flags, so that
 /// `Game (USA)`, `Game (Europe) (Rev 1)` and `Game (Japan) (Premium Box)` share
 /// one, while `Game (USA) (Disc 2)` and `Game (USA) (Bonus Disc)` have their own.
-/// A name that doesn't follow No-Intro's convention is its own title. The
-/// edition flags left out of the title come with it, lowercased.
+/// An update keeps its version, each version being installed in turn. A name
+/// that doesn't follow No-Intro's convention is its own title. The edition
+/// flags left out of the title come with it, lowercased.
 fn get_title_and_editions(name: &str) -> (String, Vec<String>) {
     parse_title_and_editions(name).unwrap_or_else(|| (name.to_owned(), vec![]))
 }
@@ -902,11 +1094,31 @@ fn get_search_term_title_and_editions(search_term: &str) -> (String, Vec<String>
 
 fn parse_title_and_editions(name: &str) -> Option<(String, Vec<String>)> {
     let parsed_name = NoIntroName::try_parse(name).ok()?;
+    // an update's versions install one after the other, so each is kept
+    let update = parsed_name
+        .iter()
+        .any(|token| matches!(token, NoIntroToken::Flag { flag: "Update", .. }));
     let mut title: Vec<String> = vec![];
     let mut editions: Vec<String> = vec![];
     for token in parsed_name.iter() {
         match token {
             NoIntroToken::Title(text) => title.push(text.to_lowercase()),
+            NoIntroToken::Version(versions) if update => {
+                for version in versions {
+                    title.push(
+                        format!(
+                            "({}{}{})",
+                            version.version_type,
+                            version.major,
+                            version
+                                .minor
+                                .map(|minor| format!(".{minor}"))
+                                .unwrap_or_default()
+                        )
+                        .to_lowercase(),
+                    );
+                }
+            }
             NoIntroToken::Media { media_type, number } => {
                 title.push(format!("({media_type} {number})").to_lowercase())
             }
@@ -1187,7 +1399,8 @@ fn trim_ignored_names(
 }
 
 /// The languages of a parsed No-Intro name, tags that don't look like language
-/// codes dropped, shared by the language filter and the language-first ranking
+/// codes dropped, shared by the `LANGUAGES_ALL` filter and the language
+/// ranking of the election
 fn clean_languages(name: &NoIntroName) -> Vec<String> {
     name.iter()
         .filter_map(|token| match token {

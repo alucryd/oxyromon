@@ -21,6 +21,9 @@ async fn test() {
             bios_id: None,
             playlist_id: None,
             categories: None,
+            serials: Serials::default(),
+            version: None,
+            custom: false,
         },
         Game {
             id: 2,
@@ -39,6 +42,9 @@ async fn test() {
             bios_id: None,
             playlist_id: None,
             categories: None,
+            serials: Serials::default(),
+            version: None,
+            custom: false,
         },
         Game {
             id: 3,
@@ -57,6 +63,9 @@ async fn test() {
             bios_id: None,
             playlist_id: None,
             categories: None,
+            serials: Serials::default(),
+            version: None,
+            custom: false,
         },
         Game {
             id: 4,
@@ -75,6 +84,9 @@ async fn test() {
             bios_id: None,
             playlist_id: None,
             categories: None,
+            serials: Serials::default(),
+            version: None,
+            custom: false,
         },
         Game {
             id: 5,
@@ -93,6 +105,9 @@ async fn test() {
             bios_id: None,
             playlist_id: None,
             categories: None,
+            serials: Serials::default(),
+            version: None,
+            custom: false,
         },
         Game {
             id: 6,
@@ -111,6 +126,9 @@ async fn test() {
             bios_id: None,
             playlist_id: None,
             categories: None,
+            serials: Serials::default(),
+            version: None,
+            custom: false,
         },
     ];
 

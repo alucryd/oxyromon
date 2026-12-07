@@ -35,9 +35,7 @@ async fn test() {
     .unwrap();
 
     // when
-    env.run(&["convert-roms", "-f", "ORE", "-a", "-c"])
-        .await
-        .unwrap();
+    env.run(&["convert-roms", "-f", "ORE", "-a"]).await.unwrap();
 
     // then the game is one ORE under its name, which it took over
     let romfiles = env.romfiles().await;

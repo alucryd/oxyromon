@@ -28,15 +28,11 @@ frontend/dist
 frontend/node_modules
 # fetched at build time by frontend/scripts/fetch-webawesome.sh
 frontend/vendor
-.claude/skills
 
 # desktop (tauri)
 desktop/target
 desktop/gen
 desktop/binaries
-
-# graft's local graph cache — regenerable, not committed (run `graft build`).
-/graft/
 
 # docs (mdbook)
 docs/book

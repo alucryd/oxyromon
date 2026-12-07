@@ -19,12 +19,14 @@ pub const NSP_EXTENSION: &str = "nsp";
 pub const NSZ_EXTENSION: &str = "nsz";
 pub const ORE_EXTENSION: &str = "ore";
 pub const PKG_EXTENSION: &str = "pkg";
+pub const PSV_EXTENSION: &str = "psv";
 pub const PUP_EXTENSION: &str = "pup";
 pub const RAP_EXTENSION: &str = "rap";
 pub const RAW_EXTENSION: &str = "raw";
 pub const RDSK_EXTENSION: &str = "rdsk";
 pub const RIFF_EXTENSION: &str = "riff";
 pub const RVZ_EXTENSION: &str = "rvz";
+pub const VCI_EXTENSION: &str = "vci";
 pub const SEVENZIP_EXTENSION: &str = "7z";
 pub const WBFS_EXTENSION: &str = "wbfs";
 pub const WUA_EXTENSION: &str = "wua";
@@ -90,6 +92,12 @@ fn ore_matcher(buf: &[u8]) -> bool {
     buf.starts_with(b"ORE1")
 }
 
+/// A PS Vita card image behind PSVgameSD's header; a BlackFin dump, also a
+/// `.psv`, has none, and starts with the card's own.
+fn psv_matcher(buf: &[u8]) -> bool {
+    buf.starts_with(b"PSV\0")
+}
+
 fn rdsk_matcher(buf: &[u8]) -> bool {
     buf.len() >= 4 && buf[0] == 0x52 && buf[1] == 0x44 && buf[2] == 0x53 && buf[3] == 0x4B
 }
@@ -100,6 +108,10 @@ fn riff_matcher(buf: &[u8]) -> bool {
 
 fn rvz_matcher(buf: &[u8]) -> bool {
     buf.len() >= 4 && buf[0] == 0x52 && buf[1] == 0x56 && buf[2] == 0x5A && buf[3] == 0x01
+}
+
+fn vci_matcher(buf: &[u8]) -> bool {
+    buf.starts_with(b"VCI\0")
 }
 
 fn xdelta_matcher(buf: &[u8]) -> bool {
@@ -120,9 +132,11 @@ fn init_matcher() -> Infer {
     matcher.add("application/x-ips", IPS_EXTENSION, ips_matcher);
     matcher.add("application/x-ird", IRD_EXTENSION, ird_matcher);
     matcher.add("application/x-ore", ORE_EXTENSION, ore_matcher);
+    matcher.add("application/x-psv", PSV_EXTENSION, psv_matcher);
     matcher.add("application/x-rdsk", RDSK_EXTENSION, rdsk_matcher);
     matcher.add("application/x-riff", RIFF_EXTENSION, riff_matcher);
     matcher.add("application/x-rvz", RVZ_EXTENSION, rvz_matcher);
+    matcher.add("application/x-vci", VCI_EXTENSION, vci_matcher);
     matcher.add("application/x-xdelta", XDELTA_EXTENSION, xdelta_matcher);
     matcher.add("application/x-zso", ZSO_EXTENSION, zso_matcher);
     matcher

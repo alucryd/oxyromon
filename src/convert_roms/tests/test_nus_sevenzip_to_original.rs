@@ -19,7 +19,7 @@ async fn test() {
         .unwrap();
 
     // when
-    let matches = subcommand().get_matches_from(["convert-roms", "-f", "ORIGINAL", "-a", "-c"]);
+    let matches = subcommand().get_matches_from(["convert-roms", "-f", "ORIGINAL", "-a"]);
     main(&mut env.connection, &matches, &env.progress_bar)
         .await
         .unwrap();

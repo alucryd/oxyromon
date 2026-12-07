@@ -58,7 +58,7 @@ impl OxyromonMcp {
 #[tool_router(router = write_router, vis = "pub(crate)")]
 impl OxyromonMcp {
     #[tool(
-        description = "Import Logiqx DAT files (or ZIP archives of them), creating or refreshing systems and their game/ROM catalogs. Existing systems are skipped unless update: true. This defines what import_roms can match.",
+        description = "Import Logiqx DAT files (or ZIP archives of them), creating or refreshing systems and their game/ROM catalogs. Existing systems are skipped unless update: true. This defines what import_roms can match. With into, the DAT's games are imported into that existing system as custom games instead, which its official DAT updates keep.",
         annotations(read_only_hint = false, idempotent_hint = true)
     )]
     async fn import_dats(
@@ -76,6 +76,14 @@ impl OxyromonMcp {
         let mut argv = vec!["import-dats".to_string()];
         if update {
             argv.push("--update".to_string());
+        }
+        if let Some(into) = params
+            .into
+            .as_deref()
+            .filter(|into| !into.trim().is_empty())
+        {
+            argv.push("--into".to_string());
+            argv.push(into.to_string());
         }
         if params.arcade.unwrap_or(false) {
             argv.push("--arcade".to_string());
@@ -383,7 +391,7 @@ impl OxyromonMcp {
     }
 
     #[tool(
-        description = "Convert one system's ROM files to a target format: ORIGINAL, 7Z, CHD, CSO, JB, NSZ, ORE, RVZ, WUX, ZIP or ZSO (the PREFER_FORMAT values; arcade systems take only ORIGINAL or ZIP; JB extracts a PS3 ISO to its JB folder, which ORIGINAL rebuilds). Long jobs.",
+        description = "Convert one system's ROM files to a target format: ORIGINAL, 7Z, CHD, CSO, JB, NSZ, ORE, RVZ, WUX, ZIP or ZSO (the PREFER_FORMAT values; arcade systems take only ORIGINAL or ZIP; JB extracts a PS3 ISO to its JB folder, which ORIGINAL rebuilds). Each converted file is integrity-checked and the conversion reverted on failure unless no_check is true. Long jobs.",
         annotations(read_only_hint = false)
     )]
     async fn convert_roms(
@@ -411,13 +419,16 @@ impl OxyromonMcp {
                 convert_roms::ARCADE_FORMATS
             )));
         }
-        let argv = vec![
+        let mut argv = vec![
             "convert-roms".to_string(),
             "--system".to_string(),
             system.name.clone(),
             "--format".to_string(),
             format.clone(),
         ];
+        if params.no_check.unwrap_or(false) {
+            argv.push("--no-check".to_string());
+        }
         let outcome = self
             .run_action(
                 format!("Converting the ROMs of \"{}\" to {format}", system.name),
@@ -642,7 +653,7 @@ impl OxyromonMcp {
     }
 
     #[tool(
-        description = "Forget ROM-file records whose files are gone (missing), records no ROM references (orphan), the Trash directories' files (trash), or files oxyromon does not know in the ROM directories (foreign). Any of trash/foreign deletes files: needs confirm: true.",
+        description = "Forget ROM-file records whose files are gone (missing), records no ROM references outside the Trash (orphan), the Trash directories' files (trash), or files oxyromon does not know in the ROM directories (foreign). Any of trash/foreign deletes files: needs confirm: true.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn purge_roms(

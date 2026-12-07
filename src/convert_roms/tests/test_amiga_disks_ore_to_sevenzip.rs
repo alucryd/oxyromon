@@ -11,9 +11,7 @@ async fn test() {
     env.run(&["convert-roms", "-f", "ORE", "-a"]).await.unwrap();
 
     // when
-    env.run(&["convert-roms", "-f", "7Z", "-a", "-c"])
-        .await
-        .unwrap();
+    env.run(&["convert-roms", "-f", "7Z", "-a"]).await.unwrap();
 
     // then both disks are in the one archive, its romfile the only one
     let roms = env.roms_with_romfiles(&system).await;

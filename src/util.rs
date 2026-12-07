@@ -15,7 +15,7 @@ use sqlx::sqlite::SqliteConnection;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 use tempfile::TempDir;
 use tokio::fs;
@@ -186,6 +186,27 @@ pub async fn remove_directory<P: AsRef<Path>>(
         .await
         .with_context(|| format!("Failed to delete \"{}\"", path.as_ref().display()))?;
     Ok(())
+}
+
+/// Whether a name read from untrusted DAT or IRD input can be joined into a
+/// managed directory: a relative path whose every `/` or `\` separated part,
+/// the latter because DATs come from Windows tools, is a plain name. JB
+/// subfolders, which IRD ROM names describe, are legitimate; traversal,
+/// current-directory, absolute paths and drive prefixes are not.
+pub fn is_safe_relative_name(name: &str) -> bool {
+    // Path folds `.` away and, on Unix, is deaf to `\`: split on both
+    // separators and refuse what it hides. An empty `/` part is legitimate,
+    // No-Intro names such as ".hack//G.U." have one; an empty `\` part is a
+    // Windows separator around an absolute or trailing name, and the empty
+    // name splits to one empty part too.
+    Path::new(name)
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
+        && name.split('\\').all(|part| !part.is_empty())
+        && !name
+            .split(['/', '\\'])
+            // Windows trims a part's trailing dots and spaces: `.. ` is `..` there
+            .any(|part| !part.is_empty() && part.trim_end_matches(['.', ' ']).is_empty())
 }
 
 pub async fn get_system_directory(

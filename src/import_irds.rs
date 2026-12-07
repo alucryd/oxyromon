@@ -129,8 +129,14 @@ pub async fn main(
                     ))
                     .unwrap()
             });
+            // the games the IRD's serial names first, the closest names among them
+            let serial_ids: Vec<i64> = serial_games(&games, &ird)
+                .iter()
+                .map(|game| game.id)
+                .collect();
+            games.sort_by_key(|game| !serial_ids.contains(&game.id));
             let game = if headless {
-                Some(unattended_game(&games, &ird.game_name)?)
+                Some(unattended_game(&games, &ird)?)
             } else {
                 prompt_for_game(&games, None)?
             };
@@ -162,11 +168,70 @@ pub async fn main(
     Ok(())
 }
 
-/// The game an IRD belongs to, when there is no one to ask: the one whose name,
-/// without its region and other tags, is the IRD's title. A fuzzy best match
-/// would always find one, and write the IRD onto the wrong game when it is not
-/// in the DAT.
-fn unattended_game<'a>(games: &'a [Game], title: &str) -> Result<&'a Game> {
+/// The games whose DAT serials hold the IRD's, narrowed to those of its
+/// version when several are, then to those whose name gives the firmware
+/// update the disc carries. Redump's version is the disc's `VERSION`, not its
+/// `APP_VER`, which two releases may share, and is sometimes `1.00` for `01.00`.
+fn serial_games<'a>(games: &'a [Game], ird: &Ird) -> Vec<&'a Game> {
+    let unpadded = |version: &str| version.trim_start_matches('0').to_string();
+    let version = unpadded(&ird.game_version);
+    let Some(serial) = clean_serials(&ird.game_id).pop() else {
+        return Vec::new();
+    };
+    let matching: Vec<&Game> = games
+        .iter()
+        .filter(|game| game.serials.contains(&serial))
+        .collect();
+    if matching.len() > 1 {
+        let versioned: Vec<&Game> = matching
+            .iter()
+            .copied()
+            .filter(|game| {
+                game.version
+                    .as_deref()
+                    .is_some_and(|game_version| unpadded(game_version) == version)
+            })
+            .collect();
+        let matching = if versioned.is_empty() {
+            matching
+        } else {
+            versioned
+        };
+        // discs alike but for the firmware update they carry, named by it
+        let firmware = format!("(FW{})", ird.update_version);
+        let updated: Vec<&Game> = matching
+            .iter()
+            .copied()
+            .filter(|game| game.name.contains(&firmware))
+            .collect();
+        return if updated.is_empty() {
+            matching
+        } else {
+            updated
+        };
+    }
+    matching
+}
+
+/// The game an IRD belongs to, when there is no one to ask: the one whose
+/// serial is the IRD's, else the one whose name, without its region and other
+/// tags, is the IRD's title. A fuzzy best match would always find one, and
+/// write the IRD onto the wrong game when it is not in the DAT.
+fn unattended_game<'a>(games: &'a [Game], ird: &Ird) -> Result<&'a Game> {
+    let title = &ird.game_name;
+    match serial_games(games, ird).as_slice() {
+        [game] => return Ok(game),
+        [] => {}
+        several => bail!(
+            "Several games have serial {} ({}); import the IRD from the CLI to pick one",
+            ird.game_id,
+            several
+                .iter()
+                .map(|game| game.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
     let key = title_key(title);
     let matching: Vec<&Game> = games
         .iter()
@@ -240,6 +305,15 @@ pub async fn import_ird(
     // convert files into roms
     let mut orphan_romfile_ids: Vec<i64> = vec![];
     for file in files {
+        // an IRD is untrusted input too: a path climbing out of the JB
+        // folder would be joined under the game directory at import and
+        // export, so the import must refuse it
+        if !is_safe_relative_name(&file.path) {
+            bail!(
+                "IRD file \"{}\" has a path outside the game directory",
+                file.path
+            );
+        }
         let size = file.size() as i64;
         let md5 = match ird.file_hash(file.lba()) {
             Some(md5) => to_hex(&md5),

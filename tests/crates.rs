@@ -12,6 +12,7 @@ fn every_cli_shares_one_ui() {
         "crates/nsz-rs/src/bin/nszrs/ui.rs",
         "crates/ore-rs/src/bin/orers/ui.rs",
         "crates/ird-rs/src/bin/irdrs/ui.rs",
+        "crates/psv-rs/src/bin/psvrs/ui.rs",
         "crates/rvz-rs/src/bin/rvzrs/ui.rs",
         "crates/wbfs-rs/src/bin/wbfsrs/ui.rs",
         "crates/xdelta-rs/src/bin/xdeltars/ui.rs",
@@ -42,6 +43,10 @@ const EMBEDDED: &[(&str, &[&str])] = &[
     (
         "crates/ps3",
         &["crates/ird-rs/src/ps3", "crates/ore-rs/src/ps3"],
+    ),
+    (
+        "crates/vita",
+        &["crates/ore-rs/src/vita", "crates/psv-rs/src/vita"],
     ),
     (
         "crates/wiiu",

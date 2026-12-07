@@ -7,6 +7,7 @@
 pub mod compress;
 pub mod crypto;
 pub mod decompress;
+pub mod describe;
 pub mod error;
 pub mod format;
 pub mod keys;

@@ -82,6 +82,12 @@ mod segment;
 mod store;
 mod vag;
 mod video;
+// The PS Vita game card specifics, shared with psv-rs: `src/vita` is a copy
+// of the vita crate's source, MIT OR Apache-2.0
+#[allow(dead_code, unused_imports)]
+#[cfg(feature = "write")]
+#[path = "vita/lib.rs"]
+mod vita;
 // The Wii U disc specifics, shared with wux-rs: `src/wiiu` is a copy of the
 // wiiu crate's source, GPL-3.0-or-later, which only writing needs
 #[allow(dead_code, unused_imports)]

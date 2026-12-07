@@ -12,8 +12,10 @@
 //! and `title.keys` merged, or else nsz's own `~/.switch/prod.keys`.
 //!
 //! The flag mapping from the old subprocess calls:
-//! - `to_nsp` ran `nsz -D -F` → [`decompress_nsz`] with `fix_padding = true`
-//!   (re-pad the header to 0x20), `verify = false`, `strict = false`.
+//! - `to_nsp` ran `nsz -D -F` → [`decompress_nsz`] with `fix_padding = false`,
+//!   `verify = false`, `strict = false`: the NSP comes back as it went in, its
+//!   header as its dumper padded it, where `-F` re-padded it to 0x20 as
+//!   nxdumptool does, changing the hashes of every other dump.
 //! - `to_nsz` ran `nsz -C -K -L -P` → [`compress_nsp`] with a solid stream
 //!   (`block_size_exponent = None`), long-distance matching (`ldm = true`) at the
 //!   nsz default level 18, and `fix_padding = false`. The `-K` (keep) behaviour
@@ -55,7 +57,7 @@ fn keys_path() -> Option<(PathBuf, bool)> {
 /// tampered `prod.keys` is rejected rather than producing garbage output. The
 /// imported file holds `title.keys` too, and when it holds nothing else, the
 /// keys derive from `~/.switch/prod.keys`.
-fn load_keys() -> nsz_rs::Result<Keys> {
+pub fn load_keys() -> nsz_rs::Result<Keys> {
     let (path, imported) = keys_path().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
@@ -164,7 +166,7 @@ impl ToNsp for NszRomfile {
             .with_extension(NSP_EXTENSION);
         let (input, output) = (self.romfile.path.clone(), path.clone());
         run_blocking(progress_bar, input.metadata()?.len(), move |progress| {
-            decompress_nsz(&input, &output, load_keys, true, false, false, progress)
+            decompress_nsz(&input, &output, load_keys, false, false, false, progress)
         })
         .await
         .with_context(|| format!("Failed to decompress \"{}\"", self.romfile.path.display()))?;

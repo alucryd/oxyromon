@@ -703,13 +703,21 @@ impl Mutation {
     }
 
     /// Convert the ROM files of the given system to the given format.
+    /// Each converted file is integrity-checked and the conversion reverted
+    /// on failure unless `no_check` is true.
     async fn convert_roms(
         &self,
         ctx: &Context<'_>,
         system_id: i64,
         format: String,
+        #[graphql(default = false)] no_check: bool,
     ) -> Result<bool> {
-        log::debug!("mutation::convert_roms({}, {:?})", system_id, format);
+        log::debug!(
+            "mutation::convert_roms({}, {:?}, no_check={})",
+            system_id,
+            format,
+            no_check
+        );
         let pool = ctx.data_unchecked::<SqlitePool>().clone();
         let sse_tx = ctx
             .data_unchecked::<broadcast::Sender<SseMessage>>()
@@ -741,13 +749,16 @@ impl Mutation {
             move |connection| {
                 Box::pin(async move {
                     let progress_bar = ProgressBar::hidden();
-                    let arguments: Vec<String> = vec![
+                    let mut arguments: Vec<String> = vec![
                         "convert-roms".to_string(),
                         "-s".to_string(),
                         system_name,
                         "-f".to_string(),
                         format,
                     ];
+                    if no_check {
+                        arguments.push("--no-check".to_string());
+                    }
                     let matches = convert_roms::subcommand().try_get_matches_from(arguments)?;
                     convert_roms::main(connection, &matches, &progress_bar).await
                 })

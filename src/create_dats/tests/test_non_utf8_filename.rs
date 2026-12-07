@@ -34,6 +34,7 @@ async fn test() {
         Some(&String::from("42")),
         None,
         None,
+        load_keys,
     )
     .await
     .unwrap();
@@ -81,6 +82,7 @@ async fn test_directory_name_not_utf8() {
         Some(&String::from("42")),
         None,
         None,
+        load_keys,
     )
     .await
     .unwrap();

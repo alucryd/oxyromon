@@ -20,6 +20,9 @@ async fn test() {
         bios_id: None,
         playlist_id: None,
         categories: None,
+        serials: Serials::default(),
+        version: None,
+        custom: false,
     };
     let game_b = Game {
         id: 1,
@@ -38,6 +41,9 @@ async fn test() {
         bios_id: None,
         playlist_id: None,
         categories: None,
+        serials: Serials::default(),
+        version: None,
+        custom: false,
     };
 
     // when

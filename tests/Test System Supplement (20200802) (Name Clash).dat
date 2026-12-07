@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<!DOCTYPE datafile PUBLIC "-//Logiqx//DTD ROM Management Datafile//EN" "http://www.logiqx.com/Dats/datafile.dtd">
+<datafile>
+	<header>
+		<name>Test System Supplement</name>
+		<description>Test System Supplement</description>
+		<version>20200802</version>
+		<date>20200802</date>
+		<author>Maxime Gauduin</author>
+	</header>
+	<game name="Test Game (Japan)">
+		<description>Test Game (Japan)</description>
+		<release name="Test Game (Japan)" region="JPN" />
+		<rom name="Test Game (Japan).rom" size="256" crc="deadbeef"
+			md5="00000000000000000000000000000000" sha1="0000000000000000000000000000000000000000"
+			status="verified" />
+	</game>
+</datafile>
