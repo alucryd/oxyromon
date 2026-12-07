@@ -235,3 +235,19 @@ fn a_disc_key_is_told_right_by_what_eboot_decrypts_to() {
     assert!(probe.opens(&ird.disc_key()));
     assert!(!probe.opens(&[0x55; 16]));
 }
+
+#[test]
+fn an_extraction_never_clears_the_folder_its_disc_is_in() {
+    let (dir, disc, ird) = setup();
+    // in the folder the output would replace, and in its staging folder
+    for name in ["Test Game", "Test Game.part"] {
+        let folder = dir.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        let iso = folder.join("Test Game.iso");
+        std::fs::write(&iso, &disc.iso).unwrap();
+        let output = dir.path().join("Test Game");
+        assert!(ird_rs::extract(&iso, &ird.disc_key(), &output, &mut |_| {}).is_err());
+        assert_eq!(std::fs::read(&iso).unwrap(), disc.iso);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+}

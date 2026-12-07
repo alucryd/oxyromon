@@ -253,6 +253,15 @@ pub fn extract(
     .map_err(Error::disc)?;
 
     let part = part(output);
+    // both folders are cleared below, so the disc must not be in either
+    for dir in [part.as_path(), output] {
+        if dir.exists() && iso.canonicalize()?.starts_with(dir.canonicalize()?) {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{} is inside {}", iso.display(), dir.display()),
+            )));
+        }
+    }
     let result = (|| {
         if part.exists() {
             fs::remove_dir_all(&part)?;

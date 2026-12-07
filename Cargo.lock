@@ -1877,7 +1877,7 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
 name = "ird-rs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "clap",
@@ -4753,7 +4753,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wux-rs"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aes",
  "clap",

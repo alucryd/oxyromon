@@ -178,3 +178,15 @@ fn a_vwii_title_is_left_alone() {
     );
     assert_eq!(names(dir.path()), before);
 }
+
+#[test]
+fn a_conversion_never_clears_the_folder_its_disc_is_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let staging = dir.path().join("g.part");
+    std::fs::create_dir(&staging).unwrap();
+    let wud = staging.join("g.wud");
+    let disc = common::wud();
+    std::fs::write(&wud, &disc).unwrap();
+    assert!(wux_rs::to_nus(&wud, &dir.path().join("g"), &keys(), &mut |_| {}).is_err());
+    assert_eq!(std::fs::read(&wud).unwrap(), disc);
+}

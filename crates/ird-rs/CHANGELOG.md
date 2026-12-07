@@ -1,3 +1,9 @@
+# 0.1.1
+
+## Fixes
+
+- Fixed `extract` deleting the ISO it reads when it lies inside the output folder or its `.part` staging folder, both of which it clears: it now refuses
+
 # 0.1.0
 
 ## Features

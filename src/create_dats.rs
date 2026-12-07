@@ -233,8 +233,12 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
             let disc_name = format!("{game_name}.{ISO_EXTENSION}");
             // What a lossless WUA keeps of its disc needs no reading.
             let wua = match is(WUA_EXTENSION) {
-                true => wux_rs::disc_info(path)
-                    .with_context(|| format!("Failed to read \"{}\"", path.display()))?,
+                true => {
+                    let wua = path.to_path_buf();
+                    run_blocking(progress_bar, 0, move |_| wux_rs::disc_info(&wua))
+                        .await
+                        .with_context(|| format!("Failed to read \"{}\"", path.display()))?
+                }
                 false => None,
             };
             if is(NSP_EXTENSION) || is(NSZ_EXTENSION) {
