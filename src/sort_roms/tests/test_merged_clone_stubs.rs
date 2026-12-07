@@ -40,6 +40,12 @@ async fn test() {
     assert!(system_directory.join("Test Clone 1.zip").is_file());
     assert_eq!(stubs(&mut env.connection, system.id).await.len(), 2);
 
+    // and a stub deleted by hand is written again, its record replaced
+    std::fs::remove_file(system_directory.join("Test Clone 1.zip")).unwrap();
+    env.run(&["sort-roms", "-a", "-y"]).await.unwrap();
+    assert!(system_directory.join("Test Clone 1.zip").is_file());
+    assert_eq!(stubs(&mut env.connection, system.id).await.len(), 2);
+
     // when turned off
     set_bool(
         &mut env.connection,

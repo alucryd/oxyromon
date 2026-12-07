@@ -1,4 +1,5 @@
 use super::model::*;
+use super::util::is_safe_relative_name;
 use itertools::Itertools;
 use sqlx::migrate::Migrator;
 use sqlx::prelude::*;
@@ -54,12 +55,54 @@ pub async fn establish_connection(url: &str) -> SqlitePool {
         .await
         .expect("Failed to set PRAGMA auto_vacuum");
 
+    // unchecked: the table is sqlx's own, and missing from a new database
+    let count_migrations =
+        || sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM _sqlx_migrations").fetch_one(&pool);
+    let applied = count_migrations().await.unwrap_or(0);
     MIGRATOR
         .run(&pool)
         .await
         .expect("Failed to run database migrations");
+    // imports refuse unsafe names now, so only an upgrade can bring old ones
+    if count_migrations().await.unwrap_or(0) > applied {
+        let mut connection = pool.acquire().await.expect("Failed to acquire connection");
+        delete_unsafe_names(&mut connection).await;
+    }
 
     pool
+}
+
+/// Delete the systems, games and ROMs whose names climb out of the directory
+/// they are joined to, which older versions imported from crafted DATs and
+/// IRDs, and which a migration turning `\` into `/` would otherwise arm.
+pub async fn delete_unsafe_names(connection: &mut SqliteConnection) {
+    let systems = sqlx::query!("SELECT id, name FROM systems")
+        .fetch_all(&mut *connection)
+        .await
+        .expect("Error while finding systems");
+    for system in systems.iter().filter(|s| !is_safe_relative_name(&s.name)) {
+        log::warn!("Deleting system \"{}\": its name is unsafe", system.name);
+        delete_system_by_id(connection, system.id).await;
+    }
+    let games = sqlx::query!("SELECT id, name FROM games")
+        .fetch_all(&mut *connection)
+        .await
+        .expect("Error while finding games");
+    for game in games.iter().filter(|g| !is_safe_relative_name(&g.name)) {
+        log::warn!("Deleting game \"{}\": its name is unsafe", game.name);
+        sqlx::query!("DELETE FROM games WHERE id = ?", game.id)
+            .execute(&mut *connection)
+            .await
+            .unwrap_or_else(|_| panic!("Error while deleting game with id {}", game.id));
+    }
+    let roms = sqlx::query!("SELECT id, name FROM roms")
+        .fetch_all(&mut *connection)
+        .await
+        .expect("Error while finding roms");
+    for rom in roms.iter().filter(|r| !is_safe_relative_name(&r.name)) {
+        log::warn!("Deleting ROM \"{}\": its name is unsafe", rom.name);
+        delete_rom_by_id(connection, rom.id).await;
+    }
 }
 
 pub async fn begin_transaction(connection: &mut SqliteConnection) -> Transaction<'_, Sqlite> {

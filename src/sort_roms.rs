@@ -960,7 +960,8 @@ pub(crate) async fn sync_clone_stubs(
             continue;
         }
         let path = romfile.as_common(connection).await?.path;
-        if wanted.contains(&path) {
+        // a stub deleted by hand loses its record below, and is written again
+        if wanted.contains(&path) && path.is_file() {
             existing.insert(path);
             continue;
         }

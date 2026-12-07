@@ -17,6 +17,8 @@ use nsz_rs::keys::Keys;
 use quick_xml::se;
 use serde::Serialize;
 use sha1::{Digest, Sha1};
+use shiratsu_naming::naming::TokenizedName;
+use shiratsu_naming::naming::nointro::{NoIntroName, NoIntroToken};
 use sqlx::sqlite::SqliteConnection;
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -384,6 +386,22 @@ async fn switch_title(progress_bar: &ProgressBar, path: &Path, keys: &Keys) -> O
 
 /// A Switch title's name made fit for a file name, as No-Intro writes them:
 /// "Title: Subtitle" as "Title - Subtitle".
+/// A No-Intro name's region tag, as ` (USA, Europe)`, or nothing.
+fn region_suffix(name: &str) -> String {
+    let Ok(tokens) = NoIntroName::try_parse(name) else {
+        return String::new();
+    };
+    tokens
+        .iter()
+        .find_map(|token| match token {
+            NoIntroToken::Region { region_strings, .. } => {
+                Some(format!(" ({})", region_strings.join(", ")))
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
 fn switch_name(name: &str) -> String {
     name.replace(": ", " - ")
         .replace(':', "-")
@@ -403,12 +421,22 @@ fn switch_games_xml(
     progress_bar: &ProgressBar,
     switch_games: Vec<(String, RomXml, Option<Title>)>,
 ) -> Vec<GameXml> {
-    let names: HashMap<u64, String> = switch_games
-        .iter()
-        .filter_map(|(_, _, title)| title.as_ref())
-        .filter(|title| title.kind == Kind::Application)
-        .filter_map(|title| Some((title.title_id, switch_name(title.name()?))))
-        .collect();
+    // each base game's title name, and its full name, the first file's as below
+    let mut names: HashMap<u64, (String, String)> = HashMap::new();
+    for (file_name, _, title) in &switch_games {
+        if let Some(title) = title.as_ref().filter(|t| t.kind == Kind::Application)
+            && let Some(name) = title.name().map(switch_name)
+        {
+            names.entry(title.title_id).or_insert_with(|| {
+                let full = format!(
+                    "{name} [{:016X}]{}",
+                    title.title_id,
+                    region_suffix(file_name)
+                );
+                (name, full)
+            });
+        }
+    }
     let mut games_xml: Vec<GameXml> = vec![];
     for (file_name, rom, title) in switch_games {
         let Some(title) = title else {
@@ -429,22 +457,27 @@ fn switch_games_xml(
             games_xml.push(game_xml(file_name, vec![rom]));
             continue;
         }
-        let name = title
-            .name()
-            .map(switch_name)
-            .or_else(|| names.get(&title.application_id).cloned())
-            .unwrap_or(file_name);
+        // the title's own name has no region: keep the file name's, after the
+        // title ID, where a No-Intro name parser still finds it
+        let (name, region) = match title.name().map(switch_name).or_else(|| {
+            names
+                .get(&title.application_id)
+                .map(|(name, _)| name.clone())
+        }) {
+            Some(name) => (name, region_suffix(&file_name)),
+            None => (file_name, String::new()),
+        };
         let name = match title.kind {
-            Kind::Application => format!("{name} [{:016X}]", title.title_id),
+            Kind::Application => format!("{name} [{:016X}]{region}", title.title_id),
             Kind::Patch => format!(
-                "{name} [{:016X}] (Update) (v{})",
+                "{name} [{:016X}]{region} (Update) (v{})",
                 title.title_id,
                 title
                     .display_version
                     .clone()
                     .unwrap_or(title.version.to_string())
             ),
-            Kind::AddOnContent => format!("{name} [{:016X}] (DLC)", title.title_id),
+            Kind::AddOnContent => format!("{name} [{:016X}]{region} (DLC)", title.title_id),
         };
         let mut game = game_xml(name, vec![rom]);
         game.version = Some(title.version.to_string());
@@ -452,7 +485,7 @@ fn switch_games_xml(
         if title.kind != Kind::Application {
             game.cloneof = names
                 .get(&title.application_id)
-                .map(|name| format!("{name} [{:016X}]", title.application_id));
+                .map(|(_, full)| full.clone());
         }
         games_xml.push(game);
     }
