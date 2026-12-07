@@ -17,8 +17,9 @@ const CHDMAN_RETRIES: usize = 2;
 
 /// Run `bin` with `args`, in `dir` when given, its stdin closed.
 pub fn output(bin: &Path, dir: Option<&Path>, args: &[&str]) -> Output {
-    let chdman = bin.file_stem().is_some_and(|stem| stem == "chdman");
-    let retries = if chdman { CHDMAN_RETRIES } else { 0 };
+    // ours is known by its path; `$CHDMAN` may name chdman anything
+    let chdrs = bin == Path::new(env!("CARGO_BIN_EXE_chdrs"));
+    let retries = if chdrs { 0 } else { CHDMAN_RETRIES };
     for attempt in 0..=retries {
         let mut command = Command::new(bin);
         command
