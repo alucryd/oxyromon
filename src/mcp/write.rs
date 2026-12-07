@@ -10,8 +10,8 @@ use super::actions::{need_confirm, ok_json, ok_text, read_only_denial, tool_erro
 use super::output::{ActionOut, DownloadDatsOut, FailedSystemOut};
 use super::params::{
     CheckRomsParams, CompactRomsParams, ConvertRomsParams, DownloadDatsParams, ImportDatsParams,
-    ImportRomsParams, PurgeGamesParams, PurgeIrdsParams, PurgeRomsParams, PurgeSystemParams,
-    SetSettingParams, SortRomsParams,
+    ImportMetadataParams, ImportRomsParams, PurgeGamesParams, PurgeIrdsParams, PurgeRomsParams,
+    PurgeSystemParams, SetSettingParams, SortRomsParams,
 };
 use super::resources::system_uri;
 use super::{OxyromonMcp, internal};
@@ -22,6 +22,7 @@ use crate::convert_roms;
 use crate::database::*;
 use crate::download_dats::download_redump_systems;
 use crate::import_dats;
+use crate::import_metadata;
 use crate::import_roms;
 use crate::model::System;
 use crate::progress::*;
@@ -111,6 +112,51 @@ impl OxyromonMcp {
         self.notify_resources_changed(&ctx.peer).await;
         Ok(ok_json(&ActionOut {
             action: "import_dats".to_string(),
+            detail: None,
+        }))
+    }
+
+    #[tool(
+        description = "Import oxyromon-metadata annotation files, or directories of them: per-release languages and refresh rates the DAT names don't carry. A file goes to the system its name gives, as `Panasonic - 3DO Interactive Multiplayer (Redump).json`, and is skipped when that system's DAT comes from another release group; entries match ROMs by SHA1, so DAT renames leave them matching, and the annotated languages rank above the name's tags in the 1G1R election. The same version is skipped unless force: true.",
+        annotations(read_only_hint = false, idempotent_hint = true)
+    )]
+    async fn import_metadata(
+        &self,
+        Parameters(params): Parameters<ImportMetadataParams>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        if self.read_only {
+            return Ok(read_only_denial("import_metadata"));
+        }
+        if params.paths.is_empty() {
+            return Ok(tool_error("no metadata paths given"));
+        }
+        let mut argv = vec!["import-metadata".to_string()];
+        if params.force.unwrap_or(false) {
+            argv.push("--force".to_string());
+        }
+        argv.extend(params.paths);
+
+        let outcome = self
+            .run_action(
+                "Importing metadata annotations".to_string(),
+                Some("import_metadata"),
+                ctx.peer.clone(),
+                ctx.meta.get_progress_token(),
+                ctx.ct.clone(),
+                move |connection, progress_bar| {
+                    Box::pin(async move {
+                        let matches = import_metadata::subcommand().try_get_matches_from(argv)?;
+                        import_metadata::main(connection, &matches, progress_bar).await
+                    })
+                },
+            )
+            .await;
+        if let Err(message) = outcome {
+            return Ok(tool_error(message));
+        }
+        Ok(ok_json(&ActionOut {
+            action: "import_metadata".to_string(),
             detail: None,
         }))
     }

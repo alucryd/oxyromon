@@ -12,6 +12,7 @@ Commands:
   import-patches      Import patch files into oxyromon
   import-keys         Import Wii, Wii U, Switch, 3DS and PS3 keys into oxyromon
   import-clone-lists  Import Retool clone lists into oxyromon
+  import-metadata     Import oxyromon-metadata annotations into oxyromon
   import-roms         Validate and import ROM files or directories into oxyromon
   purge-games         Move the files of games to the trash
   purge-irds          Unassociate games from IRD files

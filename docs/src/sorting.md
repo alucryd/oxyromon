@@ -40,7 +40,18 @@ ELECTION_ORDER = region            # default
 - `refresh_rate` ranks once it lands, and is inert until then.
 - Ranking languages only means something with languages to rank: `language` is inert while `LANGUAGES_ONE` is empty.
 - A release shipping a preferred language beats one in a higher-ranked region, and a release whose languages the DAT doesn't tell stays below a preferred one, but above a release that ships only unwanted ones.
+- A release annotated with `import-metadata` ranks by the languages it ships rather than the ones its name claims: see [Metadata](#metadata).
 - The `LANGUAGES_ALL` filter always takes its part in every election, but demotes rather than drops a group's last releases: a game whose only releases speak unwanted languages is kept, so it still makes 1G1R.
+
+## Metadata
+
+A DAT name tells a release's languages only when the group wrote them, as `(En,Fr)`. A release whose name says nothing ranks as unknown, and a name that says something can still be wrong. The [oxyromon-metadata](https://github.com/alucryd/oxyromon-metadata) repository holds what the DATs don't: the languages a release ships, verified in the game, and its refresh rate on systems with a video standard.
+
+Its files are imported with [`import-metadata`](commands/import-metadata.md), and keyed by ROM SHA1: DATs rename games, the dumps' hashes don't change, so an annotation still matches after a rename.
+In the election the annotated languages win over the name's tags, and the name's tags over unknown: a release annotated as shipping French beats a European release whose name promises a French it doesn't ship.
+The `LANGUAGES_ALL` filter still reads the names: an annotation ranks, it doesn't discard.
+
+Refresh rates are stored with the annotations, and `video_standard` marks the systems where the rate matters; both wait inert for `refresh_rate` to rank in the [election order](#election-order).
 
 ## Arcade systems
 

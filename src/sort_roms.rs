@@ -406,6 +406,13 @@ async fn sort_system(
         // ranking languages only means something with languages to rank
         let rank_languages = election_order.contains(&ElectionCriterion::Language)
             && !preferred_languages.is_empty();
+        // releases annotated with `import-metadata` rank by the languages
+        // they ship, whatever their DAT names say
+        let annotated_languages = if rank_languages {
+            find_annotated_languages_by_system_id(connection, system.id).await
+        } else {
+            HashMap::new()
+        };
         for group in groups {
             games = group;
             // each criterion of ELECTION_ORDER ranks in the order it is listed,
@@ -417,8 +424,9 @@ async fn sort_system(
                     .fold(Ordering::Equal, |ordering, criterion| {
                         ordering.then_with(|| match criterion {
                             ElectionCriterion::Language if rank_languages => {
-                                language_rank(a, preferred_languages)
-                                    .cmp(&language_rank(b, preferred_languages))
+                                language_rank(a, preferred_languages, &annotated_languages).cmp(
+                                    &language_rank(b, preferred_languages, &annotated_languages),
+                                )
                             }
                             ElectionCriterion::Region => {
                                 region_rank(a, one_regions).cmp(&region_rank(b, one_regions))
@@ -1416,12 +1424,31 @@ fn clean_languages(name: &NoIntroName) -> Vec<String> {
         .collect()
 }
 
-/// Where a game's languages rank among `preferred_languages`: the best rank
-/// of the preferred languages it ships, `preferred_languages.len()` when its
-/// name says nothing of its languages, and one past that when it ships
-/// preferred languages' worth of none. Unknown beats known-absent: a release
-/// that doesn't say may still be preferred, one that says otherwise isn't
-fn language_rank(game: &Game, preferred_languages: &[&str]) -> usize {
+/// Where a game's languages rank among `preferred_languages`: the annotated
+/// languages win over the name's tags, and the name's tags over unknown. The
+/// best rank of the preferred languages it ships, `preferred_languages.len()`
+/// when neither its annotations nor its name say anything of its languages,
+/// and one past that when it ships preferred languages' worth of none.
+/// Unknown beats known-absent: a release that doesn't say may still be
+/// preferred, one that says otherwise isn't
+fn language_rank(
+    game: &Game,
+    preferred_languages: &[&str],
+    annotated_languages: &HashMap<i64, Vec<String>>,
+) -> usize {
+    // an annotation was verified in the game: the name's tags are moot,
+    // whether they promised more or said nothing
+    if let Some(languages) = annotated_languages.get(&game.id) {
+        return languages
+            .iter()
+            .filter_map(|language| {
+                preferred_languages
+                    .iter()
+                    .position(|preferred| preferred.eq_ignore_ascii_case(language))
+            })
+            .min()
+            .unwrap_or(preferred_languages.len() + 1);
+    }
     let languages = NoIntroName::try_parse(&game.name)
         .map(|name| clean_languages(&name))
         .unwrap_or_default();

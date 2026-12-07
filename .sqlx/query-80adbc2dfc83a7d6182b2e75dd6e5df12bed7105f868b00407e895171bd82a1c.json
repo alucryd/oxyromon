@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT roms.game_id AS \"game_id!\", annotation_releases.languages AS \"languages!\"\n        FROM annotation_releases\n        JOIN annotations ON annotations.id = annotation_releases.annotation_id\n        JOIN roms ON roms.sha1 = annotation_releases.sha1\n        WHERE annotations.system_id = ? AND annotation_releases.languages <> ''\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "game_id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "roms",
+            "name": "game_id"
+          }
+        }
+      },
+      {
+        "name": "languages!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "annotation_releases",
+            "name": "languages"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "80adbc2dfc83a7d6182b2e75dd6e5df12bed7105f868b00407e895171bd82a1c"
+}

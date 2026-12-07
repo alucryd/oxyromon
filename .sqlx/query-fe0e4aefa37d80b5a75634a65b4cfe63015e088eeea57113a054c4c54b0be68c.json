@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        DELETE FROM annotations\n        WHERE system_id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "fe0e4aefa37d80b5a75634a65b4cfe63015e088eeea57113a054c4c54b0be68c"
+}

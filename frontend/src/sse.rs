@@ -112,6 +112,19 @@ pub fn connect_sse(state: AppState) {
     on_event(&source, "import_dat_started", state, NotificationKind::Info);
     on_complete(&source, "import_dat_complete", state);
     on_event(&source, "import_dat_error", state, NotificationKind::Error);
+    on_event(
+        &source,
+        "import_metadata_started",
+        state,
+        NotificationKind::Info,
+    );
+    on_complete(&source, "import_metadata_complete", state);
+    on_event(
+        &source,
+        "import_metadata_error",
+        state,
+        NotificationKind::Error,
+    );
     on_event(&source, "import_rom_started", state, NotificationKind::Info);
     on_complete(&source, "import_rom_complete", state);
     on_event(&source, "import_rom_error", state, NotificationKind::Error);

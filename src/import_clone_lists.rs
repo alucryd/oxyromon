@@ -192,7 +192,7 @@ async fn import_clone_list(
 
 /// Split a clone list name such as `Sony - PlayStation (Redump)` into the
 /// system name and the release group, when it ends with one
-fn split_release_group(name: &str) -> (&str, Option<&str>) {
+pub(crate) fn split_release_group(name: &str) -> (&str, Option<&str>) {
     RELEASE_GROUPS
         .iter()
         .find_map(|release_group| {
@@ -203,7 +203,7 @@ fn split_release_group(name: &str) -> (&str, Option<&str>) {
 }
 
 /// The release group a DAT's URL belongs to, as Retool tells them apart
-fn get_release_group(url: &str) -> Option<&'static str> {
+pub(crate) fn get_release_group(url: &str) -> Option<&'static str> {
     let url = url.to_lowercase();
     if url.contains("no-intro") {
         Some("No-Intro")

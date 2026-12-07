@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO annotations (name, version, system_id, video_standard)\n        VALUES (?, ?, ?, ?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "690ce37b72a6229febb8011288204644a1f4e2d83878a46596ea7f1e94b8456c"
+}

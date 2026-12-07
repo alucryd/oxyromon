@@ -1,0 +1,20 @@
+{
+  "version": "2026-12-07",
+  "system": "Language Test System",
+  "releases": [
+    {
+      "name": "Language Game (USA)",
+      "sha1": ["718854296187f4cfd4c932ed62786dba5f40da2f"],
+      "languages": ["En", "Fr"],
+      "refresh_rate": "60",
+      "source": "tested on hardware"
+    },
+    {
+      "name": "Language Game (Europe) (En,Fr)",
+      "sha1": ["03f4d640ffc8fc9adc9ff0474d1c0caaafc2852d"],
+      "languages": ["En"],
+      "refresh_rate": "50",
+      "source": "tested on hardware"
+    }
+  ]
+}

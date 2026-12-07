@@ -1,0 +1,10 @@
+Import oxyromon-metadata annotations into oxyromon
+
+Usage: oxyromon import-metadata [OPTIONS] <METADATA>...
+
+Arguments:
+  <METADATA>...  Set the metadata files or directories to import
+
+Options:
+  -f, --force  Force import of annotations already imported
+  -h, --help   Print help

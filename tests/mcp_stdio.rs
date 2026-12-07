@@ -129,6 +129,7 @@ fn handshake_exposes_the_full_surface() {
         "downloadable_systems",
         "parse_game_name",
         "import_dats",
+        "import_metadata",
         "download_dats",
         "import_roms",
         "sort_roms",

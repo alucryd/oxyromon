@@ -25,6 +25,9 @@ struct SortCase<'a> {
     dat: &'a str,
     /// Fixture roms, copied and imported one by one, in order.
     roms: &'a [&'a str],
+    /// Annotation fixtures, copied and imported with `import-metadata`
+    /// before the settings.
+    annotations: &'a [&'a str],
     /// Settings applied to the system before sorting.
     settings: &'a [Setting<'a>],
     /// `sort-roms` arguments beyond `--all --yes`.
@@ -37,6 +40,7 @@ struct SortCase<'a> {
 const DEFAULT: SortCase<'static> = SortCase {
     dat: DAT,
     roms: &[],
+    annotations: &[],
     settings: &[],
     args: &[],
     expected: &[],
@@ -69,6 +73,13 @@ async fn run_sort_case(case: &SortCase<'_>) {
     for rom in case.roms {
         let path = env.fixture(rom).await;
         env.import_roms(&[Path::new(&path)]).await;
+    }
+
+    for annotation in case.annotations {
+        let path = env.fixture(annotation).await;
+        env.run(&["import-metadata", path.to_str().unwrap()])
+            .await
+            .unwrap();
     }
 
     let system = env.system().await;
@@ -489,6 +500,29 @@ test_cases! {
         expected: &[
             ("Revision Game (USA) (En).rom", &["Trash"]),
             ("Revision Game (USA) (Rev 1) (En).rom", &["1G1R"]),
+        ],
+        ..LANGUAGE
+    },
+    // Annotations.
+    sort_1g1r_annotation_over_name_tags: SortCase {
+        // the annotations, verified in the game, say the unknown USA release
+        // ships French and the European one only English: they win over the
+        // name's tags, and the election follows the games and not their
+        // names, the Theme Park case
+        roms: &[
+            "Language Game (USA).rom",
+            "Language Game (Europe) (En,Fr).rom",
+        ],
+        annotations: &["Language Test System.json"],
+        settings: &[
+            Setting::Bool("INFER_CLONES", true),
+            Setting::Str("ELECTION_ORDER", "language"),
+            Setting::List("LANGUAGES_ONE", &["Fr"]),
+        ],
+        args: &["--1g1r", "US", "EU"],
+        expected: &[
+            ("Language Game (USA).rom", &["1G1R"]),
+            ("Language Game (Europe) (En,Fr).rom", &["Trash"]),
         ],
         ..LANGUAGE
     },
