@@ -94,6 +94,13 @@ async fn test() -> Result<()> {
         // upload_ird: file but no system -> 400
         let (body, ct) = multipart(&[("file", Some("x.ird"), b"not an ird")]);
         assert_eq!(post(&client, "/irds", body, ct).await, 400);
+
+        // upload_dat: a name climbing out of its temp directory stays in it
+        let escaped = format!("oxyromon-escaped-{}.dat", std::process::id());
+        let (body, ct) = multipart(&[("file", Some(&format!("../{escaped}")), b"not a dat")]);
+        assert_eq!(post(&client, "/dats", body, ct).await, 202);
+        sleep(Duration::from_millis(500)).await;
+        assert!(!std::env::temp_dir().join(&escaped).exists());
     };
 
     select! {

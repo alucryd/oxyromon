@@ -1,5 +1,8 @@
 //! The `psvrs` command line, run as a user would.
 
+// It runs psvrs, which only builds with the cli feature
+#![cfg(feature = "cli")]
+
 use std::process::Command;
 
 use test_support::vita;

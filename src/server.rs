@@ -903,7 +903,8 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
 
         match field_name.as_deref() {
             Some("file") => {
-                filename = file_name;
+                // the client's name is joined to the temp directory below
+                filename = file_name.as_deref().map(safe_filename);
                 match field.bytes().await {
                     Ok(bytes) => data = Some(bytes),
                     Err(e) => {
