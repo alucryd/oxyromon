@@ -930,25 +930,60 @@ impl RomDirectories {
         let Some(system_id) = system_id else {
             return rom_directory.join(path);
         };
-        let system_rom_directory = match self.systems.get(&system_id) {
-            Some(system_rom_directory) => system_rom_directory.clone(),
-            None => {
-                let system_rom_directory =
-                    get_system_rom_directory(connection, Some(system_id)).await;
-                self.systems.insert(system_id, system_rom_directory.clone());
-                system_rom_directory
-            }
-        };
+        let system_rom_directory = self.system(connection, system_id).await;
         let system_path = system_rom_directory.join(path);
         if system_rom_directory != rom_directory
             && !tokio::fs::try_exists(&system_path).await.unwrap_or(false)
         {
             let global_path = rom_directory.join(path);
-            if tokio::fs::try_exists(&global_path).await.unwrap_or(false) {
+            if tokio::fs::try_exists(&global_path).await.unwrap_or(false)
+                && !self
+                    .owned_by_another(connection, system_id, path, &rom_directory)
+                    .await
+            {
                 return global_path;
             }
         }
         system_path
+    }
+
+    /// The `ROM_DIRECTORY` of the system `system_id`.
+    async fn system(&mut self, connection: &mut SqliteConnection, system_id: i64) -> PathBuf {
+        if let Some(system_rom_directory) = self.systems.get(&system_id) {
+            return system_rom_directory.clone();
+        }
+        let system_rom_directory = get_system_rom_directory(connection, Some(system_id)).await;
+        self.systems.insert(system_id, system_rom_directory.clone());
+        system_rom_directory
+    }
+
+    /// Whether another row stored at `path` may own the file at `path` under
+    /// the global `rom_directory`: a global row, one of a system without a
+    /// directory of its own, or one of a system whose own file is missing too,
+    /// and so falls back to it as well. The fallback must not take that file:
+    /// left to neither row, it is reported missing rather than trashed.
+    async fn owned_by_another(
+        &mut self,
+        connection: &mut SqliteConnection,
+        system_id: i64,
+        path: &str,
+        rom_directory: &Path,
+    ) -> bool {
+        for other in find_romfiles_by_path(connection, path).await {
+            let directory = match other.system_id {
+                Some(id) if id == system_id => continue,
+                Some(id) => self.system(connection, id).await,
+                None => rom_directory.to_path_buf(),
+            };
+            if directory == rom_directory
+                || !tokio::fs::try_exists(directory.join(path))
+                    .await
+                    .unwrap_or(false)
+            {
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -970,21 +1005,34 @@ pub async fn find_romfile_by_file(
     if directories[0] != rom_directory {
         directories.push(rom_directory);
     }
-    for directory in directories {
+    let mut exact_other: Option<Romfile> = None;
+    let mut system_match: Option<Romfile> = None;
+    for (index, directory) in directories.into_iter().enumerate() {
         if let Ok(relative_path) = path.strip_prefix(&directory) {
-            let relative_path = relative_path
-                .to_str()
-                .with_context(|| format!("Failed to convert \"{}\" to UTF-8", path.display()))?;
-            if let Some(romfile) = find_romfile_by_path(connection, relative_path).await
-                && (romfile.system_id == system_id
-                    || resolve_romfile_path(connection, romfile.system_id, &romfile.path).await
-                        == path)
-            {
-                return Ok(Some(romfile));
+            // the database stores text: a path that is not valid UTF-8 is not in it
+            let Some(relative_path) = relative_path.to_str() else {
+                continue;
+            };
+            for romfile in find_romfiles_by_path(connection, relative_path).await {
+                if resolve_romfile_path(connection, romfile.system_id, &romfile.path).await == path
+                {
+                    if romfile.system_id == system_id {
+                        return Ok(Some(romfile));
+                    }
+                    if exact_other.is_none() {
+                        exact_other = Some(romfile);
+                    }
+                } else if index == 0
+                    && system_id.is_some()
+                    && romfile.system_id == system_id
+                    && system_match.is_none()
+                {
+                    system_match = Some(romfile);
+                }
             }
         }
     }
-    Ok(None)
+    Ok(exact_other.or(system_match))
 }
 
 // === CONVERSION IMPLEMENTATIONS ===

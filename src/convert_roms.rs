@@ -1478,18 +1478,30 @@ async fn to_archive(
                 }
             }
 
-            let archive_romfile_id = match find_romfile_by_path(
+            let archive_romfile = &archive_romfiles.first().unwrap().romfile;
+            let archive_romfile_id = match find_romfile_by_file(
                 &mut transaction,
-                &archive_romfiles.first().unwrap().romfile.to_string(),
+                Some(system.id),
+                &archive_romfile.path,
             )
-            .await
+            .await?
             {
-                Some(romfile) => romfile.id,
+                Some(romfile) => {
+                    archive_romfile
+                        .clone()
+                        .with_system(Some(system.id))
+                        .update(&mut transaction, progress_bar, romfile.id)
+                        .await?;
+                    // a clone stub left at this path now holds real ROMs, and
+                    // must not be deleted as an unwanted stub
+                    if romfile.romfile_type != RomfileType::Romfile as i64 {
+                        update_romfile_type(&mut transaction, romfile.id, RomfileType::Romfile)
+                            .await;
+                    }
+                    romfile.id
+                }
                 None => {
-                    archive_romfiles
-                        .first()
-                        .unwrap()
-                        .romfile
+                    archive_romfile
                         .create(
                             &mut transaction,
                             progress_bar,
@@ -1510,7 +1522,7 @@ async fn to_archive(
                     progress_bar,
                     &roms.iter().collect::<Vec<&Rom>>(),
                     &common_romfiles.iter().collect::<Vec<&CommonRomfile>>(),
-                    &[&archive_romfiles.first().unwrap().romfile],
+                    &[archive_romfile],
                 )
                 .await?;
             }

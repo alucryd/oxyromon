@@ -5,8 +5,7 @@ use super::mimetype::*;
 use super::model::*;
 use super::progress::*;
 use super::prompt::*;
-use super::util::*;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use indicatif::ProgressBar;
 use regex::Regex;
@@ -150,36 +149,26 @@ async fn process_system(
         }
         writer.flush().await.expect("Failed to write to M3U file");
 
-        // the path comes from the database and a game name, so it is text
-        let playlist_path_str = playlist_path.to_str().with_context(|| {
-            format!(
-                "Playlist path \"{}\" is not valid UTF-8",
-                playlist_path.display()
-            )
-        })?;
-        let playlist_id = match find_romfile_by_path(connection, playlist_path_str).await {
-            Some(playlist) => {
-                playlist
-                    .as_common(connection)
-                    .await?
-                    .update(connection, progress_bar, playlist.id)
-                    .await?;
-                if playlist.path != playlist_path_str {
-                    remove_file(progress_bar, &playlist.path, true).await?;
+        let playlist_id =
+            match find_romfile_by_file(connection, Some(system.id), &playlist_path).await? {
+                Some(playlist) => {
+                    CommonRomfile::from_path(&playlist_path)?
+                        .with_system(Some(system.id))
+                        .update(connection, progress_bar, playlist.id)
+                        .await?;
+                    playlist.id
                 }
-                playlist.id
-            }
-            None => {
-                CommonRomfile::from_path(&playlist_path)?
-                    .create(
-                        connection,
-                        progress_bar,
-                        RomfileType::Playlist,
-                        Some(system.id),
-                    )
-                    .await?
-            }
-        };
+                None => {
+                    CommonRomfile::from_path(&playlist_path)?
+                        .create(
+                            connection,
+                            progress_bar,
+                            RomfileType::Playlist,
+                            Some(system.id),
+                        )
+                        .await?
+                }
+            };
         for game in games {
             update_game_playlist(connection, game.id, Some(playlist_id)).await;
         }

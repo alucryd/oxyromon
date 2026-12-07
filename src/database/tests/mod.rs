@@ -5,5 +5,6 @@ pub use super::*;
 mod test_election_order_migration;
 mod test_pragmas_on_every_connection;
 mod test_rom_names_slash_migration;
+mod test_romfiles_path_unique_migration;
 mod test_romfiles_system_id_migration;
 mod test_unsafe_names_deleted_on_upgrade;
