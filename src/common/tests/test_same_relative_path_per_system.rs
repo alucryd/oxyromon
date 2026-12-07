@@ -6,38 +6,8 @@ use tempfile::TempDir;
 #[tokio::test]
 async fn test() {
     let mut env = TestEnv::new().await;
-    let sys_a = create_system_from_xml(
-        &mut env.connection,
-        &SystemXml {
-            name: "Arcade A".to_string(),
-            description: "Arcade A".to_string(),
-            version: "1".to_string(),
-            date: None,
-            author: None,
-            clrmamepros: vec![],
-            url: None,
-        },
-        None,
-        None,
-        true,
-    )
-    .await;
-    let sys_b = create_system_from_xml(
-        &mut env.connection,
-        &SystemXml {
-            name: "Arcade B".to_string(),
-            description: "Arcade B".to_string(),
-            version: "1".to_string(),
-            date: None,
-            author: None,
-            clrmamepros: vec![],
-            url: None,
-        },
-        None,
-        None,
-        true,
-    )
-    .await;
+    let sys_a = create_system(&mut env.connection, "Arcade A").await;
+    let sys_b = create_system(&mut env.connection, "Arcade B").await;
 
     let scratch = TempDir::new().unwrap();
     let dir_a = scratch.path().join("roms_a");
@@ -130,22 +100,7 @@ async fn test() {
     // When both (path, NULL) and (path, Some(sys_c)) resolve to the exact same
     // physical path, querying with Some(sys_c) must prefer sys_c's own row even
     // when the NULL row has a lower id.
-    let sys_c = create_system_from_xml(
-        &mut env.connection,
-        &SystemXml {
-            name: "Arcade C".to_string(),
-            description: "Arcade C".to_string(),
-            version: "1".to_string(),
-            date: None,
-            author: None,
-            clrmamepros: vec![],
-            url: None,
-        },
-        None,
-        None,
-        true,
-    )
-    .await;
+    let sys_c = create_system(&mut env.connection, "Arcade C").await;
     let shared_file = env.rom_directory.join("shared.bin");
     std::fs::write(&shared_file, b"ssss").unwrap();
     let id_shared_null = create_romfile(
@@ -192,22 +147,7 @@ async fn test() {
 
     // Nested per-system ROM_DIRECTORY inside the global one: an exact global-relative
     // row in directories[1] must not be shadowed by an unmoved system_match in directories[0].
-    let sys_nested = create_system_from_xml(
-        &mut env.connection,
-        &SystemXml {
-            name: "Arcade Nested".to_string(),
-            description: "Arcade Nested".to_string(),
-            version: "1".to_string(),
-            date: None,
-            author: None,
-            clrmamepros: vec![],
-            url: None,
-        },
-        None,
-        None,
-        true,
-    )
-    .await;
+    let sys_nested = create_system(&mut env.connection, "Arcade Nested").await;
     let nested_dir = env.rom_directory.join("nested_sys");
     std::fs::create_dir_all(&nested_dir).unwrap();
     set_directory(
@@ -246,4 +186,18 @@ async fn test() {
         .unwrap()
         .unwrap();
     assert_eq!(found_nested.id, id_nested_exact);
+}
+
+/// An arcade system named `name`, by its id.
+async fn create_system(connection: &mut SqliteConnection, name: &str) -> i64 {
+    let xml = SystemXml {
+        name: name.to_string(),
+        description: name.to_string(),
+        version: "1".to_string(),
+        date: None,
+        author: None,
+        clrmamepros: vec![],
+        url: None,
+    };
+    create_system_from_xml(connection, &xml, None, None, true).await
 }
