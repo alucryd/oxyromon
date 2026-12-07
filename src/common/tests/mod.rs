@@ -2,6 +2,7 @@
 //! file's `use super::*;` pointing at the subcommand's namespace.
 pub use super::*;
 
+mod test_fallback_skips_another_rows_file;
 mod test_legacy_rows;
 mod test_path_archive_custom_extension;
 mod test_path_archive_multiple_files;

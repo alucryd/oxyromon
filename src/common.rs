@@ -930,25 +930,54 @@ impl RomDirectories {
         let Some(system_id) = system_id else {
             return rom_directory.join(path);
         };
-        let system_rom_directory = match self.systems.get(&system_id) {
-            Some(system_rom_directory) => system_rom_directory.clone(),
-            None => {
-                let system_rom_directory =
-                    get_system_rom_directory(connection, Some(system_id)).await;
-                self.systems.insert(system_id, system_rom_directory.clone());
-                system_rom_directory
-            }
-        };
+        let system_rom_directory = self.system(connection, system_id).await;
         let system_path = system_rom_directory.join(path);
         if system_rom_directory != rom_directory
             && !tokio::fs::try_exists(&system_path).await.unwrap_or(false)
         {
             let global_path = rom_directory.join(path);
-            if tokio::fs::try_exists(&global_path).await.unwrap_or(false) {
+            if tokio::fs::try_exists(&global_path).await.unwrap_or(false)
+                && !self
+                    .owned_by_another(connection, system_id, path, &rom_directory)
+                    .await
+            {
                 return global_path;
             }
         }
         system_path
+    }
+
+    /// The `ROM_DIRECTORY` of the system `system_id`.
+    async fn system(&mut self, connection: &mut SqliteConnection, system_id: i64) -> PathBuf {
+        if let Some(system_rom_directory) = self.systems.get(&system_id) {
+            return system_rom_directory.clone();
+        }
+        let system_rom_directory = get_system_rom_directory(connection, Some(system_id)).await;
+        self.systems.insert(system_id, system_rom_directory.clone());
+        system_rom_directory
+    }
+
+    /// Whether the file at `path` under the global `rom_directory` is another
+    /// row's: one stored at `path` for that directory itself, global or of a
+    /// system without a directory of its own. The fallback must not take it.
+    async fn owned_by_another(
+        &mut self,
+        connection: &mut SqliteConnection,
+        system_id: i64,
+        path: &str,
+        rom_directory: &Path,
+    ) -> bool {
+        for other in find_romfiles_by_path(connection, path).await {
+            let directory = match other.system_id {
+                Some(id) if id == system_id => continue,
+                Some(id) => self.system(connection, id).await,
+                None => rom_directory.to_path_buf(),
+            };
+            if directory == rom_directory {
+                return true;
+            }
+        }
+        false
     }
 }
 

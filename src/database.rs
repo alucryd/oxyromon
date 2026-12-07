@@ -3193,6 +3193,27 @@ pub async fn update_romfile(
     .map(|_| ())
 }
 
+/// Gives a romfile another type, as when a stub is filled with real ROMs.
+pub async fn update_romfile_type(
+    connection: &mut SqliteConnection,
+    id: i64,
+    romfile_type: RomfileType,
+) {
+    let romfile_type = romfile_type as i8;
+    sqlx::query!(
+        "
+        UPDATE romfiles
+        SET romfile_type = ?
+        WHERE id = ?
+        ",
+        romfile_type,
+        id,
+    )
+    .execute(connection)
+    .await
+    .unwrap_or_else(|_| panic!("Error while updating romfile with id {}", id));
+}
+
 /// Unlinks a romfile from its system, storing `path` in its place: what
 /// keeps the row readable once the system and its settings are gone.
 pub async fn detach_romfile(

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE romfiles\n        SET romfile_type = ?\n        WHERE id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "3ba7f4b80b3434e609b4e1847c190d699e1d1d900c81a183f25b39051bdaf674"
+}
