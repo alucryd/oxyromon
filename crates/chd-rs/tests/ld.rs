@@ -8,8 +8,9 @@
 
 #![cfg(feature = "cli")]
 
+mod common;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use tempfile::TempDir;
 
@@ -24,11 +25,7 @@ fn binary(name: &str, variable: &str) -> Option<PathBuf> {
 }
 
 fn run(bin: &Path, dir: &Path, args: &[&str]) {
-    let out = Command::new(bin)
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("failed to run");
+    let out = common::output(bin, Some(dir), args);
     assert!(
         out.status.success(),
         "{} {:?} failed: {}{}",
