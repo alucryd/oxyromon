@@ -6,13 +6,13 @@ use super::model::*;
 use super::progress::*;
 use super::prompt::*;
 use super::util::*;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use indicatif::ProgressBar;
 use regex::Regex;
 use sqlx::sqlite::SqliteConnection;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::LazyLock;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
@@ -133,15 +133,15 @@ async fn process_system(
         print_action(progress_bar, &format!("Creating \"{}\"", playlist_name));
 
         for romfile in existing_romfiles {
+            // romfile.path is database text, so its file name is valid UTF-8
             writer
                 .write_all(
                     format!(
                         "{}\n",
-                        PathBuf::from(&romfile.path)
+                        Path::new(&romfile.path)
                             .file_name()
-                            .unwrap()
-                            .to_str()
-                            .unwrap()
+                            .unwrap_or_default()
+                            .to_string_lossy()
                     )
                     .as_bytes(),
                 )
@@ -150,32 +150,36 @@ async fn process_system(
         }
         writer.flush().await.expect("Failed to write to M3U file");
 
-        let playlist_id =
-            match find_romfile_by_path(connection, playlist_path.as_os_str().to_str().unwrap())
-                .await
-            {
-                Some(playlist) => {
-                    playlist
-                        .as_common(connection)
-                        .await?
-                        .update(connection, progress_bar, playlist.id)
-                        .await?;
-                    if playlist.path != playlist_path.as_os_str().to_str().unwrap() {
-                        remove_file(progress_bar, &playlist.path, true).await?;
-                    }
-                    playlist.id
+        // the path comes from the database and a game name, so it is text
+        let playlist_path_str = playlist_path.to_str().with_context(|| {
+            format!(
+                "Playlist path \"{}\" is not valid UTF-8",
+                playlist_path.display()
+            )
+        })?;
+        let playlist_id = match find_romfile_by_path(connection, playlist_path_str).await {
+            Some(playlist) => {
+                playlist
+                    .as_common(connection)
+                    .await?
+                    .update(connection, progress_bar, playlist.id)
+                    .await?;
+                if playlist.path != playlist_path_str {
+                    remove_file(progress_bar, &playlist.path, true).await?;
                 }
-                None => {
-                    CommonRomfile::from_path(&playlist_path)?
-                        .create(
-                            connection,
-                            progress_bar,
-                            RomfileType::Playlist,
-                            Some(system.id),
-                        )
-                        .await?
-                }
-            };
+                playlist.id
+            }
+            None => {
+                CommonRomfile::from_path(&playlist_path)?
+                    .create(
+                        connection,
+                        progress_bar,
+                        RomfileType::Playlist,
+                        Some(system.id),
+                    )
+                    .await?
+            }
+        };
         for game in games {
             update_game_playlist(connection, game.id, Some(playlist_id)).await;
         }

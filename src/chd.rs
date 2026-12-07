@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use chd_rs::Chd;
 use indicatif::ProgressBar;
 use sqlx::SqliteConnection;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use strum::{Display, EnumString, VariantNames};
 
@@ -704,7 +705,7 @@ async fn create_chd<P: AsRef<Path>, Q: AsRef<Path>>(
         progress_bar,
         &format!(
             "Creating \"{}\"",
-            chd_path.file_name().unwrap().to_str().unwrap()
+            chd_path.file_name().unwrap().to_string_lossy()
         ),
     );
     if let Some(parent_romfile) = parent_romfile {
@@ -712,7 +713,7 @@ async fn create_chd<P: AsRef<Path>, Q: AsRef<Path>>(
             progress_bar,
             &format!(
                 "Using parent \"{}\"",
-                parent_romfile.path.file_name().unwrap().to_str().unwrap()
+                parent_romfile.path.file_name().unwrap().to_string_lossy()
             ),
         );
     }
@@ -821,7 +822,7 @@ async fn extract_chd<P: AsRef<Path>, Q: AsRef<Path>>(
         progress_bar,
         &format!(
             "Extracting \"{}\"",
-            path.as_ref().file_name().unwrap().to_str().unwrap()
+            path.as_ref().file_name().unwrap().to_string_lossy()
         ),
     );
     if let Some(parent_romfile) = parent_romfile {
@@ -829,19 +830,20 @@ async fn extract_chd<P: AsRef<Path>, Q: AsRef<Path>>(
             progress_bar,
             &format!(
                 "Using parent \"{}\"",
-                parent_romfile.path.file_name().unwrap().to_str().unwrap()
+                parent_romfile.path.file_name().unwrap().to_string_lossy()
             ),
         );
     }
 
-    // the CUE is hidden: a caller keeping the original sheet deletes it
+    // the CUE is hidden: a caller keeping the original sheet deletes it.
+    // the name is built from the raw bytes: a lossy stand-in would hide
+    // a file under a different name than the one being cleaned up
     let cue_path = (*chd_type == ChdType::Cd).then(|| {
+        let mut hidden = OsString::from(".");
+        hidden.push(path.as_ref().file_name().unwrap());
         destination_directory
             .as_ref()
-            .join(format!(
-                ".{}",
-                path.as_ref().file_name().unwrap().to_str().unwrap()
-            ))
+            .join(hidden)
             .with_extension(CUE_EXTENSION)
     });
 

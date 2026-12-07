@@ -226,7 +226,7 @@ impl ToIso for OreRomfile {
             progress_bar,
             &format!(
                 "Extracting \"{}\"",
-                self.romfile.path.file_name().unwrap().to_str().unwrap()
+                self.romfile.path.file_name().unwrap().to_string_lossy()
             ),
         );
 
@@ -306,7 +306,7 @@ impl OreRomfile {
             progress_bar,
             &format!(
                 "Extracting \"{}\"",
-                self.romfile.path.file_name().unwrap().to_str().unwrap()
+                self.romfile.path.file_name().unwrap().to_string_lossy()
             ),
         );
         let (input, output) = (self.romfile.path.clone(), folder.to_path_buf());
@@ -381,7 +381,7 @@ impl OreRomfile {
             progress_bar,
             &format!(
                 "Extracting \"{}\"",
-                self.romfile.path.file_name().unwrap().to_str().unwrap()
+                self.romfile.path.file_name().unwrap().to_string_lossy()
             ),
         );
 
@@ -664,7 +664,7 @@ async fn compress(
         progress_bar,
         &format!(
             "Creating \"{}\"",
-            path.file_name().unwrap().to_str().unwrap()
+            path.file_name().unwrap().to_string_lossy()
         ),
     );
 
@@ -695,7 +695,7 @@ async fn compress(
                     progress_bar,
                     &format!(
                         "\"{}\" has no {} header, taken as its DAT says",
-                        rom.file_name().unwrap().to_str().unwrap(),
+                        rom.file_name().unwrap().to_string_lossy(),
                         platform
                     ),
                 );

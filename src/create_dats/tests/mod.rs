@@ -3,6 +3,7 @@
 pub use super::*;
 
 mod test_dat;
+mod test_non_utf8_filename;
 mod test_switch;
 mod test_switch_name;
 mod test_switch_no_keys;

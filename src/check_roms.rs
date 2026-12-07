@@ -151,7 +151,7 @@ async fn check_system(
             progress_bar,
             &format!(
                 "Processing \"{}\"",
-                romfile_path.file_name().unwrap().to_str().unwrap()
+                romfile_path.file_name().unwrap().to_string_lossy()
             ),
         );
 
@@ -258,7 +258,7 @@ async fn check_system(
                 progress_bar,
                 &format!(
                     "Integrity check failed for \"{}\"",
-                    romfile_path.file_name().unwrap().to_str().unwrap()
+                    romfile_path.file_name().unwrap().to_string_lossy()
                 ),
             );
             move_to_trash(&mut transaction, progress_bar, system, romfile).await?;
@@ -267,7 +267,7 @@ async fn check_system(
                 progress_bar,
                 &format!(
                     "\"{}\" OK",
-                    romfile_path.file_name().unwrap().to_str().unwrap()
+                    romfile_path.file_name().unwrap().to_string_lossy()
                 ),
             );
             if size {

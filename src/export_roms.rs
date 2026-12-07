@@ -29,7 +29,7 @@ use rayon::prelude::*;
 use sqlx::sqlite::SqliteConnection;
 use std::collections::HashMap;
 use std::mem::drop;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use tempfile::TempDir;
 
@@ -2067,6 +2067,27 @@ async fn to_iso(
     Ok(())
 }
 
+/// Records that `destination` is exported from `source`: a different `source`
+/// already exported there would have this second write silently overwrite it,
+/// so the export bails instead, as sort-roms does onto one path.
+fn remember_exported(
+    exported: &mut HashMap<PathBuf, String>,
+    destination: PathBuf,
+    source: &str,
+) -> Result<()> {
+    if let Some(previous) = exported.insert(destination.clone(), source.to_string())
+        && previous != source
+    {
+        bail!(
+            "\"{}\" and \"{}\" would both be exported to \"{}\"",
+            previous,
+            source,
+            destination.display()
+        );
+    }
+    Ok(())
+}
+
 async fn to_original(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -2076,6 +2097,11 @@ async fn to_original(
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
 ) -> Result<()> {
+    // destinations written by this run, each with its source: games share one
+    // flat directory unless they are arcade or NUS, so their ROMs of alike
+    // name would overwrite each other
+    let mut exported: HashMap<PathBuf, String> = HashMap::new();
+
     // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
@@ -2108,12 +2134,19 @@ async fn to_original(
 
     // export OREs, as the files they hold
     for roms in ores.values() {
-        let ore = romfiles_by_id
+        let romfile = romfiles_by_id
             .get(&roms.first().unwrap().romfile_id.unwrap())
-            .unwrap()
-            .as_common(connection)
-            .await?
-            .as_ore()?;
+            .unwrap();
+        let ore = romfile.as_common(connection).await?.as_ore()?;
+        // an ORE holds its ROMs under their names, which the export writes
+        // flat: an alike name across games would overwrite
+        for rom in roms {
+            remember_exported(
+                &mut exported,
+                destination_directory.join(&rom.name),
+                &romfile.path,
+            )?;
+        }
         ore_to_files(progress_bar, &ore, roms, destination_directory).await?;
     }
 
@@ -2147,6 +2180,13 @@ async fn to_original(
                 destination_directory.clone()
             };
             create_directory(progress_bar, &destination_directory, true).await?;
+            // the ROMs are extracted flat: two games of a like ROM name
+            // would have the second extraction overwrite the first
+            remember_exported(
+                &mut exported,
+                destination_directory.join(&rom.name),
+                &romfile.path,
+            )?;
             romfile
                 .as_common(connection)
                 .await?
@@ -2177,6 +2217,9 @@ async fn to_original(
             bail!("Multiple CHDs found");
         }
         let romfile = romfiles.first().unwrap();
+        // the discs come out under the CHD's library name, changed to the
+        // target extension: alike names across games would overwrite
+        let chd_name = Path::new(&romfile.path).file_name().unwrap();
         let chd_romfile = romfile_as_chd(connection, romfile).await?;
         match chd_romfile.chd_type {
             ChdType::Cd => {
@@ -2190,6 +2233,47 @@ async fn to_original(
                     ),
                     None => None,
                 };
+                // split tracks come out under the DAT names they have, the
+                // rest under a numbered template, and the sheet under its
+                // library name, or hidden under the CHD's when the game has
+                // none: alike names across games would overwrite
+                if chd_romfile.track_count > 1 {
+                    let tracks = destination_directory
+                        .join(chd_name)
+                        .with_extension(format!("%t.{}", BIN_EXTENSION))
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned();
+                    for index in 0..chd_romfile.track_count {
+                        remember_exported(
+                            &mut exported,
+                            destination_directory.join(match bin_roms.get(index) {
+                                Some(rom) => rom.name.clone(),
+                                None => tracks.replace("%t", &(index + 1).to_string()),
+                            }),
+                            &romfile.path,
+                        )?;
+                    }
+                } else {
+                    remember_exported(
+                        &mut exported,
+                        destination_directory
+                            .join(chd_name)
+                            .with_extension(BIN_EXTENSION),
+                        &romfile.path,
+                    )?;
+                }
+                remember_exported(
+                    &mut exported,
+                    match &cue_romfile {
+                        Some(cue) => destination_directory.join(cue.path.file_name().unwrap()),
+                        None => destination_directory
+                            .join(format!(".{}", chd_name.to_string_lossy()))
+                            .with_extension(CUE_EXTENSION),
+                    },
+                    &romfile.path,
+                )?;
                 let cue_bin_romfile = chd_romfile
                     .to_cue_bin(
                         progress_bar,
@@ -2205,16 +2289,37 @@ async fn to_original(
                     .await?;
             }
             ChdType::Dvd => {
+                remember_exported(
+                    &mut exported,
+                    destination_directory
+                        .join(chd_name)
+                        .with_extension(ISO_EXTENSION),
+                    &romfile.path,
+                )?;
                 chd_romfile
                     .to_iso(progress_bar, destination_directory)
                     .await?;
             }
             ChdType::Hd => {
+                remember_exported(
+                    &mut exported,
+                    destination_directory
+                        .join(chd_name)
+                        .with_extension(RDSK_EXTENSION),
+                    &romfile.path,
+                )?;
                 chd_romfile
                     .to_rdsk(progress_bar, destination_directory)
                     .await?;
             }
             ChdType::Ld => {
+                remember_exported(
+                    &mut exported,
+                    destination_directory
+                        .join(chd_name)
+                        .with_extension(RIFF_EXTENSION),
+                    &romfile.path,
+                )?;
                 chd_romfile
                     .to_riff(progress_bar, destination_directory)
                     .await?;
@@ -2226,6 +2331,15 @@ async fn to_original(
     for roms in csos.values() {
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+        // the iso comes out under the library name: an alike name across
+        // games would overwrite
+        remember_exported(
+            &mut exported,
+            destination_directory
+                .join(Path::new(&romfile.path).file_name().unwrap())
+                .with_extension(ISO_EXTENSION),
+            &romfile.path,
+        )?;
         romfile
             .as_common(connection)
             .await?
@@ -2239,6 +2353,15 @@ async fn to_original(
     for roms in nszs.values() {
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+        // the nsp comes out under the library name: an alike name across
+        // games would overwrite
+        remember_exported(
+            &mut exported,
+            destination_directory
+                .join(Path::new(&romfile.path).file_name().unwrap())
+                .with_extension(NSP_EXTENSION),
+            &romfile.path,
+        )?;
         romfile
             .as_common(connection)
             .await?
@@ -2251,6 +2374,15 @@ async fn to_original(
     for roms in rvzs.values() {
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+        // the iso comes out under the library name: an alike name across
+        // games would overwrite
+        remember_exported(
+            &mut exported,
+            destination_directory
+                .join(Path::new(&romfile.path).file_name().unwrap())
+                .with_extension(ISO_EXTENSION),
+            &romfile.path,
+        )?;
         romfile
             .as_common(connection)
             .await?
@@ -2263,6 +2395,13 @@ async fn to_original(
     for roms in wuxs.values() {
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+        // the disc comes out under the ROM's very name: two games of a like
+        // name would overwrite each other
+        remember_exported(
+            &mut exported,
+            destination_directory.join(&rom.name),
+            &romfile.path,
+        )?;
         let source = romfile.as_common(connection).await?;
         disc_to_wud(progress_bar, source, &destination_directory.join(&rom.name)).await?;
     }
@@ -2271,6 +2410,15 @@ async fn to_original(
     for roms in zsos.values() {
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+        // the iso comes out under the library name: an alike name across
+        // games would overwrite
+        remember_exported(
+            &mut exported,
+            destination_directory
+                .join(Path::new(&romfile.path).file_name().unwrap())
+                .with_extension(ISO_EXTENSION),
+            &romfile.path,
+        )?;
         romfile
             .as_common(connection)
             .await?
@@ -2296,6 +2444,13 @@ async fn to_original(
         for rom in roms {
             let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
             let path = romfile.as_common(connection).await?.path;
+            // loose files are copied flat, under their library name: two
+            // games of a like name would overwrite each other
+            remember_exported(
+                &mut exported,
+                destination_directory.join(path.file_name().unwrap()),
+                &romfile.path,
+            )?;
             copy_file(
                 progress_bar,
                 &path,

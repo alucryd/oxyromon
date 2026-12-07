@@ -820,7 +820,11 @@ async fn import_rom_source(
         }
     };
 
-    let path = path.as_os_str().to_str().unwrap().to_string();
+    // import-roms takes its argument as text
+    let path = match path.into_os_string().into_string() {
+        Ok(path) => path,
+        Err(path) => bail!("Import path \"{}\" is not valid UTF-8", path.display()),
+    };
     let mut arguments = vec![
         "import-roms".to_string(),
         "-u".to_string(),

@@ -19,6 +19,8 @@ mod test_multiple_tracks_chd;
 mod test_multiple_tracks_ore;
 mod test_multiple_tracks_ore_dump_cue;
 mod test_multiple_tracks_ore_onto_a_file;
+#[cfg(unix)]
+mod test_non_utf8_filename;
 mod test_none_selected;
 mod test_nus;
 mod test_nus_dsi_multi_version_missing;
