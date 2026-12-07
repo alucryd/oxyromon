@@ -70,4 +70,32 @@ async fn test() {
     assert_eq!(names("systems").await, ["s"]);
     assert_eq!(names("games").await, ["g"]);
     assert_eq!(names("roms").await, ["plain.bin", "PCSG00102/eboot.bin"]);
+    assert_eq!(names_check(&pool).await, 0);
+
+    // when a start died before the cleanup ended, its flag still set
+    sqlx::query("INSERT INTO unsafe_names_check (pending) VALUES (1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO roms (name, size, game_id) VALUES ('../evil.bin', 1, 1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let pool = establish_connection(db.path().to_str().unwrap()).await;
+
+    // then the next start cleans up, and clears it
+    let names: Vec<(String,)> = sqlx::query_as("SELECT name FROM roms ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(!names.iter().any(|(name,)| name == "../evil.bin"));
+    assert_eq!(names_check(&pool).await, 0);
+}
+
+async fn names_check(pool: &SqlitePool) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM unsafe_names_check")
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }

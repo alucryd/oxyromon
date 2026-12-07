@@ -55,19 +55,27 @@ pub async fn establish_connection(url: &str) -> SqlitePool {
         .await
         .expect("Failed to set PRAGMA auto_vacuum");
 
-    // unchecked: the table is sqlx's own, and missing from a new database
-    let count_migrations =
-        || sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM _sqlx_migrations").fetch_one(&pool);
-    let applied = count_migrations().await.unwrap_or(0);
     MIGRATOR
         .run(&pool)
         .await
         .expect("Failed to run database migrations");
-    // imports refuse unsafe names now, so only an upgrade can bring old ones
-    if count_migrations().await.unwrap_or(0) > applied {
-        let mut connection = pool.acquire().await.expect("Failed to acquire connection");
-        delete_unsafe_names(&mut connection).await;
+    // imports refuse unsafe names now: only an upgrade, which sets the flag,
+    // can bring old ones, and the flag only clears with them gone
+    let mut connection = pool.acquire().await.expect("Failed to acquire connection");
+    let pending = sqlx::query!("SELECT pending FROM unsafe_names_check")
+        .fetch_optional(&mut *connection)
+        .await
+        .expect("Error while reading the unsafe names check");
+    if pending.is_some() {
+        let mut transaction = begin_transaction(&mut connection).await;
+        delete_unsafe_names(&mut transaction).await;
+        sqlx::query!("DELETE FROM unsafe_names_check")
+            .execute(&mut *transaction)
+            .await
+            .expect("Error while clearing the unsafe names check");
+        commit_transaction(transaction).await;
     }
+    drop(connection);
 
     pool
 }

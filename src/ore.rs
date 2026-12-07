@@ -343,7 +343,9 @@ impl OreRomfile {
         let extension = reader
             .file_name()
             .and_then(|file_name| Path::new(file_name).extension())
-            .and_then(|extension| extension.to_str());
+            .and_then(|extension| extension.to_str())
+            // the file name comes from the ORE: only a card dump's own extensions
+            .filter(|extension| [PSV_EXTENSION, VCI_EXTENSION].contains(extension));
         let name = match extension {
             Some(extension) if holds_card_image(&reader) => Path::new(name)
                 .with_extension(extension)
