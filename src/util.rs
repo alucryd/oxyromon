@@ -205,7 +205,8 @@ pub fn is_safe_relative_name(name: &str) -> bool {
         && name.split('\\').all(|part| !part.is_empty())
         && !name
             .split(['/', '\\'])
-            .any(|part| part == "." || part == "..")
+            // Windows trims a part's trailing dots and spaces: `.. ` is `..` there
+            .any(|part| !part.is_empty() && part.trim_end_matches(['.', ' ']).is_empty())
 }
 
 pub async fn get_system_directory(

@@ -1227,6 +1227,36 @@ pub async fn delete_game_by_name_and_system_id(
     });
 }
 
+/// Unlink the custom games that hang off a game, and their merged ROMs, so
+/// that deleting it does not cascade to them.
+pub async fn detach_custom_children(connection: &mut SqliteConnection, game_id: i64) {
+    sqlx::query!(
+        "
+        UPDATE roms
+        SET parent_id = NULL
+        WHERE parent_id IN (SELECT id FROM roms WHERE game_id = ?)
+        AND game_id IN (SELECT id FROM games WHERE custom = true)
+        ",
+        game_id,
+    )
+    .execute(&mut *connection)
+    .await
+    .unwrap_or_else(|_| panic!("Error while detaching custom roms from game {}", game_id));
+    sqlx::query!(
+        "
+        UPDATE games
+        SET parent_id = CASE WHEN parent_id = ?1 THEN NULL ELSE parent_id END,
+            bios_id = CASE WHEN bios_id = ?1 THEN NULL ELSE bios_id END
+        WHERE custom = true
+        AND (parent_id = ?1 OR bios_id = ?1)
+        ",
+        game_id,
+    )
+    .execute(connection)
+    .await
+    .unwrap_or_else(|_| panic!("Error while detaching custom games from game {}", game_id));
+}
+
 pub async fn create_rom(
     connection: &mut SqliteConnection,
     name: &str,

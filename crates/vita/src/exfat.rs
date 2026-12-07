@@ -74,11 +74,12 @@ impl Volume {
             return Ok(clusters);
         }
         let mut cluster = first;
+        let mut visited = HashSet::new();
         loop {
             if !valid(cluster) {
                 return Err(invalid(format!("cluster {cluster} is outside the heap")));
             }
-            if clusters.len() as u64 >= self.count as u64 {
+            if !visited.insert(cluster) {
                 return Err(invalid("a cluster chain loops"));
             }
             clusters.push(cluster);
@@ -275,4 +276,26 @@ fn walk<R: Read + Seek>(
         i += 1 + secondary;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_looping_chain_is_refused_before_its_length() {
+        let mut fat = vec![0xFFFF_FFFF; 16];
+        fat[9] = 11;
+        fat[11] = 9;
+        let volume = Volume {
+            size: 16 * 512,
+            cluster: 512,
+            heap: 0,
+            count: 14,
+            fat,
+        };
+        // 9 → 11 → 9 reaches three clusters long before it outgrows the heap
+        assert!(volume.clusters(9, false, Some(3 * 512)).is_err());
+        assert_eq!(volume.clusters(9, false, Some(2 * 512)).unwrap(), [9, 11]);
+    }
 }

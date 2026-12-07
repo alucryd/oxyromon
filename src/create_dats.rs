@@ -250,9 +250,10 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
                         None
                     }
                 });
-                let title = keys
-                    .as_ref()
-                    .and_then(|keys| switch_title(progress_bar, path, keys));
+                let title = match keys {
+                    Some(keys) => switch_title(progress_bar, path, keys).await,
+                    None => None,
+                };
                 let rom = match is(NSZ_EXTENSION) {
                     true => {
                         let tmp_directory = create_tmp_directory(connection).await?;
@@ -348,8 +349,10 @@ fn game_xml(name: String, roms: Vec<RomXml>) -> GameXml {
 
 /// The one title an NSP or NSZ holds, or None, with a warning, when it holds
 /// another number or cannot be read.
-fn switch_title(progress_bar: &ProgressBar, path: &Path, keys: &Keys) -> Option<Title> {
-    match describe(path, keys) {
+async fn switch_title(progress_bar: &ProgressBar, path: &Path, keys: &Keys) -> Option<Title> {
+    let (owned_path, keys) = (path.to_path_buf(), keys.clone());
+    // describe reads and decrypts the control NCA: keep it off the async workers
+    match run_blocking(progress_bar, 0, move |_| describe(&owned_path, &keys)).await {
         Ok(mut titles) if titles.len() == 1 => titles.pop(),
         Ok(titles) => {
             print_warning(

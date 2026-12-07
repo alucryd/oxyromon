@@ -1130,6 +1130,7 @@ async fn delete_old_games(
             }
         }
         deleted_roms.append(&mut roms);
+        detach_custom_children(connection, game.id).await;
         delete_game_by_name_and_system_id(connection, &game.name, system_id).await;
     }
     deleted_roms

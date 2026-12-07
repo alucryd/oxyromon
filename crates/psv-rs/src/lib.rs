@@ -218,6 +218,13 @@ pub fn extract(input: &Path, output: &Path, progress: &mut dyn FnMut(u64)) -> Re
     let files = files_of(&image, input)?;
     let part = part(output);
     if part.exists() {
+        // a stale run's leftovers go, but never with the dump read from them
+        if input.canonicalize()?.starts_with(part.canonicalize()?) {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{} is inside {}", input.display(), part.display()),
+            )));
+        }
         fs::remove_dir_all(&part)?;
     }
     let result = (|| -> Result<()> {
