@@ -49,7 +49,7 @@ async fn test() {
         &Some(SubfolderScheme::Alpha),
         false,
         false,
-        false,
+        &[ElectionCriterion::Region],
         &[],
     )
     .await

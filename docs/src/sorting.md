@@ -27,16 +27,20 @@ These groups have no parent, so `PREFER_PARENTS` doesn't apply to them.
 A clone list imported with [`import-clone-lists`](commands/import-clone-lists.md) adds to these groups: the titles it names as one game share a group, whatever their names, a filter moving a region's release to another, and within a region its priorities elect a release before the `PREFER_*` settings do, a lower number first.
 A title naming an edition, as `Game (Premium Box)`, takes precedence over one naming the game for that edition's releases.
 
-### Language first
+### Election order
 
-`LANGUAGE_FIRST` lifts language above region in the election, on the order set by `PREFERRED_LANGUAGES`:
+`ELECTION_ORDER` lists the criteria of the 1G1R election, best first; each one ranks in the order it is listed, and a criterion left out doesn't rank. The default `region` rules the election by region alone, as before:
 
-- A release shipping a preferred language beats one in a higher-ranked region.
-- A release whose languages the DAT doesn't tell stays below a preferred one, but above a release that ships only unwanted ones.
-- A release speaking no preferred language is kept rather than trimmed, so a game whose only release is a language you didn't ask for still makes 1G1R.
+```
+ELECTION_ORDER = language|region   # a French or Spanish user
+ELECTION_ORDER = region            # default
+```
 
-The `LANGUAGES` filter takes no part in a language-first election; set the language order with `PREFERRED_LANGUAGES`, which ranks and nothing else.
-With `LANGUAGE_FIRST` off, or `PREFERRED_LANGUAGES` empty, the region order rules.
+- `region` ranks by the `REGIONS_ONE` order and `language` by the `LANGUAGES_ONE` order.
+- `refresh_rate` ranks once it lands, and is inert until then.
+- Ranking languages only means something with languages to rank: `language` is inert while `LANGUAGES_ONE` is empty.
+- A release shipping a preferred language beats one in a higher-ranked region, and a release whose languages the DAT doesn't tell stays below a preferred one, but above a release that ships only unwanted ones.
+- The `LANGUAGES_ALL` filter always takes its part in every election, but demotes rather than drops a group's last releases: a game whose only releases speak unwanted languages is kept, so it still makes 1G1R.
 
 ## Arcade systems
 
@@ -62,9 +66,9 @@ Arcade systems sort by set type instead: see [Arcade](arcade.md#sorting).
 | `DISCARD_CATEGORIES`     | DAT categories to discard (eg: `Demos,Coverdiscs`)                                           |         |
 | `DISCARD_FLAGS`          | Flags to discard (eg: `Virtual Console`)                                                     |         |
 | `DISCARD_RELEASES`       | Releases to discard (eg: `Beta,Proto`)                                                       |         |
-| `LANGUAGES`              | Languages to keep, for games that list theirs (eg: `En,Ja`)                                  |         |
-| `LANGUAGE_FIRST`         | Rank the language a game ships above its region in the 1G1R election, instead of filtering by `LANGUAGES` | `false` |
-| `PREFERRED_LANGUAGES`    | The language order for that election, most wanted first (eg: `Fr,En`)                        |         |
+| `ELECTION_ORDER`         | The 1G1R election criteria, best first: `region`, `language`, `refresh_rate`             | `region` |
+| `LANGUAGES_ALL`          | Languages to keep, for games that list theirs (eg: `En,Ja`)                              |         |
+| `LANGUAGES_ONE`          | The language order for the election, most wanted first (eg: `Fr,En`)                     |         |
 | `GROUP_SUBSYSTEMS`       | Put every variant of a system in the same directory                                          | `true`  |
 | `GAME_SUBFOLDERS`        | Put games in folders named after them: `never`, `multiple` (those stored as several files) or `always` | `never` |
 
