@@ -97,9 +97,25 @@ async fn test() -> Result<()> {
 
         // upload_dat: a name climbing out of its temp directory stays in it
         let escaped = format!("oxyromon-escaped-{}.dat", std::process::id());
+        // listening before the upload, whose write runs after it is accepted
+        let mut events = client
+            .get("http://127.0.0.1:8012/events")
+            .send()
+            .await
+            .unwrap();
         let (body, ct) = multipart(&[("file", Some(&format!("../{escaped}")), b"not a dat")]);
         assert_eq!(post(&client, "/dats", body, ct).await, 202);
-        sleep(Duration::from_millis(500)).await;
+        let mut seen = String::new();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while !seen.contains("event: import_dat_complete")
+                && !seen.contains("event: import_dat_error")
+            {
+                let chunk = events.chunk().await.unwrap().expect("events ended");
+                seen.push_str(&String::from_utf8_lossy(&chunk));
+            }
+        })
+        .await
+        .expect("the DAT upload never finished");
         assert!(!std::env::temp_dir().join(&escaped).exists());
     };
 
