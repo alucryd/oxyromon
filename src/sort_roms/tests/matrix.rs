@@ -403,6 +403,27 @@ test_cases! {
         expected: &[("Other Game (Europe) (De).rom", &["1G1R"])],
         ..LANGUAGE
     },
+    sort_1g1r_language_filter_overrides_ranking: SortCase {
+        // LANGUAGES_ALL trims before the election: France speaks the top-ranked
+        // language, but it is declared and unwanted, so the filter leaves the
+        // language-unknown USA to be elected
+        roms: &[
+            "Language Game (France) (Fr).rom",
+            "Language Game (USA).rom",
+        ],
+        settings: &[
+            Setting::Bool("INFER_CLONES", true),
+            Setting::Str("ELECTION_ORDER", "language|region"),
+            Setting::List("LANGUAGES_ALL", &["En"]),
+            Setting::List("LANGUAGES_ONE", &["Fr"]),
+        ],
+        args: &["--1g1r", "FR", "US"],
+        expected: &[
+            ("Language Game (USA).rom", &["1G1R"]),
+            ("Language Game (France) (Fr).rom", &["Trash"]),
+        ],
+        ..LANGUAGE
+    },
     sort_1g1r_language_order_empty: SortCase {
         roms: &[
             "Language Game (USA).rom",
