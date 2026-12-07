@@ -4,6 +4,7 @@ pub use super::*;
 
 mod matrix;
 mod test_amiga_disks_ore_to_original;
+mod test_game_exact;
 mod test_merged_collision_to_original_and_zip;
 mod test_merged_collision_zip_to_7z;
 mod test_merged_to_original;

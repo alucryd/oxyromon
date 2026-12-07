@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT COUNT(id) AS 'count!'\n        FROM games\n        WHERE name = ?\n        AND system_id = ?\n        AND completion != 2\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2faf327c44a918a0c1d188955141b9a453c1b996f483cc7b8439925d7f8a7e40"
+}

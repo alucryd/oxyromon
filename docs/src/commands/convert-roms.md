@@ -14,7 +14,8 @@ Converts ROM files between lossless formats and back to their originals:
 - [PS3](../ps3.md) JB folders to their Redump ISO with `ORIGINAL`, and the ISO back to its JB folder with `JB`; a JB folder converts to `ORE` the same way, as the ISO it rebuilds.
 - PS3 PlayStation Network entries, a PKG and its RAP when the DAT lists one, to and from ORE.
 
-Games and systems are selected by case-insensitive name, with SQL wildcards, and both flags can be repeated.
+Games and systems are selected by case-insensitive name with SQL `LIKE` wildcards (`%` and `_`) using `-g`/`--game` and `-s`/`--system`, and both flags can be repeated.
+To target titles containing `%` or `_` unambiguously, pass `--game-exact <NAME>` instead; it matches the exact case-sensitive catalog title, cannot be combined with `--game`, and executes every matched game without prompting when repeated.
 After each conversion the converted file is integrity-checked, a ROM in a ZIP archive against each of the CRC32, MD5 and SHA1 its DAT lists unless that DAT declares a header, and the conversion reverted if the check fails; `--no-check` skips that check.
 `--save` also stores the format as each processed system's `PREFER_FORMAT`, so future imports follow it.
 Each format's settings are in [Formats](../formats.md#settings).

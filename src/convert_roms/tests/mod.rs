@@ -12,6 +12,7 @@ mod test_amiga_disks_to_ore;
 mod test_chd_children_to_ore_before_parents;
 mod test_chd_parents_to_chd_should_not_touch_parent;
 mod test_chd_parents_to_iso;
+mod test_game_exact;
 mod test_gb_ore_to_sevenzip;
 mod test_gb_to_ore_to_original;
 mod test_headered_nes_ore_to_original;

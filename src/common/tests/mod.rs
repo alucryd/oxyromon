@@ -26,6 +26,7 @@ mod test_path_subfolder_alpha_letter;
 mod test_path_subfolder_alpha_other;
 mod test_ps3_update_directory;
 mod test_same_relative_path_per_system;
+mod test_select_games_exact;
 mod test_select_games_overlapping_patterns;
 mod test_system_directory_equal_to_global;
 mod test_system_directory_wins;
