@@ -13,7 +13,12 @@ fn messages_reach_a_stderr_that_is_not_a_terminal() {
         .env("OXYROMON_TMP_DIRECTORY", directory.path())
         .output()
         .unwrap();
-    assert!(output.status.success());
+    assert!(
+        output.status.success(),
+        "`oxyromon info` exited with {}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert!(String::from_utf8_lossy(&output.stderr).contains("oxyROMon"));
     assert!(output.stdout.is_empty());
 }
