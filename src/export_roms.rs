@@ -1,7 +1,7 @@
 use super::archive;
 use super::archive::{
-    ArchiveCompression, ArchiveRomfile, AsArchive, ToArchive, parse_archive_entries,
-    resolve_rom_entry, type_of as archive_type_of,
+    ArchiveCompression, ArchiveHashCache, ArchiveRomfile, AsArchive, ToArchive,
+    parse_archive_entries, resolve_rom_entry_cached, type_of as archive_type_of,
 };
 use super::chd::{ChdType, ToChd, ToRdsk, ToRiff};
 use super::common::*;
@@ -699,6 +699,17 @@ async fn to_archive(
     // export archives
     let mut copied_romfile_ids: HashSet<i64> = HashSet::new();
     let mut entries_by_romfile_id: HashMap<i64, Vec<(String, u64, String)>> = HashMap::new();
+    let mut hash_needs_by_romfile_id: HashMap<i64, (bool, bool)> = HashMap::new();
+    for roms in archives.values() {
+        for rom in roms {
+            let entry = hash_needs_by_romfile_id
+                .entry(rom.romfile_id.unwrap())
+                .or_insert((false, false));
+            entry.0 |= rom.md5.is_some();
+            entry.1 |= rom.sha1.is_some();
+        }
+    }
+    let mut hash_caches_by_romfile_id: HashMap<i64, ArchiveHashCache> = HashMap::new();
     for roms in archives.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
         for rom in roms {
@@ -725,13 +736,21 @@ async fn to_archive(
                     entry.insert(parse_archive_entries(&common_romfile.path).await?)
                 }
             };
-            let (entry_path, size, crc) = resolve_rom_entry(
+            let (need_md5, need_sha1) = hash_needs_by_romfile_id
+                .get(&romfile.id)
+                .copied()
+                .unwrap_or((false, false));
+            let hash_cache = hash_caches_by_romfile_id
+                .entry(romfile.id)
+                .or_insert_with(|| ArchiveHashCache::new(false, need_md5, need_sha1));
+            let (entry_path, size, crc) = resolve_rom_entry_cached(
                 connection,
                 progress_bar,
                 &common_romfile.path,
                 entries,
                 rom,
                 Some(game.name.as_str()),
+                Some(hash_cache),
             )
             .await?;
             let archive_romfile = ArchiveRomfile {
@@ -2209,6 +2228,9 @@ async fn to_original(
         let common_romfile = romfile.as_common(connection).await?;
         let archive_type = archive_type_of(&common_romfile.path)?;
         let entries = parse_archive_entries(&common_romfile.path).await?;
+        let need_md5 = roms.iter().any(|rom| rom.md5.is_some());
+        let need_sha1 = roms.iter().any(|rom| rom.sha1.is_some());
+        let mut hash_cache = ArchiveHashCache::new(false, need_md5, need_sha1);
         for rom in &roms {
             let game = games_by_id.get(&rom.game_id).unwrap();
             let destination_directory = if system.arcade || nus_title {
@@ -2224,13 +2246,14 @@ async fn to_original(
                 destination_directory.join(&rom.name),
                 &romfile.path,
             )?;
-            let (entry_path, size, crc) = resolve_rom_entry(
+            let (entry_path, size, crc) = resolve_rom_entry_cached(
                 connection,
                 progress_bar,
                 &common_romfile.path,
                 &entries,
                 rom,
                 Some(game.name.as_str()),
+                Some(&mut hash_cache),
             )
             .await?;
             ArchiveRomfile {

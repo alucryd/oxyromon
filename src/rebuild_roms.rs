@@ -120,6 +120,7 @@ async fn rebuild_system(
     )
     .await;
     let mut entries_by_romfile_id: HashMap<i64, Vec<(String, u64, String)>> = HashMap::new();
+    let mut hash_caches_by_romfile_id: HashMap<i64, ArchiveHashCache> = HashMap::new();
     let mut game_names_by_id: HashMap<i64, String> = HashMap::new();
     for missing_rom in missing_roms {
         if missing_rom.size == 0 {
@@ -182,13 +183,23 @@ async fn rebuild_system(
                         entry.insert(parse_archive_entries(&romfile.path).await?)
                     }
                 };
-                let (entry_path, size, crc) = resolve_rom_entry(
+                let hash_cache = hash_caches_by_romfile_id
+                    .entry(romfile_id)
+                    .or_insert_with(|| {
+                        ArchiveHashCache::new(
+                            false,
+                            existing_rom.md5.is_some(),
+                            existing_rom.sha1.is_some(),
+                        )
+                    });
+                let (entry_path, size, crc) = resolve_rom_entry_cached(
                     connection,
                     progress_bar,
                     &romfile.path,
                     entries,
                     &existing_rom,
                     Some(source_game_name.as_str()),
+                    Some(hash_cache),
                 )
                 .await?;
                 let archive_type = type_of(&romfile.path)?;
@@ -762,15 +773,19 @@ async fn unmerge_game(
     let entries = CommonRomfile::from_path(&parent_path)?
         .parse_archive(progress_bar, None)
         .await?;
+    let need_md5 = roms.iter().any(|rom| rom.md5.is_some());
+    let need_sha1 = roms.iter().any(|rom| rom.sha1.is_some());
+    let mut hash_cache = ArchiveHashCache::new(false, need_md5, need_sha1);
     let mut transaction = begin_transaction(connection).await;
     for rom in &roms {
-        let (entry_name, _, _) = resolve_rom_entry(
+        let (entry_name, _, _) = resolve_rom_entry_cached(
             &mut transaction,
             progress_bar,
             &parent_path,
             &entries,
             rom,
             Some(game.name.as_str()),
+            Some(&mut hash_cache),
         )
         .await?;
         copy_files_between_archives(
@@ -827,6 +842,9 @@ async fn prune_archive(
         .into_iter()
         .map(|game| (game.id, game))
         .collect();
+    let need_md5 = roms.iter().any(|rom| rom.md5.is_some());
+    let need_sha1 = roms.iter().any(|rom| rom.sha1.is_some());
+    let mut hash_cache = ArchiveHashCache::new(false, need_md5, need_sha1);
     let mut used: HashSet<String> = HashSet::new();
     for rom in &roms {
         if !entries
@@ -836,13 +854,14 @@ async fn prune_archive(
             continue;
         }
         let game_name = games_by_id.get(&rom.game_id).map(|g| g.name.as_str());
-        let (path, _, _) = resolve_rom_entry(
+        let (path, _, _) = resolve_rom_entry_cached(
             connection,
             progress_bar,
             &common_romfile.path,
             &entries,
             rom,
             game_name,
+            Some(&mut hash_cache),
         )
         .await?;
         used.insert(path);

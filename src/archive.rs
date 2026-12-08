@@ -12,6 +12,7 @@ use sevenz_rust2::{
     Password, SourceReader,
 };
 use sqlx::SqliteConnection;
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::iter::zip;
@@ -499,10 +500,11 @@ pub(crate) fn type_of(path: &Path) -> Result<ArchiveType> {
 /// `rom_entries` and `resolve_rom_entry` tell same-name candidates apart by
 /// size, CRC32, MD5/SHA1, and game folder.
 pub fn entry_matches(entry: &str, name: &str) -> bool {
-    entry == name
-        || entry
-            .strip_suffix(name)
-            .is_some_and(|prefix| prefix.ends_with('/'))
+    is_safe_relative_name(entry)
+        && (entry == name
+            || entry
+                .strip_suffix(name)
+                .is_some_and(|prefix| prefix.ends_with('/')))
 }
 
 /// Whether the DAT gives `rom` this CRC.
@@ -568,25 +570,58 @@ pub async fn parse_archive_entries<P: AsRef<Path>>(path: P) -> Result<Vec<(Strin
     parse(path).await
 }
 
-/// Whether an archive entry `(path, size, crc)` in `archive_path` matches
-/// `rom`'s size, CRC32, and (when present on `rom`) MD5 and SHA1.
-pub async fn archive_entry_matches_rom<P: AsRef<Path>>(
+/// Per-archive cache of decompressed member hashes, avoiding repeated
+/// extraction when multiple ROMs resolve or verify colliding members.
+pub struct ArchiveHashCache {
+    need_crc: bool,
+    need_md5: bool,
+    need_sha1: bool,
+    hashes: HashMap<String, FileHashes>,
+}
+
+impl ArchiveHashCache {
+    pub fn new(need_crc: bool, need_md5: bool, need_sha1: bool) -> Self {
+        Self {
+            need_crc,
+            need_md5,
+            need_sha1,
+            hashes: HashMap::new(),
+        }
+    }
+}
+
+/// Extract and hash an archive member once, reusing `cache` when it already
+/// holds every requested digest.
+#[allow(clippy::too_many_arguments)]
+pub async fn hash_archive_entry<P: AsRef<Path>>(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     archive_path: P,
     entry: &(String, u64, String),
-    rom: &Rom,
-) -> Result<bool> {
+    need_crc: bool,
+    need_md5: bool,
+    need_sha1: bool,
+    cache: Option<&mut ArchiveHashCache>,
+) -> Result<FileHashes> {
     let (entry_path, size, crc) = entry;
-    if rom.size < 0 || *size != rom.size as u64 {
-        return Ok(false);
+    if let Some(cache) = cache.as_deref()
+        && let Some(cached) = cache.hashes.get(entry_path)
+        && (!need_crc || cached.crc.is_some())
+        && (!need_md5 || cached.md5.is_some())
+        && (!need_sha1 || cached.sha1.is_some())
+    {
+        return Ok(cached.clone());
     }
-    if rom.crc.is_some() && !crc_matches(rom, crc) {
-        return Ok(false);
-    }
-    if rom.md5.is_none() && rom.sha1.is_none() {
-        return Ok(true);
-    }
+
+    let (compute_crc, compute_md5, compute_sha1) = match cache.as_deref() {
+        Some(cache) => (
+            need_crc || cache.need_crc,
+            need_md5 || cache.need_md5,
+            need_sha1 || cache.need_sha1,
+        ),
+        None => (need_crc, need_md5, need_sha1),
+    };
+
     let archive_path = archive_path.as_ref();
     let archive_romfile = ArchiveRomfile {
         romfile: CommonRomfile::from_path(&archive_path)?,
@@ -599,24 +634,78 @@ pub async fn archive_entry_matches_rom<P: AsRef<Path>>(
     let extracted = archive_romfile
         .to_common(progress_bar, &tmp_directory)
         .await?;
-    let hashes = hash_file_multi(
+    let mut hashes = hash_file_multi(
         &extracted.path,
         progress_bar,
+        compute_crc,
+        compute_md5,
+        compute_sha1,
+    )
+    .await?;
+
+    if let Some(cache) = cache {
+        if let Some(existing) = cache.hashes.get(entry_path) {
+            hashes.crc = hashes.crc.or_else(|| existing.crc.clone());
+            hashes.md5 = hashes.md5.or_else(|| existing.md5.clone());
+            hashes.sha1 = hashes.sha1.or_else(|| existing.sha1.clone());
+        }
+        cache.hashes.insert(entry_path.clone(), hashes.clone());
+    }
+    Ok(hashes)
+}
+
+async fn archive_entry_matches_rom_inner<P: AsRef<Path>>(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    archive_path: P,
+    entry: &(String, u64, String),
+    rom: &Rom,
+    cache: Option<&mut ArchiveHashCache>,
+) -> Result<bool> {
+    let (_, size, crc) = entry;
+    if rom.size < 0 || *size != rom.size as u64 {
+        return Ok(false);
+    }
+    if rom.crc.is_some() && !crc_matches(rom, crc) {
+        return Ok(false);
+    }
+    if rom.md5.is_none() && rom.sha1.is_none() {
+        return Ok(true);
+    }
+    let hashes = hash_archive_entry(
+        connection,
+        progress_bar,
+        archive_path,
+        entry,
         false,
         rom.md5.is_some(),
         rom.sha1.is_some(),
+        cache,
     )
     .await?;
     if hashes.size != *size {
         return Ok(false);
     }
+    let actual_crc = hashes.crc.as_deref().unwrap_or(crc);
     Ok(rom_matches_hashes(
         rom,
         hashes.size,
-        crc,
+        actual_crc,
         hashes.md5.as_deref(),
         hashes.sha1.as_deref(),
     ))
+}
+
+/// Whether an archive entry `(path, size, crc)` in `archive_path` matches
+/// `rom`'s size, CRC32, and (when present on `rom`) MD5 and SHA1.
+pub async fn archive_entry_matches_rom<P: AsRef<Path>>(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    archive_path: P,
+    entry: &(String, u64, String),
+    rom: &Rom,
+) -> Result<bool> {
+    archive_entry_matches_rom_inner(connection, progress_bar, archive_path, entry, rom, None).await
 }
 
 /// Resolve the exact archive entry for `rom` using size, CRC32, MD5/SHA1
@@ -629,6 +718,29 @@ pub async fn resolve_rom_entry<P: AsRef<Path>>(
     entries: &[(String, u64, String)],
     rom: &Rom,
     game_name: Option<&str>,
+) -> Result<(String, u64, String)> {
+    resolve_rom_entry_cached(
+        connection,
+        progress_bar,
+        path,
+        entries,
+        rom,
+        game_name,
+        None,
+    )
+    .await
+}
+
+/// Like [`resolve_rom_entry`], reusing `cache` to avoid re-extracting colliding
+/// members across multiple ROMs in the same archive.
+pub async fn resolve_rom_entry_cached<P: AsRef<Path>>(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    path: P,
+    entries: &[(String, u64, String)],
+    rom: &Rom,
+    game_name: Option<&str>,
+    mut cache: Option<&mut ArchiveHashCache>,
 ) -> Result<(String, u64, String)> {
     let path = path.as_ref();
     let mut candidates: Vec<(String, u64, String)> = entries
@@ -672,7 +784,16 @@ pub async fn resolve_rom_entry<P: AsRef<Path>>(
     if candidates.len() > 1 && (rom.md5.is_some() || rom.sha1.is_some()) {
         let mut matched = Vec::new();
         for candidate in candidates {
-            if archive_entry_matches_rom(connection, progress_bar, path, &candidate, rom).await? {
+            if archive_entry_matches_rom_inner(
+                connection,
+                progress_bar,
+                path,
+                &candidate,
+                rom,
+                cache.as_deref_mut(),
+            )
+            .await?
+            {
                 matched.push(candidate);
             }
         }
@@ -764,6 +885,13 @@ async fn parse<P: AsRef<Path>>(path: P) -> Result<Vec<(String, u64, String)>> {
 }
 
 async fn extract<P: AsRef<Path>, Q: AsRef<Path>>(path: P, name: &str, directory: Q) -> Result<()> {
+    if !is_safe_relative_name(name) {
+        bail!(
+            "Unsafe archive entry path \"{}\" in \"{}\"",
+            name,
+            path.as_ref().display()
+        );
+    }
     let path = path.as_ref().to_path_buf();
     let name = name.to_string();
     let directory = directory.as_ref().to_path_buf();

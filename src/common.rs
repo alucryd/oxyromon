@@ -662,6 +662,7 @@ pub fn hash_reader<R: Read + ?Sized>(
 }
 
 /// Hashes and byte count computed from a file in a single sequential read.
+#[derive(Clone)]
 pub struct FileHashes {
     pub size: u64,
     pub crc: Option<String>,
@@ -722,6 +723,7 @@ pub async fn hash_file_multi<P: AsRef<Path>>(
         }
 
         bar.set_message("");
+        bar.set_style(get_none_progress_style());
         Ok(FileHashes {
             size,
             crc: crc.map(|h| to_hex(&h.finalize())),

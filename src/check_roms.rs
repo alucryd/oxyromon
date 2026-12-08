@@ -1,6 +1,6 @@
 use super::archive::{
-    ArchiveRomfile, AsArchive, crc_matches, entry_matches, parse_archive_entries,
-    resolve_rom_entry, type_of as archive_type_of,
+    ArchiveHashCache, AsArchive, crc_matches, entry_matches, hash_archive_entry,
+    parse_archive_entries, resolve_rom_entry_cached,
 };
 use super::common::*;
 use super::config::*;
@@ -379,19 +379,33 @@ async fn check_unheadered_archive(
     roms: Vec<&Rom>,
 ) -> Result<()> {
     let common_romfile = romfile.as_common(connection).await?;
-    let archive_type = archive_type_of(&common_romfile.path)?;
     let entries = parse_archive_entries(&common_romfile.path).await?;
+    let mut seen_entry_names: HashSet<&str> = HashSet::with_capacity(entries.len());
+    for (entry_path, _, _) in &entries {
+        if !seen_entry_names.insert(entry_path.as_str()) {
+            bail!(
+                "Duplicate archive entry \"{}\" in \"{}\"",
+                entry_path,
+                common_romfile.path.display()
+            );
+        }
+    }
+    let need_crc = roms.iter().any(|rom| rom.crc.is_some());
+    let need_md5 = roms.iter().any(|rom| rom.md5.is_some());
+    let need_sha1 = roms.iter().any(|rom| rom.sha1.is_some());
+    let mut hash_cache = ArchiveHashCache::new(need_crc, need_md5, need_sha1);
     let mut matched_entries: IndexMap<String, (u64, String, Vec<&Rom>)> = IndexMap::new();
 
     for rom in &roms {
         let game_name = games_by_id.get(&rom.game_id).map(|game| game.name.as_str());
-        let (entry_name, size, crc) = resolve_rom_entry(
+        let (entry_name, size, crc) = resolve_rom_entry_cached(
             connection,
             progress_bar,
             &common_romfile.path,
             &entries,
             rom,
             game_name,
+            Some(&mut hash_cache),
         )
         .await?;
         matched_entries
@@ -406,23 +420,21 @@ async fn check_unheadered_archive(
             progress_bar,
             &format!("Checking \"{}\" ({})", common_romfile, entry_name),
         );
-        let archive_romfile = ArchiveRomfile {
-            romfile: common_romfile.clone(),
-            path: entry_name.clone(),
-            archive_type,
-            size: *size,
-            crc: crc.clone(),
-        };
-        let tmp_directory = create_tmp_directory(connection).await?;
-        let extracted = archive_romfile
-            .to_common(progress_bar, &tmp_directory)
-            .await?;
-
-        let need_crc = entry_roms.iter().any(|rom| rom.crc.is_some());
-        let need_md5 = entry_roms.iter().any(|rom| rom.md5.is_some());
-        let need_sha1 = entry_roms.iter().any(|rom| rom.sha1.is_some());
-        let hashes =
-            hash_file_multi(&extracted.path, progress_bar, need_crc, need_md5, need_sha1).await?;
+        let entry_need_crc = entry_roms.iter().any(|rom| rom.crc.is_some());
+        let entry_need_md5 = entry_roms.iter().any(|rom| rom.md5.is_some());
+        let entry_need_sha1 = entry_roms.iter().any(|rom| rom.sha1.is_some());
+        let entry = (entry_name.clone(), *size, crc.clone());
+        let hashes = hash_archive_entry(
+            connection,
+            progress_bar,
+            &common_romfile.path,
+            &entry,
+            entry_need_crc,
+            entry_need_md5,
+            entry_need_sha1,
+            Some(&mut hash_cache),
+        )
+        .await?;
 
         for rom in entry_roms {
             get_hash_algorithm(rom)?;
@@ -456,6 +468,13 @@ async fn check_unheadered_archive(
             .filter(|r| !checked_ids.contains(&r.id))
             .collect();
         for (entry_path, entry_size, entry_crc) in unclaimed {
+            if !is_safe_relative_name(entry_path) {
+                bail!(
+                    "Unsafe archive entry path \"{}\" in \"{}\"",
+                    entry_path,
+                    common_romfile.path.display()
+                );
+            }
             let claimed_by_other_linked_rom = other_linked_roms.iter().any(|r| {
                 entry_matches(entry_path, &r.name)
                     && r.size >= 0
