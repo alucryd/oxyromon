@@ -1,0 +1,21 @@
+{
+  "version": "2026-12-08",
+  "system": "Rate Test System",
+  "video_standard": false,
+  "releases": [
+    {
+      "name": "Rate Game (Spain) (Es)",
+      "sha1": ["0143cbdfed58cd6925b14f28bd8cefed18768b7b"],
+      "languages": ["Es"],
+      "refresh_rate": "60",
+      "source": "tested on hardware"
+    },
+    {
+      "name": "Rate Game (Spain) (Rev 1) (Es)",
+      "sha1": ["f8b64845ad33084d948452de2207fe795ce4e919"],
+      "languages": ["Es"],
+      "refresh_rate": "50",
+      "source": "tested on hardware"
+    }
+  ]
+}

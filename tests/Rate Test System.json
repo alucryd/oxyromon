@@ -1,0 +1,56 @@
+{
+  "version": "2026-12-08",
+  "system": "Rate Test System",
+  "video_standard": true,
+  "releases": [
+    {
+      "name": "Rate Game (Spain) (Es)",
+      "sha1": ["0143cbdfed58cd6925b14f28bd8cefed18768b7b"],
+      "languages": ["Es"],
+      "refresh_rate": "60",
+      "source": "tested on hardware"
+    },
+    {
+      "name": "Rate Game (Spain) (Rev 1) (Es)",
+      "sha1": ["f8b64845ad33084d948452de2207fe795ce4e919"],
+      "languages": ["Es"],
+      "refresh_rate": "50",
+      "source": "tested on hardware"
+    },
+    {
+      "name": "Rate Game (USA) (En)",
+      "sha1": ["dc644045aa69c1362ecf83041699a501be80b20e"],
+      "languages": ["En"],
+      "refresh_rate": "60",
+      "source": "tested on hardware"
+    },
+    {
+      "name": "Rate Game (USA) (Rev 1) (En)",
+      "sha1": ["0dd59a00d530c5b350870a327aaed96e17815cd6"],
+      "languages": ["En"],
+      "refresh_rate": "50",
+      "source": "tested on hardware"
+    },
+    {
+      "name": "Rate Game (Japan) (Rev 1) (Ja)",
+      "sha1": ["e3a141ef3d2afb226d3a1c0663016c03a53a27b1"],
+      "languages": ["Ja"],
+      "refresh_rate": "50",
+      "source": "tested on hardware"
+    },
+    {
+      "name": "Select Game (Europe) (En)",
+      "sha1": ["1860906587f1be7290a57d6fc10d0baa50988bde"],
+      "languages": ["En"],
+      "refresh_rate": "50/60",
+      "source": "selectable on the boot screen"
+    },
+    {
+      "name": "Select Game (Europe) (Rev 1) (En)",
+      "sha1": ["94419879fc63d1b0a41923c8b7cc6a5528dbaf1f"],
+      "languages": ["En"],
+      "refresh_rate": "50",
+      "source": "tested on hardware"
+    }
+  ]
+}

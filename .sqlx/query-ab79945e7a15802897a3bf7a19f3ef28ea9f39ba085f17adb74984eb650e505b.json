@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        WITH releases AS (\n            SELECT annotation_releases.sha1, annotation_releases.name, annotation_releases.refresh_rate\n            FROM annotation_releases\n            JOIN annotations ON annotations.id = annotation_releases.annotation_id\n            WHERE annotations.system_id = ? AND annotation_releases.refresh_rate IS NOT NULL\n        ),\n        release_sizes AS (\n            SELECT name, COUNT(DISTINCT sha1) AS size FROM releases GROUP BY name\n        )\n        SELECT roms.game_id AS \"game_id!\", releases.refresh_rate AS \"refresh_rate!\"\n        FROM releases\n        JOIN release_sizes ON release_sizes.name = releases.name\n        JOIN roms ON roms.sha1 = releases.sha1\n        GROUP BY roms.game_id, releases.name\n        HAVING COUNT(DISTINCT releases.sha1) = release_sizes.size\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "game_id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "roms",
+            "name": "game_id"
+          }
+        }
+      },
+      {
+        "name": "refresh_rate!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "annotation_releases",
+            "name": "refresh_rate"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "ab79945e7a15802897a3bf7a19f3ef28ea9f39ba085f17adb74984eb650e505b"
+}

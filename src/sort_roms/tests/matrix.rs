@@ -9,6 +9,8 @@ const CATEGORIES_DAT: &str = "Test System (20261109) (Parent-Clone) (Categories)
 const REVISIONS_DAT: &str = "Test System (20230112) (Parent-Clone) (Revisions).dat";
 /// The dat for the election-order cells.
 const LANGUAGE_DAT: &str = "Language Test System (20200721).dat";
+/// The dat for the refresh-rate cells.
+const RATE_DAT: &str = "Rate Test System (20261208).dat";
 
 /// One value a sort cell writes into the system's settings before running.
 enum Setting<'a> {
@@ -64,6 +66,11 @@ const REVISIONS: SortCase<'static> = SortCase {
 /// Default cell on the language test dat.
 const LANGUAGE: SortCase<'static> = SortCase {
     dat: LANGUAGE_DAT,
+    ..DEFAULT
+};
+/// Default cell on the rate test dat.
+const RATE: SortCase<'static> = SortCase {
+    dat: RATE_DAT,
     ..DEFAULT
 };
 
@@ -525,5 +532,146 @@ test_cases! {
             ("Language Game (Europe) (En,Fr).rom", &["Trash"]),
         ],
         ..LANGUAGE
+    },
+    // Refresh rate, on a system the annotations mark with a video standard.
+    sort_1g1r_refresh_rate_active: SortCase {
+        // the 60 Hz release wins over the 50 Hz one, even though the 50 is a
+        // later revision a PREFER_VERSIONS=new would otherwise favor
+        roms: &[
+            "Rate Game (Spain) (Rev 1) (Es).rom",
+            "Rate Game (Spain) (Es).rom",
+        ],
+        annotations: &["Rate Test System.json"],
+        settings: &[
+            Setting::Bool("INFER_CLONES", true),
+            Setting::Str("ELECTION_ORDER", "refresh_rate"),
+        ],
+        args: &["--1g1r", "ES"],
+        expected: &[
+            ("Rate Game (Spain) (Es).rom", &["1G1R"]),
+            ("Rate Game (Spain) (Rev 1) (Es).rom", &["Trash"]),
+        ],
+        ..RATE
+    },
+    sort_1g1r_refresh_rate_inert_without_video_standard: SortCase {
+        // same world, but the annotations set no video standard: the refresh
+        // rate is inert, the criterion ranks nothing, and the plain
+        // PREFER_VERSIONS=new default picks the later 50 Hz revision
+        roms: &[
+            "Rate Game (Spain) (Rev 1) (Es).rom",
+            "Rate Game (Spain) (Es).rom",
+        ],
+        annotations: &["Rate Test System (No Standard).json"],
+        settings: &[
+            Setting::Bool("INFER_CLONES", true),
+            Setting::Str("ELECTION_ORDER", "refresh_rate"),
+        ],
+        args: &["--1g1r", "ES"],
+        expected: &[
+            ("Rate Game (Spain) (Rev 1) (Es).rom", &["1G1R"]),
+            ("Rate Game (Spain) (Es).rom", &["Trash"]),
+        ],
+        ..RATE
+    },
+    sort_1g1r_language_outranks_refresh_rate: SortCase {
+        // a Spanish user at language|refresh_rate|region: the Spanish 50 Hz
+        // release wins over the English 60 Hz one, language ranking first
+        roms: &[
+            "Rate Game (Spain) (Rev 1) (Es).rom",
+            "Rate Game (USA) (En).rom",
+            "Rate Game (USA) (Rev 1) (En).rom",
+        ],
+        annotations: &["Rate Test System.json"],
+        settings: &[
+            Setting::Bool("INFER_CLONES", true),
+            Setting::Str("ELECTION_ORDER", "language|refresh_rate|region"),
+            Setting::List("LANGUAGES_ONE", &["Es"]),
+        ],
+        args: &["--1g1r", "ES", "US"],
+        expected: &[
+            ("Rate Game (Spain) (Rev 1) (Es).rom", &["1G1R"]),
+            ("Rate Game (USA) (En).rom", &["Trash"]),
+            ("Rate Game (USA) (Rev 1) (En).rom", &["Trash"]),
+        ],
+        ..RATE
+    },
+    sort_1g1r_refresh_rate_outranks_region: SortCase {
+        // refresh_rate|region: the 60 Hz USA release wins over the 50 Hz
+        // Spanish one even though Spain is the first preferred region
+        roms: &[
+            "Rate Game (Spain) (Rev 1) (Es).rom",
+            "Rate Game (USA) (En).rom",
+        ],
+        annotations: &["Rate Test System.json"],
+        settings: &[
+            Setting::Bool("INFER_CLONES", true),
+            Setting::Str("ELECTION_ORDER", "refresh_rate|region"),
+        ],
+        args: &["--1g1r", "ES", "US"],
+        expected: &[
+            ("Rate Game (USA) (En).rom", &["1G1R"]),
+            ("Rate Game (Spain) (Rev 1) (Es).rom", &["Trash"]),
+        ],
+        ..RATE
+    },
+    sort_1g1r_refresh_rate_pal60_beats_50: SortCase {
+        // a selectable 50/60 PAL release outranks a plain 50 one: PAL60
+        roms: &[
+            "Select Game (Europe) (Rev 1) (En).rom",
+            "Select Game (Europe) (En).rom",
+        ],
+        annotations: &["Rate Test System.json"],
+        settings: &[
+            Setting::Bool("INFER_CLONES", true),
+            Setting::Str("ELECTION_ORDER", "refresh_rate"),
+        ],
+        args: &["--1g1r", "EU"],
+        expected: &[
+            ("Select Game (Europe) (En).rom", &["1G1R"]),
+            ("Select Game (Europe) (Rev 1) (En).rom", &["Trash"]),
+        ],
+        ..RATE
+    },
+    sort_1g1r_refresh_rate_region_inference_beats_unknown: SortCase {
+        // region inference in action: with no annotation on either, the
+        // Japanese release infers 60 Hz and wins over the Asian one whose
+        // regions say nothing of a rate; the Asian is imported first, so it
+        // keeps the pick the moment inference ranks nothing
+        roms: &[
+            "Rate Game (Asia) (En).rom",
+            "Rate Game (Japan) (Ja).rom",
+        ],
+        annotations: &["Rate Test System.json"],
+        settings: &[
+            Setting::Bool("INFER_CLONES", true),
+            Setting::Str("ELECTION_ORDER", "refresh_rate"),
+        ],
+        args: &["--1g1r", "AS", "JP"],
+        expected: &[
+            ("Rate Game (Japan) (Ja).rom", &["1G1R"]),
+            ("Rate Game (Asia) (En).rom", &["Trash"]),
+        ],
+        ..RATE
+    },
+    sort_1g1r_refresh_rate_annotation_corrects_region: SortCase {
+        // the annotation is verified in the game and says the word against
+        // its region: the Japanese revision annotated 50 Hz sinks below the
+        // release its regions only infer 60 Hz for, as unknown outranks
+        // known-absent in the languages
+        roms: &[
+            "Rate Game (Japan) (Rev 1) (Ja).rom",
+            "Rate Game (Japan) (Ja).rom",
+        ],
+        annotations: &["Rate Test System.json"],
+        settings: &[
+            Setting::Bool("INFER_CLONES", true),
+            Setting::Str("ELECTION_ORDER", "refresh_rate"),
+        ],
+        args: &["--1g1r", "JP"],
+        expected: &[
+            ("Rate Game (Japan) (Ja).rom", &["1G1R"]),
+            ("Rate Game (Japan) (Rev 1) (Ja).rom", &["Trash"]),
+        ],
+        ..RATE
     },
 }

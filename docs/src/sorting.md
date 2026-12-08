@@ -32,12 +32,13 @@ A title naming an edition, as `Game (Premium Box)`, takes precedence over one na
 `ELECTION_ORDER` lists the criteria of the 1G1R election, best first; each one ranks in the order it is listed, and a criterion left out doesn't rank. The default `region` rules the election by region alone, as before:
 
 ```
-ELECTION_ORDER = language|region   # a French or Spanish user
-ELECTION_ORDER = region            # default
+ELECTION_ORDER = language|refresh_rate|region   # a French or Spanish user
+ELECTION_ORDER = region                         # default
 ```
 
 - `region` ranks by the `REGIONS_ONE` order and `language` by the `LANGUAGES_ONE` order.
-- `refresh_rate` ranks once it lands, and is inert until then.
+- `refresh_rate` only ranks on systems whose annotations set `video_standard`: elsewhere, on handhelds for example, it is inert. It ranks annotated `60` and `50/60` releases best, then the releases whose regions infer a rate, then the unknown ones, and annotated `50` releases last: a Spanish user at `language|refresh_rate|region` gets Spanish 60 Hz before Spanish 50 Hz, and Spanish 50 Hz before English 60 Hz.
+- The refresh rate a release's regions infer is only a fallback: 60 Hz for US, JP, KR, TW and BR releases, 50 Hz for the European ones and AU. Annotations correct it, in both directions: a `50/60` PAL release no name declares rises above the PAL releases taken for 50 Hz, and a release verified at 50 Hz sinks below one that simply doesn't say, as unknown outranks known-absent for the languages.
 - Ranking languages only means something with languages to rank: `language` is inert while `LANGUAGES_ONE` is empty.
 - A release shipping a preferred language beats one in a higher-ranked region, and a release whose languages the DAT doesn't tell stays below a preferred one, but above a release that ships only unwanted ones.
 - A release annotated with `import-metadata` ranks by the languages it ships rather than the ones its name claims: see [Metadata](#metadata).
@@ -52,7 +53,7 @@ In the election the annotated languages win over the name's tags, and the name's
 A release annotated with no language, only a refresh rate say, still ranks by its name's tags.
 The `LANGUAGES_ALL` filter still reads the names: an annotation ranks, it doesn't discard.
 
-Refresh rates are stored with the annotations, and `video_standard` marks the systems where the rate matters; both wait inert for `refresh_rate` to rank in the [election order](#election-order).
+Refresh rates are stored with the annotations, and `video_standard` marks the systems where the rate matters: the [election order](#election-order) only ranks the rate on those, and infers it from the regions where no annotation says otherwise.
 
 ## Arcade systems
 

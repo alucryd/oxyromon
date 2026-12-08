@@ -1,0 +1,74 @@
+<?xml version="1.0"?>
+<!DOCTYPE datafile PUBLIC "-//Logiqx//DTD ROM Management Datafile//EN" "http://www.logiqx.com/Dats/datafile.dtd">
+<datafile>
+	<header>
+		<name>Rate Test System</name>
+		<description>Rate Test System</description>
+		<version>20261208</version>
+		<date>20261208</date>
+		<author>Maxime Gauduin</author>
+	</header>
+	<game name="Rate Game (Spain) (Es)">
+		<description>Rate Game (Spain) (Es)</description>
+		<release name="Rate Game (Spain) (Es)" region="ESP" />
+		<rom name="Rate Game (Spain) (Es).rom" size="256" crc="6034f835"
+			md5="0a7af7e9e6c0b6fcdef06842834ffcd1" sha1="0143cbdfed58cd6925b14f28bd8cefed18768b7b"
+			status="verified" />
+	</game>
+	<game name="Rate Game (Spain) (Rev 1) (Es)">
+		<description>Rate Game (Spain) (Rev 1) (Es)</description>
+		<release name="Rate Game (Spain) (Rev 1) (Es)" region="ESP" />
+		<rom name="Rate Game (Spain) (Rev 1) (Es).rom" size="256" crc="5969d3d1"
+			md5="0e774e12ba71d01a55ceee7e2bbc441d" sha1="f8b64845ad33084d948452de2207fe795ce4e919"
+			status="verified" />
+	</game>
+	<game name="Rate Game (USA) (En)">
+		<description>Rate Game (USA) (En)</description>
+		<release name="Rate Game (USA) (En)" region="USA" />
+		<rom name="Rate Game (USA) (En).rom" size="256" crc="619721f4"
+			md5="4f6bc30f0e657daf567a29eb0d7d1711" sha1="dc644045aa69c1362ecf83041699a501be80b20e"
+			status="verified" />
+	</game>
+	<game name="Rate Game (USA) (Rev 1) (En)">
+		<description>Rate Game (USA) (Rev 1) (En)</description>
+		<release name="Rate Game (USA) (Rev 1) (En)" region="USA" />
+		<rom name="Rate Game (USA) (Rev 1) (En).rom" size="256" crc="3bfbb550"
+			md5="5b53158a73d6f60aebd114e55bfbd281" sha1="0dd59a00d530c5b350870a327aaed96e17815cd6"
+			status="verified" />
+	</game>
+	<game name="Rate Game (Japan) (Ja)">
+		<description>Rate Game (Japan) (Ja)</description>
+		<release name="Rate Game (Japan) (Ja)" region="JPN" />
+		<rom name="Rate Game (Japan) (Ja).rom" size="256" crc="63a1d809"
+			md5="5e69121b0661634dbcfd0a110d602914" sha1="39c310b130359d99b39dee422c6e39f9e177d888"
+			status="verified" />
+	</game>
+	<game name="Rate Game (Japan) (Rev 1) (Ja)">
+		<description>Rate Game (Japan) (Rev 1) (Ja)</description>
+		<release name="Rate Game (Japan) (Rev 1) (Ja)" region="JPN" />
+		<rom name="Rate Game (Japan) (Rev 1) (Ja).rom" size="256" crc="896a7195"
+			md5="96f6a4dd6f796a8d8b6d6fd7a8b6cea5" sha1="e3a141ef3d2afb226d3a1c0663016c03a53a27b1"
+			status="verified" />
+	</game>
+	<game name="Rate Game (Asia) (En)">
+		<description>Rate Game (Asia) (En)</description>
+		<release name="Rate Game (Asia) (En)" region="ASI" />
+		<rom name="Rate Game (Asia) (En).rom" size="256" crc="bc5a0376"
+			md5="70704e39e168ce623c6585dc5daeddf7" sha1="e526cedbf1eb32839f0113422bc42806db0faa9c"
+			status="verified" />
+	</game>
+	<game name="Select Game (Europe) (En)">
+		<description>Select Game (Europe) (En)</description>
+		<release name="Select Game (Europe) (En)" region="EUR" />
+		<rom name="Select Game (Europe) (En).rom" size="256" crc="ddfe7e4d"
+			md5="db2a9687c5f777fe8171c8bee194a548" sha1="1860906587f1be7290a57d6fc10d0baa50988bde"
+			status="verified" />
+	</game>
+	<game name="Select Game (Europe) (Rev 1) (En)">
+		<description>Select Game (Europe) (Rev 1) (En)</description>
+		<release name="Select Game (Europe) (Rev 1) (En)" region="EUR" />
+		<rom name="Select Game (Europe) (Rev 1) (En).rom" size="256" crc="e3b0db71"
+			md5="bc60b6dd5ad612b3f4274bf2f8864c8a" sha1="94419879fc63d1b0a41923c8b7cc6a5528dbaf1f"
+			status="verified" />
+	</game>
+</datafile>

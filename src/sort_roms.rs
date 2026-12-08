@@ -413,11 +413,20 @@ async fn sort_system(
         } else {
             HashMap::new()
         };
+        // a refresh rate only means something on systems with a video
+        // standard: a handheld runs at 60 Hz whatever its region says
+        let rank_refresh_rates = election_order.contains(&ElectionCriterion::RefreshRate)
+            && find_annotation_video_standard_by_system_id(connection, system.id).await;
+        let annotated_rates = if rank_refresh_rates {
+            find_annotated_refresh_rates_by_system_id(connection, system.id).await
+        } else {
+            HashMap::new()
+        };
         for group in groups {
             games = group;
             // each criterion of ELECTION_ORDER ranks in the order it is listed,
             // then the clone list priority, then the weights: a criterion left
-            // out doesn't rank, and refresh_rate is inert until its own issue
+            // out doesn't rank
             games.sort_by(|a, b| {
                 election_order
                     .iter()
@@ -427,6 +436,10 @@ async fn sort_system(
                                 language_rank(a, preferred_languages, &annotated_languages).cmp(
                                     &language_rank(b, preferred_languages, &annotated_languages),
                                 )
+                            }
+                            ElectionCriterion::RefreshRate if rank_refresh_rates => {
+                                refresh_rate_rank(a, &annotated_rates)
+                                    .cmp(&refresh_rate_rank(b, &annotated_rates))
                             }
                             ElectionCriterion::Region => {
                                 region_rank(a, one_regions).cmp(&region_rank(b, one_regions))
@@ -1474,6 +1487,89 @@ fn region_rank(game: &Game, one_regions: &[Region]) -> usize {
         .iter()
         .position(|region| regions.contains(region))
         .unwrap_or(one_regions.len())
+}
+
+/// The regions whose releases run at 60 Hz: NTSC, and Brazil's PAL-M
+const REFRESH_RATE_60_REGIONS: &[Region] = &[
+    Region::UnitedStates,
+    Region::Japan,
+    Region::SouthKorea,
+    Region::Taiwan,
+    Region::Brazil,
+];
+
+/// The regions whose releases run at 50 Hz: PAL and SECAM Europe, and Australia
+const REFRESH_RATE_50_REGIONS: &[Region] = &[
+    Region::Europe,
+    Region::Albania,
+    Region::Australia,
+    Region::Austria,
+    Region::Belgium,
+    Region::Bosnia,
+    Region::Bulgaria,
+    Region::Croatia,
+    Region::Cyprus,
+    Region::Czechia,
+    Region::Denmark,
+    Region::Estonia,
+    Region::Finland,
+    Region::France,
+    Region::Germany,
+    Region::Greece,
+    Region::Hungary,
+    Region::Ireland,
+    Region::Italy,
+    Region::Latvia,
+    Region::Lithuania,
+    Region::Luxembourg,
+    Region::Netherlands,
+    Region::Norway,
+    Region::Poland,
+    Region::Portugal,
+    Region::Romania,
+    Region::Russia,
+    Region::Serbia,
+    Region::Slovakia,
+    Region::Slovenia,
+    Region::Spain,
+    Region::Sweden,
+    Region::Switzerland,
+    Region::Turkey,
+    Region::UnitedKingdom,
+    Region::Yugoslavia,
+];
+
+/// Whether a release's regions tell its refresh rate, 60 Hz in the NTSC and
+/// PAL-M regions, 50 Hz in the PAL and SECAM ones: an inference ranks where
+/// the annotation is silent, and both ends of it rank the same, below the
+/// annotated 60 and above unknown
+fn region_infers_refresh_rate(game: &Game) -> bool {
+    let regions = Region::try_from_tosec_region(&game.regions).unwrap_or_default();
+    regions
+        .iter()
+        .any(|region| REFRESH_RATE_60_REGIONS.contains(region))
+        || regions
+            .iter()
+            .any(|region| REFRESH_RATE_50_REGIONS.contains(region))
+}
+
+/// Where a game's refresh rate ranks, best first: annotated `60` or `50/60`,
+/// then a rate its regions infer, then unknown, then annotated `50`. The
+/// regions only guess where the annotations are silent; an annotation was
+/// verified in the game, and a verified 50 sinks below a release that
+/// simply doesn't say, as unknown outranks known-absent in the languages
+fn refresh_rate_rank(game: &Game, annotated_rates: &HashMap<i64, String>) -> usize {
+    match annotated_rates.get(&game.id).map(String::as_str) {
+        Some("50") => 3,
+        Some(_) => 0,
+        None => {
+            if region_infers_refresh_rate(game) {
+                1
+            } else {
+                2
+            }
+        }
+    }
 }
 
 fn compare_versions(a: &[NoIntroVersion], b: &[NoIntroVersion]) -> Ordering {

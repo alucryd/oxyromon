@@ -9,6 +9,7 @@ use sqlx::sqlite::{
 };
 use sqlx::{Acquire, AssertSqlSafe, Sqlite, Transaction};
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::convert::TryFrom;
 use std::str::FromStr;
 use std::time::Duration;
@@ -3282,7 +3283,9 @@ pub async fn find_annotated_languages_by_system_id(
     languages_by_game_id
 }
 
-#[cfg(test)]
+/// Whether the annotations imported for a system mark it as having a video
+/// standard, the systems where the refresh rate ranks: a system without
+/// annotations is not one
 pub async fn find_annotation_video_standard_by_system_id(
     connection: &mut SqliteConnection,
     system_id: i64,
@@ -3291,9 +3294,67 @@ pub async fn find_annotation_video_standard_by_system_id(
         "SELECT video_standard AS \"video_standard: bool\" FROM annotations WHERE system_id = ?",
         system_id,
     )
-    .fetch_one(connection)
+    .fetch_optional(connection)
     .await
-    .expect("Error while finding annotation video standard")
+    .unwrap_or_else(|_| {
+        panic!(
+            "Error while finding annotation video standard with system id {}",
+            system_id
+        )
+    })
+    .unwrap_or(false)
+}
+
+/// The refresh rates annotated for a system's games, keyed by game id: a
+/// release matches a game holding every one of its SHA1s, as the annotated
+/// languages do, and a selectable or 60 Hz annotation outranks a plain 50
+/// when a game matches several annotated releases
+pub async fn find_annotated_refresh_rates_by_system_id(
+    connection: &mut SqliteConnection,
+    system_id: i64,
+) -> HashMap<i64, String> {
+    let rows = sqlx::query!(
+        "
+        WITH releases AS (
+            SELECT annotation_releases.sha1, annotation_releases.name, annotation_releases.refresh_rate
+            FROM annotation_releases
+            JOIN annotations ON annotations.id = annotation_releases.annotation_id
+            WHERE annotations.system_id = ? AND annotation_releases.refresh_rate IS NOT NULL
+        ),
+        release_sizes AS (
+            SELECT name, COUNT(DISTINCT sha1) AS size FROM releases GROUP BY name
+        )
+        SELECT roms.game_id AS \"game_id!\", releases.refresh_rate AS \"refresh_rate!\"
+        FROM releases
+        JOIN release_sizes ON release_sizes.name = releases.name
+        JOIN roms ON roms.sha1 = releases.sha1
+        GROUP BY roms.game_id, releases.name
+        HAVING COUNT(DISTINCT releases.sha1) = release_sizes.size
+        ",
+        system_id,
+    )
+    .fetch_all(connection)
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "Error while finding annotated refresh rates with system id {}",
+            system_id
+        )
+    });
+    let mut rates_by_game_id: HashMap<i64, String> = HashMap::new();
+    for row in rows {
+        match rates_by_game_id.entry(row.game_id) {
+            Entry::Occupied(mut entry) => {
+                if entry.get() == "50" && row.refresh_rate != "50" {
+                    entry.insert(row.refresh_rate);
+                }
+            }
+            Entry::Vacant(entry) => {
+                entry.insert(row.refresh_rate);
+            }
+        }
+    }
+    rates_by_game_id
 }
 
 #[cfg(test)]
