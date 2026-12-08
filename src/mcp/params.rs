@@ -99,6 +99,17 @@ pub(crate) struct ImportDatsParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct ImportMetadataParams {
+    /// Paths of the oxyromon-metadata annotation files, or directories of
+    /// them, to import. The paths are resolved on the machine oxyromon runs
+    /// on.
+    pub paths: Vec<String>,
+    /// Replace annotations already imported at the same version.
+    #[serde(default)]
+    pub force: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct DownloadDatsParams {
     /// Exact Redump system names, as returned by downloadable_systems.
     pub systems: Vec<String>,

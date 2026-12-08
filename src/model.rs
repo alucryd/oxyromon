@@ -538,3 +538,44 @@ pub struct CloneListResultsJson {
     pub group: Option<String>,
     pub priority: Option<i64>,
 }
+
+/// An annotated release, one row per SHA1: `import-metadata`'s entry as
+/// stored, read back by the tests that check an import
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, FromRow, PartialEq)]
+pub struct AnnotationRelease {
+    pub sha1: String,
+    pub name: String,
+    pub languages: String,
+    pub refresh_rate: Option<String>,
+}
+
+/// An oxyromon-metadata annotation file, of which `import-metadata` reads the
+/// per-release languages and refresh rates the DAT names don't carry
+#[derive(Deserialize)]
+pub struct AnnotationsJson {
+    pub version: String,
+    // The system and group are in the file name; the file repeats them for
+    // its human readers, and the import warns when they disagree
+    #[serde(default)]
+    pub system: Option<String>,
+    #[serde(default)]
+    pub group: Option<String>,
+    /// Whether the system has a video standard, where refresh rate matters
+    #[serde(default)]
+    pub video_standard: bool,
+    // required: a file without it would wipe the stored annotations
+    pub releases: Vec<AnnotationReleaseJson>,
+}
+
+/// One annotated release: `import-metadata` writes a row per SHA1, a release
+/// matching a game that holds all of its SHA1s
+#[derive(Deserialize)]
+pub struct AnnotationReleaseJson {
+    pub name: String,
+    #[serde(default)]
+    pub sha1: Vec<String>,
+    #[serde(default)]
+    pub languages: Vec<String>,
+    pub refresh_rate: Option<String>,
+}

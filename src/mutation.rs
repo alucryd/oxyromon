@@ -5,6 +5,7 @@ use super::convert_roms;
 use super::database::*;
 use super::download_dats::download_redump_systems;
 use super::generate_playlists;
+use super::import_metadata;
 use super::mcp::WRITE_LOCK;
 use super::progress::*;
 use super::purge_games;
@@ -605,6 +606,46 @@ impl Mutation {
                     let matches =
                         generate_playlists::subcommand().try_get_matches_from(arguments)?;
                     generate_playlists::main(connection, &matches, &progress_bar).await
+                })
+            },
+        );
+
+        Ok(true)
+    }
+
+    /// Import oxyromon-metadata annotation files, or directories of them: the
+    /// per-release languages and refresh rates DAT names don't carry. A file
+    /// goes to the system its name gives, and entries match ROMs by SHA1, so
+    /// DAT renames leave them matching.
+    async fn import_metadata(
+        &self,
+        ctx: &Context<'_>,
+        paths: Vec<String>,
+        force: Option<bool>,
+    ) -> Result<bool> {
+        log::debug!("mutation::import_metadata({paths:?}, {:?})", force);
+        let pool = ctx.data_unchecked::<SqlitePool>().clone();
+        let sse_tx = ctx
+            .data_unchecked::<broadcast::Sender<SseMessage>>()
+            .clone();
+
+        spawn_cli_action(
+            pool,
+            sse_tx,
+            "import_metadata",
+            "Importing metadata annotations".to_string(),
+            "Imported the metadata annotations".to_string(),
+            "Failed to import metadata annotations",
+            move |connection| {
+                Box::pin(async move {
+                    let progress_bar = ProgressBar::hidden();
+                    let mut arguments: Vec<String> = vec!["import-metadata".to_string()];
+                    if force.unwrap_or(false) {
+                        arguments.push("--force".to_string());
+                    }
+                    arguments.extend(paths);
+                    let matches = import_metadata::subcommand().try_get_matches_from(arguments)?;
+                    import_metadata::main(connection, &matches, &progress_bar).await
                 })
             },
         );

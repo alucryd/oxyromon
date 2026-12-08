@@ -38,6 +38,7 @@
   - [import-patches](commands/import-patches.md)
   - [import-keys](commands/import-keys.md)
   - [import-clone-lists](commands/import-clone-lists.md)
+  - [import-metadata](commands/import-metadata.md)
   - [import-roms](commands/import-roms.md)
   - [purge-games](commands/purge-games.md)
   - [purge-irds](commands/purge-irds.md)

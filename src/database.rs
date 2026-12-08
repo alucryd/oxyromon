@@ -8,6 +8,7 @@ use sqlx::sqlite::{
     SqliteSynchronous,
 };
 use sqlx::{Acquire, AssertSqlSafe, Sqlite, Transaction};
+use std::collections::HashMap;
 use std::convert::TryFrom;
 use std::str::FromStr;
 use std::time::Duration;
@@ -3140,6 +3141,182 @@ pub async fn find_clone_list_titles_by_system_id(
     .unwrap_or_else(|_| {
         panic!(
             "Error while finding clone list titles with system id {}",
+            system_id
+        )
+    })
+}
+
+pub async fn find_annotation_version_by_system_id(
+    connection: &mut SqliteConnection,
+    system_id: i64,
+) -> Option<String> {
+    sqlx::query_scalar!(
+        "
+        SELECT version
+        FROM annotations
+        WHERE system_id = ?
+        ",
+        system_id,
+    )
+    .fetch_optional(connection)
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "Error while finding annotation with system id {}",
+            system_id
+        )
+    })
+}
+
+pub async fn delete_annotation_by_system_id(connection: &mut SqliteConnection, system_id: i64) {
+    sqlx::query!(
+        "
+        DELETE FROM annotations
+        WHERE system_id = ?
+        ",
+        system_id,
+    )
+    .execute(connection)
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "Error while deleting annotation with system id {}",
+            system_id
+        )
+    });
+}
+
+pub async fn create_annotation(
+    connection: &mut SqliteConnection,
+    name: &str,
+    version: &str,
+    system_id: i64,
+    video_standard: bool,
+) -> i64 {
+    sqlx::query!(
+        "
+        INSERT INTO annotations (name, version, system_id, video_standard)
+        VALUES (?, ?, ?, ?)
+        ",
+        name,
+        version,
+        system_id,
+        video_standard,
+    )
+    .execute(connection)
+    .await
+    .expect("Error while creating annotation")
+    .last_insert_rowid()
+}
+
+pub async fn create_annotation_release(
+    connection: &mut SqliteConnection,
+    annotation_id: i64,
+    sha1: &str,
+    name: &str,
+    languages: &str,
+    refresh_rate: Option<&str>,
+) {
+    sqlx::query!(
+        "
+        INSERT INTO annotation_releases (sha1, name, languages, refresh_rate, annotation_id)
+        VALUES (?, ?, ?, ?, ?)
+        ",
+        sha1,
+        name,
+        languages,
+        refresh_rate,
+        annotation_id,
+    )
+    .execute(connection)
+    .await
+    .expect("Error while creating annotation release");
+}
+
+/// The languages annotated for a system's games, keyed by game id and joined
+/// across the annotated releases: a release matches a game holding every one
+/// of its SHA1s, so a track two regions share doesn't lend one the other's
+/// languages, and an annotation isn't linked to a game, so DAT renames leave
+/// it matching
+pub async fn find_annotated_languages_by_system_id(
+    connection: &mut SqliteConnection,
+    system_id: i64,
+) -> HashMap<i64, Vec<String>> {
+    let rows = sqlx::query!(
+        "
+        WITH releases AS (
+            SELECT annotation_releases.sha1, annotation_releases.name, annotation_releases.languages
+            FROM annotation_releases
+            JOIN annotations ON annotations.id = annotation_releases.annotation_id
+            WHERE annotations.system_id = ? AND annotation_releases.languages <> ''
+        ),
+        release_sizes AS (
+            SELECT name, COUNT(DISTINCT sha1) AS size FROM releases GROUP BY name
+        )
+        SELECT roms.game_id AS \"game_id!\", releases.languages AS \"languages!\"
+        FROM releases
+        JOIN release_sizes ON release_sizes.name = releases.name
+        JOIN roms ON roms.sha1 = releases.sha1
+        GROUP BY roms.game_id, releases.name
+        HAVING COUNT(DISTINCT releases.sha1) = release_sizes.size
+        ",
+        system_id,
+    )
+    .fetch_all(connection)
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "Error while finding annotated languages with system id {}",
+            system_id
+        )
+    });
+    let mut languages_by_game_id: HashMap<i64, Vec<String>> = HashMap::new();
+    for row in rows {
+        let languages = languages_by_game_id.entry(row.game_id).or_default();
+        for language in row.languages.split(',') {
+            if !languages.iter().any(|stored| stored == language) {
+                languages.push(language.to_string());
+            }
+        }
+    }
+    languages_by_game_id
+}
+
+#[cfg(test)]
+pub async fn find_annotation_video_standard_by_system_id(
+    connection: &mut SqliteConnection,
+    system_id: i64,
+) -> bool {
+    sqlx::query_scalar!(
+        "SELECT video_standard AS \"video_standard: bool\" FROM annotations WHERE system_id = ?",
+        system_id,
+    )
+    .fetch_one(connection)
+    .await
+    .expect("Error while finding annotation video standard")
+}
+
+#[cfg(test)]
+pub async fn find_annotation_releases_by_system_id(
+    connection: &mut SqliteConnection,
+    system_id: i64,
+) -> Vec<AnnotationRelease> {
+    sqlx::query_as!(
+        AnnotationRelease,
+        "
+        SELECT annotation_releases.sha1, annotation_releases.name, annotation_releases.languages, annotation_releases.refresh_rate
+        FROM annotation_releases
+        JOIN annotations ON annotations.id = annotation_releases.annotation_id
+        WHERE annotations.system_id = ?
+        ORDER BY annotation_releases.id
+        ",
+        system_id,
+    )
+    .fetch_all(connection)
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "Error while finding annotation releases with system id {}",
             system_id
         )
     })

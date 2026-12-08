@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO annotation_releases (sha1, name, languages, refresh_rate, annotation_id)\n        VALUES (?, ?, ?, ?, ?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "bac72578c2469c78e0d68f21ab30685d8038ac6df22863284007b723587e00b0"
+}

@@ -19,6 +19,7 @@ use super::import_clone_lists;
 use super::import_dats;
 use super::import_irds;
 use super::import_keys;
+use super::import_metadata;
 use super::import_patches;
 use super::import_roms;
 use super::model::{Romfile, System};
@@ -577,6 +578,7 @@ impl TestEnv {
             "import-dats" => run_subcommand!(self, import_dats, args),
             "import-irds" => run_subcommand!(self, import_irds, args),
             "import-keys" => run_subcommand!(self, import_keys, args),
+            "import-metadata" => run_subcommand!(self, import_metadata, args),
             "import-patches" => run_subcommand!(self, import_patches, args),
             "import-roms" => run_subcommand!(self, import_roms, args),
             "purge-games" => run_subcommand!(self, purge_games, args),

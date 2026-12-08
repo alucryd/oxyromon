@@ -5,6 +5,8 @@ pub use super::*;
 mod matrix;
 mod test_all_regions_from_db;
 mod test_all_regions_from_matches;
+mod test_annotation_known_absent_ranks_below_unknown;
+mod test_annotation_survives_dat_rename;
 mod test_legacy_row_keeps_global_directory;
 mod test_merged;
 mod test_merged_clone_stubs;

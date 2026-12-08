@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT annotation_releases.sha1, annotation_releases.name, annotation_releases.languages, annotation_releases.refresh_rate\n        FROM annotation_releases\n        JOIN annotations ON annotations.id = annotation_releases.annotation_id\n        WHERE annotations.system_id = ?\n        ORDER BY annotation_releases.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "sha1",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "annotation_releases",
+            "name": "sha1"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "annotation_releases",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "languages",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "annotation_releases",
+            "name": "languages"
+          }
+        }
+      },
+      {
+        "name": "refresh_rate",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "annotation_releases",
+            "name": "refresh_rate"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "8e311289620daba88b52d62c783e5cee0678853c765c63bbededf3f8c41eed77"
+}
