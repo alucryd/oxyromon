@@ -5,8 +5,8 @@ use test_support::switch::{self, APPLICATION, PATCH, xci_of};
 
 #[tokio::test]
 async fn test() {
-    // given a game card carrying its game and an update, and that game's
-    // later update as an NSP
+    // given a game card carrying its game and an update, and that game's two
+    // later updates as NSPs
     let mut env = TestEnv::new().await;
     let system_directory = env.tmp_directory.join("Test System");
     std::fs::create_dir(&system_directory).unwrap();
@@ -40,6 +40,11 @@ async fn test() {
         switch::nsp(&update(0x20000, "1.0.2")),
     )
     .unwrap();
+    std::fs::write(
+        system_directory.join("test game 1.0.3 [UPD].nsp"),
+        switch::nsp(&update(0x30000, "1.0.3")),
+    )
+    .unwrap();
     let dat_directory = env.tmp_directory.join("DAT");
 
     // when
@@ -58,15 +63,19 @@ async fn test() {
     .await
     .unwrap();
 
-    // then the card is named after its game, and the update is its clone
+    // then the card is named after its game, and both updates are listed in
+    // the updates DAT, each under its own name
     let dat = std::fs::read_to_string(dat_directory.join("Test System (42).dat")).unwrap();
     assert!(
         dat.contains(r#"<game name="Test Game [0100000000010000]">"#),
         "{dat}"
     );
     assert!(dat.contains("<serial>0100000000010000</serial>"), "{dat}");
-    assert!(
-        dat.contains(r#"cloneof="Test Game [0100000000010000]""#),
-        "{dat}"
-    );
+    let updates =
+        std::fs::read_to_string(dat_directory.join("Test System (Updates) (42).dat")).unwrap();
+    for version in ["1.0.2", "1.0.3"] {
+        let expected =
+            format!(r#"<game name="Test Game [0100000000010800] (Update) (v{version})">"#);
+        assert!(updates.contains(&expected), "{expected} not in {updates}");
+    }
 }

@@ -290,21 +290,9 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
         }
     }
 
-    games_xml.append(&mut switch_games_xml(progress_bar, switch_games));
-
-    let datfile_xml = DatfileXml {
-        system: system_xml,
-        build: None,
-        games: games_xml,
-        machines: vec![],
-    };
-
-    let mut buffer = String::new();
-    let mut serializer = se::Serializer::new(&mut buffer);
-    serializer.indent(' ', 2);
-    datfile_xml
-        .serialize(serializer)
-        .context("Failed to serialize DAT file")?;
+    let [mut switch_base, switch_updates, switch_dlcs] =
+        switch_games_xml(progress_bar, switch_games);
+    games_xml.append(&mut switch_base);
 
     let output_directory = match output_directory {
         Some(directory) => {
@@ -316,12 +304,62 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
         None => input_directory.as_ref().parent().unwrap().to_path_buf(),
     };
 
-    let mut dat_file = create_file(
+    // a Switch folder's updates and DLC go in DATs of their own, systems of
+    // their own once imported
+    for (suffix, games) in [(" (Updates)", switch_updates), (" (DLC)", switch_dlcs)] {
+        if games.is_empty() {
+            continue;
+        }
+        let system_xml = SystemXml {
+            name: format!("{}{suffix}", system_xml.name),
+            description: format!("{}{suffix}", system_xml.description),
+            version: system_xml.version.clone(),
+            date: system_xml.date.clone(),
+            author: system_xml.author.clone(),
+            url: system_xml.url.clone(),
+            clrmamepros: vec![],
+        };
+        let file_name = format!("{system_name}{suffix} ({system_version}).dat");
+        write_dat(
+            progress_bar,
+            &output_directory.join(file_name),
+            system_xml,
+            games,
+        )
+        .await?;
+    }
+    let file_name = format!("{system_name} ({system_version}).dat");
+    write_dat(
         progress_bar,
-        &output_directory.join(format!("{} ({}).dat", system_name, system_version)),
-        false,
+        &output_directory.join(file_name),
+        system_xml,
+        games_xml,
     )
-    .await?;
+    .await
+}
+
+/// Write a DAT of `games` for `system_xml` at `path`.
+async fn write_dat(
+    progress_bar: &ProgressBar,
+    path: &Path,
+    system_xml: SystemXml,
+    games: Vec<GameXml>,
+) -> Result<()> {
+    let datfile_xml = DatfileXml {
+        system: system_xml,
+        build: None,
+        games,
+        machines: vec![],
+    };
+
+    let mut buffer = String::new();
+    let mut serializer = se::Serializer::new(&mut buffer);
+    serializer.indent(' ', 2);
+    datfile_xml
+        .serialize(serializer)
+        .context("Failed to serialize DAT file")?;
+
+    let mut dat_file = create_file(progress_bar, &path, false).await?;
 
     for doctype in DOCTYPE {
         dat_file
@@ -431,38 +469,36 @@ fn switch_name(name: &str) -> String {
 
 /// The Switch games, each named `<Name> [<title ID>]` after the title it
 /// holds, an update's with `(Update) (v<display version>)` and a DLC's with
-/// `(DLC)` and its base game's name, the base game their parent when it is
-/// there too. Those not read, and a second file of the same title, keep their
-/// file's name.
+/// `(DLC)` and its base game's name: the base games and the files not read,
+/// then the updates, then the DLC, each listed in a DAT of its own, as
+/// No-Intro lists them, so that 1G1R keeps all of them. A second file of the
+/// same title and version keeps its file's name.
 fn switch_games_xml(
     progress_bar: &ProgressBar,
     switch_games: Vec<(String, RomXml, Option<Title>)>,
-) -> Vec<GameXml> {
-    // each base game's title name, and its full name, the first file's as below
-    let mut names: HashMap<u64, (String, String)> = HashMap::new();
-    for (file_name, _, title) in &switch_games {
+) -> [Vec<GameXml>; 3] {
+    // each base game's title name, the first file's as below
+    let mut names: HashMap<u64, String> = HashMap::new();
+    for (_, _, title) in &switch_games {
         if let Some(title) = title.as_ref().filter(|t| t.kind == Kind::Application)
             && let Some(name) = title.name().map(switch_name)
         {
-            names.entry(title.title_id).or_insert_with(|| {
-                let full = format!(
-                    "{name} [{:016X}]{}",
-                    title.title_id,
-                    region_suffix(file_name)
-                );
-                (name, full)
-            });
+            names.entry(title.title_id).or_insert(name);
         }
     }
-    let mut games_xml: Vec<GameXml> = vec![];
+    let [mut games, mut updates, mut dlcs]: [Vec<GameXml>; 3] = Default::default();
     for (file_name, rom, title) in switch_games {
         let Some(title) = title else {
-            games_xml.push(game_xml(file_name, vec![rom]));
+            games.push(game_xml(file_name, vec![rom]));
             continue;
         };
-        if games_xml
+        let serial = format!("{:016X}", title.title_id);
+        let version = title.version.to_string();
+        if games
             .iter()
-            .any(|game| game.serials.contains(&format!("{:016X}", title.title_id)))
+            .chain(&updates)
+            .chain(&dlcs)
+            .any(|game| game.serials.contains(&serial) && game.version.as_ref() == Some(&version))
         {
             print_warning(
                 progress_bar,
@@ -471,42 +507,36 @@ fn switch_games_xml(
                     rom.name
                 ),
             );
-            games_xml.push(game_xml(file_name, vec![rom]));
+            games.push(game_xml(file_name, vec![rom]));
             continue;
         }
         // the title's own name has no region: keep the file name's, after the
         // title ID, where a No-Intro name parser still finds it
-        let (name, region) = match title.name().map(switch_name).or_else(|| {
-            names
-                .get(&title.application_id)
-                .map(|(name, _)| name.clone())
-        }) {
+        let (name, region) = match title
+            .name()
+            .map(switch_name)
+            .or_else(|| names.get(&title.application_id).cloned())
+        {
             Some(name) => (name, region_suffix(&file_name)),
             None => (file_name, String::new()),
         };
-        let name = match title.kind {
-            Kind::Application => format!("{name} [{:016X}]{region}", title.title_id),
-            Kind::Patch => format!(
-                "{name} [{:016X}]{region} (Update) (v{})",
-                title.title_id,
-                title
-                    .display_version
-                    .clone()
-                    .unwrap_or(title.version.to_string())
+        let (name, list) = match title.kind {
+            Kind::Application => (format!("{name} [{serial}]{region}"), &mut games),
+            Kind::Patch => (
+                format!(
+                    "{name} [{serial}]{region} (Update) (v{})",
+                    title.display_version.clone().unwrap_or(version.clone())
+                ),
+                &mut updates,
             ),
-            Kind::AddOnContent => format!("{name} [{:016X}]{region} (DLC)", title.title_id),
+            Kind::AddOnContent => (format!("{name} [{serial}]{region} (DLC)"), &mut dlcs),
         };
         let mut game = game_xml(name, vec![rom]);
-        game.version = Some(title.version.to_string());
-        game.serials = vec![format!("{:016X}", title.title_id)];
-        if title.kind != Kind::Application {
-            game.cloneof = names
-                .get(&title.application_id)
-                .map(|(_, full)| full.clone());
-        }
-        games_xml.push(game);
+        game.version = Some(version);
+        game.serials = vec![serial];
+        list.push(game);
     }
-    games_xml
+    [games, updates, dlcs]
 }
 
 /// A lossless WUA's disc as a ROM named `name`, from what the WUA keeps.

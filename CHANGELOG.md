@@ -9,7 +9,7 @@
 - `ARCADE_CLONE_STUBS` has `sort-roms` write an empty ZIP for each clone of a merged arcade set, beside its parent's, so that RetroArch lists the clones as well: MAME, HBMAME and FBNeo cores load them from their parent's ZIP
 - The web UI follows changes to the collection from anywhere, the command line and MCP over stdio included, a few seconds after they settle and at least every 30 seconds during a long job
 - The ORE cores workflow also builds the libretro cores' `.info` files with `ore` added, which RetroArch needs to offer a core an ORE
-- `create-dats` names a Switch NSP, NSZ or XCI after the title it holds, an XCI after the game on its card, read with your Switch keys: `<Name> [<title ID>]`, plus its file name's region tag and `(Update) (v<version>)` or `(DLC)`, an update or DLC the clone of its game, its title ID the serial and its version number the version, and lists an NSZ as the NSP it holds (#424)
+- `create-dats` names a Switch NSP, NSZ or XCI after the title it holds, an XCI after the game on its card, read with your Switch keys: `<Name> [<title ID>]`, plus its file name's region tag and `(Update) (v<version>)` or `(DLC)`, updates and DLC in DATs of their own, `<System> (Updates)` and `<System> (DLC)`, its title ID the serial and its version number the version, and lists an NSZ as the NSP it holds (#424)
 
 ## Improvements
 
