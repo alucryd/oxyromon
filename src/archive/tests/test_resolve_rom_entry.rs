@@ -1,8 +1,6 @@
 use super::*;
-use crate::test_support::{TestEnv, rom_hashes, with_target_crc32};
-use std::io::Write;
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipWriter};
+use crate::test_support::{TestEnv, rom_hashes, with_target_crc32, write_zip};
+use zip::CompressionMethod;
 
 fn make_rom(name: &str, data: &[u8]) -> Rom {
     let (size, crc, md5, sha1) = rom_hashes(data);
@@ -30,19 +28,11 @@ async fn test_resolve_rom_entry_name_collision_by_size_crc_and_game_dir() {
     let parent_data = b"parent prog.rom content";
     let clone_data = b"clone_a prog.rom content (different)";
 
-    {
-        let file = File::create(&zip_path).unwrap();
-        let mut writer = ZipWriter::new(file);
-        writer
-            .start_file("prog.rom", SimpleFileOptions::default())
-            .unwrap();
-        writer.write_all(parent_data).unwrap();
-        writer
-            .start_file("clone_a/prog.rom", SimpleFileOptions::default())
-            .unwrap();
-        writer.write_all(clone_data).unwrap();
-        writer.finish().unwrap();
-    }
+    write_zip(
+        &zip_path,
+        &[("prog.rom", parent_data), ("clone_a/prog.rom", clone_data)],
+        CompressionMethod::Deflated,
+    );
 
     let entries = parse_archive_entries(&zip_path).await.unwrap();
     let parent_rom = make_rom("prog.rom", parent_data);
@@ -75,19 +65,11 @@ async fn test_resolve_rom_entry_name_collision_by_size_crc_and_game_dir() {
     // When two candidates have identical bytes, `<game>/<rom>` wins for the clone
     // and `<rom>` wins for the parent.
     let dup_zip = env.tmp_directory.join("identical.zip");
-    {
-        let file = File::create(&dup_zip).unwrap();
-        let mut writer = ZipWriter::new(file);
-        writer
-            .start_file("prog.rom", SimpleFileOptions::default())
-            .unwrap();
-        writer.write_all(parent_data).unwrap();
-        writer
-            .start_file("clone_a/prog.rom", SimpleFileOptions::default())
-            .unwrap();
-        writer.write_all(parent_data).unwrap();
-        writer.finish().unwrap();
-    }
+    write_zip(
+        &dup_zip,
+        &[("prog.rom", parent_data), ("clone_a/prog.rom", parent_data)],
+        CompressionMethod::Deflated,
+    );
     let dup_entries = parse_archive_entries(&dup_zip).await.unwrap();
     let for_clone = resolve_rom_entry(
         &mut env.connection,
@@ -125,25 +107,14 @@ async fn test_resolve_rom_entry_same_crc_disambiguated_by_sha1_zip_and_7z() {
     assert_ne!(parent_data, clone_data);
 
     let zip_path = env.tmp_directory.join("collision.zip");
-    {
-        let file = File::create(&zip_path).unwrap();
-        let mut writer = ZipWriter::new(file);
-        writer
-            .start_file(
-                "prog.rom",
-                SimpleFileOptions::default().compression_method(CompressionMethod::Zstd),
-            )
-            .unwrap();
-        writer.write_all(&parent_data).unwrap();
-        writer
-            .start_file(
-                "clone_a/prog.rom",
-                SimpleFileOptions::default().compression_method(CompressionMethod::Zstd),
-            )
-            .unwrap();
-        writer.write_all(&clone_data).unwrap();
-        writer.finish().unwrap();
-    }
+    write_zip(
+        &zip_path,
+        &[
+            ("prog.rom", &parent_data),
+            ("clone_a/prog.rom", &clone_data),
+        ],
+        CompressionMethod::Zstd,
+    );
 
     let sz_path = env.tmp_directory.join("collision.7z");
     {
@@ -216,18 +187,11 @@ async fn test_resolve_rom_entry_zero_byte_crc_none_and_negative_size() {
     let zip_path = env.tmp_directory.join("edge_cases.zip");
     let non_empty = b"non-empty-payload";
 
-    {
-        let file = File::create(&zip_path).unwrap();
-        let mut writer = ZipWriter::new(file);
-        writer
-            .start_file("rom.bin", SimpleFileOptions::default())
-            .unwrap();
-        writer.write_all(non_empty).unwrap();
-        writer
-            .start_file("clone_empty/rom.bin", SimpleFileOptions::default())
-            .unwrap();
-        writer.finish().unwrap();
-    }
+    write_zip(
+        &zip_path,
+        &[("rom.bin", non_empty), ("clone_empty/rom.bin", b"")],
+        CompressionMethod::Deflated,
+    );
 
     let entries = parse_archive_entries(&zip_path).await.unwrap();
     let empty_rom = make_rom("rom.bin", b"");
@@ -248,19 +212,11 @@ async fn test_resolve_rom_entry_zero_byte_crc_none_and_negative_size() {
     let a_data = with_target_crc32(b"alpha-payload---", target_crc);
     let b_data = with_target_crc32(b"bravo-payload---", target_crc);
     let nocrc_zip = env.tmp_directory.join("nocrc.zip");
-    {
-        let file = File::create(&nocrc_zip).unwrap();
-        let mut writer = ZipWriter::new(file);
-        writer
-            .start_file("prog.rom", SimpleFileOptions::default())
-            .unwrap();
-        writer.write_all(&a_data).unwrap();
-        writer
-            .start_file("clone_b/prog.rom", SimpleFileOptions::default())
-            .unwrap();
-        writer.write_all(&b_data).unwrap();
-        writer.finish().unwrap();
-    }
+    write_zip(
+        &nocrc_zip,
+        &[("prog.rom", &a_data), ("clone_b/prog.rom", &b_data)],
+        CompressionMethod::Deflated,
+    );
     let nocrc_entries = parse_archive_entries(&nocrc_zip).await.unwrap();
     let mut b_rom_sha1_only = make_rom("prog.rom", &b_data);
     b_rom_sha1_only.crc = None;
@@ -318,23 +274,15 @@ async fn test_resolve_and_hash_multi_edge_cases() {
     let payload_a = b"edge-case-payload-alpha";
     let payload_b = b"edge-case-payload-bravo";
     let zip_path = env.tmp_directory.join("edges.zip");
-    {
-        let file = File::create(&zip_path).unwrap();
-        let mut writer = ZipWriter::new(file);
-        writer
-            .start_file("a/prog.rom", SimpleFileOptions::default())
-            .unwrap();
-        writer.write_all(payload_a).unwrap();
-        writer
-            .start_file("b/prog.rom", SimpleFileOptions::default())
-            .unwrap();
-        writer.write_all(payload_a).unwrap();
-        writer
-            .start_file("c/other.rom", SimpleFileOptions::default())
-            .unwrap();
-        writer.write_all(payload_b).unwrap();
-        writer.finish().unwrap();
-    }
+    write_zip(
+        &zip_path,
+        &[
+            ("a/prog.rom", payload_a),
+            ("b/prog.rom", payload_a),
+            ("c/other.rom", payload_b),
+        ],
+        CompressionMethod::Deflated,
+    );
     let entries = parse_archive_entries(&zip_path).await.unwrap();
 
     // Missing entry error

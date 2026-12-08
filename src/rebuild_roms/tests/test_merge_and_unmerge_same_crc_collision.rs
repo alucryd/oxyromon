@@ -1,20 +1,8 @@
 use super::*;
-use crate::test_support::{TestEnv, rom_hashes, with_target_crc32};
+use crate::test_support::{TestEnv, rom_hashes, with_target_crc32, write_zip};
 use std::fs::File;
-use std::io::{Read, Write};
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipArchive, ZipWriter};
-
-fn write_zip(path: &std::path::Path, entries: &[(&str, &[u8])]) {
-    let file = File::create(path).unwrap();
-    let mut writer = ZipWriter::new(file);
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    for (name, data) in entries {
-        writer.start_file(*name, options).unwrap();
-        writer.write_all(data).unwrap();
-    }
-    writer.finish().unwrap();
-}
+use std::io::Read;
+use zip::{CompressionMethod, ZipArchive};
 
 #[tokio::test]
 async fn test() {
@@ -77,9 +65,18 @@ async fn test() {
     write_zip(
         &parent_src,
         &[("shared.rom", shared), ("prog.rom", &parent_prog)],
+        CompressionMethod::Deflated,
     );
-    write_zip(&clone_a_src, &[("prog.rom", &clone_a_prog)]);
-    write_zip(&clone_b_src, &[("prog.rom", &clone_b_prog)]);
+    write_zip(
+        &clone_a_src,
+        &[("prog.rom", &clone_a_prog)],
+        CompressionMethod::Deflated,
+    );
+    write_zip(
+        &clone_b_src,
+        &[("prog.rom", &clone_b_prog)],
+        CompressionMethod::Deflated,
+    );
 
     env.run(&[
         "import-roms",
@@ -197,6 +194,7 @@ async fn test_rebuild_recovers_missing_rom_from_zip_and_expands_loose_clone() {
     write_zip(
         &parent_src,
         &[("shared.rom", shared), ("prog.rom", parent_prog)],
+        CompressionMethod::Deflated,
     );
     let clone_a_loose = staging.join("prog.rom");
     std::fs::write(&clone_a_loose, clone_a_prog).unwrap();
@@ -279,8 +277,13 @@ async fn test_merge_game_converges_and_rejects_conflicting_clone_entry() {
         write_zip(
             &parent_src,
             &[("shared.rom", shared), ("prog.rom", parent_prog)],
+            CompressionMethod::Deflated,
         );
-        write_zip(&clone_src, &[("prog.rom", clone_prog)]);
+        write_zip(
+            &clone_src,
+            &[("prog.rom", clone_prog)],
+            CompressionMethod::Deflated,
+        );
         env.run(&[
             "import-roms",
             "-s",
@@ -306,6 +309,7 @@ async fn test_merge_game_converges_and_rejects_conflicting_clone_entry() {
             ("prog.rom", parent_prog),
             ("clone_a/prog.rom", clone_prog),
         ],
+        CompressionMethod::Deflated,
     );
     env.run(&["rebuild-roms", "--all", "-m", "MERGED"])
         .await
@@ -324,6 +328,7 @@ async fn test_merge_game_converges_and_rejects_conflicting_clone_entry() {
             ("prog.rom", parent_prog2),
             ("clone_a/prog.rom", b"corrupt-conflicting-bytes"),
         ],
+        CompressionMethod::Deflated,
     );
     let err = env2
         .run(&["rebuild-roms", "--all", "-m", "MERGED"])

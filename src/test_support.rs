@@ -636,3 +636,16 @@ pub fn with_target_crc32(prefix: &[u8], target_crc: u32) -> Vec<u8> {
     assert_eq!(crc32fast::hash(&out), target_crc);
     out
 }
+
+/// Writes a ZIP archive at `path` containing `(name, data)` entries with `method`.
+pub fn write_zip(path: &Path, entries: &[(&str, &[u8])], method: zip::CompressionMethod) {
+    use std::io::Write;
+    let file = std::fs::File::create(path).unwrap();
+    let mut writer = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default().compression_method(method);
+    for (name, data) in entries {
+        writer.start_file(*name, options).unwrap();
+        writer.write_all(data).unwrap();
+    }
+    writer.finish().unwrap();
+}

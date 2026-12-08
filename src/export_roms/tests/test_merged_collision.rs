@@ -1,19 +1,5 @@
-use crate::test_support::{TestEnv, rom_hashes, with_target_crc32};
-use std::fs::File;
-use std::io::Write;
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipWriter};
-
-fn write_zip(path: &std::path::Path, entries: &[(&str, &[u8])]) {
-    let file = File::create(path).unwrap();
-    let mut writer = ZipWriter::new(file);
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    for (name, data) in entries {
-        writer.start_file(*name, options).unwrap();
-        writer.write_all(data).unwrap();
-    }
-    writer.finish().unwrap();
-}
+use crate::test_support::{TestEnv, rom_hashes, with_target_crc32, write_zip};
+use zip::CompressionMethod;
 
 #[tokio::test]
 async fn test() {
@@ -68,8 +54,13 @@ async fn test() {
     write_zip(
         &parent_src,
         &[("shared.rom", shared), ("prog.rom", &parent_prog)],
+        CompressionMethod::Deflated,
     );
-    write_zip(&clone_src, &[("prog.rom", &clone_prog)]);
+    write_zip(
+        &clone_src,
+        &[("prog.rom", &clone_prog)],
+        CompressionMethod::Deflated,
+    );
 
     env.run(&[
         "import-roms",
@@ -182,6 +173,7 @@ async fn test_cross_format_zip_to_7z_disambiguates_and_flattens_subdir() {
             ("prog.rom", &parent_prog),
             ("clone_sub/prog.rom", &clone_prog),
         ],
+        CompressionMethod::Deflated,
     );
     let rf_id = CommonRomfile::from_path(&shared_zip)
         .unwrap()

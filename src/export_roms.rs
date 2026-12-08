@@ -746,9 +746,6 @@ async fn to_archive(
                 .await?;
             let target_path = tmp_directory.path().join(&rom.name);
             let extracted = if extracted.path != target_path {
-                if let Some(parent) = target_path.parent() {
-                    create_directory(progress_bar, &parent, true).await?;
-                }
                 extracted.rename(progress_bar, &target_path, true).await?
             } else {
                 extracted

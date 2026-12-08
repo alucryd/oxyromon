@@ -1,20 +1,6 @@
 use crate::database::find_romfiles_by_system_id;
-use crate::test_support::{TestEnv, rom_hashes, with_target_crc32};
-use std::fs::File;
-use std::io::Write;
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipWriter};
-
-fn write_zip(path: &std::path::Path, entries: &[(&str, &[u8])]) {
-    let file = File::create(path).unwrap();
-    let mut writer = ZipWriter::new(file);
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    for (name, data) in entries {
-        writer.start_file(*name, options).unwrap();
-        writer.write_all(data).unwrap();
-    }
-    writer.finish().unwrap();
-}
+use crate::test_support::{TestEnv, rom_hashes, with_target_crc32, write_zip};
+use zip::CompressionMethod;
 
 #[tokio::test]
 async fn test_check_merged_crc_collision_and_single_game_subset() {
@@ -65,8 +51,13 @@ async fn test_check_merged_crc_collision_and_single_game_subset() {
     write_zip(
         &parent_src,
         &[("shared.rom", shared), ("prog.rom", &parent_prog)],
+        CompressionMethod::Stored,
     );
-    write_zip(&clone_src, &[("prog.rom", &clone_prog)]);
+    write_zip(
+        &clone_src,
+        &[("prog.rom", &clone_prog)],
+        CompressionMethod::Stored,
+    );
 
     env.run(&[
         "import-roms",
@@ -159,8 +150,13 @@ async fn test_check_missing_or_repacked_same_crc_clone_member_fails() {
     write_zip(
         &parent_src,
         &[("shared.rom", shared), ("prog.rom", &parent_prog)],
+        CompressionMethod::Stored,
     );
-    write_zip(&clone_src, &[("prog.rom", &clone_prog)]);
+    write_zip(
+        &clone_src,
+        &[("prog.rom", &clone_prog)],
+        CompressionMethod::Stored,
+    );
 
     env.run(&[
         "import-roms",
@@ -182,6 +178,7 @@ async fn test_check_missing_or_repacked_same_crc_clone_member_fails() {
     write_zip(
         &archive_path,
         &[("shared.rom", shared), ("prog.rom", &parent_prog)],
+        CompressionMethod::Stored,
     );
 
     env.run(&["check-roms", "-s", &system.name, "-g", "clone_a"])
@@ -210,6 +207,7 @@ async fn test_check_non_arcade_rejects_extra_duplicate_member() {
             ("Test Game (USA, Europe).rom", &rom_bytes),
             ("junk/Test Game (USA, Europe).rom", &rom_bytes),
         ],
+        CompressionMethod::Stored,
     );
 
     env.run(&["check-roms", "-s", &system.name]).await.unwrap();
@@ -254,7 +252,7 @@ async fn test_check_arcade_warns_without_trashing_unregistered_member() {
     let staging = env.tmp_directory.join("staging");
     std::fs::create_dir_all(&staging).unwrap();
     let src = staging.join("game_a.zip");
-    write_zip(&src, &[("main.rom", rom_data)]);
+    write_zip(&src, &[("main.rom", rom_data)], CompressionMethod::Stored);
     env.run(&["import-roms", "-s", &system.name, src.to_str().unwrap()])
         .await
         .unwrap();
@@ -266,6 +264,7 @@ async fn test_check_arcade_warns_without_trashing_unregistered_member() {
     write_zip(
         &archive_path,
         &[("main.rom", rom_data), ("readme.txt", b"extra note")],
+        CompressionMethod::Stored,
     );
 
     env.run(&["check-roms", "-s", &system.name]).await.unwrap();
