@@ -49,6 +49,7 @@ A DAT name tells a release's languages only when the group wrote them, as `(En,F
 
 Its files are imported with [`import-metadata`](commands/import-metadata.md), and keyed by ROM SHA1: DATs rename games, the dumps' hashes don't change, so an annotation still matches after a rename.
 In the election the annotated languages win over the name's tags, and the name's tags over unknown: a release annotated as shipping French beats a European release whose name promises a French it doesn't ship.
+A release annotated with no language, only a refresh rate say, still ranks by its name's tags.
 The `LANGUAGES_ALL` filter still reads the names: an annotation ranks, it doesn't discard.
 
 Refresh rates are stored with the annotations, and `video_standard` marks the systems where the rate matters; both wait inert for `refresh_rate` to rank in the [election order](#election-order).

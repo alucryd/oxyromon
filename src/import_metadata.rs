@@ -221,7 +221,9 @@ async fn import_annotations(
     if skipped_count > 0 {
         print_info(
             progress_bar,
-            &format!("Skipped {skipped_count} releases without a SHA1 or with one we can't read"),
+            &format!(
+                "Skipped {skipped_count} releases without a SHA1, with one we can't read or with an unknown refresh rate"
+            ),
         );
     }
     Ok(Some(release_count))

@@ -27,11 +27,13 @@ async fn test() {
                     {{ "name": "Language Game (USA)", "sha1": ["{}"], "languages": ["En", "Fr"], "refresh_rate": "60", "source": "tested on hardware" }},
                     {{ "name": "Language Game (Europe) (En,Fr)", "sha1": ["{}"], "languages": ["EN"] }},
                     {{ "name": "Language Game (France) (Fr)", "languages": ["Fr"] }},
-                    {{ "name": "Broken Game", "sha1": ["not-a-sha1"], "languages": ["En"] }}
+                    {{ "name": "Broken Game", "sha1": ["not-a-sha1"], "languages": ["En"] }},
+                    {{ "name": "Rate Game", "sha1": ["{}"], "languages": ["En"], "refresh_rate": "100" }}
                 ]
             }}"#,
             USA_SHA1.to_uppercase(),
-            EUROPE_SHA1
+            EUROPE_SHA1,
+            "0".repeat(40)
         ),
     )
     .unwrap();
@@ -57,8 +59,8 @@ async fn test() {
     assert_eq!(video_standard, 1);
 
     // then one lower-cased row per SHA1 is stored, the release without a
-    // SHA1 and the one whose SHA1 doesn't parse skipped, and `EN` cleaned
-    // to `En`
+    // SHA1, the one whose SHA1 doesn't parse and the one whose refresh rate
+    // is none of the three skipped, and `EN` cleaned to `En`
     let releases = find_annotation_releases_by_system_id(&mut env.connection, system.id).await;
     assert_eq!(
         releases,
