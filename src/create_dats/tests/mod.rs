@@ -10,5 +10,6 @@ mod test_switch_no_keys;
 mod test_switch_nsz;
 mod test_switch_region;
 mod test_switch_several_titles;
+mod test_switch_xci;
 mod test_wua;
 mod test_wux_and_nus;

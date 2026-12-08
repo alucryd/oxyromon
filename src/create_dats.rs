@@ -1,6 +1,8 @@
 use super::common::{CommonRomfile, FromPath, to_hex};
 use super::crc32::Crc32;
-use super::mimetype::{ISO_EXTENSION, NSP_EXTENSION, NSZ_EXTENSION, WUA_EXTENSION, WUX_EXTENSION};
+use super::mimetype::{
+    ISO_EXTENSION, NSP_EXTENSION, NSZ_EXTENSION, WUA_EXTENSION, WUX_EXTENSION, XCI_EXTENSION,
+};
 use super::model::*;
 use super::nsz::{AsNsz, ToNsp, load_keys};
 use super::progress::*;
@@ -178,8 +180,9 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
     // One game per file, except that a WUX or a legacy lossless WUA is listed as
     // the disc it holds, an ISO as Redump lists it, and a NUS title's folder, an
     // update or DLC as Nintendo's servers deliver it, as one game whose ROMs
-    // are its files, as No-Intro lists them. A Switch NSP or NSZ is named after
-    // the title it holds once they are all read, an NSZ listed as its NSP.
+    // are its files, as No-Intro lists them. A Switch NSP, NSZ or XCI is named
+    // after the title it holds once they are all read, an NSZ listed as its
+    // NSP, an XCI after the game on its card.
     let mut games_xml: Vec<GameXml> = vec![];
     let mut switch_games: Vec<(String, RomXml, Option<Title>)> = vec![];
     // loaded on the first NSP, None once they failed to
@@ -243,21 +246,21 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
                 }
                 false => None,
             };
-            if is(NSP_EXTENSION) || is(NSZ_EXTENSION) {
+            if is(NSP_EXTENSION) || is(NSZ_EXTENSION) || is(XCI_EXTENSION) {
                 let keys = switch_keys.get_or_insert_with(|| match load_switch_keys() {
                     Ok(keys) => Some(keys),
                     Err(error) => {
                         print_warning(
                             progress_bar,
                             &format!(
-                                "Failed to load the Switch keys, NSPs are named after their files: {error}"
+                                "Failed to load the Switch keys, Switch files are named after their files: {error}"
                             ),
                         );
                         None
                     }
                 });
                 let title = match keys {
-                    Some(keys) => switch_title(progress_bar, path, keys).await,
+                    Some(keys) => switch_title(progress_bar, path, keys, is(XCI_EXTENSION)).await,
                     None => None,
                 };
                 let rom = match is(NSZ_EXTENSION) {
@@ -353,12 +356,26 @@ fn game_xml(name: String, roms: Vec<RomXml>) -> GameXml {
     }
 }
 
-/// The one title an NSP or NSZ holds, or None, with a warning, when it holds
-/// another number or cannot be read.
-async fn switch_title(progress_bar: &ProgressBar, path: &Path, keys: &Keys) -> Option<Title> {
+/// The one title an NSP or NSZ holds, or the one game on an XCI's card, which
+/// may carry its update too, or None, with a warning, when it holds another
+/// number or cannot be read.
+async fn switch_title(
+    progress_bar: &ProgressBar,
+    path: &Path,
+    keys: &Keys,
+    card: bool,
+) -> Option<Title> {
     let (owned_path, keys) = (path.to_path_buf(), keys.clone());
     // describe reads and decrypts the control NCA: keep it off the async workers
-    match run_blocking(progress_bar, 0, move |_| describe(&owned_path, &keys)).await {
+    match run_blocking(progress_bar, 0, move |_| describe(&owned_path, &keys))
+        .await
+        .map(|titles| match card {
+            true => titles
+                .into_iter()
+                .filter(|title| title.kind == Kind::Application)
+                .collect(),
+            false => titles,
+        }) {
         Ok(mut titles) if titles.len() == 1 => titles.pop(),
         Ok(titles) => {
             print_warning(
