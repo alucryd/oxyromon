@@ -564,12 +564,12 @@ pub struct AnnotationsJson {
     /// Whether the system has a video standard, where refresh rate matters
     #[serde(default)]
     pub video_standard: bool,
-    #[serde(default)]
+    // required: a file without it would wipe the stored annotations
     pub releases: Vec<AnnotationReleaseJson>,
 }
 
 /// One annotated release: `import-metadata` writes a row per SHA1, a release
-/// matching when any of its ROMs' SHA1s does
+/// matching a game that holds all of its SHA1s
 #[derive(Deserialize)]
 pub struct AnnotationReleaseJson {
     pub name: String,

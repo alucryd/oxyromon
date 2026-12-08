@@ -50,13 +50,7 @@ async fn test() {
             .as_deref(),
         Some("2026-12-07")
     );
-    let video_standard =
-        sqlx::query_scalar::<_, i64>("SELECT video_standard FROM annotations WHERE system_id = ?")
-            .bind(system.id)
-            .fetch_one(&mut *env.connection)
-            .await
-            .unwrap();
-    assert_eq!(video_standard, 1);
+    assert!(find_annotation_video_standard_by_system_id(&mut env.connection, system.id).await);
 
     // then one lower-cased row per SHA1 is stored, the release without a
     // SHA1, the one whose SHA1 doesn't parse and the one whose refresh rate

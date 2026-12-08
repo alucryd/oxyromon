@@ -3234,9 +3234,10 @@ pub async fn create_annotation_release(
 }
 
 /// The languages annotated for a system's games, keyed by game id and joined
-/// across the annotated releases: a release matches through any of its ROMs'
-/// SHA1s, and an annotation isn't linked to a game, so DAT renames leave it
-/// matching
+/// across the annotated releases: a release matches a game holding every one
+/// of its SHA1s, so a track two regions share doesn't lend one the other's
+/// languages, and an annotation isn't linked to a game, so DAT renames leave
+/// it matching
 pub async fn find_annotated_languages_by_system_id(
     connection: &mut SqliteConnection,
     system_id: i64,
@@ -3248,6 +3249,13 @@ pub async fn find_annotated_languages_by_system_id(
         JOIN annotations ON annotations.id = annotation_releases.annotation_id
         JOIN roms ON roms.sha1 = annotation_releases.sha1
         WHERE annotations.system_id = ? AND annotation_releases.languages <> ''
+        GROUP BY roms.game_id, annotation_releases.name
+        HAVING COUNT(DISTINCT annotation_releases.sha1) = (
+            SELECT COUNT(DISTINCT other.sha1)
+            FROM annotation_releases AS other
+            WHERE other.annotation_id = annotation_releases.annotation_id
+            AND other.name = annotation_releases.name
+        )
         ",
         system_id,
     )
@@ -3269,6 +3277,20 @@ pub async fn find_annotated_languages_by_system_id(
         }
     }
     languages_by_game_id
+}
+
+#[cfg(test)]
+pub async fn find_annotation_video_standard_by_system_id(
+    connection: &mut SqliteConnection,
+    system_id: i64,
+) -> bool {
+    sqlx::query_scalar!(
+        "SELECT video_standard AS \"video_standard: bool\" FROM annotations WHERE system_id = ?",
+        system_id,
+    )
+    .fetch_one(connection)
+    .await
+    .expect("Error while finding annotation video standard")
 }
 
 #[cfg(test)]

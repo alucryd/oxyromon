@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT video_standard AS \"video_standard: bool\" FROM annotations WHERE system_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "video_standard: bool",
+        "ordinal": 0,
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "annotations",
+            "name": "video_standard"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8a9ec39436f8bf1558b677849fe0089b2c79088ee95d43cd34d278c824f06b57"
+}

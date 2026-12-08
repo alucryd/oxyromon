@@ -198,7 +198,7 @@ async fn import_annotations(
             skipped_count += 1;
             continue;
         }
-        // one row per SHA1: a release matches when any of its ROMs does
+        // one row per SHA1: a release matches a game holding all of them
         for sha1 in &sha1s {
             create_annotation_release(
                 &mut transaction,
