@@ -3244,18 +3244,21 @@ pub async fn find_annotated_languages_by_system_id(
 ) -> HashMap<i64, Vec<String>> {
     let rows = sqlx::query!(
         "
-        SELECT roms.game_id AS \"game_id!\", annotation_releases.languages AS \"languages!\"
-        FROM annotation_releases
-        JOIN annotations ON annotations.id = annotation_releases.annotation_id
-        JOIN roms ON roms.sha1 = annotation_releases.sha1
-        WHERE annotations.system_id = ? AND annotation_releases.languages <> ''
-        GROUP BY roms.game_id, annotation_releases.name
-        HAVING COUNT(DISTINCT annotation_releases.sha1) = (
-            SELECT COUNT(DISTINCT other.sha1)
-            FROM annotation_releases AS other
-            WHERE other.annotation_id = annotation_releases.annotation_id
-            AND other.name = annotation_releases.name
+        WITH releases AS (
+            SELECT annotation_releases.sha1, annotation_releases.name, annotation_releases.languages
+            FROM annotation_releases
+            JOIN annotations ON annotations.id = annotation_releases.annotation_id
+            WHERE annotations.system_id = ? AND annotation_releases.languages <> ''
+        ),
+        release_sizes AS (
+            SELECT name, COUNT(DISTINCT sha1) AS size FROM releases GROUP BY name
         )
+        SELECT roms.game_id AS \"game_id!\", releases.languages AS \"languages!\"
+        FROM releases
+        JOIN release_sizes ON release_sizes.name = releases.name
+        JOIN roms ON roms.sha1 = releases.sha1
+        GROUP BY roms.game_id, releases.name
+        HAVING COUNT(DISTINCT releases.sha1) = release_sizes.size
         ",
         system_id,
     )

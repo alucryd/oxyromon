@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        WITH releases AS (\n            SELECT annotation_releases.sha1, annotation_releases.name, annotation_releases.languages\n            FROM annotation_releases\n            JOIN annotations ON annotations.id = annotation_releases.annotation_id\n            WHERE annotations.system_id = ? AND annotation_releases.languages <> ''\n        ),\n        release_sizes AS (\n            SELECT name, COUNT(DISTINCT sha1) AS size FROM releases GROUP BY name\n        )\n        SELECT roms.game_id AS \"game_id!\", releases.languages AS \"languages!\"\n        FROM releases\n        JOIN release_sizes ON release_sizes.name = releases.name\n        JOIN roms ON roms.sha1 = releases.sha1\n        GROUP BY roms.game_id, releases.name\n        HAVING COUNT(DISTINCT releases.sha1) = release_sizes.size\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "game_id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "roms",
+            "name": "game_id"
+          }
+        }
+      },
+      {
+        "name": "languages!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "annotation_releases",
+            "name": "languages"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "dd886645a6a1981a50756bb3d4d13263bd66beb3d601f450015cba9ed121a71b"
+}
