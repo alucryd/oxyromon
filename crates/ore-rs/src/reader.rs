@@ -1151,7 +1151,9 @@ impl Reader {
         let areas = &self.meta.media.areas;
         self.meta.media.class == MEDIA_CDN_TITLE
             && self.meta.media.ticket.is_none()
-            && areas.iter().all(|area| area.file == areas[0].file)
+            && areas
+                .first()
+                .is_some_and(|first| areas.iter().all(|area| area.file == first.file))
     }
 
     /// Whether it holds a PlayStation Network package, and its licence

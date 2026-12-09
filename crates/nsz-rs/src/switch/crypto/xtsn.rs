@@ -40,6 +40,11 @@ pub fn tweak_block(sector: u64) -> [u8; 16] {
 ///
 /// `sector_size` is the sector granularity (0x200 for NCA headers/sections).
 /// `start_sector` is the index of the first sector covered by `buf`.
+///
+/// # Panics
+///
+/// If `buf.len()` is not a multiple of 16, or `sector_size` is not a
+/// non-zero multiple of 16: callers pass fixed sizes, never a file's.
 pub fn crypt(
     key1: &[u8; 16],
     key2: &[u8; 16],

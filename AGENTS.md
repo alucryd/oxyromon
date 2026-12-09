@@ -7,7 +7,7 @@ API, a Leptos web UI and a Tauri desktop shell; the `mcp` feature adds an MCP
 server. All three surfaces drive the same subcommand modules and the same
 SQLite database.
 
-This file holds the rules. For how the code works, use the graft graph below,
+This file holds the rules. For how the code works, use the trail graph below,
 and for how it is used, the user documentation in `docs/`. Neither overrides
 the code, and neither overrides this file.
 

@@ -1,9 +1,10 @@
-//! `describe` on synthetic NSPs, on the NSZ of one, and on XCIs.
+//! `describe` on synthetic NSPs, on the NSZ of one, and on XCIs and an XCZ.
 
 use nsz_rs::describe::{Kind, Title, describe};
 use nsz_rs::format::nacp::Language;
+use nsz_rs::format::pfs0::Pfs0Reader;
 use nsz_rs::pipeline::{Compression, compress_nsp};
-use test_support::switch::{self, ADD_ON_CONTENT, APPLICATION, PATCH, keys, nsp, xci_of};
+use test_support::switch::{self, ADD_ON_CONTENT, APPLICATION, PATCH, keys, nsp, xci, xci_of};
 
 const NAMES: &[(Language, &str)] = &[
     (Language::BritishEnglish, "Test Game: Colour"),
@@ -129,6 +130,47 @@ fn nsz_as_its_nsp() {
 
     assert_eq!(
         describe(&nsz_path, &keys()).unwrap(),
+        describe(&nsp_path, &keys()).unwrap()
+    );
+}
+
+#[test]
+fn xcz_as_its_nsp() {
+    // an XCZ is an XCI whose secure partition holds an NSZ's members
+    let dir = tempfile::tempdir().unwrap();
+    let nsp_path = write(&dir, "game.nsp", &GAME);
+    let nsz_path = dir.path().join("game.nsz");
+    let compression = Compression {
+        level: 3,
+        ldm: false,
+        block_size_exponent: None,
+    };
+    compress_nsp(
+        &nsp_path,
+        &nsz_path,
+        || Ok(keys()),
+        &compression,
+        false,
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut nsz = Pfs0Reader::new(std::fs::File::open(&nsz_path).unwrap()).unwrap();
+    let members: Vec<(String, Vec<u8>)> = nsz
+        .entries
+        .clone()
+        .iter()
+        .map(|entry| (entry.name.clone(), nsz.read_file(entry).unwrap()))
+        .collect();
+    assert!(members.iter().any(|(name, _)| name.ends_with(".ncz")));
+    let files: Vec<(&str, &[u8])> = members
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    let xcz_path = dir.path().join("game.xcz");
+    std::fs::write(&xcz_path, xci(&files, false)).unwrap();
+
+    assert_eq!(
+        describe(&xcz_path, &keys()).unwrap(),
         describe(&nsp_path, &keys()).unwrap()
     );
 }

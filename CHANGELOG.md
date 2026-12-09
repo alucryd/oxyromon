@@ -13,6 +13,7 @@
 
 ## Improvements
 
+- ROMs in ZIP archives, Zstandard included, are hashed in memory in a single pass rather than extracted to temporary files, when importing them, checking them without a header, and telling apart same-named ROMs of a merged set in `check-roms`, `export-roms` and `rebuild-roms` (#436)
 - DAT imports keep Redump's serials and version for each game, and `import-irds` matches an IRD to its game by serial, then version, rather than by title alone, so releases sharing a title no longer need picking by hand
 - The ORE documentation says what ORE is for, how much it saves per system, measured and across a whole library, and which libretro cores play it
 - The documentation has pages for GameCube and Wii, the 3DS, and the PlayStation, PS2 and PSP
@@ -22,9 +23,11 @@
 
 - `ELECTION_ORDER` replaces `LANGUAGE_FIRST` with the ordered criteria of the 1G1R election, `region`, `language` and `refresh_rate` (inert until it lands), and `LANGUAGES` and `PREFERRED_LANGUAGES` are renamed to `LANGUAGES_ALL` and `LANGUAGES_ONE` to match `REGIONS_ALL` and `REGIONS_ONE`: `LANGUAGES_ALL` now filters every election, but demotes rather than drops a group's last releases, so a game whose only releases speak unwanted languages still makes 1G1R; a saved `LANGUAGE_FIRST` migrates to `language|region`, or to `region`, its default (#427)
 - `convert-roms` integrity-checks every converted file by default and reverts the conversion when the check fails, so a lossless original is never deleted on a bad output; `--check` is replaced by `--no-check` to skip it, and MCP's `convert_roms` and the `convertRoms` mutation take `noCheck` (#398)
+- The check after `convert-roms` compares a ROM in a ZIP archive with every hash its DAT lists, CRC32, MD5 and SHA1, rather than one, so a ROM whose CRC32 matches but whose MD5 or SHA1 does not now fails it, and its conversion to ZIP is reverted (#436)
 
 ## Fixes
 
+- Fixed colliding archive members (`<name>` against `<clone>/<name>`) in merged sets being disambiguated by CRC32 alone: `check-roms`, `export-roms` and `rebuild-roms` now resolve them by size, CRC32, MD5/SHA1 and game folder, archive extraction rejects member paths that escape the extraction directory, `export-roms` no longer copies a shared archive once per clone, and arcade archives holding unregistered members are now flagged with a warning instead of moved to trash
 - Fixed `romfiles.path` enforcing global uniqueness across systems, which prevented two systems with separate per-system `ROM_DIRECTORY` paths from tracking files at the same relative path (such as `neogeo.zip`)
 - Fixed `export-roms --format ORIGINAL` writing two games' ROMs of the same name onto one path, the second silently overwriting the first: the export now bails naming both sources and the shared path, as sorting does
 - Fixed a command-line build without the `server` or `mcp` feature holding the database in exclusive locking for its whole run, which failed a server or second command sharing it with "database is locked": every build now locks per transaction and waits for the write lock up to 30 seconds instead of failing after five

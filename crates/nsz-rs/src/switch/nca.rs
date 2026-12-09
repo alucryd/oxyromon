@@ -83,6 +83,10 @@ pub struct NcaHeader {
 }
 
 /// Decrypt the first 0xC00 bytes of an NCA in place with the header key.
+///
+/// # Panics
+///
+/// If `buf` is shorter than 0xC00 bytes.
 pub fn decrypt_header_bytes(header_key: &[u8; 32], buf: &mut [u8]) {
     assert!(buf.len() >= HEADER_ENCRYPTED_SIZE);
     xtsn::crypt_with_32byte_key(

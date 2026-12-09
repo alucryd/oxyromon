@@ -72,14 +72,12 @@ pub fn nsp_of(titles: &[Title]) -> Vec<u8> {
 /// The offset of a game card's root HFS0, as real cards place it.
 const XCI_ROOT_OFFSET: usize = 0xF000;
 
-/// The 0xFF padding an untrimmed [`xci_of`] ends with, past its valid data.
+/// The 0xFF padding an untrimmed [`xci`] ends with, past its valid data.
 pub const XCI_PADDING: usize = 0x40000;
 
 /// An XCI holding `titles` in its secure partition, their NCAs keyed by
 /// their key area as a game card's are, with no ticket, and the card's key
-/// area in front when `key_area` is set. Untrimmed: its valid data, which
-/// its header gives the end of, is followed by [`XCI_PADDING`] bytes of
-/// 0xFF.
+/// area in front when `key_area` is set.
 pub fn xci_of(titles: &[Title], key_area: bool) -> Vec<u8> {
     let keys = keys();
     let mut members: Vec<(String, Vec<u8>)> = vec![];
@@ -90,7 +88,15 @@ pub fn xci_of(titles: &[Title], key_area: bool) -> Vec<u8> {
         .iter()
         .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
         .collect();
-    let secure = hfs0(&files);
+    xci(&files, key_area)
+}
+
+/// An XCI whose secure partition holds `files`, (name, bytes) pairs, the
+/// card's key area in front when `key_area` is set. Untrimmed: its valid
+/// data, which its header gives the end of, is followed by [`XCI_PADDING`]
+/// bytes of 0xFF.
+pub fn xci(files: &[(&str, &[u8])], key_area: bool) -> Vec<u8> {
+    let secure = hfs0(files);
     let root = hfs0(&[
         ("update", &hfs0(&[])),
         ("normal", &hfs0(&[])),

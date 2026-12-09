@@ -63,7 +63,7 @@ pub fn describe(path: &Path, keys: &Keys) -> Result<Vec<Title>> {
     let mut file = File::open(path)?;
     let mut head = vec![];
     (&mut file)
-        .take(xci::KEY_AREA_SIZE + 0x104)
+        .take(xci::KEY_AREA_SIZE + xci::HEAD_OFFSET + 4)
         .read_to_end(&mut head)?;
     file.seek(SeekFrom::Start(0))?;
     let entries = match xci::is_xci(&head) {
