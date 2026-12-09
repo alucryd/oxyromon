@@ -205,13 +205,7 @@ pub(super) async fn import_archive_in_place(
         }
     }
 
-    let entries = match hash_zip_entries(&romfile.path, None).await {
-        Ok(entries) => entries,
-        Err(err) => {
-            print_error(progress_bar, &format!("{err:#}"));
-            return Ok((system_ids, game_ids));
-        }
-    };
+    let entries = hash_zip_entries(&romfile.path, None).await?;
 
     let mut matches_by_rom: HashMap<usize, Vec<usize>> = HashMap::new();
     for (entry_idx, entry) in entries.iter().enumerate() {

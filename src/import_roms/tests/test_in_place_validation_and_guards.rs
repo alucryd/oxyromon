@@ -341,7 +341,7 @@ async fn test_skips_trash_on_direct_file_arguments_and_nested_trash_dirs() {
 }
 
 #[tokio::test]
-async fn test_duplicate_ambiguous_corrupt_and_unknown_stem_zips() {
+async fn test_duplicate_ambiguous_and_unknown_stem_zips() {
     use crate::test_support::rom_hashes;
 
     let mut env = TestEnv::new().await;
@@ -388,14 +388,7 @@ async fn test_duplicate_ambiguous_corrupt_and_unknown_stem_zips() {
     let unknown_zip = env.rom_directory.join("no_such_game.zip");
     write_zstd_zip(&unknown_zip, &[("bios.rom", BIOS_ROM)]);
 
-    // 2. Corrupt/truncated ZIP with valid ZIP magic -> error logged, skipped cleanly.
-    let corrupt_zip = env.rom_directory.join("parent.zip");
-    write_zstd_zip(&corrupt_zip, &[("shared.rom", SHARED_ROM)]);
-    let mut bytes = std::fs::read(&corrupt_zip).unwrap();
-    bytes.truncate(bytes.len() / 2);
-    std::fs::write(&corrupt_zip, &bytes).unwrap();
-
-    // 3. Duplicate identical members ("bios.rom" and "bios/bios.rom") -> warned and linked.
+    // 2. Duplicate identical members ("bios.rom" and "bios/bios.rom") -> warned and linked.
     let dup_bios_zip = env.rom_directory.join("bios.zip");
     write_zstd_zip(
         &dup_bios_zip,
@@ -408,7 +401,6 @@ async fn test_duplicate_ambiguous_corrupt_and_unknown_stem_zips() {
         &system.name,
         "--in-place",
         unknown_zip.to_str().unwrap(),
-        corrupt_zip.to_str().unwrap(),
         dup_bios_zip.to_str().unwrap(),
     ])
     .await
@@ -418,10 +410,11 @@ async fn test_duplicate_ambiguous_corrupt_and_unknown_stem_zips() {
     assert_eq!(romfiles.len(), 1);
     assert_eq!(romfiles[0].path, "bios.zip");
 
-    // 4. Ambiguous conflicting same-CRC members ("prog.rom" vs "parent/prog.rom"):
+    // 3. Ambiguous conflicting same-CRC members ("prog.rom" vs "parent/prog.rom"):
     //    shared.rom links, while ambiguous prog.rom is skipped.
+    let parent_zip = env.rom_directory.join("parent.zip");
     write_zstd_zip(
-        &corrupt_zip,
+        &parent_zip,
         &[
             ("shared.rom", SHARED_ROM),
             ("prog.rom", &prog_a),
@@ -433,7 +426,7 @@ async fn test_duplicate_ambiguous_corrupt_and_unknown_stem_zips() {
         "--system",
         &system.name,
         "--in-place",
-        corrupt_zip.to_str().unwrap(),
+        parent_zip.to_str().unwrap(),
     ])
     .await
     .unwrap();

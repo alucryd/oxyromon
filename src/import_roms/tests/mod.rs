@@ -12,6 +12,7 @@ mod test_identical_tracks_loose;
 mod test_identical_tracks_loose_partial;
 mod test_identical_tracks_ore;
 mod test_identical_tracks_surplus;
+mod test_in_place_corrupt_zip;
 mod test_in_place_incomplete_and_retry;
 mod test_in_place_merged;
 mod test_in_place_per_system_same_path;
