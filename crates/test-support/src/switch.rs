@@ -85,7 +85,13 @@ pub fn xci_of(titles: &[Title], key_area: bool) -> Vec<u8> {
         .iter()
         .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
         .collect();
-    let secure = hfs0(&files);
+    xci(&files, key_area)
+}
+
+/// An XCI whose secure partition holds `files`, (name, bytes) pairs, the
+/// card's key area in front when `key_area` is set.
+pub fn xci(files: &[(&str, &[u8])], key_area: bool) -> Vec<u8> {
+    let secure = hfs0(files);
     let root = hfs0(&[
         ("update", &hfs0(&[])),
         ("normal", &hfs0(&[])),

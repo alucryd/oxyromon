@@ -13,7 +13,7 @@ pub const HFS0_MAGIC: &[u8; 4] = b"HFS0";
 /// The key area some dumps keep in front of the card header.
 pub const KEY_AREA_SIZE: u64 = 0x1000;
 /// The card header's magic, behind its RSA-2048 signature.
-const HEAD_OFFSET: u64 = 0x100;
+pub const HEAD_OFFSET: u64 = 0x100;
 const HFS0_ENTRY_SIZE: u64 = 0x40;
 
 /// Whether `buf`, the start of a file, is a game card image, with or

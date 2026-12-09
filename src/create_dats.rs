@@ -494,11 +494,30 @@ fn switch_games_xml(
         };
         let serial = format!("{:016X}", title.title_id);
         let version = title.version.to_string();
+        // the title's own name has no region: keep the file name's, after the
+        // title ID, where a No-Intro name parser still finds it
+        let (name, region) = match title
+            .name()
+            .map(switch_name)
+            .or_else(|| names.get(&title.application_id).cloned())
+        {
+            Some(name) => (name, region_suffix(&file_name)),
+            None => (file_name.clone(), String::new()),
+        };
+        let name = match title.kind {
+            Kind::Application => format!("{name} [{serial}]{region}"),
+            Kind::Patch => format!(
+                "{name} [{serial}]{region} (Update) (v{})",
+                title.display_version.clone().unwrap_or(version.clone())
+            ),
+            Kind::AddOnContent => format!("{name} [{serial}]{region} (DLC)"),
+        };
+        // two dumps of one title, versions apart or not, would share a name
         if games
             .iter()
             .chain(&updates)
             .chain(&dlcs)
-            .any(|game| game.serials.contains(&serial) && game.version.as_ref() == Some(&version))
+            .any(|game| game.name == name)
         {
             print_warning(
                 progress_bar,
@@ -510,26 +529,10 @@ fn switch_games_xml(
             games.push(game_xml(file_name, vec![rom]));
             continue;
         }
-        // the title's own name has no region: keep the file name's, after the
-        // title ID, where a No-Intro name parser still finds it
-        let (name, region) = match title
-            .name()
-            .map(switch_name)
-            .or_else(|| names.get(&title.application_id).cloned())
-        {
-            Some(name) => (name, region_suffix(&file_name)),
-            None => (file_name, String::new()),
-        };
-        let (name, list) = match title.kind {
-            Kind::Application => (format!("{name} [{serial}]{region}"), &mut games),
-            Kind::Patch => (
-                format!(
-                    "{name} [{serial}]{region} (Update) (v{})",
-                    title.display_version.clone().unwrap_or(version.clone())
-                ),
-                &mut updates,
-            ),
-            Kind::AddOnContent => (format!("{name} [{serial}]{region} (DLC)"), &mut dlcs),
+        let list = match title.kind {
+            Kind::Application => &mut games,
+            Kind::Patch => &mut updates,
+            Kind::AddOnContent => &mut dlcs,
         };
         let mut game = game_xml(name, vec![rom]);
         game.version = Some(version);
