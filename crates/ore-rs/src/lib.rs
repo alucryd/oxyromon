@@ -80,6 +80,12 @@ mod reader;
 #[cfg(feature = "write")]
 mod segment;
 mod store;
+// The Switch specifics, shared with nsz-rs: `src/switch` is a copy of the
+// switch crate's source, MIT, which only writing needs
+#[allow(dead_code, unused_imports)]
+#[cfg(feature = "write")]
+#[path = "switch/lib.rs"]
+mod switch;
 mod vag;
 mod video;
 // The PS Vita game card specifics, shared with psv-rs: `src/vita` is a copy
@@ -123,7 +129,7 @@ pub use store::{StoreStats, store_stats};
 pub use wiiu_tree::TreeEntry;
 #[cfg(feature = "write")]
 pub use writer::{
-    CARTRIDGE_PLATFORMS, FLOPPY_PLATFORMS, Options, StoreBatch, attach, cartridge_header_matches,
-    compress, compress_to_store, default_codec, detach, is_psn_folder, is_title_folder,
-    replace_cue,
+    CARTRIDGE_PLATFORMS, FLOPPY_PLATFORMS, Options, StoreBatch, SwitchKeys, attach,
+    cartridge_header_matches, compress, compress_to_store, default_codec, detach, is_psn_folder,
+    is_title_folder, replace_cue,
 };

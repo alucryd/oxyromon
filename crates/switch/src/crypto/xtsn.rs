@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! Nintendo AES-XTSN (and XTS) with the little-endian alpha tweak.
 //!
 //! Port of `nsz.nut.aes128._XTSBase` / `AESXTS` / `AESXTSN`. Nintendo's
@@ -12,7 +13,7 @@
 use aes::Aes128;
 use aes::cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 
-use crate::crypto::ecb::BLOCK_SIZE;
+use super::ecb::BLOCK_SIZE;
 
 /// GF(2^128) multiply-by-alpha in little-endian byte order.
 ///
@@ -40,6 +41,11 @@ pub fn tweak_block(sector: u64) -> [u8; 16] {
 ///
 /// `sector_size` is the sector granularity (0x200 for NCA headers/sections).
 /// `start_sector` is the index of the first sector covered by `buf`.
+///
+/// # Panics
+///
+/// If `buf.len()` is not a multiple of 16, or `sector_size` is not a
+/// non-zero multiple of 16: callers pass fixed sizes, never a file's.
 pub fn crypt(
     key1: &[u8; 16],
     key2: &[u8; 16],

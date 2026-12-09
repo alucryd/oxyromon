@@ -7,6 +7,7 @@
 
 ## Changes
 
+- The keys, the crypto, and the NCA, PFS0, XCI and ticket parsers move to a `switch` crate copied into `src/switch`, which `ore-rs` embeds too; `crypto`, `error`, `keys` and `format::{nca, pfs0, xci}` are where they were
 - `Cnmt` has an `application_id`: a patch's or an add-on's application, from its extended header, or an application's own id
 
 # 0.3.1

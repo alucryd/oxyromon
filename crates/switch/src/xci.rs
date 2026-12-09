@@ -1,12 +1,13 @@
+// SPDX-License-Identifier: MIT
 //! XCI, a game card image: its header, the root HFS0 it points to, and the
 //! secure partition holding the titles' NCAs. An image may carry the card's
 //! 0x1000-byte key area in front, as some dumpers keep it.
 
 use std::io::{Read, Seek, SeekFrom};
 
-use crate::error::{Error, Result};
-use crate::format::pfs0::{Pfs0Entry, read_cstr};
-use crate::format::read_vec;
+use super::error::{Error, Result};
+use super::pfs0::{Pfs0Entry, read_cstr};
+use super::read_vec;
 
 pub const HEAD_MAGIC: &[u8; 4] = b"HEAD";
 pub const HFS0_MAGIC: &[u8; 4] = b"HFS0";
@@ -63,29 +64,33 @@ pub fn read_hfs0<R: Read + Seek>(reader: &mut R, base: u64) -> Result<Vec<Pfs0En
         .collect()
 }
 
-/// The secure partition's entries: the NCAs of the titles on the card.
-pub fn secure_entries<R: Read + Seek>(reader: &mut R) -> Result<Vec<Pfs0Entry>> {
-    let mut base = None;
+/// Where the card header starts: 0, or behind the key area.
+pub fn card_offset<R: Read + Seek>(reader: &mut R) -> Result<u64> {
     let mut found = [0u8; 4];
     for at in [0, KEY_AREA_SIZE] {
         reader.seek(SeekFrom::Start(at + HEAD_OFFSET))?;
         if reader.read_exact(&mut found).is_ok() && &found == HEAD_MAGIC {
-            base = Some(at);
-            break;
+            return Ok(at);
         }
     }
-    let Some(base) = base else {
-        return Err(Error::BadMagic {
-            expected: "HEAD".into(),
-            found: hex::encode(found),
-        });
-    };
-    // the root HFS0's offset, from the card header's start
+    Err(Error::BadMagic {
+        expected: "HEAD".into(),
+        found: hex::encode(found),
+    })
+}
+
+/// Where the root HFS0 starts, the card header starting at `base`.
+pub fn root_offset<R: Read + Seek>(reader: &mut R, base: u64) -> Result<u64> {
     reader.seek(SeekFrom::Start(base + HEAD_OFFSET + 0x30))?;
     let root_offset = u64::from_le_bytes(read_vec(reader, 8)?.try_into().unwrap());
-    let root = base
-        .checked_add(root_offset)
-        .ok_or_else(|| Error::Corrupt("root partition offset out of range".into()))?;
+    base.checked_add(root_offset)
+        .ok_or_else(|| Error::Corrupt("root partition offset out of range".into()))
+}
+
+/// The secure partition's entries: the NCAs of the titles on the card.
+pub fn secure_entries<R: Read + Seek>(reader: &mut R) -> Result<Vec<Pfs0Entry>> {
+    let base = card_offset(reader)?;
+    let root = root_offset(reader, base)?;
     let secure = read_hfs0(reader, root)?
         .into_iter()
         .find(|entry| entry.name == "secure")

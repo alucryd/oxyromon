@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! Crate-wide error type.
 
 use thiserror::Error;

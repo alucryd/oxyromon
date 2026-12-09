@@ -39,10 +39,14 @@ use super::xa;
 use super::xbox::Filler;
 
 /// How an ORE is written.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Options {
     pub profile: Profile,
     pub codec: Codec,
+    /// The Switch keys a game card's or an eShop title's NCAs are decrypted
+    /// with, its sections stored decrypted and their keys carried; without
+    /// them, the NCAs are stored as they are.
+    pub switch_keys: Option<std::sync::Arc<SwitchKeys>>,
     /// The cartridge the input is the ROM of, one of [`CARTRIDGE_PLATFORMS`],
     /// or the floppy it is the image of, one of [`FLOPPY_PLATFORMS`],
     /// when the caller knows it, as a ROM manager does from its DAT: the ROM
@@ -895,9 +899,11 @@ impl Drop for StoreBatch {
 // A Wii U disc, laid out by wiiu's plan, or eShop title
 mod ps3_disc;
 mod psn_package;
+mod switch_dump;
 mod vita_card;
 mod wiiu_disc;
 pub use psn_package::is_psn_folder;
+pub use switch_dump::SwitchKeys;
 pub use wiiu_disc::is_title_folder;
 
 fn encode(
@@ -928,6 +934,9 @@ fn encode(
     }
     if options.platform.is_none() && ps3_disc::is_ps3(input) {
         return ps3_disc::encode(input, part, options, keys, store, progress);
+    }
+    if matches!(options.platform, None | Some("switch")) && switch_dump::dump(input).is_some() {
+        return switch_dump::encode(input, part, options, store, progress);
     }
     if matches!(options.platform, None | Some("vita")) && vita_card::card_offset(input).is_some() {
         return vita_card::encode(input, part, options, store, progress);

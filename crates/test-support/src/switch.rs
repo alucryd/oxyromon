@@ -5,7 +5,7 @@
 //! with nsz-rs's own crypto.
 
 use nsz_rs::crypto::{ctr, ecb, xtsn};
-use nsz_rs::format::nacp::Language;
+pub use nsz_rs::format::nacp::Language;
 use nsz_rs::format::{nca, pfs0};
 use nsz_rs::keys::Keys;
 use sha2::{Digest, Sha256};
@@ -72,6 +72,9 @@ pub fn nsp_of(titles: &[Title]) -> Vec<u8> {
 /// The offset of a game card's root HFS0, as real cards place it.
 const XCI_ROOT_OFFSET: usize = 0xF000;
 
+/// The 0xFF padding an untrimmed [`xci`] ends with, past its valid data.
+pub const XCI_PADDING: usize = 0x40000;
+
 /// An XCI holding `titles` in its secure partition, their NCAs keyed by
 /// their key area as a game card's are, with no ticket, and the card's key
 /// area in front when `key_area` is set.
@@ -89,7 +92,9 @@ pub fn xci_of(titles: &[Title], key_area: bool) -> Vec<u8> {
 }
 
 /// An XCI whose secure partition holds `files`, (name, bytes) pairs, the
-/// card's key area in front when `key_area` is set.
+/// card's key area in front when `key_area` is set. Untrimmed: its valid
+/// data, which its header gives the end of, is followed by [`XCI_PADDING`]
+/// bytes of 0xFF.
 pub fn xci(files: &[(&str, &[u8])], key_area: bool) -> Vec<u8> {
     let secure = hfs0(files);
     let root = hfs0(&[
@@ -101,6 +106,10 @@ pub fn xci(files: &[(&str, &[u8])], key_area: bool) -> Vec<u8> {
     out[0x100..0x104].copy_from_slice(b"HEAD");
     out[0x130..0x138].copy_from_slice(&(XCI_ROOT_OFFSET as u64).to_le_bytes());
     out.extend_from_slice(&root);
+    out.resize(out.len().next_multiple_of(0x200), 0xFF);
+    let pages = (out.len() / 0x200 - 1) as u32;
+    out[0x118..0x11C].copy_from_slice(&pages.to_le_bytes());
+    out.resize(out.len() + XCI_PADDING, 0xFF);
     if key_area {
         out.splice(0..0, vec![0xAB; 0x1000]);
     }

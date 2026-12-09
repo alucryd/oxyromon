@@ -660,29 +660,43 @@ impl Reader {
             {
                 return Err(corrupt("a PS3 region of partial sectors"));
             }
-            // A ctr region needs the IV its counter starts from and the
-            // name of its key, and never the key itself: it is a constant
-            // of the format, which the reader resolves for itself. A key
-            // request on any other area means the writer lied.
+            // A ctr region needs the IV its counter starts from and its
+            // key: the one it carries, a Switch NCA's title key, or else
+            // the one it names, a constant of the format, which the reader
+            // resolves for itself. Both, or a key on any other area, means
+            // the writer lied.
             let ctr = match (area.kind, &area.iv, &area.keyreq, &area.title_key) {
-                (AreaKind::Ctr, Some(iv), Some(name), None) if iv.len() == 16 => {
+                (AreaKind::Ctr, Some(iv), Some(_), None)
+                | (AreaKind::Ctr, Some(iv), None, Some(_))
+                    if iv.len() != 16 =>
+                {
+                    return Err(corrupt(&format!(
+                        "a ctr region keyed by {} bytes",
+                        iv.len()
+                    )));
+                }
+                (AreaKind::Ctr, Some(iv), Some(name), None) => {
                     let key = built_in_key(name)?;
                     Some(Arc::new(pkg::Crypt::new(
                         &key,
                         iv.as_slice().try_into().unwrap(),
                     )))
                 }
-                (AreaKind::Ctr, Some(iv), Some(_), None) => {
-                    return Err(corrupt(&format!(
-                        "a ctr region keyed by {} bytes",
-                        iv.len()
-                    )));
+                (AreaKind::Ctr, Some(iv), None, Some(key)) => {
+                    let key: &[u8; 16] = key
+                        .as_slice()
+                        .try_into()
+                        .map_err(|_| corrupt("a ctr region's key not of 16 bytes"))?;
+                    Some(Arc::new(pkg::Crypt::new(
+                        key,
+                        iv.as_slice().try_into().unwrap(),
+                    )))
                 }
-                (AreaKind::Ctr, _, _, Some(_)) => {
-                    return Err(corrupt("a ctr region carrying a key"));
+                (AreaKind::Ctr, _, Some(_), Some(_)) => {
+                    return Err(corrupt("a ctr region both carrying and naming its key"));
                 }
                 (AreaKind::Ctr, _, _, _) => {
-                    return Err(corrupt("a ctr region without its IV and key request"));
+                    return Err(corrupt("a ctr region without its IV and key"));
                 }
                 (_, None, None, _) => None,
                 _ => {
@@ -1082,7 +1096,10 @@ impl Reader {
     /// package's file name, as it was written from: none for a set of
     /// several, whose names [`Reader::files`] gives.
     pub fn file_name(&self) -> Option<&str> {
-        ((self.is_rom() || self.is_package() || self.meta.media.class == MEDIA_GAMECARD)
+        ((self.is_rom()
+            || self.is_package()
+            || self.meta.media.class == MEDIA_GAMECARD
+            || self.is_title_file())
             && !self.is_set())
         .then(|| self.meta.media.areas.first()?.file.as_deref())
         .flatten()
@@ -1125,7 +1142,18 @@ impl Reader {
     /// Whether it holds a title's files, a Wii U eShop title's NUS folder,
     /// which [`decompress`] writes into its output, a folder.
     pub fn is_title(&self) -> bool {
+        self.meta.media.class == MEDIA_CDN_TITLE && !self.is_title_file()
+    }
+
+    /// Whether it holds a title as one file, a Switch NSP, with no ticket
+    /// beside it, which [`decompress`] writes as that file.
+    fn is_title_file(&self) -> bool {
+        let areas = &self.meta.media.areas;
         self.meta.media.class == MEDIA_CDN_TITLE
+            && self.meta.media.ticket.is_none()
+            && areas
+                .first()
+                .is_some_and(|first| areas.iter().all(|area| area.file == first.file))
     }
 
     /// Whether it holds a PlayStation Network package, and its licence

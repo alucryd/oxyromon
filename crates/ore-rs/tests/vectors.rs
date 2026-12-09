@@ -862,6 +862,7 @@ mod write {
             profile: Profile::Archive,
             codec: Codec::Lzma2,
             platform: Some("nes"),
+            switch_keys: None,
         };
         v.compress(&input, "rom-lzma2.ore", &nes, &[]);
         v.ok(

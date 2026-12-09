@@ -5,12 +5,16 @@
 //! Blake Warner), which it began as a port of.
 
 pub mod compress;
-pub mod crypto;
 pub mod decompress;
 pub mod describe;
-pub mod error;
 pub mod format;
-pub mod keys;
 pub mod pipeline;
+// The Switch specifics, shared with ore-rs: `src/switch` is a copy of the
+// switch crate's source
+#[allow(dead_code, unused_imports)]
+#[path = "switch/lib.rs"]
+mod switch;
+
+pub use switch::{crypto, error, keys};
 
 pub use error::{Error, Result};

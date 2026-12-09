@@ -13,13 +13,14 @@ use ore_rs::{Codec, Options, Profile, StoreBatch};
 fn cli() -> Command {
     Command::new("orers")
         .version(env!("CARGO_PKG_VERSION"))
-        .about("ORE compression and decompression: GameCube, Wii, Wii U, PlayStation 2, PlayStation 3, PSP, Xbox and Xbox 360 ISOs, Wii U WUDs, WUXs and NUS folders, cartridge ROMs and CD and GD-ROM cue sheets are compressed, OREs decompressed, stores checked and repaired")
+        .about("ORE compression and decompression: GameCube, Wii, Wii U, PlayStation 2, PlayStation 3, PSP, Xbox and Xbox 360 ISOs, Wii U WUDs, WUXs and NUS folders, Switch XCIs and NSPs, cartridge ROMs and CD and GD-ROM cue sheets are compressed, OREs decompressed, stores checked and repaired")
         .after_help(format!(
             "Writing an ORE from a Wii ISO needs the Wii common key among the keys, from a Wii U disc its\n\
              disc key and the Wii U common key, and the vWii common key for its vWii titles to be decrypted;\n\
              orers ships none. A Wii U NUS folder's contents are decrypted with its ticket, and kept as they\n\
              are without one; its ticket is written back beside them. A PS3 disc is decrypted with its\n\
-             disc key, as a .dkey holds it, and kept as it is without.\n\n\
+             disc key, as a .dkey holds it, and kept as it is without. A Switch XCI's or NSP's NCAs are\n\
+             decrypted with the Switch keys, and kept as they are without.\n\n\
              A CD is given as its cue sheet, its tracks a file each; an SBI of the cue sheet's name beside it\n\
              is kept, and written back beside the cue sheet with the tracks.\n\n\
              A thin ORE finds its store as the nearest .ore-store up from its folder: keep the store in the\n\
@@ -99,6 +100,12 @@ fn cli() -> Command {
                 .help("Keys file: text, as Cemu's keys.txt, a BootMii keys.bin, or an otp.bin")
                 .value_parser(value_parser!(PathBuf)),
         )
+        .arg(
+            Arg::new("switch-keys")
+                .long("switch-keys")
+                .help("Switch keys: a prod.keys, and the title.keys beside it if there is one")
+                .value_parser(value_parser!(PathBuf)),
+        )
 }
 
 fn main() -> ExitCode {
@@ -138,7 +145,7 @@ fn convert(
     outputs: &mut ui::Outputs,
     batch: &mut Option<StoreBatch>,
 ) -> Result<String, String> {
-    let options = options(matches, input);
+    let mut options = options(matches, input);
     // A folder is a store to check, or a Wii U title or, named its
     // platform, a game's ROMs to compress, or a PSN entry
     let title = ore_rs::is_title_folder(input)
@@ -212,6 +219,15 @@ fn convert(
         Some(path) => ore_rs::load_keys(path).map_err(|e| format!("{}: {e}", path.display()))?,
         None => Vec::new(),
     };
+    if let Some(path) = matches.get_one::<PathBuf>("switch-keys") {
+        let failed = |e: ore_rs::Error| format!("{}: {e}", path.display());
+        let mut keys = ore_rs::SwitchKeys::load(path).map_err(failed)?;
+        let title_keys = path.with_file_name("title.keys");
+        if title_keys.is_file() {
+            keys.load_title_keys(&title_keys).map_err(failed)?;
+        }
+        options.switch_keys = Some(std::sync::Arc::new(keys));
+    }
     // A folder's name may hold a dot, which is not an extension
     let output = match title {
         true => dir.join(format!(
@@ -356,6 +372,7 @@ fn options(matches: &ArgMatches, input: &Path) -> Options {
             None => ore_rs::default_codec(input, platform).unwrap_or(Codec::Zstd),
         },
         platform,
+        switch_keys: None,
     }
 }
 

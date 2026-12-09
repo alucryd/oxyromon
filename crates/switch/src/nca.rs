@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! NCA header: XTSN decrypt + keyblock unwrap + titleKeyDec resolution.
 //!
 //! Mirrors `nsz/Fs/Nca.py::NcaHeader.open`. The first 0xC00 bytes of an NCA are
@@ -6,11 +7,21 @@
 
 use std::io::{self, Read, Seek, SeekFrom};
 
-use crate::crypto::{ctr, xtsn};
-use crate::error::{Error, Result};
-use crate::format::ncz::Section;
-use crate::format::read_vec;
-use crate::keys::Keys;
+use super::crypto::{ctr, xtsn};
+use super::error::{Error, Result};
+use super::keys::Keys;
+use super::read_vec;
+
+/// A stretch of an NCA under one key and counter: a section, or a BKTR
+/// section's subsection. NCZ writes these as its section table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    pub offset: i64,
+    pub size: i64,
+    pub crypto_type: i64,
+    pub crypto_key: [u8; 16],
+    pub crypto_counter: [u8; 16],
+}
 
 pub const MEDIA_SIZE: u64 = 0x200;
 pub const HEADER_ENCRYPTED_SIZE: usize = 0xC00;
@@ -73,6 +84,10 @@ pub struct NcaHeader {
 }
 
 /// Decrypt the first 0xC00 bytes of an NCA in place with the header key.
+///
+/// # Panics
+///
+/// If `buf` is shorter than 0xC00 bytes.
 pub fn decrypt_header_bytes(header_key: &[u8; 32], buf: &mut [u8]) {
     assert!(buf.len() >= HEADER_ENCRYPTED_SIZE);
     xtsn::crypt_with_32byte_key(

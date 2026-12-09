@@ -681,6 +681,9 @@ async fn compress(
             OreCompressionAlgorithm::Lzma2 => Codec::Lzma2,
         },
         platform,
+        // shortcut: Switch dumps go in as they are, encrypted, until the
+        // imported Switch keys are passed here
+        switch_keys: None,
     };
     // Taken whole as its system says, but told when its header disagrees:
     // a ROM's, or each of a set's
