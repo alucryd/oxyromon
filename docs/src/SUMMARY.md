@@ -18,6 +18,7 @@
   - [GameCube and Wii](gamecube-wii.md)
   - [Wii U](wii-u.md)
   - [Nintendo 3DS](3ds.md)
+  - [Nintendo Switch](switch.md)
   - [PlayStation, PS2 and PSP](playstation.md)
   - [PlayStation 3](ps3.md)
   - [PlayStation Vita](vita.md)
