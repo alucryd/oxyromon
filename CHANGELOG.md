@@ -2,6 +2,7 @@
 
 ## Features
 
+- `refresh_rate` ranks in the 1G1R election on systems the annotations mark with a video standard: annotated `60` and `50/60` PAL60 releases come first, then those whose regions infer a rate (60 Hz for US, JP, KR, TW and BR, 50 Hz for Europe and AU), then the unknown ones, and annotated `50` releases last, so a PAL user finally elects the 60 Hz release that ships their language (#429)
 - `import-metadata` imports the annotation files of the [oxyromon-metadata](https://github.com/alucryd/oxyromon-metadata) repository, the per-release languages and refresh rates DAT names don't carry: keyed by ROM SHA1 they survive DAT renames, and in the 1G1R election the annotated languages win over the name's tags, and the name's tags over unknown (#428)
 - `import-dats --into <SYSTEM>` adds the games of a supplement DAT to an existing system as custom games, which its official DAT updates keep, so the games that fill a gap in an incomplete DAT survive them; an update listing a custom game's ROM set again replaces it with the official game, and MCP's `import_dats` takes `into`
 - PS Vita game cards convert to and from ORE, as BlackFin, PSVgameSD or VCI dumps or images alone, each file of the card cut apart so that a store shares it; a dump with a header is matched by the image it holds, as the PSVgameSD DAT lists it, and comes back under its own extension
@@ -21,7 +22,7 @@
 
 ## Changes
 
-- `ELECTION_ORDER` replaces `LANGUAGE_FIRST` with the ordered criteria of the 1G1R election, `region`, `language` and `refresh_rate` (inert until it lands), and `LANGUAGES` and `PREFERRED_LANGUAGES` are renamed to `LANGUAGES_ALL` and `LANGUAGES_ONE` to match `REGIONS_ALL` and `REGIONS_ONE`: `LANGUAGES_ALL` now filters every election, but demotes rather than drops a group's last releases, so a game whose only releases speak unwanted languages still makes 1G1R; a saved `LANGUAGE_FIRST` migrates to `language|region`, or to `region`, its default (#427)
+- `ELECTION_ORDER` replaces `LANGUAGE_FIRST` with the ordered criteria of the 1G1R election, `region`, `language` and `refresh_rate`, and `LANGUAGES` and `PREFERRED_LANGUAGES` are renamed to `LANGUAGES_ALL` and `LANGUAGES_ONE` to match `REGIONS_ALL` and `REGIONS_ONE`: `LANGUAGES_ALL` now filters every election, but demotes rather than drops a group's last releases, so a game whose only releases speak unwanted languages still makes 1G1R; a saved `LANGUAGE_FIRST` migrates to `language|region`, or to `region`, its default (#427)
 - `convert-roms` integrity-checks every converted file by default and reverts the conversion when the check fails, so a lossless original is never deleted on a bad output; `--check` is replaced by `--no-check` to skip it, and MCP's `convert_roms` and the `convertRoms` mutation take `noCheck` (#398)
 - The check after `convert-roms` compares a ROM in a ZIP archive with every hash its DAT lists, CRC32, MD5 and SHA1, rather than one, so a ROM whose CRC32 matches but whose MD5 or SHA1 does not now fails it, and its conversion to ZIP is reverted (#436)
 
