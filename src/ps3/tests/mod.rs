@@ -13,6 +13,7 @@ mod test_jbfolder_to_ore;
 mod test_jbfolder_wrong_file;
 mod test_psn_missing_license_to_ore;
 mod test_psn_to_ore;
+mod test_psn_to_ore_store;
 mod test_pup_shared;
 
 pub const GAME: &str = "Test Game (USA)";

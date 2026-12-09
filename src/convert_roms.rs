@@ -171,6 +171,9 @@ pub async fn convert_system(
         prompt_for_parents,
     } = opts;
 
+    // A DAT that declares a header hashes its ROMs without it
+    let header = find_header_by_system_id(connection, system.id).await;
+
     // PS3 games with an IRD, whose files are not the DAT's own ROMs
     let jbfolder_game_ids: Vec<i64> = games
         .iter()
@@ -196,6 +199,7 @@ pub async fn convert_system(
                 roms_by_game_id,
                 romfiles_by_id,
                 check,
+                &header,
             )
             .await?;
             ps3::jbfolders_to_isos(connection, progress_bar, &system, &jbfolder_game_ids).await?
@@ -222,6 +226,7 @@ pub async fn convert_system(
                 recompress,
                 diff,
                 check,
+                &header,
                 &compression,
                 solid,
             )
@@ -245,6 +250,7 @@ pub async fn convert_system(
                 recompress,
                 diff,
                 check,
+                &header,
                 &compression,
                 false,
             )
@@ -277,6 +283,7 @@ pub async fn convert_system(
                 recompress,
                 diff,
                 check,
+                &header,
                 &cd_compression_algorithms,
                 &cd_hunk_size,
                 &dvd_compression_algorithms,
@@ -299,6 +306,7 @@ pub async fn convert_system(
                 recompress,
                 diff,
                 check,
+                &header,
                 XsoType::Cso,
             )
             .await?
@@ -312,6 +320,7 @@ pub async fn convert_system(
                 recompress,
                 diff,
                 check,
+                &header,
             )
             .await?
         }
@@ -340,6 +349,7 @@ pub async fn convert_system(
                 recompress,
                 diff,
                 check,
+                &header,
                 &compression_algorithm,
                 &profile,
                 cartridge_platform(&system),
@@ -388,6 +398,7 @@ pub async fn convert_system(
                 recompress,
                 diff,
                 check,
+                &header,
                 &compression_algorithm,
                 compression_level,
                 block_size,
@@ -402,6 +413,7 @@ pub async fn convert_system(
                 romfiles_by_id,
                 diff,
                 check,
+                &header,
             )
             .await?
         }
@@ -414,6 +426,7 @@ pub async fn convert_system(
                 recompress,
                 diff,
                 check,
+                &header,
                 XsoType::Zso,
             )
             .await?
@@ -488,6 +501,7 @@ async fn to_archive(
     recompress: bool,
     diff: bool,
     check: bool,
+    header: &Option<Header>,
     compression: &ArchiveCompression,
     solid: bool,
 ) -> Result<()> {
@@ -620,7 +634,7 @@ async fn to_archive(
                     let roms = [cue_roms.as_slice(), bin_roms.as_slice()].concat();
                     for (archive_romfile, rom) in archive_romfiles.iter().zip(roms) {
                         if archive_romfile
-                            .check(&mut transaction, progress_bar, &None, &[rom])
+                            .check(&mut transaction, progress_bar, header, &[rom])
                             .await
                             .is_err()
                         {
@@ -688,7 +702,7 @@ async fn to_archive(
                         .check(
                             &mut transaction,
                             progress_bar,
-                            &None,
+                            header,
                             &[bin_roms.first().unwrap()],
                         )
                         .await
@@ -739,7 +753,7 @@ async fn to_archive(
                         .check(
                             &mut transaction,
                             progress_bar,
-                            &None,
+                            header,
                             &[bin_roms.first().unwrap()],
                         )
                         .await
@@ -790,7 +804,7 @@ async fn to_archive(
                         .check(
                             &mut transaction,
                             progress_bar,
-                            &None,
+                            header,
                             &[bin_roms.first().unwrap()],
                         )
                         .await
@@ -850,7 +864,7 @@ async fn to_archive(
 
         if check
             && archive_romfile
-                .check(&mut transaction, progress_bar, &None, &[rom])
+                .check(&mut transaction, progress_bar, header, &[rom])
                 .await
                 .is_err()
         {
@@ -905,7 +919,7 @@ async fn to_archive(
 
         if check
             && archive_romfile
-                .check(&mut transaction, progress_bar, &None, &[rom])
+                .check(&mut transaction, progress_bar, header, &[rom])
                 .await
                 .is_err()
         {
@@ -963,7 +977,7 @@ async fn to_archive(
 
         if check
             && archive_romfile
-                .check(&mut transaction, progress_bar, &None, &[rom])
+                .check(&mut transaction, progress_bar, header, &[rom])
                 .await
                 .is_err()
         {
@@ -1092,7 +1106,7 @@ async fn to_archive(
             let mut error = false;
             for (archive_romfile, (_, rom)) in archive_romfiles.iter().zip(&files) {
                 if archive_romfile
-                    .check(&mut transaction, progress_bar, &None, &[rom])
+                    .check(&mut transaction, progress_bar, header, &[rom])
                     .await
                     .is_err()
                 {
@@ -1168,7 +1182,7 @@ async fn to_archive(
 
         if check
             && archive_romfile
-                .check(&mut transaction, progress_bar, &None, &[rom])
+                .check(&mut transaction, progress_bar, header, &[rom])
                 .await
                 .is_err()
         {
@@ -1223,7 +1237,7 @@ async fn to_archive(
 
         if check
             && archive_romfile
-                .check(&mut transaction, progress_bar, &None, &[rom])
+                .check(&mut transaction, progress_bar, header, &[rom])
                 .await
                 .is_err()
         {
@@ -1311,7 +1325,7 @@ async fn to_archive(
                 let mut error = false;
                 for (archive_romfile, rom) in &archive_romfiles_roms {
                     if archive_romfile
-                        .check(&mut transaction, progress_bar, &None, &[rom])
+                        .check(&mut transaction, progress_bar, header, &[rom])
                         .await
                         .is_err()
                     {
@@ -1388,7 +1402,7 @@ async fn to_archive(
 
             if check
                 && archive_romfile
-                    .check(&mut transaction, progress_bar, &None, &[rom])
+                    .check(&mut transaction, progress_bar, header, &[rom])
                     .await
                     .is_err()
             {
@@ -1465,7 +1479,7 @@ async fn to_archive(
                 let mut results: Vec<Result<()>> = vec![];
                 for (archive_romfile, rom) in archive_romfiles.iter().zip(&roms) {
                     let result = archive_romfile
-                        .check(&mut transaction, progress_bar, &None, &[rom])
+                        .check(&mut transaction, progress_bar, header, &[rom])
                         .await;
                     if result.is_err() {
                         print_error(progress_bar, "Integrity check failed, reverting conversion");
@@ -1566,6 +1580,7 @@ async fn to_chd(
     recompress: bool,
     diff: bool,
     check: bool,
+    header: &Option<Header>,
     cd_compression_algorithms: &[String],
     cd_hunk_size: &Option<usize>,
     dvd_compression_algorithms: &[String],
@@ -1693,7 +1708,7 @@ async fn to_chd(
             };
             if check
                 && chd_romfile
-                    .check(&mut transaction, progress_bar, &None, &[rom])
+                    .check(&mut transaction, progress_bar, header, &[rom])
                     .await
                     .is_err()
             {
@@ -1759,7 +1774,7 @@ async fn to_chd(
                 .await?;
             if check
                 && chd_romfile
-                    .check(&mut transaction, progress_bar, &None, &bin_roms)
+                    .check(&mut transaction, progress_bar, header, &bin_roms)
                     .await
                     .is_err()
             {
@@ -1842,7 +1857,7 @@ async fn to_chd(
 
         if check
             && chd_romfile
-                .check(&mut transaction, progress_bar, &None, &bin_roms)
+                .check(&mut transaction, progress_bar, header, &bin_roms)
                 .await
                 .is_err()
         {
@@ -1925,6 +1940,7 @@ async fn to_chd(
             &chd_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -1968,6 +1984,7 @@ async fn to_chd(
             &chd_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -2025,7 +2042,7 @@ async fn to_chd(
             };
             if check
                 && chd_romfile
-                    .check(&mut transaction, progress_bar, &None, &[rom])
+                    .check(&mut transaction, progress_bar, header, &[rom])
                     .await
                     .is_err()
             {
@@ -2157,7 +2174,7 @@ async fn to_chd(
                     .check(
                         &mut transaction,
                         progress_bar,
-                        &None,
+                        header,
                         &[roms.first().unwrap()],
                     )
                     .await
@@ -2239,12 +2256,13 @@ async fn check_and_persist<T: Check + GetRomfile>(
     target: &T,
     romfile_id: i64,
     check: bool,
+    header: &Option<Header>,
     diff: bool,
     rename_to_source: bool,
 ) -> Result<bool> {
     if check
         && target
-            .check(transaction, progress_bar, &None, roms)
+            .check(transaction, progress_bar, header, roms)
             .await
             .is_err()
     {
@@ -2289,6 +2307,7 @@ async fn to_xso(
     recompress: bool,
     diff: bool,
     check: bool,
+    header: &Option<Header>,
     xso_type: XsoType,
 ) -> Result<()> {
     // partition archives
@@ -2347,6 +2366,7 @@ async fn to_xso(
             &xso_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -2379,6 +2399,7 @@ async fn to_xso(
             &xso_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -2426,6 +2447,7 @@ async fn to_xso(
             &xso_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -2461,6 +2483,7 @@ async fn to_xso(
             &xso_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -2491,6 +2514,7 @@ async fn to_xso(
                 &new_xso_romfile,
                 romfile.id,
                 check,
+                header,
                 diff,
                 true,
             )
@@ -2513,6 +2537,7 @@ async fn to_nsz(
     recompress: bool,
     diff: bool,
     check: bool,
+    header: &Option<Header>,
 ) -> Result<()> {
     // partition archives
     let (archives, others) = partition_games_by_extensions(
@@ -2554,6 +2579,7 @@ async fn to_nsz(
             &nsz_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -2582,6 +2608,7 @@ async fn to_nsz(
             &nsz_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -2612,6 +2639,7 @@ async fn to_nsz(
                 &new_nsz_romfile,
                 romfile.id,
                 check,
+                header,
                 diff,
                 true,
             )
@@ -2650,6 +2678,7 @@ async fn to_wux(
     romfiles_by_id: HashMap<i64, Romfile>,
     diff: bool,
     check: bool,
+    header: &Option<Header>,
 ) -> Result<()> {
     // partition archives
     let (archives, others) = partition_games_by_extensions(
@@ -2692,6 +2721,7 @@ async fn to_wux(
             &wux_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -2729,6 +2759,7 @@ async fn to_wux(
             &wux_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -2750,6 +2781,7 @@ async fn to_ore(
     recompress: bool,
     diff: bool,
     check: bool,
+    header: &Option<Header>,
     compression_algorithm: &OreCompressionAlgorithm,
     profile: &OreProfile,
     platform: Option<&'static str>,
@@ -2905,12 +2937,21 @@ async fn to_ore(
         if let Some(sink) = sink.as_deref_mut() {
             pending.push(set);
             if sink.per_game {
-                persist_pending(connection, progress_bar, sink, &mut pending, check, diff).await?;
+                persist_pending(
+                    connection,
+                    progress_bar,
+                    sink,
+                    &mut pending,
+                    check,
+                    header,
+                    diff,
+                )
+                .await?;
             }
             continue;
         }
         let mut transaction = begin_transaction(connection).await;
-        if persist_set(&mut transaction, progress_bar, set, check, diff).await? {
+        if persist_set(&mut transaction, progress_bar, set, check, header, diff).await? {
             commit_transaction(transaction).await;
         }
     }
@@ -2979,12 +3020,21 @@ async fn to_ore(
         if let Some(sink) = sink.as_deref_mut() {
             pending.push(set);
             if sink.per_game {
-                persist_pending(connection, progress_bar, sink, &mut pending, check, diff).await?;
+                persist_pending(
+                    connection,
+                    progress_bar,
+                    sink,
+                    &mut pending,
+                    check,
+                    header,
+                    diff,
+                )
+                .await?;
             }
             continue;
         }
         let mut transaction = begin_transaction(connection).await;
-        if persist_set(&mut transaction, progress_bar, set, check, diff).await? {
+        if persist_set(&mut transaction, progress_bar, set, check, header, diff).await? {
             commit_transaction(transaction).await;
         }
     }
@@ -3016,6 +3066,7 @@ async fn to_ore(
                 sink.as_deref_mut(),
                 &mut pending,
                 check,
+                header,
                 diff,
             )
             .await?;
@@ -3028,6 +3079,7 @@ async fn to_ore(
                 &ore_romfile,
                 None,
                 check,
+                header,
                 diff,
             )
             .await?
@@ -3094,8 +3146,16 @@ async fn to_ore(
                     romfile_id: romfile.id,
                 });
                 if sink.per_game {
-                    persist_pending(connection, progress_bar, sink, &mut pending, check, diff)
-                        .await?;
+                    persist_pending(
+                        connection,
+                        progress_bar,
+                        sink,
+                        &mut pending,
+                        check,
+                        header,
+                        diff,
+                    )
+                    .await?;
                 }
                 continue;
             }
@@ -3129,6 +3189,7 @@ async fn to_ore(
             &ore_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -3163,7 +3224,7 @@ async fn to_ore(
 
         if check
             && ore_romfile
-                .check(&mut transaction, progress_bar, &None, &roms)
+                .check(&mut transaction, progress_bar, header, &roms)
                 .await
                 .is_err()
         {
@@ -3247,7 +3308,16 @@ async fn to_ore(
                 romfile_id: romfile.id,
             });
             if sink.per_game {
-                persist_pending(connection, progress_bar, sink, &mut pending, check, diff).await?;
+                persist_pending(
+                    connection,
+                    progress_bar,
+                    sink,
+                    &mut pending,
+                    check,
+                    header,
+                    diff,
+                )
+                .await?;
             }
             continue;
         }
@@ -3259,6 +3329,7 @@ async fn to_ore(
             &ore_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -3301,7 +3372,16 @@ async fn to_ore(
                 romfile_id: romfile.id,
             });
             if sink.per_game {
-                persist_pending(connection, progress_bar, sink, &mut pending, check, diff).await?;
+                persist_pending(
+                    connection,
+                    progress_bar,
+                    sink,
+                    &mut pending,
+                    check,
+                    header,
+                    diff,
+                )
+                .await?;
             }
             continue;
         }
@@ -3313,6 +3393,7 @@ async fn to_ore(
             &ore_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -3358,7 +3439,16 @@ async fn to_ore(
                 romfile_id: romfile.id,
             });
             if sink.per_game {
-                persist_pending(connection, progress_bar, sink, &mut pending, check, diff).await?;
+                persist_pending(
+                    connection,
+                    progress_bar,
+                    sink,
+                    &mut pending,
+                    check,
+                    header,
+                    diff,
+                )
+                .await?;
             }
             continue;
         }
@@ -3370,6 +3460,7 @@ async fn to_ore(
             &ore_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -3416,7 +3507,16 @@ async fn to_ore(
                 romfile_id: romfile.id,
             });
             if sink.per_game {
-                persist_pending(connection, progress_bar, sink, &mut pending, check, diff).await?;
+                persist_pending(
+                    connection,
+                    progress_bar,
+                    sink,
+                    &mut pending,
+                    check,
+                    header,
+                    diff,
+                )
+                .await?;
             }
             continue;
         }
@@ -3428,6 +3528,7 @@ async fn to_ore(
             &ore_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -3466,6 +3567,7 @@ async fn to_ore(
             sink.as_deref_mut(),
             &mut pending,
             check,
+            header,
             diff,
         )
         .await?;
@@ -3478,6 +3580,7 @@ async fn to_ore(
             &ore_romfile,
             Some(&folder),
             check,
+            header,
             diff,
         )
         .await?
@@ -3574,7 +3677,7 @@ async fn to_ore(
         let roms: Vec<&Rom> = roms.iter().collect();
         if check
             && ore_romfile
-                .check(&mut transaction, progress_bar, &None, &roms)
+                .check(&mut transaction, progress_bar, header, &roms)
                 .await
                 .is_err()
         {
@@ -3639,6 +3742,7 @@ async fn to_ore(
                     None,
                     &mut pending,
                     check,
+                    header,
                     diff,
                 )
                 .await?
@@ -3703,6 +3807,7 @@ async fn to_ore(
                 &new_ore_romfile,
                 romfile.id,
                 check,
+                header,
                 diff,
                 true,
             )
@@ -3715,7 +3820,16 @@ async fn to_ore(
 
     // the games written into the store, once it is committed
     if let Some(sink) = sink {
-        persist_pending(connection, progress_bar, sink, &mut pending, check, diff).await?;
+        persist_pending(
+            connection,
+            progress_bar,
+            sink,
+            &mut pending,
+            check,
+            header,
+            diff,
+        )
+        .await?;
     }
 
     Ok(())
@@ -3750,6 +3864,7 @@ async fn persist_pending(
     sink: &mut StoreSink,
     pending: &mut Vec<Pending<'_>>,
     check: bool,
+    header: &Option<Header>,
     diff: bool,
 ) -> Result<()> {
     sink.commit(progress_bar).await?;
@@ -3770,13 +3885,14 @@ async fn persist_pending(
                     &ore,
                     romfile_id,
                     check,
+                    header,
                     diff,
                     false,
                 )
                 .await?
             }
             set @ Pending::Set { .. } => {
-                persist_set(&mut transaction, progress_bar, set, check, diff).await?
+                persist_set(&mut transaction, progress_bar, set, check, header, diff).await?
             }
         };
         if persisted {
@@ -3794,6 +3910,7 @@ async fn persist_set(
     progress_bar: &ProgressBar,
     set: Pending<'_>,
     check: bool,
+    header: &Option<Header>,
     diff: bool,
 ) -> Result<bool> {
     let Pending::Set {
@@ -3814,6 +3931,7 @@ async fn persist_set(
         &ore,
         folder.as_deref(),
         check,
+        header,
         diff,
     )
     .await?
@@ -3857,6 +3975,7 @@ async fn title_to_ore(
     mut sink: Option<&mut StoreSink>,
     pending: &mut Vec<Pending<'_>>,
     check: bool,
+    header: &Option<Header>,
     diff: bool,
 ) -> Result<OreRomfile> {
     let mut borrowed = None;
@@ -3884,7 +4003,7 @@ async fn title_to_ore(
     }
     let ore_romfile = result?;
     if let Some(sink) = sink {
-        persist_pending(connection, progress_bar, sink, pending, check, diff).await?;
+        persist_pending(connection, progress_bar, sink, pending, check, header, diff).await?;
     }
     Ok(ore_romfile)
 }
@@ -3902,6 +4021,7 @@ async fn persist_title(
     ore_romfile: &OreRomfile,
     folder: Option<&Path>,
     check: bool,
+    header: &Option<Header>,
     diff: bool,
 ) -> Result<Option<i64>> {
     let system_id = match roms.first() {
@@ -3910,7 +4030,7 @@ async fn persist_title(
     };
     if check
         && ore_romfile
-            .check(transaction, progress_bar, &None, roms)
+            .check(transaction, progress_bar, header, roms)
             .await
             .is_err()
     {
@@ -4012,6 +4132,7 @@ async fn to_rvz(
     recompress: bool,
     diff: bool,
     check: bool,
+    header: &Option<Header>,
     compression_algorithm: &RvzCompressionAlgorithm,
     compression_level: usize,
     block_size: usize,
@@ -4062,6 +4183,7 @@ async fn to_rvz(
             &rvz_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -4096,6 +4218,7 @@ async fn to_rvz(
             &rvz_romfile,
             romfile.id,
             check,
+            header,
             diff,
             false,
         )
@@ -4133,6 +4256,7 @@ async fn to_rvz(
                     &new_rvz_romfile,
                     romfile.id,
                     check,
+                    header,
                     diff,
                     true,
                 )
@@ -4153,6 +4277,7 @@ async fn to_original(
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
     check: bool,
+    header: &Option<Header>,
 ) -> Result<()> {
     // partition archives
     let (archives, others) = partition_games_by_extensions(
@@ -4258,7 +4383,7 @@ async fn to_original(
                 .collect::<Vec<(&CommonRomfile, &&Rom)>>()
             {
                 if common_romfile
-                    .check(&mut transaction, progress_bar, &None, &[rom])
+                    .check(&mut transaction, progress_bar, header, &[rom])
                     .await
                     .is_err()
                 {
@@ -4356,7 +4481,7 @@ async fn to_original(
                         .collect::<Vec<(&CommonRomfile, &&Rom)>>()
                     {
                         if bin_romfile
-                            .check(&mut transaction, progress_bar, &None, &[bin_rom])
+                            .check(&mut transaction, progress_bar, header, &[bin_rom])
                             .await
                             .is_err()
                         {
@@ -4415,7 +4540,7 @@ async fn to_original(
                         .check(
                             &mut transaction,
                             progress_bar,
-                            &None,
+                            header,
                             &roms.iter().collect::<Vec<&Rom>>(),
                         )
                         .await
@@ -4446,7 +4571,7 @@ async fn to_original(
                         .check(
                             &mut transaction,
                             progress_bar,
-                            &None,
+                            header,
                             &roms.iter().collect::<Vec<&Rom>>(),
                         )
                         .await
@@ -4477,7 +4602,7 @@ async fn to_original(
                         .check(
                             &mut transaction,
                             progress_bar,
-                            &None,
+                            header,
                             &roms.iter().collect::<Vec<&Rom>>(),
                         )
                         .await
@@ -4519,6 +4644,7 @@ async fn to_original(
             &iso_romfile.romfile,
             romfile.id,
             check,
+            header,
             false,
             false,
         )
@@ -4545,6 +4671,7 @@ async fn to_original(
             &nsp_romfile.romfile,
             romfile.id,
             check,
+            header,
             false,
             false,
         )
@@ -4571,7 +4698,7 @@ async fn to_original(
             if check {
                 for (file, rom) in files.iter().zip(&roms) {
                     if file
-                        .check(&mut transaction, progress_bar, &None, &[rom])
+                        .check(&mut transaction, progress_bar, header, &[rom])
                         .await
                         .is_err()
                     {
@@ -4623,6 +4750,7 @@ async fn to_original(
                         &psv_romfile,
                         romfile.id,
                         check,
+                        header,
                         false,
                         false,
                     )
@@ -4637,6 +4765,7 @@ async fn to_original(
                         &original,
                         romfile.id,
                         check,
+                        header,
                         false,
                         false,
                     )
@@ -4669,7 +4798,7 @@ async fn to_original(
             let mut error = false;
             for (file, rom) in &files {
                 if file
-                    .check(&mut transaction, progress_bar, &None, &[rom])
+                    .check(&mut transaction, progress_bar, header, &[rom])
                     .await
                     .is_err()
                 {
@@ -4719,6 +4848,7 @@ async fn to_original(
             &iso_romfile.romfile,
             romfile.id,
             check,
+            header,
             false,
             false,
         )
@@ -4744,6 +4874,7 @@ async fn to_original(
             &wud_romfile.romfile,
             romfile.id,
             check,
+            header,
             false,
             false,
         )

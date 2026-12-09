@@ -31,6 +31,7 @@ async fn test() {
         false,
         true,
         true,
+        &None,
         &OreCompressionAlgorithm::Auto,
         &OreProfile::Stream,
         cartridge_platform(&system),

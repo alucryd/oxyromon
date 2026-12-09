@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<!DOCTYPE datafile PUBLIC "-//Logiqx//DTD ROM Management Datafile//EN" "http://www.logiqx.com/Dats/datafile.dtd">
+<datafile>
+	<header>
+		<name>Test System (HD)</name>
+		<description>Test System (HD)</description>
+		<version>20261209</version>
+		<date>20261209</date>
+		<author>Maxime Gauduin</author>
+	</header>
+	<game name="Test Game (USA, Europe) (RDSK)">
+		<description>Test Game (USA, Europe) (RDSK)</description>
+		<release name="Test Game (USA, Europe) (RDSK)" region="EUR" />
+		<release name="Test Game (USA, Europe) (RDSK)" region="USA" />
+		<rom name="Test Game (USA, Europe) (RDSK).rdsk" size="40960000" crc="da0de5b5"
+			md5="2e4c9dd839cd3804713138ea1bad2236" sha1="55ac36114df79ad9711799eca66d352c8cd64af0" />
+	</game>
+</datafile>

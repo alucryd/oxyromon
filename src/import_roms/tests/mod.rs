@@ -6,6 +6,7 @@ pub(crate) mod merged_fixture;
 mod test_cia;
 mod test_cso;
 mod test_gb_ore;
+mod test_headered_prefer_format_converts_on_import;
 mod test_identical_tracks_archive;
 mod test_identical_tracks_chd;
 mod test_identical_tracks_loose;

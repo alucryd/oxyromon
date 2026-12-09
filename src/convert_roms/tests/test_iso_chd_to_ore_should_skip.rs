@@ -28,6 +28,7 @@ async fn test() {
         false,
         true,
         true,
+        &None,
         &OreCompressionAlgorithm::Zstd,
         &OreProfile::Stream,
         None,

@@ -43,6 +43,7 @@ async fn test() {
         false,
         true,
         true,
+        &None,
         &[],
         &None,
         &[],
@@ -77,6 +78,7 @@ async fn test() {
         roms_by_game_id,
         romfiles_by_id,
         false,
+        &None,
     )
     .await
     .unwrap();

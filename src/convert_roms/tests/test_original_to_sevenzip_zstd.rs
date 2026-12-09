@@ -43,6 +43,7 @@ async fn test() {
         false,
         false,
         true,
+        &None,
         &ArchiveCompression::Zstd(19),
         false,
     )

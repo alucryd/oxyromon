@@ -25,7 +25,7 @@
 
 - `ELECTION_ORDER` replaces `LANGUAGE_FIRST` with the ordered criteria of the 1G1R election, `region`, `language` and `refresh_rate`, and `LANGUAGES` and `PREFERRED_LANGUAGES` are renamed to `LANGUAGES_ALL` and `LANGUAGES_ONE` to match `REGIONS_ALL` and `REGIONS_ONE`: `LANGUAGES_ALL` now filters every election, but demotes rather than drops a group's last releases, so a game whose only releases speak unwanted languages still makes 1G1R; a saved `LANGUAGE_FIRST` migrates to `language|region`, or to `region`, its default (#427)
 - `convert-roms` integrity-checks every converted file by default and reverts the conversion when the check fails, so a lossless original is never deleted on a bad output; `--check` is replaced by `--no-check` to skip it, and MCP's `convert_roms` and the `convertRoms` mutation take `noCheck` (#398)
-- The check after `convert-roms` compares a ROM in a ZIP archive with every hash its DAT lists, CRC32, MD5 and SHA1, rather than one, so a ROM whose CRC32 matches but whose MD5 or SHA1 does not now fails it, and its conversion to ZIP is reverted (#436)
+- The check after `convert-roms` compares a ROM in a ZIP archive with every hash its DAT lists, CRC32, MD5 and SHA1, rather than one, so a ROM whose CRC32 matches but whose MD5 or SHA1 does not now fails it, and its conversion to ZIP is reverted; a ROM of a system whose DAT declares a header is still extracted and checked by one hash (#436)
 
 ## Fixes
 
@@ -47,6 +47,7 @@
 - Fixed `create-dats -o` failing on every run, its output directory read as the wrong type
 - Fixed an NSZ decompressing to another NSP than the one compressed when its dumper did not pad its header to 0x20 as nxdumptool does: it was re-padded, so its hashes changed, `import-roms` and `check-roms` missed it, and converting such an NSP to NSZ failed its check; an NSZ imported before as the re-padded NSP is flagged by `check-roms`, and matches a DAT of the original NSPs, or one created again from the NSZs (#432)
 - Fixed `rebuild-roms` looking for an arcade set's ZIPs only in the system directory, so that merging a set `sort-roms` had filed under `1G1R` started another parent ZIP there: it now finds a game's ZIP through its ROMs wherever it is, the trash aside (#437)
+- Fixed `convert-roms`, and `import-roms`'s conversion to `PREFER_FORMAT`, reverting every conversion of a system whose DAT declares a header, such as the NES, between the original ROM, 7Z, ZIP and ORE: its integrity check hashed the ROM with its header, which the DAT's hashes leave out, so it always failed; it now leaves the header out, as `check-roms` does
 
 # 0.26.0
 
