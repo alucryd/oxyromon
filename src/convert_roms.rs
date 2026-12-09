@@ -81,8 +81,19 @@ pub fn subcommand() -> Command {
             Arg::new("GAME")
                 .short('g')
                 .long("game")
-                .help("Select games by name")
+                .value_name("PATTERN")
+                .help("Select games by name (SQL LIKE pattern: % and _)")
                 .required(false)
+                .conflicts_with("GAME_EXACT")
+                .action(ArgAction::Append),
+        )
+        .arg(
+            Arg::new("GAME_EXACT")
+                .long("game-exact")
+                .value_name("NAME")
+                .help("Select games by exact case-sensitive name")
+                .required(false)
+                .conflicts_with("GAME")
                 .action(ArgAction::Append),
         )
         .arg(

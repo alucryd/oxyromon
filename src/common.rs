@@ -11,6 +11,7 @@ use super::util::*;
 use super::wux::is_nus_title;
 use anyhow::{Context, Result, bail};
 use clap::ArgMatches;
+use clap::parser::ValuesRef;
 use core::fmt;
 use digest::Digest;
 use digest_io::IoWrapper;
@@ -59,13 +60,31 @@ pub(crate) fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
-/// Selects the games to process: the named ones, resolved and narrowed down
-/// interactively, or every game of the system.
+fn exact_game_names(matches: &ArgMatches) -> Option<ValuesRef<'_, String>> {
+    matches.try_get_many::<String>("GAME_EXACT").ok().flatten()
+}
+
+/// Selects the games to process: exact titles directly, `LIKE` patterns
+/// resolved and narrowed down interactively, or every game of the system.
 pub async fn select_games(
     connection: &mut SqliteConnection,
     matches: &ArgMatches,
     system_id: i64,
 ) -> Result<Vec<Game>> {
+    if let Some(game_names) = exact_game_names(matches) {
+        let mut games: Vec<Game> = vec![];
+        let mut seen = HashSet::new();
+        for game_name in game_names {
+            if seen.insert(game_name.as_str())
+                && let Some(game) =
+                    find_full_game_by_exact_name_and_system_id(connection, game_name, system_id)
+                        .await
+            {
+                games.push(game);
+            }
+        }
+        return Ok(games);
+    }
     let games = match matches.get_many::<String>("GAME") {
         Some(game_names) => {
             let mut games: Vec<Game> = vec![];
@@ -85,22 +104,38 @@ pub async fn select_games(
     Ok(games)
 }
 
-/// Warns that the games named with `-g` matched nothing, telling apart names
-/// that match no game from ones that only match incomplete games.
+/// Warns that the games named with `-g` or `--game-exact` matched nothing,
+/// telling apart names that match no game from ones that only match
+/// incomplete games.
 pub async fn print_no_matching_games(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     matches: &ArgMatches,
     system_id: i64,
 ) {
-    let Some(game_names) = matches.get_many::<String>("GAME") else {
+    let incomplete = if let Some(game_names) = exact_game_names(matches) {
+        let mut incomplete = 0;
+        let mut seen = HashSet::new();
+        for game_name in game_names {
+            if seen.insert(game_name.as_str()) {
+                incomplete += count_incomplete_games_by_exact_name_and_system_id(
+                    connection, game_name, system_id,
+                )
+                .await;
+            }
+        }
+        incomplete
+    } else if let Some(game_names) = matches.get_many::<String>("GAME") {
+        let mut incomplete = 0;
+        for game_name in game_names {
+            incomplete +=
+                count_incomplete_games_by_name_and_system_id(connection, game_name, system_id)
+                    .await;
+        }
+        incomplete
+    } else {
         return;
     };
-    let mut incomplete = 0;
-    for game_name in game_names {
-        incomplete +=
-            count_incomplete_games_by_name_and_system_id(connection, game_name, system_id).await;
-    }
     if incomplete > 0 {
         print_warning(
             progress_bar,
