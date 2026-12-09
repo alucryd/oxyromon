@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! AES-128 ECB block primitives.
 //!
 //! Mirrors `nsz.nut.aes128.AESECB` for the block-aligned operations the rest of

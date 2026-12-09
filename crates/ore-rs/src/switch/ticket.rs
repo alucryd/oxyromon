@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! A ticket's title key (`Fs/Ticket.py`).
 
 /// Extract `(rights_id, encrypted title key)` from a ticket.

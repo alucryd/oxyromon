@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! `prod.keys` / `title.keys` loading and key derivation.
 //!
 //! Faithful port of `nsz.nut.Keys`: parse `name = HEX` lines, CRC32-verify the

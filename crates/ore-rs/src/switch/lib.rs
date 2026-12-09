@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! The Nintendo Switch specifics shared by nsz-rs and ore-rs: `prod.keys`
 //! and `title.keys` and the keys derived from them, the AES modes the
 //! console uses, an NCA's header and sections, a ticket's title key, and

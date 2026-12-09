@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! Nintendo AES-XTSN (and XTS) with the little-endian alpha tweak.
 //!
 //! Port of `nsz.nut.aes128._XTSBase` / `AESXTS` / `AESXTSN`. Nintendo's

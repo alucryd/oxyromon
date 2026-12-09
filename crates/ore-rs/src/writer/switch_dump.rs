@@ -305,6 +305,12 @@ pub(super) fn encode(
         )));
     }
 
+    // each member its own areas, so that one NCA chunks alike in any container
+    bounds.extend(
+        entries
+            .iter()
+            .flat_map(|entry| [entry.offset, entry.offset + entry.size]),
+    );
     let mut pieces = Vec::new();
     if let Some(keys) = &options.switch_keys {
         let mut tickets = HashMap::new();

@@ -319,7 +319,8 @@ whose ECC is ported from MAME, under BSD-3-Clause
 emulator of any license can link it, as smelt does, keeping those notices; the writer, the CLI, and the GameCube and Wii disc
 model ported from Dolphin for them, are GPL-3.0-or-later and
 GPL-2.0-or-later, so the default build is GPL-3.0-or-later as a whole
-([LICENSE](LICENSE)).
+([LICENSE](LICENSE)). The Switch formats the writer embeds are ported from
+nsz, under MIT ([LICENSE-MIT](LICENSE-MIT)).
 
 The specification, [SPEC.md](SPEC.md), is CC BY 4.0, and its conformance
 vectors, [`spec/vectors`](spec/vectors), are CC0 1.0: implement ORE, and

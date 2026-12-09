@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! Seekable AES-128-CTR as used by NCA section crypto.
 //!
 //! Mirrors `nsz.nut.aes128.AESCTR` / the `AESCTR` in

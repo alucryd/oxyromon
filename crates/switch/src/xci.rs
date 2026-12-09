@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! XCI, a game card image: its header, the root HFS0 it points to, and the
 //! secure partition holding the titles' NCAs. An image may carry the card's
 //! 0x1000-byte key area in front, as some dumpers keep it.

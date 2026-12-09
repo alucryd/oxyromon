@@ -146,15 +146,6 @@ fn convert(
     batch: &mut Option<StoreBatch>,
 ) -> Result<String, String> {
     let mut options = options(matches, input);
-    if let Some(path) = matches.get_one::<PathBuf>("switch-keys") {
-        let failed = |e: ore_rs::Error| format!("{}: {e}", path.display());
-        let mut keys = ore_rs::SwitchKeys::load(path).map_err(failed)?;
-        let title_keys = path.with_file_name("title.keys");
-        if title_keys.is_file() {
-            keys.load_title_keys(&title_keys).map_err(failed)?;
-        }
-        options.switch_keys = Some(std::sync::Arc::new(keys));
-    }
     // A folder is a store to check, or a Wii U title or, named its
     // platform, a game's ROMs to compress, or a PSN entry
     let title = ore_rs::is_title_folder(input)
@@ -228,6 +219,15 @@ fn convert(
         Some(path) => ore_rs::load_keys(path).map_err(|e| format!("{}: {e}", path.display()))?,
         None => Vec::new(),
     };
+    if let Some(path) = matches.get_one::<PathBuf>("switch-keys") {
+        let failed = |e: ore_rs::Error| format!("{}: {e}", path.display());
+        let mut keys = ore_rs::SwitchKeys::load(path).map_err(failed)?;
+        let title_keys = path.with_file_name("title.keys");
+        if title_keys.is_file() {
+            keys.load_title_keys(&title_keys).map_err(failed)?;
+        }
+        options.switch_keys = Some(std::sync::Arc::new(keys));
+    }
     // A folder's name may hold a dot, which is not an extension
     let output = match title {
         true => dir.join(format!(

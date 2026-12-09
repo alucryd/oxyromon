@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! PFS0 (NSP) container: read the file table and build headers.
 //!
 //! Mirrors `nsz/Fs/Pfs0.py` (`Pfs0Stream.getHeader` / `getStringTableSize`).

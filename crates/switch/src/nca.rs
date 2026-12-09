@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! NCA header: XTSN decrypt + keyblock unwrap + titleKeyDec resolution.
 //!
 //! Mirrors `nsz/Fs/Nca.py::NcaHeader.open`. The first 0xC00 bytes of an NCA are
