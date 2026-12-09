@@ -25,6 +25,8 @@ async fn test() {
                 version: 0,
                 title_type: APPLICATION,
                 nacp: Some((NAMES, "1.0.0")),
+                languages: &[],
+                rated: &[],
             },
         ),
         (
@@ -35,6 +37,8 @@ async fn test() {
                 version: 0x20000,
                 title_type: PATCH,
                 nacp: Some((NAMES, "1.0.2")),
+                languages: &[],
+                rated: &[],
             },
         ),
         (
@@ -45,6 +49,8 @@ async fn test() {
                 version: 0x10000,
                 title_type: ADD_ON_CONTENT,
                 nacp: None,
+                languages: &[],
+                rated: &[],
             },
         ),
     ] {

@@ -19,6 +19,8 @@ async fn test() {
                 version: 0,
                 title_type: APPLICATION,
                 nacp: Some((names, "1.0.0")),
+                languages: &[],
+                rated: &[],
             },
             switch::Title {
                 title_id: 0x0100_0000_0001_0800,
@@ -26,6 +28,8 @@ async fn test() {
                 version: 0x10000,
                 title_type: PATCH,
                 nacp: Some((names, "1.0.1")),
+                languages: &[],
+                rated: &[],
             },
         ]),
     )

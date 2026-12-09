@@ -1,7 +1,7 @@
 //! `describe` on synthetic NSPs, on the NSZ of one, and on XCIs and an XCZ.
 
 use nsz_rs::describe::{Kind, Title, describe};
-use nsz_rs::format::nacp::Language;
+use nsz_rs::format::nacp::{Board, Language};
 use nsz_rs::format::pfs0::Pfs0Reader;
 use nsz_rs::pipeline::{Compression, compress_nsp};
 use test_support::switch::{self, ADD_ON_CONTENT, APPLICATION, PATCH, keys, nsp, xci, xci_of};
@@ -29,9 +29,14 @@ fn application() {
             version: 0,
             title_type: APPLICATION,
             nacp: Some((NAMES, "1.0.0")),
+            languages: &[Language::BritishEnglish, Language::Japanese],
+            rated: &[Board::Cero, Board::Pegi],
         },
     );
     let titles = describe(&path, &keys()).unwrap();
+    let mut ratings = [None; Board::ALL.len()];
+    ratings[Board::Cero as usize] = Some(0);
+    ratings[Board::Pegi as usize] = Some(0);
     assert_eq!(
         titles,
         [Title {
@@ -43,6 +48,8 @@ fn application() {
                 .iter()
                 .map(|(language, name)| (*language, name.to_string()))
                 .collect(),
+            languages: vec![Language::BritishEnglish, Language::Japanese],
+            ratings,
             display_version: Some("1.0.0".into()),
         }]
     );
@@ -62,6 +69,8 @@ fn patch_and_add_on() {
             version: 0x20000,
             title_type: PATCH,
             nacp: Some((&[(Language::Japanese, "テストゲーム")], "1.0.2")),
+            languages: &[],
+            rated: &[],
         },
     );
     let add_on = write(
@@ -73,6 +82,8 @@ fn patch_and_add_on() {
             version: 0x10000,
             title_type: ADD_ON_CONTENT,
             nacp: None,
+            languages: &[],
+            rated: &[],
         },
     );
 
@@ -103,6 +114,8 @@ fn nsz_as_its_nsp() {
             version: 0,
             title_type: APPLICATION,
             nacp: Some((NAMES, "1.0.0")),
+            languages: &[],
+            rated: &[],
         },
     );
     let nsz_path = dir.path().join("game.nsz");
@@ -187,6 +200,8 @@ fn wrong_keys() {
             version: 0,
             title_type: APPLICATION,
             nacp: Some((NAMES, "1.0.0")),
+            languages: &[],
+            rated: &[],
         },
     );
     let other = nsz_rs::keys::Keys::from_str(
@@ -203,6 +218,8 @@ const GAME: switch::Title = switch::Title {
     version: 0,
     title_type: APPLICATION,
     nacp: Some((NAMES, "1.0.0")),
+    languages: &[],
+    rated: &[],
 };
 
 #[test]
@@ -232,6 +249,8 @@ fn xci_with_its_update() {
         version: 0x10000,
         title_type: PATCH,
         nacp: Some((NAMES, "1.0.1")),
+        languages: &[],
+        rated: &[],
     };
     std::fs::write(&path, xci_of(&[GAME, update], false)).unwrap();
     let kinds: Vec<Kind> = describe(&path, &keys())

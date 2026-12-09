@@ -17,6 +17,8 @@ async fn test() {
         version,
         title_type: PATCH,
         nacp: Some((names, display_version)),
+        languages: &[],
+        rated: &[],
     };
     std::fs::write(
         system_directory.join("test game [0100000000010000][v0].xci"),
@@ -28,6 +30,8 @@ async fn test() {
                     version: 0,
                     title_type: APPLICATION,
                     nacp: Some((names, "1.0.0")),
+                    languages: &[],
+                    rated: &[],
                 },
                 update(0x10000, "1.0.1"),
             ],

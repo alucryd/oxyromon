@@ -16,6 +16,8 @@ async fn test() {
             version: 0,
             title_type: APPLICATION,
             nacp: None,
+            languages: &[],
+            rated: &[],
         }),
     )
     .unwrap();

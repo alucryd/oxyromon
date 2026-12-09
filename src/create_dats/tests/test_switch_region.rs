@@ -16,6 +16,8 @@ async fn test() {
         version: 0,
         title_type: APPLICATION,
         nacp: Some((&[(Language::AmericanEnglish, "Test Game")], "1.0.0")),
+        languages: &[],
+        rated: &[],
     };
     std::fs::write(system_directory.join("game (USA, Europe).nsp"), nsp(&title)).unwrap();
     // and its update, named after another region

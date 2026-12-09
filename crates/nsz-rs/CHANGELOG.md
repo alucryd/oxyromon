@@ -3,6 +3,7 @@
 ## Features
 
 - `describe` reads what an NSP, NSZ, XCI or XCZ holds, a game card's titles from its secure partition, with or without its key area in front: each title's id, its application's id, version and kind (application, patch or add-on) from its CNMT, and an application's or a patch's names per language and display version from the NACP in its control NCA
+- `describe` also reports each application's and patch's supported languages and age ratings per board, from its NACP, which `format::nacp` parses
 - `format::romfs` finds a file of a RomFS's root directory, `format::nacp` parses a NACP, and `format::xci` reads a game card's HFS0 partitions
 
 ## Changes

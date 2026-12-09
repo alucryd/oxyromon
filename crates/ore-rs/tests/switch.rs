@@ -23,6 +23,8 @@ const GAME: switch::Title = switch::Title {
     version: 0,
     title_type: APPLICATION,
     nacp: Some((NAMES, "1.0.0")),
+    languages: &[],
+    rated: &[],
 };
 
 fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {

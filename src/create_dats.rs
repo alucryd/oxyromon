@@ -15,6 +15,7 @@ use clap::{Arg, ArgMatches, Command};
 use indicatif::ProgressBar;
 use md5::Md5;
 use nsz_rs::describe::{Kind, Title, describe};
+use nsz_rs::format::nacp::{Board, Language};
 use nsz_rs::keys::Keys;
 use quick_xml::se;
 use serde::Serialize;
@@ -439,8 +440,6 @@ async fn switch_title(
     }
 }
 
-/// A Switch title's name made fit for a file name, as No-Intro writes them:
-/// "Title: Subtitle" as "Title - Subtitle".
 /// A No-Intro name's region tag, as ` (USA, Europe)`, or nothing.
 fn region_suffix(name: &str) -> String {
     let Ok(tokens) = NoIntroName::try_parse(name) else {
@@ -457,6 +456,83 @@ fn region_suffix(name: &str) -> String {
         .unwrap_or_default()
 }
 
+/// A Switch title's region tag, as ` (USA, Europe)`, from the boards that
+/// rated it, or nothing: a title is region-free, but its ratings tell where
+/// it was sold. Rated in Japan, the USA and Europe, it is the World's.
+fn ratings_region(title: &Title) -> String {
+    let rated = |boards: &[Board]| {
+        boards
+            .iter()
+            .any(|&board| title.ratings[board as usize].is_some())
+    };
+    let japan = rated(&[Board::Cero]);
+    let usa = rated(&[Board::Esrb]);
+    let europe = rated(&[
+        Board::Pegi,
+        Board::PegiPortugal,
+        Board::PegiBbfc,
+        Board::Usk,
+    ]);
+    if japan && usa && europe {
+        return " (World)".to_string();
+    }
+    let markets = [
+        (usa, "USA"),
+        (europe, "Europe"),
+        (japan, "Japan"),
+        (rated(&[Board::GracGcrb]), "Korea"),
+        (rated(&[Board::Gsrmr]), "Taiwan"),
+    ];
+    // the boards of smaller markets only when no main one rated it
+    let markets = match markets.iter().any(|&(rated, _)| rated) {
+        true => markets.to_vec(),
+        false => vec![
+            (rated(&[Board::Acb, Board::Oflc]), "Australia"),
+            (rated(&[Board::ClassInd]), "Brazil"),
+            (rated(&[Board::Russian]), "Russia"),
+        ],
+    };
+    let regions: Vec<&str> = markets
+        .into_iter()
+        .filter_map(|(rated, region)| rated.then_some(region))
+        .collect();
+    match regions.is_empty() {
+        true => String::new(),
+        false => format!(" ({})", regions.join(", ")),
+    }
+}
+
+/// A Switch title's language tag, as ` (En,Fr,De)`, from the languages it
+/// supports, in No-Intro's order; nothing for one language or none, which
+/// No-Intro leaves to the region.
+fn languages_tag(title: &Title) -> String {
+    let code = |language: &Language| match language {
+        Language::AmericanEnglish | Language::BritishEnglish => "En",
+        Language::Japanese => "Ja",
+        Language::French | Language::CanadianFrench => "Fr",
+        Language::German => "De",
+        Language::LatinAmericanSpanish | Language::Spanish => "Es",
+        Language::Italian => "It",
+        Language::Dutch => "Nl",
+        Language::Portuguese | Language::BrazilianPortuguese => "Pt",
+        Language::Russian => "Ru",
+        Language::Korean => "Ko",
+        Language::TraditionalChinese | Language::SimplifiedChinese => "Zh",
+    };
+    let codes: Vec<&str> = [
+        "En", "Ja", "Fr", "De", "Es", "It", "Nl", "Pt", "Ru", "Ko", "Zh",
+    ]
+    .into_iter()
+    .filter(|&c| title.languages.iter().any(|language| code(language) == c))
+    .collect();
+    match codes.len() {
+        0 | 1 => String::new(),
+        _ => format!(" ({})", codes.join(",")),
+    }
+}
+
+/// A Switch title's name made fit for a file name, as No-Intro writes them:
+/// "Title: Subtitle" as "Title - Subtitle".
 fn switch_name(name: &str) -> String {
     name.replace(": ", " - ")
         .replace(':', "-")
@@ -477,13 +553,18 @@ fn switch_games_xml(
     progress_bar: &ProgressBar,
     switch_games: Vec<(String, RomXml, Option<Title>)>,
 ) -> [Vec<GameXml>; 3] {
-    // each base game's title name, the first file's as below
-    let mut names: HashMap<u64, String> = HashMap::new();
+    // each base game's title name, region and languages from its ratings and
+    // NACP, the first file's as below: a DLC has no NACP of its own
+    let mut names: HashMap<u64, (String, String, String)> = HashMap::new();
     for (_, _, title) in &switch_games {
         if let Some(title) = title.as_ref().filter(|t| t.kind == Kind::Application)
             && let Some(name) = title.name().map(switch_name)
         {
-            names.entry(title.title_id).or_insert(name);
+            names.entry(title.title_id).or_insert((
+                name,
+                ratings_region(title),
+                languages_tag(title),
+            ));
         }
     }
     // base games, updates and DLC
@@ -495,14 +576,28 @@ fn switch_games_xml(
         };
         let serial = format!("{:016X}", title.title_id);
         let version = title.version.to_string();
-        // the title's own name has no region: keep the file name's, after the
-        // title ID, where a No-Intro name parser still finds it
+        // the title's own name has no region: keep the file name's, else
+        // the one its ratings tell, after the title ID, where a No-Intro name
+        // parser still finds it
+        let game = names.get(&title.application_id);
         let (name, region) = match title
             .name()
-            .map(switch_name)
-            .or_else(|| names.get(&title.application_id).cloned())
+            .map(|name| {
+                (
+                    switch_name(name),
+                    ratings_region(&title),
+                    languages_tag(&title),
+                )
+            })
+            .or_else(|| game.cloned())
         {
-            Some(name) => (name, region_suffix(&file_name)),
+            Some((name, rated_region, languages)) => {
+                let region = match region_suffix(&file_name) {
+                    region if region.is_empty() => rated_region,
+                    region => region,
+                };
+                (name, format!("{region}{languages}"))
+            }
             None => (file_name.clone(), String::new()),
         };
         let (name, list) = match title.kind {
