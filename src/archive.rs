@@ -5,16 +5,19 @@ use super::model::*;
 use super::progress::*;
 use super::util::*;
 use anyhow::{Context, Result, bail};
+use digest::Digest;
 use indicatif::ProgressBar;
+use md5::Md5;
 use sevenz_rust2::encoder_options::{Lzma2Options, ZstandardOptions};
 use sevenz_rust2::{
     Archive, ArchiveEntry, ArchiveWriter, BlockDecoder, EncoderConfiguration, EncoderMethod,
     Password, SourceReader,
 };
+use sha1::Sha1;
 use sqlx::SqliteConnection;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io;
+use std::io::{self, Read};
 use std::iter::zip;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -192,6 +195,25 @@ impl Size for ArchiveRomfile {
     }
 }
 
+impl ArchiveRomfile {
+    async fn hash_zip_entry(
+        &self,
+        progress_bar: &ProgressBar,
+        action: &str,
+    ) -> Result<ZipEntryHash> {
+        start_action(progress_bar, Some(action));
+        let result = hash_zip_entries(&self.romfile.path, Some(&[self.path.as_str()])).await;
+        stop_action(progress_bar);
+        result?.into_iter().next().with_context(|| {
+            format!(
+                "Failed to find \"{}\" in \"{}\"",
+                self.path,
+                self.romfile.path.display()
+            )
+        })
+    }
+}
+
 impl HashAndSize for ArchiveRomfile {
     async fn get_hash_and_size(
         &self,
@@ -203,6 +225,19 @@ impl HashAndSize for ArchiveRomfile {
     ) -> Result<(String, u64)> {
         if hash_algorithm == &HashAlgorithm::Crc && !self.crc.is_empty() && self.size > 0 {
             Ok((self.crc.clone(), self.size))
+        } else if self.archive_type == ArchiveType::Zip {
+            let entry = self
+                .hash_zip_entry(
+                    progress_bar,
+                    &format!("Computing {} ({}/{})", hash_algorithm, position, total),
+                )
+                .await?;
+            let hash = match hash_algorithm {
+                HashAlgorithm::Crc => entry.crc,
+                HashAlgorithm::Md5 => entry.md5,
+                HashAlgorithm::Sha1 => entry.sha1,
+            };
+            Ok((hash, entry.size))
         } else {
             let tmp_directory = create_tmp_directory(connection).await?;
             let (hash, size) = self
@@ -227,6 +262,23 @@ impl Check for ArchiveRomfile {
             progress_bar,
             &format!("Checking \"{}\" ({})", self.romfile, self.path),
         );
+        if self.archive_type == ArchiveType::Zip && header.is_none() {
+            let rom = roms.first().context("No ROM to check")?;
+            get_hash_algorithm(rom)?;
+            let entry = self
+                .hash_zip_entry(progress_bar, "Checking archive")
+                .await?;
+            if rom.crc.is_some() {
+                compare_hash_and_size(rom, &entry.crc, entry.size, &HashAlgorithm::Crc)?;
+            }
+            if rom.md5.is_some() {
+                compare_hash_and_size(rom, &entry.md5, entry.size, &HashAlgorithm::Md5)?;
+            }
+            if rom.sha1.is_some() {
+                compare_hash_and_size(rom, &entry.sha1, entry.size, &HashAlgorithm::Sha1)?;
+            }
+            return Ok(());
+        }
         let tmp_directory = create_tmp_directory(connection).await?;
         let common_romfile = self.to_common(progress_bar, &tmp_directory).await?;
         common_romfile
@@ -544,6 +596,112 @@ pub fn rom_matches_hashes(
     true
 }
 
+/// Decompressed size and hashes of a single ZIP member computed in one
+/// streaming pass without extracting to disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ZipEntryHash {
+    pub path: String,
+    pub size: u64,
+    pub crc: String,
+    pub md5: String,
+    pub sha1: String,
+}
+
+/// Stream-decompress non-directory members of a ZIP archive once in memory and
+/// compute their exact decompressed size, CRC32, MD5, and SHA1 without writing
+/// any temporary files. Results are returned in archive entry order. When
+/// `names` is `Some`, only the named members are decompressed and hashed;
+/// absent names and directory entries are omitted.
+pub async fn hash_zip_entries<P: AsRef<Path>>(
+    path: P,
+    names: Option<&[&str]>,
+) -> Result<Vec<ZipEntryHash>> {
+    let path = path.as_ref().to_path_buf();
+    let names: Option<Vec<String>> =
+        names.map(|list| list.iter().map(|s| (*s).to_string()).collect());
+    spawn_blocking(move || {
+        let mut archive = open_zip(&path)?;
+        let indices: Vec<usize> = match names.as_ref() {
+            Some(list) => {
+                let mut found: Vec<usize> = list
+                    .iter()
+                    .filter_map(|name| archive.index_for_name(name))
+                    .collect();
+                found.sort_unstable();
+                found.dedup();
+                found
+            }
+            None => (0..archive.len()).collect(),
+        };
+        let mut results = Vec::with_capacity(indices.len());
+        let mut buffer = vec![0u8; 64 * 1024];
+
+        for index in indices {
+            let mut entry = archive.by_index(index)?;
+            if entry.is_dir() {
+                continue;
+            }
+            let entry_name = entry.name()?.into_owned();
+            let expected_size = entry.size();
+            let expected_crc = entry.crc32();
+
+            let mut crc_hasher = crc32fast::Hasher::new();
+            let mut md5_hasher = Md5::new();
+            let mut sha1_hasher = Sha1::new();
+            let mut computed_size: u64 = 0;
+
+            loop {
+                let n = match entry.read(&mut buffer) {
+                    Ok(n) => n,
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(err) => {
+                        return Err(err).with_context(|| {
+                            format!(
+                                "Failed to read zip entry \"{}\" in \"{}\"",
+                                entry_name,
+                                path.display()
+                            )
+                        });
+                    }
+                };
+                if n == 0 {
+                    break;
+                }
+                let chunk = &buffer[..n];
+                crc_hasher.update(chunk);
+                md5_hasher.update(chunk);
+                sha1_hasher.update(chunk);
+                computed_size += n as u64;
+            }
+
+            let computed_crc = crc_hasher.finalize();
+            if computed_size != expected_size || computed_crc != expected_crc {
+                bail!(
+                    "Corrupt zip entry \"{}\" in \"{}\": expected size {} / CRC {:08x}, got size {} / CRC {:08x}",
+                    entry_name,
+                    path.display(),
+                    expected_size,
+                    expected_crc,
+                    computed_size,
+                    computed_crc
+                );
+            }
+
+            results.push(ZipEntryHash {
+                path: entry_name,
+                size: computed_size,
+                crc: format!("{:08x}", computed_crc),
+                md5: to_hex(&md5_hasher.finalize()),
+                sha1: to_hex(&sha1_hasher.finalize()),
+            });
+        }
+
+        Ok(results)
+    })
+    .await
+    .context("Archive task failed")?
+}
+
 /// The entries holding `rom`, its exact name first. Several can match in a
 /// merged set, which then tells them apart by size and CRC.
 pub fn rom_entries(entries: &[(String, u64, String)], rom: &Rom) -> Vec<(String, u64, String)> {
@@ -590,8 +748,8 @@ impl ArchiveHashCache {
     }
 }
 
-/// Extract and hash an archive member once, reusing `cache` when it already
-/// holds every requested digest.
+/// Hash an archive member once, streaming a ZIP member and extracting any
+/// other, reusing `cache` when it already holds every requested digest.
 #[allow(clippy::too_many_arguments)]
 pub async fn hash_archive_entry<P: AsRef<Path>>(
     connection: &mut SqliteConnection,
@@ -630,18 +788,30 @@ pub async fn hash_archive_entry<P: AsRef<Path>>(
         size: *size,
         crc: crc.clone(),
     };
-    let tmp_directory = create_tmp_directory(connection).await?;
-    let extracted = archive_romfile
-        .to_common(progress_bar, &tmp_directory)
-        .await?;
-    let mut hashes = hash_file_multi(
-        &extracted.path,
-        progress_bar,
-        compute_crc,
-        compute_md5,
-        compute_sha1,
-    )
-    .await?;
+    let mut hashes = if archive_romfile.archive_type == ArchiveType::Zip {
+        let streamed = archive_romfile
+            .hash_zip_entry(progress_bar, "Computing hashes")
+            .await?;
+        FileHashes {
+            size: streamed.size,
+            crc: compute_crc.then_some(streamed.crc),
+            md5: compute_md5.then_some(streamed.md5),
+            sha1: compute_sha1.then_some(streamed.sha1),
+        }
+    } else {
+        let tmp_directory = create_tmp_directory(connection).await?;
+        let extracted = archive_romfile
+            .to_common(progress_bar, &tmp_directory)
+            .await?;
+        hash_file_multi(
+            &extracted.path,
+            progress_bar,
+            compute_crc,
+            compute_md5,
+            compute_sha1,
+        )
+        .await?
+    };
 
     if let Some(cache) = cache {
         if let Some(existing) = cache.hashes.get(entry_path) {
