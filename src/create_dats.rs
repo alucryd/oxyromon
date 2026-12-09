@@ -486,10 +486,11 @@ fn switch_games_xml(
             names.entry(title.title_id).or_insert(name);
         }
     }
-    let [mut games, mut updates, mut dlcs]: [Vec<GameXml>; 3] = Default::default();
+    // base games, updates and DLC
+    let mut lists: [Vec<GameXml>; 3] = Default::default();
     for (file_name, rom, title) in switch_games {
         let Some(title) = title else {
-            games.push(game_xml(file_name, vec![rom]));
+            lists[0].push(game_xml(file_name, vec![rom]));
             continue;
         };
         let serial = format!("{:016X}", title.title_id);
@@ -504,21 +505,19 @@ fn switch_games_xml(
             Some(name) => (name, region_suffix(&file_name)),
             None => (file_name.clone(), String::new()),
         };
-        let name = match title.kind {
-            Kind::Application => format!("{name} [{serial}]{region}"),
-            Kind::Patch => format!(
-                "{name} [{serial}]{region} (Update) (v{})",
-                title.display_version.clone().unwrap_or(version.clone())
+        let (name, list) = match title.kind {
+            Kind::Application => (format!("{name} [{serial}]{region}"), 0),
+            Kind::Patch => (
+                format!(
+                    "{name} [{serial}]{region} (Update) (v{})",
+                    title.display_version.clone().unwrap_or(version.clone())
+                ),
+                1,
             ),
-            Kind::AddOnContent => format!("{name} [{serial}]{region} (DLC)"),
+            Kind::AddOnContent => (format!("{name} [{serial}]{region} (DLC)"), 2),
         };
         // two dumps of one title, versions apart or not, would share a name
-        if games
-            .iter()
-            .chain(&updates)
-            .chain(&dlcs)
-            .any(|game| game.name == name)
-        {
+        if lists.iter().flatten().any(|game| game.name == name) {
             print_warning(
                 progress_bar,
                 &format!(
@@ -526,20 +525,15 @@ fn switch_games_xml(
                     rom.name
                 ),
             );
-            games.push(game_xml(file_name, vec![rom]));
+            lists[list].push(game_xml(file_name, vec![rom]));
             continue;
         }
-        let list = match title.kind {
-            Kind::Application => &mut games,
-            Kind::Patch => &mut updates,
-            Kind::AddOnContent => &mut dlcs,
-        };
         let mut game = game_xml(name, vec![rom]);
         game.version = Some(version);
         game.serials = vec![serial];
-        list.push(game);
+        lists[list].push(game);
     }
-    [games, updates, dlcs]
+    lists
 }
 
 /// A lossless WUA's disc as a ROM named `name`, from what the WUA keeps.
