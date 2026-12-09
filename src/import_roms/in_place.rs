@@ -1,4 +1,4 @@
-use crate::archive::{entry_matches, hash_zip_entries, rom_matches_hashes};
+use crate::archive::{entry_matches, hash_zip_entries, parse_archive_entries, rom_matches_hashes};
 use crate::common::*;
 use crate::database::*;
 use crate::model::*;
@@ -192,17 +192,26 @@ pub(super) async fn import_archive_in_place(
         }
     }
 
+    // check-roms would move the whole ZIP to the trash
+    if let Some((name, _, _)) = parse_archive_entries(&romfile.path)
+        .await?
+        .into_iter()
+        .find(|(name, _, _)| !is_safe_relative_name(name))
+    {
+        print_warning(
+            progress_bar,
+            &format!(
+                "Skipping \"{}\": unsafe archive member \"{}\"",
+                romfile.path.display(),
+                name
+            ),
+        );
+        return Ok((system_ids, game_ids));
+    }
     let entries = hash_zip_entries(&romfile.path, None).await?;
 
     let mut matches_by_rom: HashMap<usize, Vec<usize>> = HashMap::new();
     for (entry_idx, entry) in entries.iter().enumerate() {
-        if !is_safe_relative_name(&entry.path) {
-            print_warning(
-                progress_bar,
-                &format!("Skipping unsafe archive member \"{}\"", entry.path),
-            );
-            continue;
-        }
         let name = entry.path.as_str();
 
         let mut scoped_candidates: Vec<usize> = if let Some((dir, rest)) = name.split_once('/')

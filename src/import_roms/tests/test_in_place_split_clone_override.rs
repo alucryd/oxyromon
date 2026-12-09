@@ -2,9 +2,9 @@ use super::merged_fixture::*;
 use super::*;
 use crate::test_support::TestEnv;
 
-/// Split parent and clone ZIPs adopt in place and keep the system Split, unsafe
-/// member paths skipped; a merged parent ZIP replacing them takes over the
-/// clone's ROMs only with `--force`, which switches the system to Merged.
+/// Split parent and clone ZIPs adopt in place and keep the system Split; a
+/// merged parent ZIP replacing them takes over the clone's ROMs only with
+/// `--force`, which switches the system to Merged.
 #[tokio::test]
 async fn test() {
     let mut env = TestEnv::new().await;
@@ -15,18 +15,13 @@ async fn test() {
     let system = env.system().await;
 
     // 1. Adopting a split-only parent.zip + standalone clone_sub.zip (with bundled
-    //    inherited/BIOS/unsafe members) keeps Merging::Split.
+    //    inherited/BIOS members) keeps Merging::Split.
     let parent_zip = env.rom_directory.join("parent.zip");
     let clone_zip = env.rom_directory.join("clone_sub.zip");
     let bios_zip = env.rom_directory.join("bios.zip");
     write_zstd_zip(
         &parent_zip,
-        &[
-            ("shared.rom", SHARED_ROM),
-            ("prog.rom", PARENT_PROG_ROM),
-            ("../evil.rom", PARENT_PROG_ROM),
-            ("/abs.rom", SHARED_ROM),
-        ],
+        &[("shared.rom", SHARED_ROM), ("prog.rom", PARENT_PROG_ROM)],
     );
     write_zstd_zip(
         &clone_zip,
