@@ -16,7 +16,11 @@ Otherwise, use original, uncompressed files if you plan to import the DAT and th
 
 A Switch NSP, NSZ or XCI is named after the title it holds, read with your Switch [keys](../keys.md), which helps when No-Intro's Switch DAT is out of reach.
 An XCI is named after the game on its card, even when the card carries an update too.
-A game is `<Name> [<title ID>]`, its name in American English, else British English, else the first language it has, written `Title - Subtitle` where the game writes `Title: Subtitle`, followed by the region tag of its file's name, as in `(USA, Europe)`, if it has one, which sorting reads.
+A game is `<Name> [<title ID>]`, its name in American English, else British English, else the first language it has, written `Title - Subtitle` where the game writes `Title: Subtitle`, followed by the region tag of its file's name, as in `(USA, Europe)`, which sorting reads.
+A file name without one takes the regions whose boards rated the game, as its NACP lists them: `(World)` when rated in Japan, the USA and Europe, otherwise the markets that rated it, `USA` for the ESRB, `Europe` for PEGI, PEGI Portugal, the USK or the BBFC, `Japan` for CERO, `Korea` and `Taiwan`, or else `Australia`, `Brazil` or `Russia`.
+This is a guess: a game sold on separate regional cards under one title ID still reads as `(World)`, and a game its NACP leaves unrated in a market it was sold in does not name that market.
+A game supporting several languages then takes a language tag, as in `(En,Ja,Fr)`, which the 1G1R language ranking reads.
+An update or a DLC whose file name has no region tag takes its game's region, whichever way the game got it, and a DLC, which has no NACP, its game's languages too.
 An update adds `(Update) (v<version>)` and a DLC `(DLC)`, taking the name of its game.
 Each game's serial is its title ID and its version the title's version number.
 Updates and DLC go in DATs of their own, `<System> (Updates)` and `<System> (DLC)`, as No-Intro lists them for other systems, each imported as a system of its own: 1G1R keeps every update and DLC, as it keeps the base game in its own system.

@@ -10,7 +10,7 @@ use std::path::Path;
 
 use crate::error::Result;
 use crate::format::cnmt::{self, TITLE_ADD_ON_CONTENT, TITLE_APPLICATION, TITLE_PATCH};
-use crate::format::nacp::{Language, Nacp};
+use crate::format::nacp::{Board, Language, Nacp};
 use crate::format::{nca, romfs, xci};
 use crate::keys::Keys;
 use crate::pipeline::{
@@ -38,6 +38,11 @@ pub struct Title {
     /// Its names, in the NACP's language order; none for an add-on, which
     /// has no NACP.
     pub names: Vec<(Language, String)>,
+    /// The languages it supports; none for an add-on.
+    pub languages: Vec<Language>,
+    /// The age each rating board gave it, in [`Board`] order; all `None` for
+    /// an add-on.
+    pub ratings: [Option<u8>; Board::ALL.len()],
     pub display_version: Option<String>,
 }
 
@@ -109,9 +114,14 @@ pub fn describe(path: &Path, keys: &Keys) -> Result<Vec<Title>> {
                 }
             }
         }
-        let (names, display_version) = match nacp {
-            Some(nacp) => (nacp.names, nacp.display_version),
-            None => (vec![], None),
+        let (names, languages, ratings, display_version) = match nacp {
+            Some(nacp) => (
+                nacp.names,
+                nacp.languages,
+                nacp.ratings,
+                nacp.display_version,
+            ),
+            None => (vec![], vec![], [None; Board::ALL.len()], None),
         };
         titles.push(Title {
             title_id: u64::from_str_radix(&cnmt.title_id, 16).unwrap_or_default(),
@@ -119,6 +129,8 @@ pub fn describe(path: &Path, keys: &Keys) -> Result<Vec<Title>> {
             version: cnmt.version,
             kind,
             names,
+            languages,
+            ratings,
             display_version,
         });
     }

@@ -5,7 +5,7 @@
 //! with nsz-rs's own crypto.
 
 use nsz_rs::crypto::{ctr, ecb, xtsn};
-pub use nsz_rs::format::nacp::Language;
+pub use nsz_rs::format::nacp::{Board, Language};
 use nsz_rs::format::{nca, pfs0};
 use nsz_rs::keys::Keys;
 use sha2::{Digest, Sha256};
@@ -42,6 +42,10 @@ pub struct Title<'a> {
     /// Names per language and display version, for its NACP; an add-on has
     /// none.
     pub nacp: Option<(&'a [(Language, &'a str)], &'a str)>,
+    /// The languages its NACP supports.
+    pub languages: &'a [Language],
+    /// The boards that rated it in its NACP, at age 0; the others did not.
+    pub rated: &'a [Board],
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -170,7 +174,7 @@ fn title_members(keys: &Keys, title: &Title, i: u8, ticketed: bool) -> Vec<(Stri
             false => [0; 16],
         };
         let title_key = [0x5A; 16];
-        let romfs = romfs(&nacp(names, display_version));
+        let romfs = romfs(&nacp(names, title.languages, title.rated, display_version));
         // the RomFS behind a level of hashes, as the IVFC's last level
         let mut plain = vec![0u8; 0x200];
         plain.extend_from_slice(&romfs);
@@ -238,11 +242,24 @@ fn rights_id(title_id: u64) -> [u8; 16] {
 }
 
 /// A 0x4000-byte NACP.
-fn nacp(names: &[(Language, &str)], display_version: &str) -> Vec<u8> {
+fn nacp(
+    names: &[(Language, &str)],
+    languages: &[Language],
+    rated: &[Board],
+    display_version: &str,
+) -> Vec<u8> {
     let mut nacp = vec![0u8; 0x4000];
     for (language, name) in names {
         let index = Language::ALL.iter().position(|l| l == language).unwrap();
         nacp[index * 0x300..index * 0x300 + name.len()].copy_from_slice(name.as_bytes());
+    }
+    let flags = languages.iter().fold(0u32, |flags, language| {
+        flags | 1 << Language::ALL.iter().position(|l| l == language).unwrap()
+    });
+    nacp[0x302C..0x3030].copy_from_slice(&flags.to_le_bytes());
+    // 0xFF, -1, where a board did not rate it
+    for (i, board) in Board::ALL.iter().enumerate() {
+        nacp[0x3040 + i] = if rated.contains(board) { 0 } else { 0xFF };
     }
     nacp[0x3060..0x3060 + display_version.len()].copy_from_slice(display_version.as_bytes());
     nacp

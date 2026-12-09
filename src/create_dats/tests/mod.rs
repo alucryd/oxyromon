@@ -10,6 +10,7 @@ mod test_switch_duplicate_update;
 mod test_switch_name;
 mod test_switch_no_keys;
 mod test_switch_nsz;
+mod test_switch_ratings;
 mod test_switch_region;
 mod test_switch_several_titles;
 mod test_switch_xci;

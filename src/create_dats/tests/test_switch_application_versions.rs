@@ -19,6 +19,8 @@ async fn test() {
                 version,
                 title_type: APPLICATION,
                 nacp: Some((names, "1.0.0")),
+                languages: &[],
+                rated: &[],
             }),
         )
         .unwrap();

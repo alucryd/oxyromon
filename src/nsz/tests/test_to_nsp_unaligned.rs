@@ -17,6 +17,8 @@ async fn test() {
         version: 0,
         title_type: APPLICATION,
         nacp: Some((&[(Language::AmericanEnglish, "Test Game")], "1.0.0")),
+        languages: &[],
+        rated: &[],
     });
     let first_offset = 0x10
         + u32::from_le_bytes(nsp_bytes[4..8].try_into().unwrap()) as usize * 0x18

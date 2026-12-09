@@ -21,6 +21,8 @@ async fn test() {
             version: 0,
             title_type: APPLICATION,
             nacp: Some((&[(Language::AmericanEnglish, "Test Game")], "1.0.0")),
+            languages: &[],
+            rated: &[],
         }),
     )
     .unwrap();
