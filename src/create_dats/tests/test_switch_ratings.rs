@@ -88,6 +88,13 @@ async fn test() {
         ..west
     };
     std::fs::write(system_directory.join("named (Japan).nsp"), nsp(&named)).unwrap();
+    // and another dump of it, a version apart, whose file name says nothing
+    let named_again = switch::Title {
+        version: 1,
+        rated: &[Board::Cero, Board::Esrb, Board::Pegi],
+        ..named
+    };
+    std::fs::write(system_directory.join("named again.nsp"), nsp(&named_again)).unwrap();
     // and its update and DLC, whose file names say nothing
     let named_update = switch::Title {
         title_id: 0x0100_0000_0004_0800,
@@ -190,6 +197,12 @@ async fn test() {
     assert_eq!(
         game("Test Game [0100000000040000]").name,
         "Test Game [0100000000040000] (Japan)"
+    );
+    // another dump of the game keeps its own ratings' region
+    assert!(
+        games
+            .iter()
+            .any(|game| game.name == "Test Game [0100000000040000] (World)")
     );
     // its update and DLC follow the game's region, not their ratings'
     assert!(

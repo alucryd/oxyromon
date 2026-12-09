@@ -579,16 +579,17 @@ fn switch_games_xml(
         };
         let serial = format!("{:016X}", title.title_id);
         let version = title.version.to_string();
-        // the title's own name has no region: keep the file name's, else its
-        // game's, else the one its ratings tell, after the title ID, where a
-        // No-Intro name parser still finds it
+        // the title's own name has no region: keep the file name's, else, for
+        // an update, its game's, else the one its ratings tell, after the
+        // title ID, where a No-Intro name parser still finds it; a base game
+        // is its own game, whose cached region may be another dump's
         let game = names.get(&title.application_id);
         let (name, region) = match title
             .name()
             .map(|name| {
                 let region = match game {
-                    Some((_, region, _)) => region.clone(),
-                    None => ratings_region(&title),
+                    Some((_, region, _)) if title.kind != Kind::Application => region.clone(),
+                    _ => ratings_region(&title),
                 };
                 (switch_name(name), region, languages_tag(&title))
             })
