@@ -269,7 +269,7 @@ pub(super) async fn import_archive_in_place(
                     )
             });
             if is_inherited_or_bios {
-                print_info(
+                print_skip(
                     progress_bar,
                     &format!("Skipping inherited/BIOS member \"{}\"", entry.path),
                 );

@@ -559,7 +559,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
     let size = romfile.get_size(&mut transaction, progress_bar).await?;
     if size == 0 {
         if in_place.is_some() {
-            print_warning(progress_bar, "Empty file, skipping");
+            print_skip(progress_bar, "Empty file, skipping");
         } else {
             print_skip(progress_bar, "Empty file, deleting");
             romfile.delete(progress_bar, false).await?;
@@ -600,7 +600,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
         let has_lowercase_zip_ext =
             romfile.path.extension().and_then(|ext| ext.to_str()) == Some(ZIP_EXTENSION);
         if !is_zip_content || !has_lowercase_zip_ext {
-            print_warning(progress_bar, "Skipping non-ZIP file in --in-place mode");
+            print_skip(progress_bar, "Skipping non-ZIP file in --in-place mode");
             return Ok((system_ids, game_ids));
         }
         let target_system = system.expect("--in-place requires a target arcade system");
