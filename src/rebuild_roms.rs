@@ -243,13 +243,27 @@ async fn rebuild_system(
     sync_clone_stubs(connection, progress_bar, system, false).await?;
     update_split_games_completion_by_system_id(connection, system.id).await;
     let games = find_full_games_by_system_id(connection, system.id).await;
+    let mut all_games = find_games_by_system_id(connection, system.id).await;
+    let mut clones_by_parent: HashMap<i64, Vec<i64>> = HashMap::new();
+    for game in &all_games {
+        if let Some(parent_id) = game.parent_id {
+            clones_by_parent.entry(parent_id).or_default().push(game.id);
+        }
+    }
+    let lookup = ArchiveLookup {
+        clones_by_parent,
+        trash_directories: [
+            get_trash_directory(connection, Some(system)).await?,
+            get_trash_directory(connection, None).await?,
+        ],
+    };
 
     // A merged set is a split one with each clone's files in its parent's ZIP,
     // so the other strategies are reached through split.
     let mut current = Merging::from_i64(system.merging).context("Unknown merging strategy")?;
     if current == Merging::Merged && merging != Merging::Merged {
-        for game in find_games_by_system_id(connection, system.id).await {
-            unmerge_game(connection, progress_bar, system, &game).await?;
+        for game in &all_games {
+            unmerge_game(connection, progress_bar, system, game, &lookup).await?;
         }
         current = Merging::Split;
     }
@@ -263,14 +277,23 @@ async fn rebuild_system(
         && matches!(target, Merging::Split | Merging::NonMerged)
     {
         for game in &games {
-            trim_game(connection, progress_bar, system, game, target).await?;
+            trim_game(connection, progress_bar, system, game, target, &lookup).await?;
         }
     }
     if matches!(target, Merging::NonMerged | Merging::FullNonMerged) {
         let compression =
             get_archive_compression(connection, &ArchiveType::Zip, Some(system.id)).await;
         for game in &games {
-            expand_game(connection, progress_bar, system, game, target, &compression).await?;
+            expand_game(
+                connection,
+                progress_bar,
+                system,
+                game,
+                target,
+                &compression,
+                &lookup,
+            )
+            .await?;
         }
         for game in find_partial_games_by_system_id(connection, system.id).await {
             print_warning(
@@ -285,11 +308,10 @@ async fn rebuild_system(
 
     if merging == Merging::Merged {
         let mut skipped = 0;
-        let mut games = find_games_by_system_id(connection, system.id).await;
         // parents first, so a clone's file whose name its parent uses goes under `<clone>/`
-        games.sort_by_key(|game| game.parent_id.is_some());
-        for game in games {
-            if !merge_game(connection, progress_bar, system, &game).await? {
+        all_games.sort_by_key(|game| game.parent_id.is_some());
+        for game in &all_games {
+            if !merge_game(connection, progress_bar, system, game, &lookup).await? {
                 skipped += 1;
             }
         }
@@ -320,12 +342,13 @@ async fn expand_game(
     game: &Game,
     merging: Merging,
     compression: &ArchiveCompression,
+    lookup: &ArchiveLookup,
 ) -> Result<()> {
     print_subheader(progress_bar, &format!("Processing \"{}\"", game.name));
     let game_directory = get_system_directory(connection, system)
         .await?
         .join(&game.name);
-    let (_, archive_romfile) = find_game_archive(connection, system, game).await?;
+    let (_, archive_romfile) = find_game_archive(connection, system, game, lookup).await?;
     let mut roms = match merging {
         Merging::NonMerged => {
             find_roms_by_game_id_parents_no_parent_bioses(connection, game.id).await
@@ -382,9 +405,10 @@ async fn trim_game(
     system: &System,
     game: &Game,
     merging: Merging,
+    lookup: &ArchiveLookup,
 ) -> Result<()> {
     print_subheader(progress_bar, &format!("Processing \"{}\"", game.name));
-    let (_, romfile) = find_game_archive(connection, system, game).await?;
+    let (_, romfile) = find_game_archive(connection, system, game, lookup).await?;
     let roms = match merging {
         Merging::Split => find_roms_by_game_id_parents_only(connection, game.id).await,
         Merging::NonMerged => find_roms_by_game_id_parent_bioses_only(connection, game.id).await,
@@ -518,14 +542,89 @@ async fn add_rom(
     Ok(())
 }
 
-/// A game's ZIP and the romfile tracking it, if one does: the file is where
-/// that romfile resolves, which can be the global directory, else where the
-/// system's files go.
+async fn find_linked_game_zip(
+    connection: &mut SqliteConnection,
+    game: &Game,
+    roms: Vec<Rom>,
+    seen_ids: &mut HashSet<i64>,
+    trash_directories: &[PathBuf],
+) -> Result<Option<(PathBuf, Romfile)>> {
+    for rom in roms {
+        if rom.disk {
+            continue;
+        }
+        let Some(romfile_id) = rom.romfile_id else {
+            continue;
+        };
+        if !seen_ids.insert(romfile_id) {
+            continue;
+        }
+        let romfile = find_romfile_by_id(connection, romfile_id).await;
+        let common = romfile.as_common(connection).await?;
+        if trash_directories
+            .iter()
+            .any(|directory| common.path.starts_with(directory))
+        {
+            continue;
+        }
+        let is_game_zip = common.path.extension().and_then(|ext| ext.to_str())
+            == Some(ZIP_EXTENSION)
+            && common.path.file_stem().and_then(|stem| stem.to_str()) == Some(game.name.as_str());
+        if is_game_zip {
+            return Ok(Some((common.path, romfile)));
+        }
+    }
+    Ok(None)
+}
+
+/// What [`find_game_archive`] needs to know of a system, worked out once.
+struct ArchiveLookup {
+    clones_by_parent: HashMap<i64, Vec<i64>>,
+    trash_directories: [PathBuf; 2],
+}
+
+/// A game's ZIP and the romfile tracking it, if one does: first a ZIP named
+/// after the game that its own ROMs are linked to, wherever it is (a flat set
+/// adopted in place sits directly under `ROM_DIRECTORY`), then, for a parent,
+/// one that its clones' ROMs are linked to, and finally where the system's
+/// files go. A ZIP in the trash is never one.
 async fn find_game_archive(
     connection: &mut SqliteConnection,
     system: &System,
     game: &Game,
+    lookup: &ArchiveLookup,
 ) -> Result<(PathBuf, Option<Romfile>)> {
+    let mut seen_ids = HashSet::new();
+    let own_roms = find_roms_by_game_id_no_parents(connection, game.id).await;
+    if let Some((path, romfile)) = find_linked_game_zip(
+        connection,
+        game,
+        own_roms,
+        &mut seen_ids,
+        &lookup.trash_directories,
+    )
+    .await?
+    {
+        return Ok((path, Some(romfile)));
+    }
+    if game.parent_id.is_none()
+        && let Some(clone_ids) = lookup.clones_by_parent.get(&game.id)
+    {
+        for &clone_id in clone_ids {
+            let clone_roms = find_roms_by_game_id_no_parents(connection, clone_id).await;
+            if let Some((path, romfile)) = find_linked_game_zip(
+                connection,
+                game,
+                clone_roms,
+                &mut seen_ids,
+                &lookup.trash_directories,
+            )
+            .await?
+            {
+                return Ok((path, Some(romfile)));
+            }
+        }
+    }
     let path = get_system_directory(connection, system)
         .await?
         .join(format!("{}.{}", game.name, ZIP_EXTENSION));
@@ -566,6 +665,7 @@ async fn merge_game(
     progress_bar: &ProgressBar,
     system: &System,
     game: &Game,
+    lookup: &ArchiveLookup,
 ) -> Result<bool> {
     enum Destination {
         AlreadyPresent,
@@ -574,7 +674,8 @@ async fn merge_game(
 
     // a parent's archive is its own
     let parent = find_game_by_id(connection, game.parent_id.unwrap_or(game.id)).await;
-    let (parent_path, mut parent_romfile) = find_game_archive(connection, system, &parent).await?;
+    let (parent_path, mut parent_romfile) =
+        find_game_archive(connection, system, &parent, lookup).await?;
     let parent_romfile_id = parent_romfile.as_ref().map(|romfile| romfile.id);
     let roms: Vec<Rom> = find_roms_by_game_id_no_parents(connection, game.id)
         .await
@@ -616,6 +717,10 @@ async fn merge_game(
     }
     let tmp_directory = create_tmp_directory(connection).await?;
     let compression = get_archive_compression(connection, &ArchiveType::Zip, Some(system.id)).await;
+
+    if let Some(parent_dir) = parent_path.parent() {
+        create_directory(progress_bar, &parent_dir, true).await?;
+    }
 
     let mut entries: Vec<(String, u64, String)> = if parent_path.is_file() {
         CommonRomfile::from_path(&parent_path)?
@@ -750,12 +855,14 @@ async fn unmerge_game(
     progress_bar: &ProgressBar,
     system: &System,
     game: &Game,
+    lookup: &ArchiveLookup,
 ) -> Result<()> {
     let Some(parent_id) = game.parent_id else {
         return Ok(());
     };
     let parent = find_game_by_id(connection, parent_id).await;
-    let (parent_path, parent_romfile) = find_game_archive(connection, system, &parent).await?;
+    let (parent_path, parent_romfile) =
+        find_game_archive(connection, system, &parent, lookup).await?;
     let Some(parent_romfile) = parent_romfile else {
         return Ok(());
     };
@@ -769,7 +876,10 @@ async fn unmerge_game(
     }
     print_subheader(progress_bar, &format!("Processing \"{}\"", game.name));
 
-    let (game_path, mut game_romfile) = find_game_archive(connection, system, game).await?;
+    let (game_path, mut game_romfile) = find_game_archive(connection, system, game, lookup).await?;
+    if let Some(parent_dir) = game_path.parent() {
+        create_directory(progress_bar, &parent_dir, true).await?;
+    }
     let entries = CommonRomfile::from_path(&parent_path)?
         .parse_archive(progress_bar, None)
         .await?;

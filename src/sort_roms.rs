@@ -19,7 +19,7 @@ use shiratsu_naming::naming::{FlagType, TokenizedName};
 use shiratsu_naming::region::Region;
 use sqlx::sqlite::SqliteConnection;
 use std::cmp::{Ordering, Reverse};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::LazyLock;
@@ -679,6 +679,27 @@ async fn sort_system(
 
     let mut transaction = begin_transaction(connection).await;
 
+    let merged_parents = if matches!(
+        Merging::from_i64(system.merging),
+        Some(Merging::Merged | Merging::FullMerged)
+    ) {
+        Some(
+            MergedParentIndex::load(
+                &mut transaction,
+                &[
+                    &all_regions_games,
+                    &one_region_games,
+                    &incomplete_all_regions_games,
+                    &incomplete_one_region_games,
+                    &ignored_games,
+                ],
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+
     let mut changes = 0;
 
     // process all region games
@@ -696,6 +717,7 @@ async fn sort_system(
                 system,
                 game,
                 &romfiles_by_id,
+                merged_parents.as_ref(),
                 all_regions_subfolders,
             )
             .await?,
@@ -717,6 +739,7 @@ async fn sort_system(
                 system,
                 game,
                 &romfiles_by_id,
+                merged_parents.as_ref(),
                 one_regions_subfolders,
             )
             .await?,
@@ -738,6 +761,7 @@ async fn sort_system(
                 system,
                 game,
                 &romfiles_by_id,
+                merged_parents.as_ref(),
                 all_regions_subfolders,
             )
             .await?,
@@ -757,6 +781,7 @@ async fn sort_system(
                 system,
                 game,
                 &romfiles_by_id,
+                merged_parents.as_ref(),
                 one_regions_subfolders,
             )
             .await?,
@@ -772,8 +797,17 @@ async fn sort_system(
             game.sorting = Sorting::Ignored as i64;
             changes += 1;
         }
-        romfile_moves
-            .append(&mut sort_game(&mut transaction, system, game, &romfiles_by_id, &None).await?);
+        romfile_moves.append(
+            &mut sort_game(
+                &mut transaction,
+                system,
+                game,
+                &romfiles_by_id,
+                merged_parents.as_ref(),
+                &None,
+            )
+            .await?,
+        );
     }
 
     progress_bar.disable_steady_tick();
@@ -1020,11 +1054,79 @@ pub(crate) async fn sync_clone_stubs(
     Ok(())
 }
 
+/// Ancestor names and linked romfiles for a `Merged` system, so `sort_game`
+/// skips only archives that actually belong to a clone's parent and still sorts
+/// separate split clone archives.
+struct MergedParentIndex {
+    games: HashMap<i64, (String, Option<i64>)>,
+    parent_romfile_ids: HashMap<i64, HashSet<i64>>,
+}
+
+impl MergedParentIndex {
+    async fn load(connection: &mut SqliteConnection, game_lists: &[&[Game]]) -> Self {
+        let mut games: HashMap<i64, (String, Option<i64>)> = HashMap::new();
+        let mut parent_ids: HashSet<i64> = HashSet::new();
+        for list in game_lists {
+            for game in *list {
+                games.insert(game.id, (game.name.clone(), game.parent_id));
+                if let Some(parent_id) = game.parent_id {
+                    parent_ids.insert(parent_id);
+                }
+            }
+        }
+        let mut parent_romfile_ids: HashMap<i64, HashSet<i64>> = HashMap::new();
+        if !parent_ids.is_empty() {
+            let parent_ids: Vec<i64> = parent_ids.into_iter().collect();
+            for rom in find_roms_with_romfile_by_game_ids(connection, &parent_ids).await {
+                if let Some(romfile_id) = rom.romfile_id {
+                    parent_romfile_ids
+                        .entry(rom.game_id)
+                        .or_default()
+                        .insert(romfile_id);
+                }
+            }
+        }
+        Self {
+            games,
+            parent_romfile_ids,
+        }
+    }
+
+    fn is_ancestor_archive(&self, game: &Game, romfile: &Romfile) -> bool {
+        let stem = Path::new(&romfile.path)
+            .file_stem()
+            .and_then(|stem| stem.to_str());
+        let mut visited: HashSet<i64> = HashSet::new();
+        let mut current = game.parent_id;
+        while let Some(ancestor_id) = current {
+            if !visited.insert(ancestor_id) {
+                break;
+            }
+            if self
+                .parent_romfile_ids
+                .get(&ancestor_id)
+                .is_some_and(|ids| ids.contains(&romfile.id))
+            {
+                return true;
+            }
+            let Some((ancestor_name, next_parent_id)) = self.games.get(&ancestor_id) else {
+                break;
+            };
+            if stem == Some(ancestor_name.as_str()) {
+                return true;
+            }
+            current = *next_parent_id;
+        }
+        false
+    }
+}
+
 async fn sort_game<'a>(
     connection: &mut SqliteConnection,
     system: &System,
     game: &Game,
     romfiles_by_id: &'a HashMap<i64, Romfile>,
+    merged_parents: Option<&MergedParentIndex>,
     subfolder_scheme: &Option<SubfolderScheme>,
 ) -> Result<Vec<(&'a Romfile, PathBuf)>> {
     let mut romfile_moves: Vec<(&Romfile, PathBuf)> = vec![];
@@ -1042,15 +1144,17 @@ async fn sort_game<'a>(
         Some(roms) => roms,
         None => return Ok(romfile_moves),
     };
-    // a merged clone's files are in its parent's ZIP, which follows the parent
-    let merged_clone = system.merging == Merging::Merged as i64 && game.parent_id.is_some();
     for rom in roms {
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        if merged_clone
+        // a merged clone's files in its parent's archive follow the parent,
+        // while a separate clone archive still sorts with the clone
+        if let Some(merged_parents) = merged_parents
+            && game.parent_id.is_some()
             && Path::new(&romfile.path)
                 .extension()
                 .and_then(|extension| extension.to_str())
                 .is_some_and(|extension| ARCHIVE_EXTENSIONS.contains(&extension))
+            && merged_parents.is_ancestor_archive(game, romfile)
         {
             continue;
         }

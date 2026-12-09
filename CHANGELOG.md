@@ -5,6 +5,7 @@
 - `refresh_rate` ranks in the 1G1R election on systems the annotations mark with a video standard: annotated `60` and `50/60` PAL60 releases come first, then those whose regions infer a rate (60 Hz for US, JP, KR, TW and BR, 50 Hz for Europe and AU), then the unknown ones, and annotated `50` releases last, so a PAL user finally elects the 60 Hz release that ships their language (#429)
 - `import-metadata` imports the annotation files of the [oxyromon-metadata](https://github.com/alucryd/oxyromon-metadata) repository, the per-release languages and refresh rates DAT names don't carry: keyed by ROM SHA1 they survive DAT renames, and in the 1G1R election the annotated languages win over the name's tags, and the name's tags over unknown (#428)
 - `import-dats --into <SYSTEM>` adds the games of a supplement DAT to an existing system as custom games, which its official DAT updates keep, so the games that fill a gap in an incomplete DAT survive them; an update listing a custom game's ROM set again replaces it with the official game, and MCP's `import_dats` takes `into`
+- `import-roms --in-place` (and MCP `import_roms` with `in_place`) adopts existing merged arcade ZIP sets (including Zstandard-compressed ZIPs) directly inside the system's or global `ROM_DIRECTORY` without extracting them, switching `Split` systems to `Merged` automatically so `sort-roms` and `rebuild-roms` can manage them normally (#437)
 - PS Vita game cards convert to and from ORE, as BlackFin, PSVgameSD or VCI dumps or images alone, each file of the card cut apart so that a store shares it; a dump with a header is matched by the image it holds, as the PSVgameSD DAT lists it, and comes back under its own extension
 - PS Vita game cards import against No-Intro's PSVgameSD DAT from a PSVgameSD or VCI dump, matched by the image behind its header and kept whole, as a `.psv` or `.vci` under its game's name; a BlackFin dump imports against the BlackFin DAT as it is, as before
 - `ARCADE_CLONE_STUBS` has `sort-roms` write an empty ZIP for each clone of a merged arcade set, beside its parent's, so that RetroArch lists the clones as well: MAME, HBMAME and FBNeo cores load them from their parent's ZIP
@@ -45,6 +46,7 @@
 - Fixed `purge-roms --orphan` taking the files in the Trash for orphans, so it deleted them even when emptying the Trash was declined: only `--trash` deletes them now
 - Fixed `create-dats -o` failing on every run, its output directory read as the wrong type
 - Fixed an NSZ decompressing to another NSP than the one compressed when its dumper did not pad its header to 0x20 as nxdumptool does: it was re-padded, so its hashes changed, `import-roms` and `check-roms` missed it, and converting such an NSP to NSZ failed its check; an NSZ imported before as the re-padded NSP is flagged by `check-roms`, and matches a DAT of the original NSPs, or one created again from the NSZs (#432)
+- Fixed `rebuild-roms` looking for an arcade set's ZIPs only in the system directory, so that merging a set `sort-roms` had filed under `1G1R` started another parent ZIP there: it now finds a game's ZIP through its ROMs wherever it is, the trash aside (#437)
 
 # 0.26.0
 

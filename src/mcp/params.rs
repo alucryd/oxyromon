@@ -133,6 +133,11 @@ pub(crate) struct ImportRomsParams {
     /// Extract top-level archives before importing their contents.
     #[serde(default)]
     pub extract: Option<bool>,
+    /// Adopt existing merged arcade ZIPs inside ROM_DIRECTORY without extracting
+    /// them. Requires `system_id` pointing to a Split or Merged arcade system;
+    /// conflicts with `extract`.
+    #[serde(default)]
+    pub in_place: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

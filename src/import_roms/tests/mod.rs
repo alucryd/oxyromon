@@ -2,6 +2,7 @@
 //! file's `use super::*;` pointing at the subcommand's namespace.
 pub use super::*;
 
+pub(crate) mod merged_fixture;
 mod test_cia;
 mod test_cso;
 mod test_gb_ore;
@@ -11,6 +12,21 @@ mod test_identical_tracks_loose;
 mod test_identical_tracks_loose_partial;
 mod test_identical_tracks_ore;
 mod test_identical_tracks_surplus;
+mod test_in_place_backslash_member;
+mod test_in_place_corrupt_zip;
+mod test_in_place_duplicate_ambiguous_and_unknown_stem;
+mod test_in_place_force_zero_match;
+mod test_in_place_incomplete_and_retry;
+mod test_in_place_merged;
+mod test_in_place_per_system_same_path;
+mod test_in_place_preconditions;
+mod test_in_place_refuses_unsafe_members;
+mod test_in_place_rejects_crc_only_match;
+mod test_in_place_shared_clone_subfolder;
+mod test_in_place_skips_non_zip_and_auto_convert;
+mod test_in_place_skips_trash;
+mod test_in_place_split_clone_override;
+mod test_in_place_split_to_merged_in_one_run;
 mod test_iso_chd;
 mod test_mame;
 mod test_mame_chd;
