@@ -25,10 +25,12 @@ Arcade games stored as archives stay as they are in the [directory layout](direc
 If you already have a merged arcade ZIP collection (for example, from RomVault or ClrMamePro, including Zstandard-compressed ZIPs) stored beneath the system's or global `ROM_DIRECTORY`, you can adopt it directly with [`import-roms`](commands/import-roms.md) `--in-place` instead of extracting and re-merging every archive:
 
 ```sh
-oxyromon import-roms -s "FBNeo" --in-place /path/to/rom/directory
+oxyromon import-roms -s "FBNeo" --in-place /path/to/rom/directory/FBNeo
 ```
 
-`--in-place` requires `-s` matching a single Split or Merged arcade system. It stream-verifies every ZIP member's decompressed bytes against all DAT hashes (CRC32, MD5, and SHA1) in memory without writing temporary files, and registers parent, clone, and BIOS ROMs directly against their existing ZIP paths. When clone ROMs are adopted inside a parent's ZIP, the system's merging strategy updates from `Split` to `Merged` automatically.
+`--in-place` requires `-s` matching a single Split or Merged arcade system. It stream-verifies every ZIP member's decompressed bytes against all DAT hashes (CRC32, MD5, and SHA1) in memory without writing temporary files, and registers each game's ROMs against the ZIP that holds them, where it is; copies of a parent's or BIOS's ROMs bundled in another game's ZIP are left out. When clone ROMs are adopted inside a parent's ZIP, the system's merging strategy updates from `Split` to `Merged` automatically.
+
+It adopts only files with a lowercase `.zip` extension, and passes over one outside `ROM_DIRECTORY`, under a `Trash` directory, tracked by another system, or holding a member whose path is unsafe (absolute, or climbing out with `..`), which `check-roms` would move to the trash. A ZIP it cannot read fails the import when named on its own, and is reported and passed over in a directory walk. Point it at the directory that holds the set rather than at all of `ROM_DIRECTORY`: an untracked ZIP named after one of the system's games is hashed, and adopted if its contents match, whichever system it was meant for.
 
 Incomplete sets, extra unmatched members, and conflicts are reported as warnings without falling back to loose extraction. Re-running `--in-place` skips already-registered archives cleanly; pass `--force` to re-verify a replaced archive and update or clear stale ROM links.
 
