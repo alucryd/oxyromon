@@ -47,6 +47,7 @@ async fn test() {
         false,
         true,
         true,
+        &None,
         &OreCompressionAlgorithm::Zstd,
         &OreProfile::Stream,
         None,
@@ -76,6 +77,7 @@ async fn test() {
         false,
         false,
         true,
+        &None,
         &ArchiveCompression::Default,
         false,
     )

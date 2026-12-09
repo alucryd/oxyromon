@@ -39,6 +39,7 @@ async fn test() {
         romfiles_by_id,
         false,
         true,
+        &None,
     )
     .await
     .unwrap();

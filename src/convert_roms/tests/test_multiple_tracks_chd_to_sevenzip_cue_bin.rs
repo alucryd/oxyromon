@@ -48,6 +48,7 @@ async fn test() {
         false,
         false,
         true,
+        &None,
         &ArchiveCompression::Default,
         false,
     )
