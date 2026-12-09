@@ -1,9 +1,10 @@
-//! `describe` on synthetic NSPs, and on the NSZ of one.
+//! `describe` on synthetic NSPs, on the NSZ of one, and on XCIs and an XCZ.
 
 use nsz_rs::describe::{Kind, Title, describe};
 use nsz_rs::format::nacp::Language;
+use nsz_rs::format::pfs0::Pfs0Reader;
 use nsz_rs::pipeline::{Compression, compress_nsp};
-use test_support::switch::{self, ADD_ON_CONTENT, APPLICATION, PATCH, keys, nsp};
+use test_support::switch::{self, ADD_ON_CONTENT, APPLICATION, PATCH, keys, nsp, xci, xci_of};
 
 const NAMES: &[(Language, &str)] = &[
     (Language::BritishEnglish, "Test Game: Colour"),
@@ -134,6 +135,47 @@ fn nsz_as_its_nsp() {
 }
 
 #[test]
+fn xcz_as_its_nsp() {
+    // an XCZ is an XCI whose secure partition holds an NSZ's members
+    let dir = tempfile::tempdir().unwrap();
+    let nsp_path = write(&dir, "game.nsp", &GAME);
+    let nsz_path = dir.path().join("game.nsz");
+    let compression = Compression {
+        level: 3,
+        ldm: false,
+        block_size_exponent: None,
+    };
+    compress_nsp(
+        &nsp_path,
+        &nsz_path,
+        || Ok(keys()),
+        &compression,
+        false,
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut nsz = Pfs0Reader::new(std::fs::File::open(&nsz_path).unwrap()).unwrap();
+    let members: Vec<(String, Vec<u8>)> = nsz
+        .entries
+        .clone()
+        .iter()
+        .map(|entry| (entry.name.clone(), nsz.read_file(entry).unwrap()))
+        .collect();
+    assert!(members.iter().any(|(name, _)| name.ends_with(".ncz")));
+    let files: Vec<(&str, &[u8])> = members
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    let xcz_path = dir.path().join("game.xcz");
+    std::fs::write(&xcz_path, xci(&files, false)).unwrap();
+
+    assert_eq!(
+        describe(&xcz_path, &keys()).unwrap(),
+        describe(&nsp_path, &keys()).unwrap()
+    );
+}
+
+#[test]
 fn wrong_keys() {
     let dir = tempfile::tempdir().unwrap();
     let path = write(
@@ -153,4 +195,64 @@ fn wrong_keys() {
     )
     .unwrap();
     assert!(describe(&path, &other).is_err());
+}
+
+const GAME: switch::Title = switch::Title {
+    title_id: 0x0100_0000_0001_0000,
+    application_id: 0x0100_0000_0001_0000,
+    version: 0,
+    title_type: APPLICATION,
+    nacp: Some((NAMES, "1.0.0")),
+};
+
+#[test]
+fn xci_as_its_nsp() {
+    let dir = tempfile::tempdir().unwrap();
+    let nsp_path = write(&dir, "game.nsp", &GAME);
+    let expected = describe(&nsp_path, &keys()).unwrap();
+    // with the card's key area in front or without, as dumpers differ
+    for key_area in [false, true] {
+        let path = dir.path().join(format!("game-{key_area}.xci"));
+        std::fs::write(&path, xci_of(&[GAME], key_area)).unwrap();
+        assert_eq!(
+            describe(&path, &keys()).unwrap(),
+            expected,
+            "key area {key_area}"
+        );
+    }
+}
+
+#[test]
+fn xci_with_its_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("game.xci");
+    let update = switch::Title {
+        title_id: 0x0100_0000_0001_0800,
+        application_id: 0x0100_0000_0001_0000,
+        version: 0x10000,
+        title_type: PATCH,
+        nacp: Some((NAMES, "1.0.1")),
+    };
+    std::fs::write(&path, xci_of(&[GAME, update], false)).unwrap();
+    let kinds: Vec<Kind> = describe(&path, &keys())
+        .unwrap()
+        .iter()
+        .map(|title| title.kind)
+        .collect();
+    assert_eq!(kinds, [Kind::Application, Kind::Patch]);
+}
+
+#[test]
+fn xci_without_secure_partition() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("game.xci");
+    let mut bytes = xci_of(&[GAME], false);
+    // rename the root's third partition, "secure"
+    let at = bytes.windows(6).position(|w| w == b"secure").unwrap();
+    bytes[at..at + 6].copy_from_slice(b"sekure");
+    std::fs::write(&path, bytes).unwrap();
+    assert!(matches!(
+        describe(&path, &keys()),
+        Err(nsz_rs::Error::Corrupt(message)) if message == "no secure partition"
+    ));
 }

@@ -14,12 +14,17 @@ Otherwise, use original, uncompressed files if you plan to import the DAT and th
 
 ## Switch
 
-A Switch NSP or NSZ is named after the title it holds, read with your Switch [keys](../keys.md), which helps when No-Intro's Switch DAT is out of reach.
+A Switch NSP, NSZ or XCI is named after the title it holds, read with your Switch [keys](../keys.md), which helps when No-Intro's Switch DAT is out of reach.
+An XCI is named after the game on its card, even when the card carries an update too.
 A game is `<Name> [<title ID>]`, its name in American English, else British English, else the first language it has, written `Title - Subtitle` where the game writes `Title: Subtitle`, followed by the region tag of its file's name, as in `(USA, Europe)`, if it has one, which sorting reads.
-An update adds `(Update) (v<version>)` and a DLC `(DLC)`, taking the name of its game, which becomes their parent when the same DAT lists it, so 1G1R and sorting keep them together.
+An update adds `(Update) (v<version>)` and a DLC `(DLC)`, taking the name of its game.
+Updates and DLC go in DATs of their own, `<System> (Updates)` and `<System> (DLC)`, as No-Intro lists them for other systems, each imported as a system of its own: 1G1R keeps every update and DLC, as it keeps the base game in its own system.
+
+A Switch DAT made before oxyromon 0.27 lists its updates and DLC with its games, under their file names.
+Importing the new base DAT over it moves those files to the system's `Trash`; import the `(Updates)` and `(DLC)` DATs, then import the `Trash` directory into them with `import-roms -s "<System> (Updates)" -s "<System> (DLC)" <Trash directory>`.
 Each game's serial is its title ID and its version the title's version number.
 
-Without keys, after one warning, games are named after their files, as is an NSP or NSZ holding more than one title, or a second file of a title already listed.
+Without keys, after one warning, games are named after their files, as is an NSP or NSZ holding more than one title, or an XCI holding more than one game, or a second file of a title and version already listed.
 
 ```text
 {{#include help/create-dats.txt}}

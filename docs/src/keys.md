@@ -9,7 +9,7 @@ A few operations need one, which [`import-keys`](commands/import-keys.md) stores
 | Export a Wii U disc or title to WUA or NUS      | The disc's key and the Wii U common key   |
 | Export a Wii U title missing an H3 file         | The Wii U common key                      |
 | Compress an NSP holding NCAs to NSZ             | Your Switch's `prod.keys` or `title.keys` |
-| Name the NSPs and NSZs of a DAT you create      | Your Switch's `prod.keys` or `title.keys` |
+| Name the NSPs, NSZs and XCIs of a DAT you create | Your Switch's `prod.keys` or `title.keys` |
 | Compress a PS3 ISO to ORE without an IRD        | Its Redump `.dkey`                        |
 
 Every key file `import-keys` writes is readable by its owner only, and importing again after new dumps only adds or updates keys.
@@ -32,7 +32,7 @@ A `prod.keys` is checked first, as compressing will read it: one whose keys are 
 
 When only `title.keys` were imported, or nothing, `~/.switch/prod.keys`, where nsz keeps them, is read.
 Importing, checking and decompressing NSZs never need keys.
-`create-dats` reads them to name Switch games after the titles their NSPs and NSZs hold.
+`create-dats` reads them to name Switch games after the titles their NSPs, NSZs and XCIs hold.
 
 ## 3DS
 

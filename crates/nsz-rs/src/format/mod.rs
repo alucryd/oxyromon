@@ -1,5 +1,5 @@
 //! Binary format readers/writers: NCA header, NCZ tables, PFS0/NSP, CNMT,
-//! and the RomFS and NACP of a control NCA.
+//! the RomFS and NACP of a control NCA, and an XCI's HFS0 partitions.
 
 use std::io::{self, Read};
 
@@ -9,6 +9,7 @@ pub mod nca;
 pub mod ncz;
 pub mod pfs0;
 pub mod romfs;
+pub mod xci;
 
 /// Read exactly `len` bytes. The buffer grows as data actually arrives, so a
 /// bogus length from an untrusted header fails with `UnexpectedEof` instead of

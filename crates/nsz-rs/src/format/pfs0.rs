@@ -81,7 +81,7 @@ impl<R: Read + Seek> Pfs0Reader<R> {
     }
 }
 
-fn read_cstr(table: &[u8], at: usize) -> Result<String> {
+pub(crate) fn read_cstr(table: &[u8], at: usize) -> Result<String> {
     if at >= table.len() {
         return Err(Error::Corrupt("string offset out of range".into()));
     }

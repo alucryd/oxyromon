@@ -1,15 +1,17 @@
-//! What an NSP or NSZ holds: each title's id, version and kind from its CNMT,
-//! and an application's or a patch's names and display version from the NACP
-//! in its control NCA. An NSZ leaves both NCAs uncompressed, and reading one
-//! that is not costs a decompression of a few MiB at most.
+//! What an NSP, NSZ, XCI or XCZ holds: each title's id, version and kind from
+//! its CNMT, and an application's or a patch's names and display version from
+//! the NACP in its control NCA. An NSZ leaves both NCAs uncompressed, and
+//! reading one that is not costs a decompression of a few MiB at most. A game
+//! card's titles are its secure partition's.
 
 use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use crate::error::Result;
 use crate::format::cnmt::{self, TITLE_ADD_ON_CONTENT, TITLE_APPLICATION, TITLE_PATCH};
 use crate::format::nacp::{Language, Nacp};
-use crate::format::{nca, romfs};
+use crate::format::{nca, romfs, xci};
 use crate::keys::Keys;
 use crate::pipeline::{
     collect_title_keys, first_section, nca_stem, read_cnmt, read_member, read_pfs0,
@@ -54,11 +56,20 @@ impl Title {
     }
 }
 
-/// Every title an NSP or NSZ holds, one per CNMT, in container order. Titles
-/// of other kinds than applications, patches and add-ons are left out.
+/// Every title an NSP, NSZ, XCI or XCZ holds, one per CNMT, in container
+/// order. Titles of other kinds than applications, patches and add-ons are
+/// left out.
 pub fn describe(path: &Path, keys: &Keys) -> Result<Vec<Title>> {
     let mut file = File::open(path)?;
-    let (entries, _) = read_pfs0(&mut file)?;
+    let mut head = vec![];
+    (&mut file)
+        .take(xci::KEY_AREA_SIZE + xci::HEAD_OFFSET + 4)
+        .read_to_end(&mut head)?;
+    file.seek(SeekFrom::Start(0))?;
+    let entries = match xci::is_xci(&head) {
+        true => xci::secure_entries(&mut file)?,
+        false => read_pfs0(&mut file)?.0,
+    };
     let title_keys = collect_title_keys(&mut file, &entries)?;
     let mut titles = Vec::new();
     for entry in entries

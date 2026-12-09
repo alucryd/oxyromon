@@ -58,7 +58,12 @@ async fn test() {
         .find(|game| game.name == "Test Game [0100000000010000] (USA, Europe)")
         .unwrap();
     assert_eq!(base.regions, "US-EU");
-    // the update keeps its own region, and still finds its base game
+    // the update, in its own DAT, keeps its own region
+    let dat_path = dat_directory.join("Test System (Updates) (42).dat");
+    env.run(&["import-dats", dat_path.to_str().unwrap()])
+        .await
+        .unwrap();
+    let games = find_games(&mut env.connection).await;
     let update = games.iter().find(|game| game.id != base.id).unwrap();
     assert!(
         update
@@ -66,5 +71,4 @@ async fn test() {
             .starts_with("Test Game [0100000000010800] (Japan) (Update)")
     );
     assert_eq!(update.regions, "JP");
-    assert_eq!(update.parent_id, Some(base.id));
 }

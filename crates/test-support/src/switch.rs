@@ -60,7 +60,7 @@ pub fn nsp_of(titles: &[Title]) -> Vec<u8> {
     let keys = keys();
     let mut members: Vec<(String, Vec<u8>)> = vec![];
     for (i, title) in titles.iter().enumerate() {
-        members.extend(title_members(&keys, title, i as u8));
+        members.extend(title_members(&keys, title, i as u8, true));
     }
     let files: Vec<(&str, &[u8])> = members
         .iter()
@@ -69,8 +69,77 @@ pub fn nsp_of(titles: &[Title]) -> Vec<u8> {
     pfs0(&files, false)
 }
 
-/// The members of one title, the `i`th of its NSP: its NCAs and ticket.
-fn title_members(keys: &Keys, title: &Title, i: u8) -> Vec<(String, Vec<u8>)> {
+/// The offset of a game card's root HFS0, as real cards place it.
+const XCI_ROOT_OFFSET: usize = 0xF000;
+
+/// An XCI holding `titles` in its secure partition, their NCAs keyed by
+/// their key area as a game card's are, with no ticket, and the card's key
+/// area in front when `key_area` is set.
+pub fn xci_of(titles: &[Title], key_area: bool) -> Vec<u8> {
+    let keys = keys();
+    let mut members: Vec<(String, Vec<u8>)> = vec![];
+    for (i, title) in titles.iter().enumerate() {
+        members.extend(title_members(&keys, title, i as u8, false));
+    }
+    let files: Vec<(&str, &[u8])> = members
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    xci(&files, key_area)
+}
+
+/// An XCI whose secure partition holds `files`, (name, bytes) pairs, the
+/// card's key area in front when `key_area` is set.
+pub fn xci(files: &[(&str, &[u8])], key_area: bool) -> Vec<u8> {
+    let secure = hfs0(files);
+    let root = hfs0(&[
+        ("update", &hfs0(&[])),
+        ("normal", &hfs0(&[])),
+        ("secure", &secure),
+    ]);
+    let mut out = vec![0u8; XCI_ROOT_OFFSET];
+    out[0x100..0x104].copy_from_slice(b"HEAD");
+    out[0x130..0x138].copy_from_slice(&(XCI_ROOT_OFFSET as u64).to_le_bytes());
+    out.extend_from_slice(&root);
+    if key_area {
+        out.splice(0..0, vec![0xAB; 0x1000]);
+    }
+    out
+}
+
+/// An HFS0 of (name, bytes) pairs, each hashing its first 0x200 bytes.
+fn hfs0(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut string_table: Vec<u8> = vec![];
+    let mut table: Vec<u8> = vec![];
+    let mut at = 0u64;
+    for (name, bytes) in files {
+        let hashed = bytes.len().min(0x200);
+        table.extend_from_slice(&at.to_le_bytes());
+        table.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        table.extend_from_slice(&(string_table.len() as u32).to_le_bytes());
+        table.extend_from_slice(&(hashed as u32).to_le_bytes());
+        table.extend_from_slice(&[0; 8]);
+        table.extend_from_slice(&Sha256::digest(&bytes[..hashed]));
+        string_table.extend_from_slice(name.as_bytes());
+        string_table.push(0);
+        at += bytes.len() as u64;
+    }
+    string_table.resize(string_table.len().next_multiple_of(0x20), 0);
+    let mut out = b"HFS0".to_vec();
+    out.extend_from_slice(&(files.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(string_table.len() as u32).to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&table);
+    out.extend_from_slice(&string_table);
+    for (_, bytes) in files {
+        out.extend_from_slice(bytes);
+    }
+    out
+}
+
+/// The members of one title, the `i`th of its container: its NCAs, and with
+/// `ticketed` its control NCA rights-managed and its ticket.
+fn title_members(keys: &Keys, title: &Title, i: u8, ticketed: bool) -> Vec<(String, Vec<u8>)> {
     let mut members: Vec<(String, Vec<u8>)> = vec![];
     // (nca, content id, content type in the CNMT)
     let mut contents: Vec<(Vec<u8>, [u8; 16], u8)> = vec![];
@@ -87,7 +156,10 @@ fn title_members(keys: &Keys, title: &Title, i: u8) -> Vec<(String, Vec<u8>)> {
 
     let mut ticket = None;
     if let Some((names, display_version)) = title.nacp {
-        let rights_id = rights_id(title.title_id);
+        let rights_id = match ticketed {
+            true => rights_id(title.title_id),
+            false => [0; 16],
+        };
         let title_key = [0x5A; 16];
         let romfs = romfs(&nacp(names, display_version));
         // the RomFS behind a level of hashes, as the IVFC's last level
@@ -107,7 +179,9 @@ fn title_members(keys: &Keys, title: &Title, i: u8) -> Vec<(String, Vec<u8>)> {
             )],
         );
         contents.push((control, [0x22 + i; 16], 3));
-        ticket = Some((rights_id, build_ticket(keys, rights_id, title_key)));
+        if ticketed {
+            ticket = Some((rights_id, build_ticket(keys, rights_id, title_key)));
+        }
     }
 
     let mut cnmt = vec![0u8; 0x30];

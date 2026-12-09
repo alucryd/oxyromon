@@ -32,6 +32,7 @@ pub const WBFS_EXTENSION: &str = "wbfs";
 pub const WUA_EXTENSION: &str = "wua";
 pub const WUD_EXTENSION: &str = "wud";
 pub const WUX_EXTENSION: &str = "wux";
+pub const XCI_EXTENSION: &str = "xci";
 pub const XDELTA_EXTENSION: &str = "xdelta";
 pub const ZIP_EXTENSION: &str = "zip";
 pub const ZSO_EXTENSION: &str = "zso";
