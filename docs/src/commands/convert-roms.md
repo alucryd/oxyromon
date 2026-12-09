@@ -16,6 +16,7 @@ Converts ROM files between lossless formats and back to their originals:
 
 Games and systems are selected by case-insensitive name, with SQL wildcards, and both flags can be repeated.
 After each conversion the converted file is integrity-checked and the conversion reverted if the check fails; `--no-check` skips that check.
+A ROM converted to ZIP must match every hash its DAT lists, CRC32, MD5 and SHA1, as in `check-roms`, or its conversion is reverted.
 `--save` also stores the format as each processed system's `PREFER_FORMAT`, so future imports follow it.
 Each format's settings are in [Formats](../formats.md#settings).
 
