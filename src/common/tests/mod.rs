@@ -4,6 +4,12 @@ pub use super::*;
 
 mod test_fallback_skips_another_rows_file;
 mod test_legacy_rows;
+mod test_matches_header_rules_case_insensitive;
+mod test_matches_header_rules_exact;
+mod test_matches_header_rules_multi_rule;
+mod test_matches_header_rules_out_of_bounds_offset;
+mod test_matches_header_rules_short_buffer;
+mod test_matches_header_rules_zero_size_and_empty_rules;
 mod test_path_archive_custom_extension;
 mod test_path_archive_multiple_files;
 mod test_path_archive_single_file;

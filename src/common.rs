@@ -805,6 +805,22 @@ pub fn compare_hash_and_size(
     Ok(())
 }
 
+/// Checks whether `prefix` begins with a `header_size`-byte header matching all `rules`.
+pub fn matches_header_rules(prefix: &[u8], header_size: usize, rules: &[Rule]) -> bool {
+    if header_size == 0 || prefix.len() < header_size {
+        return false;
+    }
+    rules.iter().all(|rule| {
+        let Ok(start_byte) = usize::try_from(rule.start_byte) else {
+            return false;
+        };
+        if start_byte >= header_size {
+            return false;
+        }
+        to_hex(&prefix[start_byte..header_size]).starts_with(&rule.hex_value.to_ascii_lowercase())
+    })
+}
+
 impl HeaderedHashAndSize for CommonRomfile {
     async fn get_file_and_header_size(
         &self,
@@ -816,24 +832,21 @@ impl HeaderedHashAndSize for CommonRomfile {
         let mut header_size: u64 = 0;
 
         // extract a potential header, revert if none is found
-        let rules = find_rules_by_header_id(connection, header.id).await;
-        let mut buffer: Vec<u8> = Vec::with_capacity(header.size as usize);
-        (&mut file)
-            .take(header.size as u64)
-            .read_to_end(&mut buffer)
-            .context("Failed to read into buffer")?;
+        if let Ok(candidate_size) = usize::try_from(header.size)
+            && candidate_size > 0
+        {
+            let rules = find_rules_by_header_id(connection, header.id).await;
+            let mut buffer: Vec<u8> = Vec::with_capacity(candidate_size);
+            (&mut file)
+                .take(candidate_size as u64)
+                .read_to_end(&mut buffer)
+                .context("Failed to read into buffer")?;
 
-        let mut matches: Vec<bool> = vec![];
-        for rule in rules {
-            let start_byte = rule.start_byte as usize;
-            let hex_value = to_hex(&buffer[start_byte..]);
-            matches.push(hex_value.starts_with(&rule.hex_value.to_lowercase()));
-        }
-
-        if matches.iter().all(|&m| m) {
-            header_size = header.size as u64;
-        } else {
-            file.rewind().context("Failed to rewind file")?;
+            if matches_header_rules(&buffer, candidate_size, &rules) {
+                header_size = candidate_size as u64;
+            } else {
+                file.rewind().context("Failed to rewind file")?;
+            }
         }
 
         Ok((file, header_size))
