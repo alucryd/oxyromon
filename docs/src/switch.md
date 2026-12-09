@@ -29,7 +29,8 @@ Each file becomes a game named `<Name> [<title ID>]`:
 
 - **The name** is the title's own, in American English, else British English, else the first language it has, with `Title: Subtitle` written `Title - Subtitle`.
 - **The title ID** follows in brackets, and is also the game's serial. The title's version number is its version.
-- **A region tag** in the file's name, such as `(USA, Europe)`, is kept after the title ID, since the title itself has none and sorting needs one.
+- **A region tag** follows the title ID, since the title itself has none and sorting needs one: the file name's, such as `(USA, Europe)`, else the regions whose boards rated the game, as [Importing the dumps](#importing-the-dumps) explains.
+- **A language tag**, such as `(En,Ja,Fr)`, follows for a game supporting several languages, which the 1G1R language ranking reads.
 - **An update** adds `(Update) (v<version>)`, its version as the game displays it, or its version number, and takes its game's name. **A DLC** adds `(DLC)`.
 - **An XCI** is named after the game on its card, even when the card also carries an update.
 
@@ -65,7 +66,10 @@ oxyromon sort-roms -s "Nintendo - Switch%"
 `import-roms` moves each file into its system's directory, so run it on a copy if the folder must stay as it is.
 `-s` takes SQL wildcards: `"Nintendo - Switch%"` selects the three systems.
 
-A game whose file name has no region tag sorts as `ZZ`, the unknown region: add `ZZ` to `REGIONS_ALL` to keep it, or add a region tag to its file name before creating the DATs.
+A game whose file name has no region tag takes the regions whose boards rated it, as the game's control data lists them: `(World)` when rated in Japan, the USA and Europe, otherwise the markets that rated it, such as `(USA, Europe)`.
+This is a guess, which a game sold on separate regional cards under one title ID gets wrong, as it reads as `(World)`: a region tag in the file name fixes it, as one always wins.
+A game no board rated sorts as `ZZ`, the unknown region; add `ZZ` to `REGIONS_ALL` to keep it.
+[create-dats](commands/create-dats.md#switch) lists which board stands for which region.
 
 ## Adding new dumps
 
