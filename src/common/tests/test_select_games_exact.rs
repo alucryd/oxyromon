@@ -1,15 +1,5 @@
 use super::*;
-use crate::test_support::{RecordingTerm, TestEnv};
-
-fn rom_entry(name: &str, data: &[u8]) -> String {
-    let crc = to_hex(&Crc32::digest(data));
-    let md5 = to_hex(&Md5::digest(data));
-    let sha1 = to_hex(&Sha1::digest(data));
-    format!(
-        "\t\t<rom name=\"{name}\" size=\"{}\" crc=\"{crc}\" md5=\"{md5}\" sha1=\"{sha1}\" status=\"verified\" />\n",
-        data.len()
-    )
-}
+use crate::test_support::{RecordingTerm, TestEnv, rom_entry};
 
 type GameFixture<'a> = (&'a str, &'a [(&'a str, &'a [u8])]);
 

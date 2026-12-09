@@ -612,6 +612,14 @@ pub fn rom_hashes(data: &[u8]) -> (usize, String, String, String) {
     (data.len(), crc, md5, sha1)
 }
 
+/// A DAT's `<rom>` line for `data`, named `name`, with its hashes.
+pub fn rom_entry(name: &str, data: &[u8]) -> String {
+    let (size, crc, md5, sha1) = rom_hashes(data);
+    format!(
+        "\t\t<rom name=\"{name}\" size=\"{size}\" crc=\"{crc}\" md5=\"{md5}\" sha1=\"{sha1}\" status=\"verified\" />\n"
+    )
+}
+
 /// Appends 4 bytes to `prefix` so the IEEE CRC-32 of the result equals `target_crc`.
 pub fn with_target_crc32(prefix: &[u8], target_crc: u32) -> Vec<u8> {
     let mut table = [0u32; 256];

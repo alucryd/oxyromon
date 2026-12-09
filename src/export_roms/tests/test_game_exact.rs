@@ -1,20 +1,6 @@
 use super::*;
-use crate::crc32::Crc32;
-use crate::test_support::TestEnv;
-use digest::Digest;
-use md5::Md5;
-use sha1::Sha1;
+use crate::test_support::{TestEnv, rom_entry};
 use std::path::Path;
-
-fn rom_entry(name: &str, data: &[u8]) -> String {
-    let crc = to_hex(&Crc32::digest(data));
-    let md5 = to_hex(&Md5::digest(data));
-    let sha1 = to_hex(&Sha1::digest(data));
-    format!(
-        "\t\t<rom name=\"{name}\" size=\"{}\" crc=\"{crc}\" md5=\"{md5}\" sha1=\"{sha1}\" status=\"verified\" />\n",
-        data.len()
-    )
-}
 
 async fn setup_env() -> TestEnv {
     let mut env = TestEnv::new().await;
