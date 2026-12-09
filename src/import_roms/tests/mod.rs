@@ -22,6 +22,7 @@ mod test_in_place_per_system_same_path;
 mod test_in_place_preconditions;
 mod test_in_place_refuses_unsafe_members;
 mod test_in_place_rejects_crc_only_match;
+mod test_in_place_shared_clone_subfolder;
 mod test_in_place_skips_non_zip_and_auto_convert;
 mod test_in_place_skips_trash;
 mod test_in_place_split_clone_override;

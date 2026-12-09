@@ -210,54 +210,68 @@ pub(super) async fn import_archive_in_place(
     }
     let entries = hash_zip_entries(&romfile.path, None).await?;
 
-    let mut matches_by_rom: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut direct_matches_by_rom: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut fallback_matches_by_rom: HashMap<usize, Vec<usize>> = HashMap::new();
     for (entry_idx, entry) in entries.iter().enumerate() {
         let name = entry.path.as_str();
+        let mut matched_any = false;
 
-        let mut scoped_candidates: Vec<usize> = if let Some((dir, rest)) = name.split_once('/')
+        if let Some((dir, rest)) = name.split_once('/')
             && let Some(&scoped_game_id) = family_games_by_name.get(dir)
         {
-            let mut candidates: Vec<usize> = own_roms_by_game
-                .get(&scoped_game_id)
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(|&rom_idx| {
-                    let rom = &own_roms[rom_idx];
-                    rom.name == rest || rom.name == name
-                })
-                .collect();
             for (rom_idx, rom) in own_roms.iter().enumerate() {
-                if rom.game_id != scoped_game_id && rom.name == name {
-                    candidates.push(rom_idx);
+                let is_direct = if rom.game_id == scoped_game_id {
+                    rom.name == rest || rom.name == name
+                } else {
+                    rom.name == name
+                };
+                // a ROM shared by sibling clones whose name collides with the
+                // parent's may be stored once under one clone's subfolder
+                let is_fallback = !is_direct && rom.game_id != scoped_game_id && rom.name == rest;
+                if (is_direct || is_fallback)
+                    && rom_matches_hashes(
+                        rom,
+                        entry.size,
+                        &entry.crc,
+                        Some(&entry.md5),
+                        Some(&entry.sha1),
+                    )
+                {
+                    matched_any = true;
+                    if is_direct {
+                        direct_matches_by_rom
+                            .entry(rom_idx)
+                            .or_default()
+                            .push(entry_idx);
+                    } else {
+                        fallback_matches_by_rom
+                            .entry(rom_idx)
+                            .or_default()
+                            .push(entry_idx);
+                    }
                 }
             }
-            candidates
         } else {
-            own_roms
-                .iter()
-                .enumerate()
-                .filter(|(_, rom)| rom.name == name)
-                .map(|(rom_idx, _)| rom_idx)
-                .collect()
-        };
-        scoped_candidates.sort_unstable();
-        scoped_candidates.dedup();
+            for (rom_idx, rom) in own_roms.iter().enumerate() {
+                if rom.name == name
+                    && rom_matches_hashes(
+                        rom,
+                        entry.size,
+                        &entry.crc,
+                        Some(&entry.md5),
+                        Some(&entry.sha1),
+                    )
+                {
+                    matched_any = true;
+                    direct_matches_by_rom
+                        .entry(rom_idx)
+                        .or_default()
+                        .push(entry_idx);
+                }
+            }
+        }
 
-        let exact_matches: Vec<usize> = scoped_candidates
-            .into_iter()
-            .filter(|&rom_idx| {
-                rom_matches_hashes(
-                    &own_roms[rom_idx],
-                    entry.size,
-                    &entry.crc,
-                    Some(&entry.md5),
-                    Some(&entry.sha1),
-                )
-            })
-            .collect();
-
-        if exact_matches.is_empty() {
+        if !matched_any {
             let is_inherited_or_bios = inherited_or_bios_roms.iter().any(|rom| {
                 entry_matches(name, &rom.name)
                     && rom_matches_hashes(
@@ -279,18 +293,18 @@ pub(super) async fn import_archive_in_place(
                     &format!("Unmatched archive member \"{}\"", entry.path),
                 );
             }
-        } else {
-            for rom_idx in exact_matches {
-                matches_by_rom.entry(rom_idx).or_default().push(entry_idx);
-            }
         }
     }
 
     let existing_romfile_id = existing.as_ref().map(|row| row.id);
     let mut matched_rom_indices: Vec<usize> = Vec::new();
     for (rom_idx, rom) in own_roms.iter().enumerate() {
-        let Some(entry_indices) = matches_by_rom.get(&rom_idx) else {
-            continue;
+        let (entry_indices, from_fallback) = match direct_matches_by_rom.get(&rom_idx) {
+            Some(indices) => (indices, false),
+            None => match fallback_matches_by_rom.get(&rom_idx) {
+                Some(indices) => (indices, true),
+                None => continue,
+            },
         };
         let game = family_games_by_id[&rom.game_id];
 
@@ -313,13 +327,15 @@ pub(super) async fn import_archive_in_place(
                 );
                 continue;
             }
-            print_warning(
-                progress_bar,
-                &format!(
-                    "Duplicate archive members for \"{}\" in \"{}\"",
-                    rom.name, game.name
-                ),
-            );
+            if !from_fallback {
+                print_warning(
+                    progress_bar,
+                    &format!(
+                        "Duplicate archive members for \"{}\" in \"{}\"",
+                        rom.name, game.name
+                    ),
+                );
+            }
         }
 
         if let Some(other_rf_id) = rom.romfile_id
