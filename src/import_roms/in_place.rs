@@ -3,6 +3,7 @@ use crate::common::*;
 use crate::database::*;
 use crate::model::*;
 use crate::progress::*;
+use crate::util::is_safe_relative_name;
 use anyhow::Result;
 use indicatif::ProgressBar;
 use sqlx::SqliteConnection;
@@ -42,20 +43,6 @@ impl InPlaceIndex {
     pub(super) fn merging(&self) -> i64 {
         self.merging
     }
-}
-
-fn normalize_member_path(path: &str) -> Option<String> {
-    let normalized = path.replace('\\', "/");
-    if normalized.is_empty() || normalized.starts_with('/') {
-        return None;
-    }
-    if normalized
-        .split('/')
-        .any(|component| component.is_empty() || component == "." || component == "..")
-    {
-        return None;
-    }
-    Some(normalized)
 }
 
 /// Adopt an existing arcade ZIP archive where it sits inside `ROM_DIRECTORY`
@@ -209,16 +196,16 @@ pub(super) async fn import_archive_in_place(
 
     let mut matches_by_rom: HashMap<usize, Vec<usize>> = HashMap::new();
     for (entry_idx, entry) in entries.iter().enumerate() {
-        let Some(normalized) = normalize_member_path(&entry.path) else {
+        if !is_safe_relative_name(&entry.path) {
             print_warning(
                 progress_bar,
                 &format!("Skipping unsafe archive member \"{}\"", entry.path),
             );
             continue;
-        };
+        }
+        let name = entry.path.as_str();
 
-        let mut scoped_candidates: Vec<usize> = if let Some((dir, rest)) =
-            normalized.split_once('/')
+        let mut scoped_candidates: Vec<usize> = if let Some((dir, rest)) = name.split_once('/')
             && let Some(&scoped_game_id) = family_games_by_name.get(dir)
         {
             let mut candidates: Vec<usize> = own_roms_by_game
@@ -228,11 +215,11 @@ pub(super) async fn import_archive_in_place(
                 .copied()
                 .filter(|&rom_idx| {
                     let rom = &own_roms[rom_idx];
-                    rom.name == rest || rom.name == normalized
+                    rom.name == rest || rom.name == name
                 })
                 .collect();
             for (rom_idx, rom) in own_roms.iter().enumerate() {
-                if rom.game_id != scoped_game_id && rom.name == normalized {
+                if rom.game_id != scoped_game_id && rom.name == name {
                     candidates.push(rom_idx);
                 }
             }
@@ -241,7 +228,7 @@ pub(super) async fn import_archive_in_place(
             own_roms
                 .iter()
                 .enumerate()
-                .filter(|(_, rom)| rom.name == normalized)
+                .filter(|(_, rom)| rom.name == name)
                 .map(|(rom_idx, _)| rom_idx)
                 .collect()
         };
@@ -263,7 +250,7 @@ pub(super) async fn import_archive_in_place(
 
         if exact_matches.is_empty() {
             let is_inherited_or_bios = inherited_or_bios_roms.iter().any(|rom| {
-                entry_matches(&normalized, &rom.name)
+                entry_matches(name, &rom.name)
                     && rom_matches_hashes(
                         rom,
                         entry.size,

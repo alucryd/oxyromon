@@ -12,6 +12,7 @@ mod test_identical_tracks_loose;
 mod test_identical_tracks_loose_partial;
 mod test_identical_tracks_ore;
 mod test_identical_tracks_surplus;
+mod test_in_place_backslash_member;
 mod test_in_place_corrupt_zip;
 mod test_in_place_duplicate_ambiguous_and_unknown_stem;
 mod test_in_place_force_zero_match;
