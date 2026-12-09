@@ -2,7 +2,7 @@ use super::*;
 use crate::database::find_games;
 use crate::test_support::TestEnv;
 use shiratsu_naming::naming::nointro::{NoIntroName, NoIntroToken};
-use test_support::switch::{self, ADD_ON_CONTENT, APPLICATION, Board, Language, nsp};
+use test_support::switch::{self, ADD_ON_CONTENT, APPLICATION, Board, Language, PATCH, nsp};
 
 /// The language codes a No-Intro name parser reads from `name`.
 fn languages(name: &str) -> Vec<String> {
@@ -63,6 +63,25 @@ async fn test() {
         ..west
     };
     std::fs::write(system_directory.join("named (Japan).nsp"), nsp(&named)).unwrap();
+    // and its update and DLC, whose file names say nothing
+    let named_update = switch::Title {
+        title_id: 0x0100_0000_0004_0800,
+        title_type: PATCH,
+        version: 0x10000,
+        ..named
+    };
+    std::fs::write(
+        system_directory.join("named update.nsp"),
+        nsp(&named_update),
+    )
+    .unwrap();
+    let named_dlc = switch::Title {
+        title_id: 0x0100_0000_0004_1001,
+        title_type: ADD_ON_CONTENT,
+        nacp: None,
+        ..named
+    };
+    std::fs::write(system_directory.join("named dlc.nsp"), nsp(&named_dlc)).unwrap();
     // and a DLC of the first, with no NACP of its own
     let dlc = switch::Title {
         title_id: 0x0100_0000_0001_1001,
@@ -99,6 +118,10 @@ async fn test() {
     env.run(&["import-dats", dat_path.to_str().unwrap()])
         .await
         .unwrap();
+    let dat_path = dat_directory.join("Test System (Updates) (42).dat");
+    env.run(&["import-dats", dat_path.to_str().unwrap()])
+        .await
+        .unwrap();
     let games = find_games(&mut env.connection).await;
     let game = |prefix: &str| {
         games
@@ -126,6 +149,16 @@ async fn test() {
     assert_eq!(
         game("Test Game [0100000000040000]").name,
         "Test Game [0100000000040000] (Japan)"
+    );
+    // its update and DLC follow the game's region, not their ratings'
+    assert!(
+        game("Test Game [0100000000040800]")
+            .name
+            .starts_with("Test Game [0100000000040800] (Japan) (Update)")
+    );
+    assert_eq!(
+        game("Test Game [0100000000041001]").name,
+        "Test Game [0100000000041001] (Japan) (DLC)"
     );
     assert_eq!(
         game("Test Game [0100000000011001]").name,

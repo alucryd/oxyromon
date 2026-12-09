@@ -553,18 +553,21 @@ fn switch_games_xml(
     progress_bar: &ProgressBar,
     switch_games: Vec<(String, RomXml, Option<Title>)>,
 ) -> [Vec<GameXml>; 3] {
-    // each base game's title name, region and languages from its ratings and
-    // NACP, the first file's as below: a DLC has no NACP of its own
+    // each base game's title name, region and languages, the first file's as
+    // below: its file name's region, else its ratings', which its updates
+    // and DLC without one of their own follow, a DLC having no NACP at all
     let mut names: HashMap<u64, (String, String, String)> = HashMap::new();
-    for (_, _, title) in &switch_games {
+    for (file_name, _, title) in &switch_games {
         if let Some(title) = title.as_ref().filter(|t| t.kind == Kind::Application)
             && let Some(name) = title.name().map(switch_name)
         {
-            names.entry(title.title_id).or_insert((
-                name,
-                ratings_region(title),
-                languages_tag(title),
-            ));
+            names.entry(title.title_id).or_insert_with(|| {
+                let region = match region_suffix(file_name) {
+                    region if region.is_empty() => ratings_region(title),
+                    region => region,
+                };
+                (name, region, languages_tag(title))
+            });
         }
     }
     // base games, updates and DLC
@@ -576,24 +579,24 @@ fn switch_games_xml(
         };
         let serial = format!("{:016X}", title.title_id);
         let version = title.version.to_string();
-        // the title's own name has no region: keep the file name's, else
-        // the one its ratings tell, after the title ID, where a No-Intro name
-        // parser still finds it
+        // the title's own name has no region: keep the file name's, else its
+        // game's, else the one its ratings tell, after the title ID, where a
+        // No-Intro name parser still finds it
         let game = names.get(&title.application_id);
         let (name, region) = match title
             .name()
             .map(|name| {
-                (
-                    switch_name(name),
-                    ratings_region(&title),
-                    languages_tag(&title),
-                )
+                let region = match game {
+                    Some((_, region, _)) => region.clone(),
+                    None => ratings_region(&title),
+                };
+                (switch_name(name), region, languages_tag(&title))
             })
             .or_else(|| game.cloned())
         {
-            Some((name, rated_region, languages)) => {
+            Some((name, game_region, languages)) => {
                 let region = match region_suffix(&file_name) {
-                    region if region.is_empty() => rated_region,
+                    region if region.is_empty() => game_region,
                     region => region,
                 };
                 (name, format!("{region}{languages}"))
