@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<!DOCTYPE datafile PUBLIC "-//Logiqx//DTD ROM Management Datafile//EN" "http://www.logiqx.com/Dats/datafile.dtd">
+<datafile>
+	<header>
+		<name>Dual Rate Test System</name>
+		<description>Dual Rate Test System</description>
+		<version>20261209</version>
+		<date>20261209</date>
+		<author>Maxime Gauduin</author>
+	</header>
+	<game name="Dual Rate Game (Europe) (En)">
+		<description>Dual Rate Game (Europe) (En)</description>
+		<rom name="Rate Game (Spain) (Es).rom" size="256" crc="6034f835"
+			md5="0a7af7e9e6c0b6fcdef06842834ffcd1" sha1="0143cbdfed58cd6925b14f28bd8cefed18768b7b"
+			status="verified" />
+		<rom name="Rate Game (Spain) (Rev 1) (Es).rom" size="256" crc="5969d3d1"
+			md5="0e774e12ba71d01a55ceee7e2bbc441d" sha1="f8b64845ad33084d948452de2207fe795ce4e919"
+			status="verified" />
+	</game>
+</datafile>

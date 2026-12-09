@@ -6,6 +6,7 @@ mod test_import_metadata;
 mod test_import_metadata_directory;
 mod test_import_metadata_missing_releases;
 mod test_import_metadata_partial_match;
+mod test_import_metadata_refresh_rate_outranks;
 mod test_import_metadata_release_group;
 mod test_import_metadata_skips_version;
 mod test_import_metadata_unknown_system;

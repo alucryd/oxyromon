@@ -1517,6 +1517,7 @@ const REFRESH_RATE_50_REGIONS: &[Region] = &[
     Region::Germany,
     Region::Greece,
     Region::Hungary,
+    Region::Iceland,
     Region::Ireland,
     Region::Italy,
     Region::Latvia,
@@ -1557,7 +1558,9 @@ fn region_infers_refresh_rate(game: &Game) -> bool {
 /// then a rate its regions infer, then unknown, then annotated `50`. The
 /// regions only guess where the annotations are silent; an annotation was
 /// verified in the game, and a verified 50 sinks below a release that
-/// simply doesn't say, as unknown outranks known-absent in the languages
+/// simply doesn't say, as unknown outranks known-absent in the languages.
+/// Any annotation that isn't `50` tops the ranking, safe only because
+/// `import_metadata`'s `REFRESH_RATES` lets nothing else through
 fn refresh_rate_rank(game: &Game, annotated_rates: &HashMap<i64, String>) -> usize {
     match annotated_rates.get(&game.id).map(String::as_str) {
         Some("50") => 3,
