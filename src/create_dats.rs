@@ -651,15 +651,26 @@ fn disc_rom_xml(name: String, info: &wux_rs::DiscInfo) -> RomXml {
 /// `path` as a ROM named `name`, hashed in one pass; a WUX as the WUD it holds,
 /// decompressed as it is read.
 fn rom_xml(progress_bar: &ProgressBar, path: &Path, name: String) -> Result<RomXml> {
-    let mut reader: Box<dyn Read> = match has_extension(path, WUX_EXTENSION) {
-        true => Box::new(
-            wux_rs::Image::open(path)
-                .with_context(|| format!("Failed to open \"{}\"", path.display()))?,
-        ),
-        false => Box::new(open_file_sync(&path)?),
+    let (mut reader, length): (Box<dyn Read>, u64) = match has_extension(path, WUX_EXTENSION) {
+        true => {
+            let image = wux_rs::Image::open(path)
+                .with_context(|| format!("Failed to open \"{}\"", path.display()))?;
+            // the loop reads the disc, decompressed, not the file on disk
+            let length = image.size();
+            (Box::new(image), length)
+        }
+        false => {
+            let file = open_file_sync(&path)?;
+            let length = file
+                .metadata()
+                .with_context(|| format!("Failed to read the size of \"{}\"", path.display()))?
+                .len();
+            (Box::new(file), length)
+        }
     };
     progress_bar.reset();
     progress_bar.set_style(get_bytes_progress_style());
+    progress_bar.set_length(length);
     progress_bar.set_message("Computing CRC, MD5 and SHA1");
     let (mut crc, mut md5, mut sha1) = (Crc32::new(), Md5::new(), Sha1::new());
     let mut buffer = vec![0; 1 << 20];
