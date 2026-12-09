@@ -8,6 +8,7 @@ mod test_resolve_rom_entry_edge_cases;
 mod test_resolve_rom_entry_errors_and_hash_multi;
 mod test_resolve_rom_entry_name_collision;
 mod test_resolve_rom_entry_same_crc_sha1;
+mod test_resolve_rom_entry_streams_zip;
 mod test_rewrite;
 mod test_zip_streaming_hashing;
 

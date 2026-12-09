@@ -748,8 +748,8 @@ impl ArchiveHashCache {
     }
 }
 
-/// Extract and hash an archive member once, reusing `cache` when it already
-/// holds every requested digest.
+/// Hash an archive member once, streaming a ZIP member and extracting any
+/// other, reusing `cache` when it already holds every requested digest.
 #[allow(clippy::too_many_arguments)]
 pub async fn hash_archive_entry<P: AsRef<Path>>(
     connection: &mut SqliteConnection,
@@ -788,18 +788,30 @@ pub async fn hash_archive_entry<P: AsRef<Path>>(
         size: *size,
         crc: crc.clone(),
     };
-    let tmp_directory = create_tmp_directory(connection).await?;
-    let extracted = archive_romfile
-        .to_common(progress_bar, &tmp_directory)
-        .await?;
-    let mut hashes = hash_file_multi(
-        &extracted.path,
-        progress_bar,
-        compute_crc,
-        compute_md5,
-        compute_sha1,
-    )
-    .await?;
+    let mut hashes = if archive_romfile.archive_type == ArchiveType::Zip {
+        let streamed = archive_romfile
+            .hash_zip_entry(progress_bar, "Computing hashes")
+            .await?;
+        FileHashes {
+            size: streamed.size,
+            crc: compute_crc.then_some(streamed.crc),
+            md5: compute_md5.then_some(streamed.md5),
+            sha1: compute_sha1.then_some(streamed.sha1),
+        }
+    } else {
+        let tmp_directory = create_tmp_directory(connection).await?;
+        let extracted = archive_romfile
+            .to_common(progress_bar, &tmp_directory)
+            .await?;
+        hash_file_multi(
+            &extracted.path,
+            progress_bar,
+            compute_crc,
+            compute_md5,
+            compute_sha1,
+        )
+        .await?
+    };
 
     if let Some(cache) = cache {
         if let Some(existing) = cache.hashes.get(entry_path) {
