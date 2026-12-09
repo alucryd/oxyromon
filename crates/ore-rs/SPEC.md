@@ -336,9 +336,9 @@ area = {
   ? period:     uint,                     ; a repeat's, §8.7
   records:      uint,                     ; the index records it takes
   ? sectors:    bytes,                    ; a CD data track's sector map, §8.4
-  ? title_key:  bytes(16),                ; a Wii partition's, decrypted, or a PS3 region's disc key
+  ? title_key:  bytes(16),                ; a Wii partition's, decrypted, a PS3 region's disc key, or a `ctr` region's key
   ? iv:         bytes(16),                ; a `ctr` region's counter, §8.9
-  ? keyreq:     text,                     ; a `ctr` region's key by name, never carried, §8.9
+  ? keyreq:     text,                     ; a `ctr` region's key by name, not carried, §8.9
   ? exceptions: [ { block: uint, hashes: bytes(1024) } ],   ; a Wii partition's, §8.5
 }
 
@@ -356,7 +356,7 @@ provenance = { tool: text, params: { codec: codec name, group: uint, level: uint
 input, and with what. A reader MUST NOT depend on either but to parse them;
 ore-rs's steps are `wii-decrypt`, `wii-hashes`, `gc-wii-filler-prng`, `zero`,
 `fill`, `mincdc-dedup`, `cd-sectors`, `wiiu-decrypt`, `wiiu-repeat`,
-`ps3-decrypt`, `psn-decrypt` and `vita-files`, each
+`ps3-decrypt`, `psn-decrypt`, `vita-files` and `switch-decrypt`, each
 with the bytes it accounts for. `identity` is §10's.
 
 ## 8. Areas and how they read
@@ -383,8 +383,9 @@ and its bytes of logical stream are made from it as its kind says:
 A reader MUST refuse an area missing what its kind needs: `cd-data` its
 `sectors` and `frame`, `cd-audio` its `frame`, `wii-partition` its
 `title_key`, `wiiu` its `wiiu`, `repeat` its `period`, `ps3` its
-`title_key`, `ctr` its `iv` and `keyreq` — and one carrying what its kind
-must not: a `ctr` area carries no key, `title_key` or else.
+`title_key`, `ctr` its `iv` and one of `keyreq` and `title_key` — and one
+carrying what its kind must not: a `ctr` area carrying both `keyreq` and
+`title_key`.
 
 ### 8.1 `raw`
 
@@ -532,9 +533,10 @@ each whole sector encrypted so. `start` and `len` MUST be multiples of
 
 A region stored decrypted and encrypted back on read as one AES-128-CTR
 stream: the counter at offset *o* of the area is `iv` plus *o*/16, a
-128-bit big-endian integer, and the key is the one `keyreq` names, which
-the object never carries. A reader resolves a `keyreq` from its built-in
-constants of the format before any keyring; `ps3-pkg-retail`, the key of
+128-bit big-endian integer, and the key is the area's `title_key`, a key
+the object carries, or else the one `keyreq` names, which it does not. A
+reader resolves a `keyreq` from its built-in constants of the format
+before any keyring; `ps3-pkg-retail`, the key of
 every retail PlayStation 3 package, is one. The keystream follows from
 the key, the `iv` and the offset alone, so a read may start at any byte.
 What a writer without the key stores instead is `raw`, and
@@ -578,7 +580,9 @@ report a mismatch as damage.
 written: each an `algo`, `blake3-256`, `sha-1`, `md5` or `crc-32` (ISO-HDLC,
 the zlib one, 4 bytes big endian), and a `view`, what it covers: `logical`,
 the logical stream; `image`, a game card's image a dump holds behind a
-header (§11), as a DAT listing the image alone hashes it; or a file's name, for each file of a CD (its tracks, its
+header (§11), as a DAT listing the image alone hashes it; `trimmed`, a
+Switch game card's dump up to its valid data end, as a DAT listing trimmed
+dumps hashes it; or a file's name, for each file of a CD (its tracks, its
 cue sheet, its SBI), of a title (its files, its ticket) or of a set (its
 files). The `blake3-256`
 of the `logical` view is `logical_hash`. A stored hash is a claim: a check
@@ -600,7 +604,9 @@ that matters recomputes it.
   sheet with the extension `.sbi`;
 - an eShop title, of class 97: a folder of its files, each the areas, by
   `start`, that run on with the same `file`, from the first's `start` for
-  their lengths together; and its `ticket`, `bytes` under `name`;
+  their lengths together; and its `ticket`, `bytes` under `name` — one
+  file, a Switch NSP, when its areas name only that file and it has no
+  `ticket`;
 - a PlayStation Network package, of class 98: its files, each the areas
   that run on with the same `file`, as a set's are — one file, the
   package, when it has no licence, a folder of the two when it has.
@@ -618,8 +624,8 @@ holding no directory, or that another file of the same output takes.
 | 33 | `cd-mixed` | a CD with audio tracks | `cd` | `cd-data`, `cd-audio` |
 | 48 | `gd-rom` | a GD-ROM: a CD's single-density area and its high-density area | `gd-rom` | `cd-data`, `cd-audio` |
 | 64 | `dvd-2048` | a disc image of 2,048-byte sectors, or a Wii U disc's of 32 KiB | `gamecube`, `wii`, `ps2`, `ps3`, `psp`, `wiiu`, `xbox`, `xbox360` | `raw`, `wii-partition`, `wiiu`, `repeat`, `ps3` |
-| 96 | `gamecard` | a game card's dump, as its DAT lists it: a PS Vita card whole, its image, or its image behind a PSV or VCI header | `vita` | `raw` |
-| 97 | `cdn-title` | an eShop title as its CDN delivers it: a Wii U NUS folder | `wiiu` | `raw`, `wiiu` |
+| 96 | `gamecard` | a game card's dump, as its DAT lists it: a PS Vita card whole, its image, or its image behind a PSV or VCI header; a Switch card's XCI | `vita`, `switch` | `raw`, `ctr` |
+| 97 | `cdn-title` | an eShop title as its CDN delivers it: a Wii U NUS folder, or a Switch NSP, its CDN files in one PFS0 | `wiiu`, `switch` | `raw`, `wiiu`, `ctr` |
 | 98 | `psn-package` | a PlayStation Network entry as its CDN delivers it: a PKG, its licence beside it when there is one | `ps3` | `raw`, `ctr` |
 
 The class tells a reader what an emulator is handed: sectors of 2,352 bytes
