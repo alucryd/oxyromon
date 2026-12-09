@@ -51,6 +51,17 @@ pub const DAT: &str = "Test System (20200721).dat";
 pub const RVZ_DAT: &str = "Test System (20230618) (RVZ).dat";
 /// The dat for the Wii U cells.
 pub const WUD_DAT: &str = "Test System (20261025) (WUD).dat";
+/// The dat for the Wii U title cells.
+pub const CDN_DAT: &str = "Test System (20261025) (CDN).dat";
+/// The dat for the Amiga cells.
+pub const AMIGA_DAT: &str = "Commodore - Amiga (20261125).dat";
+/// The dat for the Switch cells.
+pub const NSP_DAT: &str = "Test System (20261209) (NSP).dat";
+/// The dat for the hard disk cells.
+pub const HD_DAT: &str = "Test System (20261209) (HD).dat";
+/// The dat for the LaserDisc cells: the AVI a CHD made from the fixture
+/// extracts to.
+pub const LD_DAT: &str = "Test System (20261209) (LD).dat";
 
 /// One `#[tokio::test]` per matrix cell, each handing its case to `$runner`.
 macro_rules! test_cases {

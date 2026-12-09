@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<!DOCTYPE datafile PUBLIC "-//Logiqx//DTD ROM Management Datafile//EN" "http://www.logiqx.com/Dats/datafile.dtd">
+<datafile>
+	<header>
+		<name>Test System (LD)</name>
+		<description>Test System (LD)</description>
+		<version>20261209</version>
+		<date>20261209</date>
+		<author>Maxime Gauduin</author>
+	</header>
+	<game name="Test Game (USA, Europe) (LD)">
+		<description>Test Game (USA, Europe) (LD)</description>
+		<release name="Test Game (USA, Europe) (LD)" region="EUR" />
+		<release name="Test Game (USA, Europe) (LD)" region="USA" />
+		<rom name="Test Game (USA, Europe) (LD).riff" size="127260" crc="50ee9dba"
+			md5="c273f698eb4e77d6d0303e9ec852493a" sha1="2aaef9191913d041a156ff783904e7c721f9cc88" />
+	</game>
+</datafile>

@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<!DOCTYPE datafile PUBLIC "-//Logiqx//DTD ROM Management Datafile//EN" "http://www.logiqx.com/Dats/datafile.dtd">
+<datafile>
+	<header>
+		<name>Test System (NSP)</name>
+		<description>Test System (NSP)</description>
+		<version>20261209</version>
+		<date>20261209</date>
+		<author>Maxime Gauduin</author>
+	</header>
+	<game name="Test Game (USA)">
+		<description>Test Game (USA)</description>
+		<release name="Test Game (USA)" region="USA" />
+		<rom name="Test Game (USA).nsp" size="40946" crc="0b7dc9b6"
+			md5="bbddf6ccb6451061eaa16c2de22dc469" sha1="8dfa6a7045f8bd56f8c5d33c20a48b07659ecb76" />
+	</game>
+</datafile>

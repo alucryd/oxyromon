@@ -1,4 +1,6 @@
-use crate::test_support::{DAT, RVZ_DAT, TestEnv, WUD_DAT, test_cases};
+use crate::test_support::{
+    AMIGA_DAT, CDN_DAT, DAT, HD_DAT, LD_DAT, NSP_DAT, RVZ_DAT, TestEnv, WUD_DAT, test_cases,
+};
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -24,6 +26,17 @@ struct ConvertCase<'a> {
     /// Compress each fixture to ORE with ore-rs and import that instead:
     /// an input the repo doesn't check in.
     ore: bool,
+    /// Write each fixture, a LaserDisc AVI, to a CHD and back with chd-rs
+    /// and import that instead: the AVI a CHD extracts to, which the
+    /// fixture, written by another tool, is not.
+    riff: bool,
+    /// Convert the imported fixtures to this format, one named after its
+    /// extension, before the conversion under test: an input the repo
+    /// doesn't check in, such as an archive holding a disc.
+    first: Option<&'a str>,
+    /// Turn the system's ORE store on, a game at a time: every ORE the
+    /// conversion leaves must be thin.
+    store: bool,
 }
 
 const DEFAULT: ConvertCase<'static> = ConvertCase {
@@ -34,6 +47,9 @@ const DEFAULT: ConvertCase<'static> = ConvertCase {
     romfiles: &[],
     recreated: false,
     ore: false,
+    riff: false,
+    first: None,
+    store: false,
 };
 
 async fn run_convert_case(case: &ConvertCase<'_>) {
@@ -52,6 +68,21 @@ async fn run_convert_case(case: &ConvertCase<'_>) {
             )
             .unwrap();
             paths.push(path);
+        } else if case.riff {
+            let chd = env.tmp_directory.join(rom).with_extension("chd");
+            chd_rs::create_ld(
+                &env.fixture_source(rom),
+                &chd,
+                None,
+                [u32::from_be_bytes(*b"avhu"), 0, 0, 0],
+                None,
+                &mut |_| {},
+            )
+            .unwrap();
+            let path = env.tmp_directory.join(rom);
+            chd_rs::extract_ld(&mut chd_rs::Chd::open(&chd).unwrap(), &path, &mut |_| {}).unwrap();
+            std::fs::remove_file(&chd).unwrap();
+            paths.push(path);
         } else {
             paths.push(env.fixture(rom).await);
         }
@@ -65,6 +96,26 @@ async fn run_convert_case(case: &ConvertCase<'_>) {
     if case.ore {
         // Otherwise the cell converts its input to the format it is already in.
         assert!(env.single_romfile().await.path.ends_with(".ore"));
+    }
+
+    if let Some(format) = case.first {
+        env.run(&["convert-roms", "--all", "--format", format])
+            .await
+            .unwrap();
+        // Otherwise the cell converts the fixture itself.
+        let extension = format!(".{}", format.to_lowercase());
+        for romfile in env.romfiles().await {
+            assert!(
+                romfile.path.ends_with(&extension),
+                "\"{}\" should be a {format}",
+                romfile.path
+            );
+        }
+    }
+
+    if case.store {
+        env.set_bool("ORE_STORE", true, system.id).await;
+        env.set_string("ORE_STORE_BATCH", "game", system.id).await;
     }
 
     let before = if case.recreated {
@@ -112,6 +163,17 @@ async fn run_convert_case(case: &ConvertCase<'_>) {
     }
     if roms.len() == 1 && romfiles.len() == 1 {
         assert_eq!(roms[0].romfile_id, Some(romfiles[0].id));
+    }
+
+    if case.store {
+        for romfile in romfiles.iter() {
+            let reader = ore_rs::Reader::inspect(&env.rom_directory.join(&romfile.path)).unwrap();
+            assert!(
+                reader.store_uuid().is_some(),
+                "\"{}\" should be thin",
+                romfile.path
+            );
+        }
     }
 
     if let Some(before) = before {
@@ -350,6 +412,15 @@ test_cases! {
         romfiles: &["Test Game (USA).ore"],
         ..DEFAULT
     },
+    iso_to_ore_store: ConvertCase {
+        dat: RVZ_DAT,
+        roms: &["Test Game (USA).iso"],
+        args: &["--format", "ORE"],
+        rom_names: &["Test Game (USA).iso"],
+        romfiles: &["Test Game (USA).ore"],
+        store: true,
+        ..DEFAULT
+    },
     iso_to_rvz: ConvertCase {
         dat: RVZ_DAT,
         roms: &["Test Game (USA).iso"],
@@ -374,6 +445,15 @@ test_cases! {
         romfiles: &["Test Game (USA).ore"],
         ..DEFAULT
     },
+    rvz_to_ore_store: ConvertCase {
+        dat: RVZ_DAT,
+        roms: &["Test Game (USA).rvz"],
+        args: &["--format", "ORE"],
+        rom_names: &["Test Game (USA).iso"],
+        romfiles: &["Test Game (USA).ore"],
+        store: true,
+        ..DEFAULT
+    },
     rvz_to_rvz: ConvertCase {
         dat: RVZ_DAT,
         roms: &["Test Game (USA).rvz"],
@@ -391,6 +471,15 @@ test_cases! {
         romfiles: &["Test Game (USA).7z"],
         ..DEFAULT
     },
+    sevenzip_iso_to_rvz: ConvertCase {
+        dat: RVZ_DAT,
+        roms: &["Test Game (USA).iso"],
+        args: &["--format", "RVZ"],
+        rom_names: &["Test Game (USA).iso"],
+        romfiles: &["Test Game (USA).rvz"],
+        first: Some("7Z"),
+        ..DEFAULT
+    },
     ore_to_iso: ConvertCase {
         dat: RVZ_DAT,
         roms: &["Test Game (USA).iso"],
@@ -401,12 +490,46 @@ test_cases! {
         ..DEFAULT
     },
     // Wii U.
+    sevenzip_nus_to_ore: ConvertCase {
+        dat: CDN_DAT,
+        roms: &["Test Game (USA) (Update)"],
+        args: &["--format", "ORE"],
+        rom_names: &[
+            "00000010",
+            "00000011",
+            "00000012",
+            "00000012.h3",
+            "cetk.48",
+            "tmd.48",
+        ],
+        romfiles: &["Test Game (USA) (Update).ore"],
+        first: Some("7Z"),
+        ..DEFAULT
+    },
+    sevenzip_wud_to_wux: ConvertCase {
+        dat: WUD_DAT,
+        roms: &["Test Game (USA).wud"],
+        args: &["--format", "WUX"],
+        rom_names: &["Test Game (USA).iso"],
+        romfiles: &["Test Game (USA).wux"],
+        first: Some("7Z"),
+        ..DEFAULT
+    },
     wud_to_wux: ConvertCase {
         dat: WUD_DAT,
         roms: &["Test Game (USA).wud"],
         args: &["--format", "WUX"],
         rom_names: &["Test Game (USA).iso"],
         romfiles: &["Test Game (USA).wux"],
+        ..DEFAULT
+    },
+    wux_to_ore_store: ConvertCase {
+        dat: WUD_DAT,
+        roms: &["Test Game (USA).wux"],
+        args: &["--format", "ORE"],
+        rom_names: &["Test Game (USA).iso"],
+        romfiles: &["Test Game (USA).ore"],
+        store: true,
         ..DEFAULT
     },
     wux_to_sevenzip_wud: ConvertCase {
@@ -423,6 +546,105 @@ test_cases! {
         args: &["--format", "ORIGINAL"],
         rom_names: &["Test Game (USA).iso"],
         romfiles: &["Test Game (USA).iso"],
+        ..DEFAULT
+    },
+    // Amiga.
+    sevenzip_amiga_disks_to_ore_store: ConvertCase {
+        dat: AMIGA_DAT,
+        roms: &["Test Game (Europe).7z"],
+        args: &["--format", "ORE"],
+        rom_names: &["Test Game (Europe) (Disk 1).ipf", "Test Game (Europe) (Disk 2).ipf"],
+        romfiles: &["Test Game (Europe).ore"],
+        store: true,
+        ..DEFAULT
+    },
+    // Switch.
+    nsp_to_nsz: ConvertCase {
+        dat: NSP_DAT,
+        roms: &["Test Game (USA).nsp"],
+        args: &["--format", "NSZ"],
+        rom_names: &["Test Game (USA).nsp"],
+        romfiles: &["Test Game (USA).nsz"],
+        ..DEFAULT
+    },
+    nsz_to_nsp: ConvertCase {
+        dat: NSP_DAT,
+        roms: &["Test Game (USA).nsz"],
+        args: &["--format", "ORIGINAL"],
+        rom_names: &["Test Game (USA).nsp"],
+        romfiles: &["Test Game (USA).nsp"],
+        ..DEFAULT
+    },
+    nsz_to_nsz: ConvertCase {
+        dat: NSP_DAT,
+        roms: &["Test Game (USA).nsz"],
+        args: &["--format", "NSZ", "--recompress"],
+        rom_names: &["Test Game (USA).nsp"],
+        romfiles: &["Test Game (USA).nsz"],
+        recreated: true,
+        ..DEFAULT
+    },
+    nsz_to_sevenzip_nsp: ConvertCase {
+        dat: NSP_DAT,
+        roms: &["Test Game (USA).nsz"],
+        args: &["--format", "7Z"],
+        rom_names: &["Test Game (USA).nsp"],
+        romfiles: &["Test Game (USA).7z"],
+        ..DEFAULT
+    },
+    sevenzip_nsp_to_nsz: ConvertCase {
+        dat: NSP_DAT,
+        roms: &["Test Game (USA).nsp"],
+        args: &["--format", "NSZ"],
+        rom_names: &["Test Game (USA).nsp"],
+        romfiles: &["Test Game (USA).nsz"],
+        first: Some("7Z"),
+        ..DEFAULT
+    },
+    // Hard disks and LaserDiscs.
+    hd_chd_to_rdsk: ConvertCase {
+        dat: HD_DAT,
+        roms: &["Test Game (USA, Europe) (RDSK).chd"],
+        args: &["--format", "ORIGINAL"],
+        rom_names: &["Test Game (USA, Europe) (RDSK).rdsk"],
+        romfiles: &["Test Game (USA, Europe) (RDSK).rdsk"],
+        ..DEFAULT
+    },
+    hd_chd_to_zip_rdsk: ConvertCase {
+        dat: HD_DAT,
+        roms: &["Test Game (USA, Europe) (RDSK).chd"],
+        args: &["--format", "ZIP"],
+        rom_names: &["Test Game (USA, Europe) (RDSK).rdsk"],
+        romfiles: &["Test Game (USA, Europe) (RDSK).zip"],
+        ..DEFAULT
+    },
+    ld_chd_to_riff: ConvertCase {
+        dat: LD_DAT,
+        roms: &["Test Game (USA, Europe) (LD).riff"],
+        args: &["--format", "ORIGINAL"],
+        rom_names: &["Test Game (USA, Europe) (LD).riff"],
+        romfiles: &["Test Game (USA, Europe) (LD).riff"],
+        riff: true,
+        first: Some("CHD"),
+        ..DEFAULT
+    },
+    ld_chd_to_zip_riff: ConvertCase {
+        dat: LD_DAT,
+        roms: &["Test Game (USA, Europe) (LD).riff"],
+        args: &["--format", "ZIP"],
+        rom_names: &["Test Game (USA, Europe) (LD).riff"],
+        romfiles: &["Test Game (USA, Europe) (LD).zip"],
+        riff: true,
+        first: Some("CHD"),
+        ..DEFAULT
+    },
+    riff_to_chd: ConvertCase {
+        dat: LD_DAT,
+        roms: &["Test Game (USA, Europe) (LD).riff"],
+        args: &["--format", "CHD"],
+        rom_names: &["Test Game (USA, Europe) (LD).riff"],
+        romfiles: &["Test Game (USA, Europe) (LD).chd"],
+        riff: true,
         ..DEFAULT
     },
 }
