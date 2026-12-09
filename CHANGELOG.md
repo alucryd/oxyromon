@@ -20,6 +20,7 @@
 - DAT imports keep Redump's serials and version for each game, and `import-irds` matches an IRD to its game by serial, then version, rather than by title alone, so releases sharing a title no longer need picking by hand
 - The ORE documentation says what ORE is for, how much it saves per system, measured and across a whole library, and which libretro cores play it
 - The documentation has pages for GameCube and Wii, the 3DS, and the PlayStation, PS2 and PSP
+- The documentation has a Nintendo Switch page: creating DATs from XCI and NSP dumps, the split into games, updates and DLC, and importing and sorting them
 - The documentation's pages are wider, so its tables fit a wide screen, and every system's page gives its ORE numbers and the core that plays them alike
 
 ## Changes
