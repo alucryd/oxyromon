@@ -24,4 +24,5 @@ mod test_split_to_merged;
 mod test_split_to_non_merged;
 mod test_split_to_non_merged_missing;
 mod test_unmerge_flat_adopted;
+mod test_unmerge_flat_adopted_parent_without_roms;
 mod test_unmoved_split_to_merged;
