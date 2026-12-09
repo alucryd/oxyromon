@@ -1,4 +1,7 @@
-use super::archive::{AsArchive, crc_matches, entry_matches};
+use super::archive::{
+    ArchiveHashCache, AsArchive, crc_matches, entry_matches, hash_archive_entry,
+    parse_archive_entries, resolve_rom_entry_cached,
+};
 use super::common::*;
 use super::config::*;
 use super::database::*;
@@ -16,6 +19,7 @@ use super::wux::{AsWua, AsWux};
 use super::xso::AsXso;
 use anyhow::{Result, anyhow, bail};
 use clap::{Arg, ArgAction, ArgMatches, Command};
+use indexmap::IndexMap;
 use indicatif::ProgressBar;
 use sqlx::sqlite::SqliteConnection;
 use std::collections::{HashMap, HashSet};
@@ -132,6 +136,7 @@ async fn check_system(
             .or_default();
         group.push(rom);
     });
+    let games_by_id: HashMap<i64, &Game> = games.iter().map(|game| (game.id, game)).collect();
     let header = find_header_by_system_id(connection, system.id).await;
 
     let mut transaction = begin_transaction(connection).await;
@@ -159,6 +164,8 @@ async fn check_system(
             check_archive(
                 &mut transaction,
                 progress_bar,
+                system,
+                &games_by_id,
                 &header,
                 romfile,
                 romfile_roms,
@@ -306,10 +313,23 @@ async fn check_system(
 async fn check_archive(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
+    system: &System,
+    games_by_id: &HashMap<i64, &Game>,
     header: &Option<Header>,
     romfile: &Romfile,
     roms: Vec<&Rom>,
 ) -> Result<()> {
+    if header.is_none() {
+        return check_unheadered_archive(
+            connection,
+            progress_bar,
+            system,
+            games_by_id,
+            romfile,
+            roms,
+        )
+        .await;
+    }
     let archive_romfiles = romfile
         .as_common(connection)
         .await?
@@ -347,6 +367,137 @@ async fn check_archive(
     if !unchecked.is_empty() {
         bail!("Archive contains a different number of ROM files");
     }
+    Ok(())
+}
+
+async fn check_unheadered_archive(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &System,
+    games_by_id: &HashMap<i64, &Game>,
+    romfile: &Romfile,
+    roms: Vec<&Rom>,
+) -> Result<()> {
+    let common_romfile = romfile.as_common(connection).await?;
+    let entries = parse_archive_entries(&common_romfile.path).await?;
+    let mut seen_entry_names: HashSet<&str> = HashSet::with_capacity(entries.len());
+    for (entry_path, _, _) in &entries {
+        if !seen_entry_names.insert(entry_path.as_str()) {
+            bail!(
+                "Duplicate archive entry \"{}\" in \"{}\"",
+                entry_path,
+                common_romfile.path.display()
+            );
+        }
+    }
+    let need_crc = roms.iter().any(|rom| rom.crc.is_some());
+    let need_md5 = roms.iter().any(|rom| rom.md5.is_some());
+    let need_sha1 = roms.iter().any(|rom| rom.sha1.is_some());
+    let mut hash_cache = ArchiveHashCache::new(need_crc, need_md5, need_sha1);
+    let mut matched_entries: IndexMap<String, (u64, String, Vec<&Rom>)> = IndexMap::new();
+
+    for rom in &roms {
+        let game_name = games_by_id.get(&rom.game_id).map(|game| game.name.as_str());
+        let (entry_name, size, crc) = resolve_rom_entry_cached(
+            connection,
+            progress_bar,
+            &common_romfile.path,
+            &entries,
+            rom,
+            game_name,
+            Some(&mut hash_cache),
+        )
+        .await?;
+        matched_entries
+            .entry(entry_name)
+            .or_insert_with(|| (size, crc, Vec::new()))
+            .2
+            .push(rom);
+    }
+
+    for (entry_name, (size, crc, entry_roms)) in &matched_entries {
+        print_action(
+            progress_bar,
+            &format!("Checking \"{}\" ({})", common_romfile, entry_name),
+        );
+        let entry_need_crc = entry_roms.iter().any(|rom| rom.crc.is_some());
+        let entry_need_md5 = entry_roms.iter().any(|rom| rom.md5.is_some());
+        let entry_need_sha1 = entry_roms.iter().any(|rom| rom.sha1.is_some());
+        let entry = (entry_name.clone(), *size, crc.clone());
+        let hashes = hash_archive_entry(
+            connection,
+            progress_bar,
+            &common_romfile.path,
+            &entry,
+            entry_need_crc,
+            entry_need_md5,
+            entry_need_sha1,
+            Some(&mut hash_cache),
+        )
+        .await?;
+
+        for rom in entry_roms {
+            get_hash_algorithm(rom)?;
+            if let Some(hash) = hashes.crc.as_deref()
+                && rom.crc.is_some()
+            {
+                compare_hash_and_size(rom, hash, hashes.size, &HashAlgorithm::Crc)?;
+            }
+            if let Some(hash) = hashes.md5.as_deref()
+                && rom.md5.is_some()
+            {
+                compare_hash_and_size(rom, hash, hashes.size, &HashAlgorithm::Md5)?;
+            }
+            if let Some(hash) = hashes.sha1.as_deref()
+                && rom.sha1.is_some()
+            {
+                compare_hash_and_size(rom, hash, hashes.size, &HashAlgorithm::Sha1)?;
+            }
+        }
+    }
+
+    let unclaimed: Vec<&(String, u64, String)> = entries
+        .iter()
+        .filter(|(path, _, _)| !matched_entries.contains_key(path))
+        .collect();
+    if !unclaimed.is_empty() {
+        let checked_ids: HashSet<i64> = roms.iter().map(|rom| rom.id).collect();
+        let other_linked_roms: Vec<Rom> = find_roms_by_romfile_id(connection, romfile.id)
+            .await
+            .into_iter()
+            .filter(|r| !checked_ids.contains(&r.id))
+            .collect();
+        for (entry_path, entry_size, entry_crc) in unclaimed {
+            if !is_safe_relative_name(entry_path) {
+                bail!(
+                    "Unsafe archive entry path \"{}\" in \"{}\"",
+                    entry_path,
+                    common_romfile.path.display()
+                );
+            }
+            let claimed_by_other_linked_rom = other_linked_roms.iter().any(|r| {
+                entry_matches(entry_path, &r.name)
+                    && r.size >= 0
+                    && *entry_size == r.size as u64
+                    && (r.crc.is_none() || crc_matches(r, entry_crc))
+            });
+            if !claimed_by_other_linked_rom {
+                if system.arcade {
+                    print_warning(
+                        progress_bar,
+                        &format!(
+                            "Unregistered archive member \"{}\" in \"{}\"",
+                            entry_path,
+                            common_romfile.path.display()
+                        ),
+                    );
+                } else {
+                    bail!("file not found in DB {}", entry_path);
+                }
+            }
+        }
+    }
+
     Ok(())
 }
 

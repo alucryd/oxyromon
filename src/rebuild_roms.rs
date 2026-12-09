@@ -14,7 +14,7 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use indicatif::ProgressBar;
 use num_traits::FromPrimitive;
 use sqlx::sqlite::SqliteConnection;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 // in `Merging` order, which the interactive choice relies on
@@ -119,6 +119,9 @@ async fn rebuild_system(
             .collect::<Vec<i64>>(),
     )
     .await;
+    let mut entries_by_romfile_id: HashMap<i64, Vec<(String, u64, String)>> = HashMap::new();
+    let mut hash_caches_by_romfile_id: HashMap<i64, ArchiveHashCache> = HashMap::new();
+    let mut game_names_by_id: HashMap<i64, String> = HashMap::new();
     for missing_rom in missing_roms {
         if missing_rom.size == 0 {
             continue;
@@ -159,7 +162,8 @@ async fn rebuild_system(
             existing_rom = roms.pop();
         }
         if let Some(existing_rom) = existing_rom {
-            let romfile = find_romfile_by_id(connection, existing_rom.romfile_id.unwrap())
+            let romfile_id = existing_rom.romfile_id.unwrap();
+            let romfile = find_romfile_by_id(connection, romfile_id)
                 .await
                 .as_common(connection)
                 .await?;
@@ -167,13 +171,47 @@ async fn rebuild_system(
             let new_romfile = if mimetype.is_some()
                 && ARCHIVE_EXTENSIONS.contains(&mimetype.as_ref().unwrap().extension())
             {
-                romfile
-                    .as_archive(progress_bar, Some(&existing_rom))
-                    .await?
-                    .first()
-                    .unwrap()
-                    .to_common(progress_bar, &tmp_directory)
-                    .await?
+                let source_game_name = match game_names_by_id.entry(existing_rom.game_id) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(find_game_by_id(connection, existing_rom.game_id).await.name)
+                    }
+                };
+                let entries = match entries_by_romfile_id.entry(romfile_id) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(parse_archive_entries(&romfile.path).await?)
+                    }
+                };
+                let hash_cache = hash_caches_by_romfile_id
+                    .entry(romfile_id)
+                    .or_insert_with(|| {
+                        ArchiveHashCache::new(
+                            false,
+                            existing_rom.md5.is_some(),
+                            existing_rom.sha1.is_some(),
+                        )
+                    });
+                let (entry_path, size, crc) = resolve_rom_entry_cached(
+                    connection,
+                    progress_bar,
+                    &romfile.path,
+                    entries,
+                    &existing_rom,
+                    Some(source_game_name.as_str()),
+                    Some(hash_cache),
+                )
+                .await?;
+                let archive_type = type_of(&romfile.path)?;
+                ArchiveRomfile {
+                    romfile,
+                    path: entry_path,
+                    archive_type,
+                    size,
+                    crc,
+                }
+                .to_common(progress_bar, &tmp_directory)
+                .await?
             } else {
                 romfile.copy(progress_bar, &tmp_directory, false).await?
             };
@@ -385,6 +423,17 @@ async fn add_rom(
     if let Some(destination_archive_romfile) = destination_archive_romfile {
         if source_romfile.path.extension() == Some(ZIP_EXTENSION.as_ref()) {
             // both source and destination are archives
+            let source_game = find_game_by_id(connection, source_rom.game_id).await;
+            let entries = parse_archive_entries(&source_romfile.path).await?;
+            let (source_entry_name, _, _) = resolve_rom_entry(
+                connection,
+                progress_bar,
+                &source_romfile.path,
+                &entries,
+                source_rom,
+                Some(source_game.name.as_str()),
+            )
+            .await?;
             copy_files_between_archives(
                 progress_bar,
                 &source_romfile.path,
@@ -392,7 +441,7 @@ async fn add_rom(
                     .as_common(connection)
                     .await?
                     .path,
-                &[&source_rom.name],
+                &[&source_entry_name],
                 &[&rom.name],
             )
             .await?;
@@ -421,22 +470,36 @@ async fn add_rom(
         update_rom_romfile(connection, rom.id, Some(destination_archive_romfile.id)).await;
     } else if source_romfile.path.extension() == Some(ZIP_EXTENSION.as_ref()) {
         // source is archive and destination is file
-        let romfile_id = source_romfile
-            .as_archive(progress_bar, Some(source_rom))
-            .await?
-            .first()
-            .unwrap()
-            .to_common(progress_bar, destination_directory)
-            .await?
-            .rename(progress_bar, &destination_directory.join(&rom.name), true)
-            .await?
-            .create(
-                connection,
-                progress_bar,
-                RomfileType::Romfile,
-                Some(game.system_id),
-            )
-            .await?;
+        let source_game = find_game_by_id(connection, source_rom.game_id).await;
+        let entries = parse_archive_entries(&source_romfile.path).await?;
+        let (entry_path, size, crc) = resolve_rom_entry(
+            connection,
+            progress_bar,
+            &source_romfile.path,
+            &entries,
+            source_rom,
+            Some(source_game.name.as_str()),
+        )
+        .await?;
+        let archive_type = type_of(&source_romfile.path)?;
+        let romfile_id = ArchiveRomfile {
+            romfile: source_romfile,
+            path: entry_path,
+            archive_type,
+            size,
+            crc,
+        }
+        .to_common(progress_bar, destination_directory)
+        .await?
+        .rename(progress_bar, &destination_directory.join(&rom.name), true)
+        .await?
+        .create(
+            connection,
+            progress_bar,
+            RomfileType::Romfile,
+            Some(game.system_id),
+        )
+        .await?;
         update_rom_romfile(connection, rom.id, Some(romfile_id)).await;
     } else {
         // source and destination are files, the copy taking the clone's ROM name
@@ -497,13 +560,18 @@ async fn find_or_create_archive_romfile(
 ///
 /// Files are copied outside the transaction, so a failure leaves copies in the
 /// parent's ZIP that the database does not know about. Running it again
-/// converges: an entry already holding the same CRC is reused, not copied.
+/// converges: an entry already matching the ROM is reused, not copied.
 async fn merge_game(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     system: &System,
     game: &Game,
 ) -> Result<bool> {
+    enum Destination {
+        AlreadyPresent,
+        Write(String),
+    }
+
     // a parent's archive is its own
     let parent = find_game_by_id(connection, game.parent_id.unwrap_or(game.id)).await;
     let (parent_path, mut parent_romfile) = find_game_archive(connection, system, &parent).await?;
@@ -560,11 +628,16 @@ async fn merge_game(
     let mut transaction = begin_transaction(connection).await;
     for (rom, source, zip) in &sources {
         let (source_name, size, crc) = if *zip {
-            rom_entry(
-                &source.parse_archive(progress_bar, None).await?,
-                rom,
+            let source_entries = source.parse_archive(progress_bar, None).await?;
+            resolve_rom_entry(
+                &mut transaction,
+                progress_bar,
                 &source.path,
-            )?
+                &source_entries,
+                rom,
+                Some(game.name.as_str()),
+            )
+            .await?
         } else {
             // a loose file was matched on import, so it holds the DAT's CRC
             let crc = rom
@@ -574,24 +647,38 @@ async fn merge_game(
                 .to_lowercase();
             (rom.name.clone(), rom.size as u64, crc)
         };
-        let mut destination_name = rom.name.clone();
-        if entries
-            .iter()
-            .any(|(path, _, entry_crc)| path == &destination_name && entry_crc != &crc)
-        {
-            destination_name = format!("{}/{}", game.name, rom.name);
+        let fallback_name = format!("{}/{}", game.name, rom.name);
+        let mut destination = None;
+        for candidate in [rom.name.as_str(), fallback_name.as_str()] {
+            match entries.iter().find(|(path, _, _)| path == candidate) {
+                None => {
+                    destination = Some(Destination::Write(candidate.to_string()));
+                    break;
+                }
+                Some(existing)
+                    if archive_entry_matches_rom(
+                        &mut transaction,
+                        progress_bar,
+                        &parent_path,
+                        existing,
+                        rom,
+                    )
+                    .await? =>
+                {
+                    destination = Some(Destination::AlreadyPresent);
+                    break;
+                }
+                Some(_) => {}
+            }
         }
-        match entries
-            .iter()
-            .find(|(path, _, _)| path == &destination_name)
-        {
-            Some((_, _, entry_crc)) if entry_crc == &crc => {}
-            Some(_) => bail!(
+        match destination {
+            None => bail!(
                 "\"{}\" already holds another \"{}\"",
                 parent_path.display(),
-                destination_name
+                fallback_name
             ),
-            None if *zip => {
+            Some(Destination::AlreadyPresent) => {}
+            Some(Destination::Write(destination_name)) if *zip => {
                 copy_files_between_archives(
                     progress_bar,
                     &source.path,
@@ -602,7 +689,7 @@ async fn merge_game(
                 .await?;
                 entries.push((destination_name, size, crc));
             }
-            None => {
+            Some(Destination::Write(destination_name)) => {
                 // staged under its entry name, which the archive takes from its path
                 let staged = tmp_directory.path().join(&destination_name);
                 copy_file(progress_bar, &source.path, &staged, true).await?;
@@ -686,9 +773,21 @@ async fn unmerge_game(
     let entries = CommonRomfile::from_path(&parent_path)?
         .parse_archive(progress_bar, None)
         .await?;
+    let need_md5 = roms.iter().any(|rom| rom.md5.is_some());
+    let need_sha1 = roms.iter().any(|rom| rom.sha1.is_some());
+    let mut hash_cache = ArchiveHashCache::new(false, need_md5, need_sha1);
     let mut transaction = begin_transaction(connection).await;
     for rom in &roms {
-        let (entry_name, _, _) = rom_entry(&entries, rom, &parent_path)?;
+        let (entry_name, _, _) = resolve_rom_entry_cached(
+            &mut transaction,
+            progress_bar,
+            &parent_path,
+            &entries,
+            rom,
+            Some(game.name.as_str()),
+            Some(&mut hash_cache),
+        )
+        .await?;
         copy_files_between_archives(
             progress_bar,
             &parent_path,
@@ -735,11 +834,38 @@ async fn prune_archive(
         .iter()
         .map(|entry| (entry.path.clone(), entry.size, entry.crc.clone()))
         .collect();
-    let used: HashSet<String> = roms
-        .iter()
-        .filter_map(|rom| rom_entries(&entries, rom).into_iter().next())
-        .map(|(path, _, _)| path)
+    let mut game_ids: Vec<i64> = roms.iter().map(|rom| rom.game_id).collect();
+    game_ids.sort_unstable();
+    game_ids.dedup();
+    let games_by_id: HashMap<i64, Game> = find_games_by_ids(connection, &game_ids)
+        .await
+        .into_iter()
+        .map(|game| (game.id, game))
         .collect();
+    let need_md5 = roms.iter().any(|rom| rom.md5.is_some());
+    let need_sha1 = roms.iter().any(|rom| rom.sha1.is_some());
+    let mut hash_cache = ArchiveHashCache::new(false, need_md5, need_sha1);
+    let mut used: HashSet<String> = HashSet::new();
+    for rom in &roms {
+        if !entries
+            .iter()
+            .any(|(path, _, _)| entry_matches(path, &rom.name))
+        {
+            continue;
+        }
+        let game_name = games_by_id.get(&rom.game_id).map(|g| g.name.as_str());
+        let (path, _, _) = resolve_rom_entry_cached(
+            connection,
+            progress_bar,
+            &common_romfile.path,
+            &entries,
+            rom,
+            game_name,
+            Some(&mut hash_cache),
+        )
+        .await?;
+        used.insert(path);
+    }
     for archive_romfile in archive_romfiles
         .iter()
         .filter(|entry| !used.contains(&entry.path))

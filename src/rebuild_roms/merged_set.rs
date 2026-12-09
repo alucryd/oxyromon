@@ -6,22 +6,19 @@ use super::super::check_roms;
 use super::*;
 use crate::test_support::TestEnv;
 use std::fs::File;
-use std::io::Write;
 use std::path::Path;
-use zip::ZipWriter;
-use zip::write::SimpleFileOptions;
+use zip::CompressionMethod;
 
 pub fn write_zip(env: &TestEnv, path: &Path, entries: &[(&str, &str)]) {
-    let mut writer = ZipWriter::new(File::create(path).unwrap());
-    for (name, fixture) in entries {
-        writer
-            .start_file(*name, SimpleFileOptions::default())
-            .unwrap();
-        writer
-            .write_all(&std::fs::read(env.fixture_source(fixture)).unwrap())
-            .unwrap();
-    }
-    writer.finish().unwrap();
+    let owned: Vec<(&str, Vec<u8>)> = entries
+        .iter()
+        .map(|(name, fixture)| (*name, std::fs::read(env.fixture_source(fixture)).unwrap()))
+        .collect();
+    let refs: Vec<(&str, &[u8])> = owned
+        .iter()
+        .map(|(name, data)| (*name, data.as_slice()))
+        .collect();
+    crate::test_support::write_zip(path, &refs, CompressionMethod::Deflated);
 }
 
 pub fn entry_names(path: &Path) -> Vec<String> {
