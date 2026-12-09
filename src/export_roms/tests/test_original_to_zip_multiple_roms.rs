@@ -49,6 +49,7 @@ async fn test() {
         archive::ArchiveType::Zip,
         &ArchiveCompression::Default,
         false,
+        None,
     )
     .await
     .unwrap();
