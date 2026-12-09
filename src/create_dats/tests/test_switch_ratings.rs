@@ -56,6 +56,31 @@ async fn test() {
         ..world
     };
     std::fs::write(system_directory.join("australia.nsp"), nsp(&australia)).unwrap();
+    let asia = switch::Title {
+        title_id: 0x0100_0000_0005_0000,
+        application_id: 0x0100_0000_0005_0000,
+        languages: &[
+            Language::German,
+            Language::Spanish,
+            Language::Italian,
+            Language::Dutch,
+            Language::Portuguese,
+            Language::Russian,
+            Language::Korean,
+            Language::TraditionalChinese,
+        ],
+        rated: &[Board::GracGcrb, Board::Gsrmr],
+        ..world
+    };
+    std::fs::write(system_directory.join("asia.nsp"), nsp(&asia)).unwrap();
+    let fallback = switch::Title {
+        title_id: 0x0100_0000_0006_0000,
+        application_id: 0x0100_0000_0006_0000,
+        languages: &[],
+        rated: &[Board::ClassInd, Board::Russian],
+        ..world
+    };
+    std::fs::write(system_directory.join("fallback.nsp"), nsp(&fallback)).unwrap();
     // one whose file name says otherwise
     let named = switch::Title {
         title_id: 0x0100_0000_0004_0000,
@@ -146,6 +171,22 @@ async fn test() {
     let australia = game("Test Game [0100000000030000]");
     assert_eq!(australia.name, "Test Game [0100000000030000] (Australia)");
     assert_eq!(australia.regions, "AU");
+    let asia = game("Test Game [0100000000050000]");
+    assert_eq!(
+        asia.name,
+        "Test Game [0100000000050000] (Korea, Taiwan) (De,Es,It,Nl,Pt,Ru,Ko,Zh)"
+    );
+    assert_eq!(asia.regions, "KR-TW");
+    assert_eq!(
+        languages(&asia.name),
+        ["De", "Es", "It", "Nl", "Pt", "Ru", "Ko", "Zh"]
+    );
+    let fallback = game("Test Game [0100000000060000]");
+    assert_eq!(
+        fallback.name,
+        "Test Game [0100000000060000] (Brazil, Russia)"
+    );
+    assert_eq!(fallback.regions, "BR-RU");
     assert_eq!(
         game("Test Game [0100000000040000]").name,
         "Test Game [0100000000040000] (Japan)"
