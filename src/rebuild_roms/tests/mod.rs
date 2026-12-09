@@ -9,6 +9,7 @@ mod test_global_relative_split_to_merged;
 mod test_global_relative_split_to_non_merged;
 mod test_merge_and_unmerge_same_crc_collision;
 mod test_merge_game_converges_and_rejects_conflict;
+mod test_merge_skips_trashed_parent;
 mod test_merged_loose_sibling_clones;
 mod test_merged_loose_to_non_merged;
 mod test_merged_to_non_merged;
