@@ -7,8 +7,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::crypto::ecb;
-use crate::error::{Error, Result};
+use super::crypto::ecb;
+use super::error::{Error, Result};
 
 /// CRC32 checksums of the legitimate key sources / master keys (from
 /// `nsz/nut/Keys.py`). Used to sanity-check that a loaded key is the real one.

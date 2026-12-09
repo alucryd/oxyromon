@@ -9,7 +9,7 @@
 use aes::Aes128;
 use aes::cipher::{Array, BlockCipherEncrypt, KeyInit};
 
-use crate::crypto::ecb::BLOCK_SIZE;
+use super::ecb::BLOCK_SIZE;
 
 /// Counter blocks encrypted per batch (lets AES-NI pipeline several blocks).
 const BATCH: usize = 256;

@@ -45,6 +45,10 @@ const EMBEDDED: &[(&str, &[&str])] = &[
         &["crates/ird-rs/src/ps3", "crates/ore-rs/src/ps3"],
     ),
     (
+        "crates/switch",
+        &["crates/nsz-rs/src/switch", "crates/ore-rs/src/switch"],
+    ),
+    (
         "crates/vita",
         &["crates/ore-rs/src/vita", "crates/psv-rs/src/vita"],
     ),
@@ -98,15 +102,14 @@ fn embedded_crates_never_name_their_root() {
     // reach them there
     for (embedded, _) in EMBEDDED {
         let src = std::path::Path::new(embedded).join("src");
-        for entry in std::fs::read_dir(&src).unwrap() {
-            let path = entry.unwrap().path();
-            let text = std::fs::read_to_string(&path).unwrap();
+        for (path, bytes) in files(&src) {
+            let text = String::from_utf8(bytes).unwrap();
             for (i, line) in text.lines().enumerate() {
                 let code = line.split("//").next().unwrap();
                 assert!(
                     !code.contains("crate::"),
                     "{}:{}: use `super::`, not `crate::`",
-                    path.display(),
+                    src.join(path).display(),
                     i + 1
                 );
             }

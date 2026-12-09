@@ -4,8 +4,8 @@
 
 use std::io::{Read, Seek, SeekFrom};
 
-use crate::error::{Error, Result};
-use crate::format::read_vec;
+use super::error::{Error, Result};
+use super::read_vec;
 
 pub const PFS0_MAGIC: &[u8; 4] = b"PFS0";
 

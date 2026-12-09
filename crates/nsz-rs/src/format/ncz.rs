@@ -14,14 +14,7 @@ pub const BLOCK_MAGIC: &[u8; 8] = b"NCZBLOCK";
 pub const INCOMPRESSIBLE_HEADER_SIZE: u64 = 0x4000;
 
 /// One entry in the NCZ section table (64 bytes).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Section {
-    pub offset: i64,
-    pub size: i64,
-    pub crypto_type: i64,
-    pub crypto_key: [u8; 16],
-    pub crypto_counter: [u8; 16],
-}
+pub use crate::switch::nca::Section;
 
 impl Section {
     pub const WIRE_SIZE: usize = 64;

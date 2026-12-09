@@ -12,7 +12,7 @@
 use aes::Aes128;
 use aes::cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 
-use crate::crypto::ecb::BLOCK_SIZE;
+use super::ecb::BLOCK_SIZE;
 
 /// GF(2^128) multiply-by-alpha in little-endian byte order.
 ///

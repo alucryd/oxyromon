@@ -169,6 +169,12 @@ told among them by what the disc's encrypted EBOOT.BIN decrypts to; the ORE
 keeps it to encrypt them back. Without it, they are stored as they are:
 still bit-exact, but encrypted data compresses to nothing.
 
+A Switch game card's or eShop title's NCAs are stored with their AES-CTR
+sections decrypted when `Options::switch_keys` holds a `prod.keys`, and the
+`title.keys` beside it for an NSP without its tickets; the ORE keeps each
+section's title key to encrypt it back. Without them, or with the wrong ones,
+it is stored as it is, still bit-exact.
+
 ## Scope
 
 - **GameCube, Wii, PlayStation 2, PlayStation 3, PSP, Xbox and Xbox 360 discs, from an ISO; CDs, from a cue
@@ -196,6 +202,10 @@ still bit-exact, but encrypted data compresses to nothing.
   A folder named one of those platforms is a game's several ROMs, its disks
   or its chips, one ORE: each file an area of its own, by name, with its own
   hashes, written back as that folder, which `Reader::files` lists.
+  A Switch XCI, by its `HEAD`, with or without its key area in front, and
+  an NSP, by its `PFS0` and its extension, are cut at their partitions and
+  NCAs, a card's padding after its valid data stored as a run; an NSZ is
+  refused.
   Anything else is refused.
 - **Not yet in the file**: the Merkle tree, parity, the tail index and the
   `deep` profile of the spec, beyond a store's segment parity.
@@ -209,6 +219,7 @@ orers --keys keys.bin -o out/ *.iso     # Wii discs, to out/
 orers -p archive -c lzma2 game.iso      # smaller, slower to read
 orers game.ore                          # back to game.iso
 orers "Game (Europe).cue"               # a CD, its SBI with it if beside it
+orers --switch-keys prod.keys game.xci # a Switch card, its NCAs decrypted
 orers "Game (USA).gba"                  # a ROM, back as a .gba
 orers --platform snes "Game (USA).sfc"  # a ROM with no header ORE knows
 orers -o out/ "Game (Europe).ore"       # back to its cue sheet, tracks and SBI
@@ -231,6 +242,7 @@ orers --compact --recompress GB/.ore-store  # and pack every group again, the sm
 | `--compact` | once a store is checked, compact it, dropping what no game uses |
 | `--recompress` | with `--compact`, decode and pack every group again: the smallest store, for a read and a write of all of it |
 | `--keys FILE` | where the Wii common key is |
+| `--switch-keys FILE` | a Switch `prod.keys`, and the `title.keys` beside it if there is one |
 
 An ORE written from an ORE needs `-o`, so it lands beside its input rather
 than over it. A store given as input is checked and repaired, and fails if anything is

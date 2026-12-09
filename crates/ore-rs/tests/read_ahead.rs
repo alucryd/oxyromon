@@ -26,6 +26,7 @@ fn six_group_ore(dir: &Path) -> (PathBuf, Vec<u8>) {
         profile: Profile::Stream,
         codec: Codec::Zstd,
         platform: None,
+        switch_keys: None,
     };
     ore_rs::compress(&iso, &ore, &options, &[], &mut |_| {}).unwrap();
     (ore, disc)
