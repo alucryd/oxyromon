@@ -681,9 +681,21 @@ async fn compress(
             OreCompressionAlgorithm::Lzma2 => Codec::Lzma2,
         },
         platform,
-        // shortcut: Switch dumps go in as they are, encrypted, until the
-        // imported Switch keys are passed here
-        switch_keys: None,
+        switch_keys: match super::wux::has_extension(source, NSP_EXTENSION)
+            || super::wux::has_extension(source, XCI_EXTENSION)
+        {
+            true => {
+                let keys = super::nsz::load_ore_keys();
+                if keys.is_none() {
+                    print_warning(
+                        progress_bar,
+                        "No Switch keys imported, its NCAs go in encrypted",
+                    );
+                }
+                keys.map(Arc::new)
+            }
+            false => None,
+        },
     };
     // Taken whole as its system says, but told when its header disagrees:
     // a ROM's, or each of a set's

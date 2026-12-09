@@ -77,6 +77,26 @@ pub fn load_keys() -> nsz_rs::Result<Keys> {
     Ok(keys)
 }
 
+/// The Switch keys ORE decrypts a game card's or an NSP's NCAs with, found
+/// as [`load_keys`] finds them, or `None` without any: its NCAs then go in
+/// encrypted.
+pub fn load_ore_keys() -> Option<ore_rs::SwitchKeys> {
+    let (path, imported) = keys_path()?;
+    let fallback = dirs::home_dir()
+        .map(|home| home.join(".switch").join("prod.keys"))
+        .filter(|fallback| imported && fallback.is_file());
+    let mut keys = match (ore_rs::SwitchKeys::load(&path), fallback) {
+        (Err(ore_rs::Error::MissingKey(_)), Some(fallback)) => {
+            ore_rs::SwitchKeys::load(&fallback).ok()?
+        }
+        (result, _) => result.ok()?,
+    };
+    if imported {
+        keys.load_title_keys(&path).ok()?;
+    }
+    Some(keys)
+}
+
 pub struct NspRomfile {
     pub romfile: CommonRomfile,
 }
