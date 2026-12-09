@@ -127,10 +127,17 @@ async fn test_hash_zip_entries_zstd_deflate_stored_multichunk_and_subset() {
         }
     );
 
-    // Subset filter returns results in archive order, omitting absent names and dirs
+    // Subset filter returns results in archive order, once per name, omitting
+    // absent names and dirs
     let subset = hash_zip_entries(
         &zip_path,
-        Some(&["empty.rom", "missing.rom", "clone/", "clone/deflate.rom"]),
+        Some(&[
+            "empty.rom",
+            "missing.rom",
+            "clone/",
+            "clone/deflate.rom",
+            "empty.rom",
+        ]),
     )
     .await
     .unwrap();

@@ -1,6 +1,8 @@
 # check-roms
 
 Hashes every ROM file of the selected systems again and moves corrupt ones to `Trash`.
+A ROM in a ZIP archive must match every hash its DAT lists (CRC32, MD5 and SHA1), and a mismatch moves the whole archive to `Trash`.
+Other ROMs, and every ROM of a system whose DAT declares a header, such as the NES, are checked by their CRC32, or by MD5 or SHA1 when the DAT lists no CRC32.
 `--size` also recomputes stored file sizes.
 
 With `-g`, checking a single game from a merged [arcade](../arcade.md) archive checks only that game's members and ignores sibling games' linked members in the same archive.
