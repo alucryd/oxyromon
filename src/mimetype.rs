@@ -38,9 +38,20 @@ pub const ZIP_EXTENSION: &str = "zip";
 pub const ZSO_EXTENSION: &str = "zso";
 
 pub static ARCHIVE_EXTENSIONS: [&str; 2] = [SEVENZIP_EXTENSION, ZIP_EXTENSION];
-/// The cartridges' ROMs ORE takes.
-pub static ORE_CARTRIDGE_EXTENSIONS: [&str; 9] =
-    ["3ds", "gb", "gbc", "gba", "md", "n64", "nds", "v64", "z64"];
+/// The cartridges' ROMs ORE takes, Switch game cards and NSPs among them.
+pub static ORE_CARTRIDGE_EXTENSIONS: [&str; 11] = [
+    "3ds",
+    "gb",
+    "gbc",
+    "gba",
+    "md",
+    "n64",
+    "nds",
+    "v64",
+    "z64",
+    NSP_EXTENSION,
+    XCI_EXTENSION,
+];
 pub static PS3_EXTENSIONS: [&str; 3] = [PKG_EXTENSION, PUP_EXTENSION, RAP_EXTENSION];
 
 pub static NON_ORIGINAL_EXTENSIONS: &[&str] = &[

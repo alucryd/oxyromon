@@ -89,3 +89,5 @@ A DAT for a system you have not imported yet, your first DLC say, imports withou
 
 An NSP converts to [NSZ](formats.md) and back, losslessly, and an NSZ is listed and imported as the NSP it holds.
 An XCI is kept as it is: oxyROMon does not compress XCIs to XCZ.
+
+An XCI or an NSP also converts to [ORE](ore.md) and back, byte for byte. With your keys imported, its NCAs go in decrypted, which compresses them, and their keys go in with them; without, they go in as they are, encrypted, and an ORE saves little.
