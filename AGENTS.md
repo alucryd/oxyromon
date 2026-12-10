@@ -129,10 +129,15 @@ global `MultiProgress`.
 
 ## Tests
 
-- Each test case is its own file: `src/<module>/tests/test_<case>.rs`,
+- Each scenario is its own file: `src/<module>/tests/test_<scenario>.rs`,
   declared in `src/<module>/tests/mod.rs`, which starts with `pub use
-  super::*;`. The module itself has one `#[cfg(test)] mod tests;` at the bottom.
-  Reach root modules as `crate::<module>`.
+  super::*;`. A file may hold several `#[test]`s when they are edge cases of
+  one unit (a validator's valid and invalid inputs, one helper's corner
+  cases); a different behaviour or pipeline gets its own file. Helpers the
+  files share live in `mod.rs`. The module itself has one `#[cfg(test)] mod
+  tests;` at the bottom. Reach root modules as `crate::<module>`. The format
+  crates' integration tests in `crates/*/tests/` are grouped by topic
+  instead (`container.rs`, `cli.rs`, `interop.rs`).
 - New tests use `test_support::TestEnv`, which owns its own database, ROM and
   tmp directories and config, with fixtures read from `CARGO_MANIFEST_DIR` and
   scratch space in the system temp directory. Older tests still build this by

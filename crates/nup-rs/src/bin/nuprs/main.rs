@@ -91,12 +91,19 @@ fn convert(
         ));
     }
     let dir = ui::output_dir(input, matches)?;
-    let output = outputs.claim(dir.join(input.file_stem().unwrap_or_default()))?;
-    // replacing the folder would delete an input inside it
-    let absolute = |path: &Path| std::path::absolute(path).map_err(|e| e.to_string());
-    let (folder, part) = (absolute(&output)?, absolute(&part(&output))?);
+    let stem = input.file_stem().unwrap_or_default();
+    let output = outputs.claim(dir.join(stem))?;
+    // the staging folder is written and deleted too: an earlier input's
+    // output may be named like it
+    outputs.claim(part(&output))?;
+    // replacing the folder would delete an input inside it; paths resolved,
+    // `..` and symlinks included, the folder's by its existing parent
+    let resolved =
+        |path: &Path| std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()));
+    let dir = resolved(&dir)?;
+    let (folder, part) = (dir.join(stem), part(&dir.join(stem)));
     for other in matches.get_many::<PathBuf>("INPUTS").unwrap() {
-        let other = absolute(other)?;
+        let other = resolved(other)?;
         if other.starts_with(&folder) || other.starts_with(&part) {
             return Err(format!(
                 "would replace \"{}\", which holds \"{}\", one of the inputs",

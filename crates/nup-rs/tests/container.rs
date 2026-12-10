@@ -491,3 +491,35 @@ fn a_tree_too_deep_is_refused() {
     );
     open(&bytes).unwrap();
 }
+
+#[test]
+fn a_name_longer_than_any_file_system_takes_is_refused() {
+    let name = "n".repeat(1025);
+    let bytes = nup::build(
+        &[Package::new(BASE, 1, 0).file(&format!("romfs/{name}"), b"x".to_vec())],
+        false,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let nup = Nup::open(&write(dir.path(), &bytes)).unwrap();
+    let output = dir.path().join("base");
+    assert!(matches!(
+        nup.extract(0, &output, &mut |_| {}),
+        Err(Error::Corrupt(_))
+    ));
+}
+
+#[test]
+fn records_may_all_name_the_whole_pool() {
+    // each name points into the pool, kept once, not copied per record
+    let mut bytes = nup::game(false);
+    let (_, files, _) = records(&bytes);
+    let pool_size = u64_at(&bytes, TOC + 0x20) as u32;
+    let count = u64_at(&bytes, TOC + 0x10) as usize;
+    for at in (0..count).map(|i| files + i * 0x50) {
+        bytes[at..at + 4].copy_from_slice(&0u32.to_le_bytes());
+        bytes[at + 4..at + 8].copy_from_slice(&pool_size.to_le_bytes());
+    }
+    nup::rehash(&mut bytes);
+    let nup = open(&bytes).unwrap();
+    nup.verify(&mut |_| {}).unwrap();
+}

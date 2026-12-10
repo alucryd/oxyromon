@@ -6,8 +6,8 @@
 - Added listing a container's packages, base game, updates and DLC, with their title ID, version, kind, standalone flag and the metadata of their meta block: title name, localized titles, display version, publisher and build ID
 - Added reading the meta blocks the reference packer wrote with every type one too low, as they meant
 - Added verifying every file of a container against its SHA-256, raw or Zstandard, each extent decoded once
-- Added extracting a package's tree, refusing names that aren't plain file names on every system: separators, drives, `..` and what Windows trims to it, and Windows device names
+- Added extracting a package's tree, refusing names that aren't plain file names on every system: separators, drives, `..` and what Windows trims to it, and Windows device names, and names longer than any file system takes, names being kept once however many records point at them
 - Added reading by position, so one open container serves several threads
 - Added a progress callback to the library API, reporting input bytes consumed
 - Added writing to `<output>.part`, renamed into place once complete, so a failed run leaves nothing behind
-- Added the `nuprs` CLI, which extracts each container's packages to a folder named after it, laid out as the reference packer reads a dump, staged whole before it replaces the folder and refusing a folder holding an input, or with `--verify` checks it, in oxyROMon's look; it sits behind the default `cli` feature
+- Added the `nuprs` CLI, which extracts each container's packages to a folder named after it, laid out as the reference packer reads a dump, staged whole before it replaces the folder, never staging over another input's output, and refusing a folder holding an input however the path reaches it, or with `--verify` checks it, in oxyROMon's look; it sits behind the default `cli` feature

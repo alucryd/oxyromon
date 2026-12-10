@@ -43,7 +43,7 @@ Reading only, of major version 1:
   once complete, checking each file as it goes. Names are labels, not paths:
   one that isn't a plain file name on every system fails the extraction, a
   separator, a drive (`C:`), `..` or what Windows trims to it, or a Windows
-  device name such as `CON`.
+  device name such as `CON`, or a name over 1024 bytes.
 
 The reference packer wrote every meta type one too low from November 2026
 ([a55uka/nup#35](https://github.com/a55uka/nup/issues/35)). Such a block tells

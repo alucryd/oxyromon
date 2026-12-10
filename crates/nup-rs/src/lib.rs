@@ -12,6 +12,7 @@ mod error;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -36,6 +37,8 @@ const MAX_DEPTH: usize = 64;
 /// its meta blocks, kept in memory whole.
 const MAX_TOC: u64 = 256 << 20;
 const MAX_META: u64 = 64 << 20;
+/// Longer than any file system takes a name, 255 bytes on most.
+const MAX_NAME: usize = 1024;
 /// What a container's files may add up to once decoded, far above any game
 /// with its updates and DLC: what a crafted one may make extract write.
 const MAX_CONTENT: u64 = 1 << 40;
@@ -122,13 +125,13 @@ pub struct Package {
 type Node = (Vec<usize>, std::result::Result<usize, usize>);
 
 struct Dir {
-    name: String,
+    name: Range<usize>,
     first: usize,
     count: usize,
 }
 
 struct Entry {
-    name: String,
+    name: Range<usize>,
     size: u64,
     offset: u64,
     stored: u64,
@@ -144,6 +147,7 @@ pub struct Nup {
     dirs: Vec<Dir>,
     files: Vec<Entry>,
     children: Vec<u32>,
+    pool: Vec<u8>,
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> u16 {
@@ -166,13 +170,20 @@ fn text(bytes: &[u8], what: &str) -> Result<String> {
     String::from_utf8(bytes.to_vec()).or_else(|_| corrupt(format!("{what} is not UTF-8")))
 }
 
-/// A string of the TOC's string pool.
-fn pooled(pool: &[u8], offset: u32, length: u32) -> Result<String> {
+/// Where a name lies in the TOC's string pool. Names are kept there, once,
+/// rather than copied out per record: records may all name the whole pool.
+fn pooled(pool: &[u8], offset: u32, length: u32) -> Result<Range<usize>> {
     let (offset, length) = (offset as usize, length as usize);
-    match pool.get(offset..offset.saturating_add(length)) {
-        Some(bytes) => text(bytes, "a name"),
+    let range = offset..offset.saturating_add(length);
+    match pool.get(range.clone()) {
+        Some(_) => Ok(range),
         None => corrupt("a name lies outside the string pool"),
     }
+}
+
+/// A name for a message, whatever its bytes.
+fn label(pool: &[u8], name: &Range<usize>) -> String {
+    String::from_utf8_lossy(&pool[name.clone()]).into_owned()
 }
 
 impl Nup {
@@ -352,7 +363,10 @@ impl Nup {
                     0 => false,
                     1 => true,
                     codec => {
-                        return Err(Error::Unsupported(format!("codec {codec} of \"{name}\"")));
+                        return Err(Error::Unsupported(format!(
+                            "codec {codec} of \"{}\"",
+                            label(pool, &name)
+                        )));
                     }
                 },
                 name,
@@ -360,7 +374,7 @@ impl Nup {
             if record[0x41] != 0 {
                 return Err(Error::Unsupported(format!(
                     "codec flags of \"{}\"",
-                    entry.name
+                    label(pool, &entry.name)
                 )));
             }
             let consistent = if entry.size == 0 {
@@ -376,7 +390,10 @@ impl Nup {
                         .is_some_and(|end| end <= file_size)
             };
             if !consistent {
-                return corrupt(format!("the extent of \"{}\" is out of place", entry.name));
+                return corrupt(format!(
+                    "the extent of \"{}\" is out of place",
+                    label(pool, &entry.name)
+                ));
             }
             files.push(entry);
         }
@@ -399,7 +416,7 @@ impl Nup {
             {
                 return corrupt(format!(
                     "the children of \"{}\" lie outside the array",
-                    dir.name
+                    label(pool, &dir.name)
                 ));
             }
             slots += dir.count;
@@ -462,6 +479,7 @@ impl Nup {
             dirs,
             files,
             children,
+            pool: pool.to_vec(),
         };
         for index in 0..nup.packages.len() {
             let (files, stored_size) = nup
@@ -505,7 +523,7 @@ impl Nup {
                     if !seen.insert(node) {
                         return corrupt(format!(
                             "directory \"{}\" is reached twice",
-                            self.dirs[node].name
+                            label(&self.pool, &self.dirs[node].name)
                         ));
                     }
                     child.push(node);
@@ -585,7 +603,7 @@ impl Nup {
                 Some(_) => {
                     return corrupt(format!(
                         "\"{}\" shares an extent with a file of another SHA-256 or size",
-                        entry.name
+                        label(&self.pool, &entry.name)
                     ));
                 }
                 None => {}
@@ -633,10 +651,16 @@ impl Nup {
                         Some(file) => &self.files[file].name,
                         None => &self.dirs[node].name,
                     };
-                    if !plain_name(name) {
-                        return corrupt(format!("\"{name}\" isn't a file name"));
+                    // long names first: they would cost every check below
+                    let plain = name.len() <= MAX_NAME
+                        && std::str::from_utf8(&self.pool[name.clone()]).is_ok_and(plain_name);
+                    if !plain {
+                        return corrupt(format!(
+                            "\"{}\" isn't a file name",
+                            label(&self.pool, name)
+                        ));
                     }
-                    at.push(name);
+                    at.push(std::str::from_utf8(&self.pool[name.clone()]).unwrap());
                 }
                 match node {
                     Ok(_) => std::fs::create_dir(&at)?,
@@ -698,18 +722,22 @@ impl Nup {
         )
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::Other | std::io::ErrorKind::InvalidData if entry.zstd => {
-                Error::Corrupt(format!("\"{}\": {e}", entry.name))
+                Error::Corrupt(format!("\"{}\": {e}", label(&self.pool, &entry.name)))
             }
             _ => Error::Io(e),
         })?;
         if written != entry.size {
             return corrupt(format!(
                 "\"{}\" holds {written} bytes, not {}",
-                entry.name, entry.size
+                label(&self.pool, &entry.name),
+                entry.size
             ));
         }
         if hashed.hasher.finalize().as_slice() != entry.sha256 {
-            return corrupt(format!("\"{}\" doesn't match its SHA-256", entry.name));
+            return corrupt(format!(
+                "\"{}\" doesn't match its SHA-256",
+                label(&self.pool, &entry.name)
+            ));
         }
         Ok(())
     }
@@ -773,7 +801,8 @@ impl<'a> At<'a> {
 
 impl Read for At<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let length = buf.len().min((self.end - self.offset) as usize);
+        // bounded in u64 first: a usize is 32 bits on some targets
+        let length = (self.end - self.offset).min(buf.len() as u64) as usize;
         if length == 0 {
             return Ok(0);
         }
