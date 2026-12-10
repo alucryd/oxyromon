@@ -4,6 +4,7 @@ pub use super::*;
 
 mod test_dat;
 mod test_non_utf8_filename;
+mod test_nup;
 mod test_switch;
 mod test_switch_application_versions;
 mod test_switch_duplicate_update;

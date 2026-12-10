@@ -1,0 +1,5 @@
+//! Per-file tests for this module. The re-export keeps each
+//! file's `use super::*;` pointing at the module's namespace.
+pub use super::*;
+
+mod test_game_name;

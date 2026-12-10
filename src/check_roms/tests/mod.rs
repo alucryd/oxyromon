@@ -8,6 +8,7 @@ mod test_missing_same_crc_clone_member_fails;
 mod test_multiple_tracks_chd;
 mod test_multiple_tracks_ore;
 mod test_non_arcade_rejects_extra_duplicate_member;
+mod test_nup;
 mod test_nus;
 mod test_ore;
 mod test_original;

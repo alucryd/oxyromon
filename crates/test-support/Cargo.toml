@@ -3,7 +3,7 @@ name = "test-support"
 version = "0.0.0"
 edition.workspace = true
 rust-version.workspace = true
-description = "Synthetic discs and titles for the format crates' tests: GameCube and Wii discs under one feature, Wii U discs and NUS titles under another, PlayStation 3 discs and their IRDs under a third, PlayStation Vita game cards under a fourth, Nintendo Switch titles under a fifth"
+description = "Synthetic discs and titles for the format crates' tests: GameCube and Wii discs under one feature, Wii U discs and NUS titles under another, PlayStation 3 discs and their IRDs under a third, PlayStation Vita game cards under a fourth, Nintendo Switch titles under a fifth, NUP containers under a sixth"
 # The gcwii family ports Dolphin's junk generator and Wii hashing, GPL-2.0
 # or later; the wiiu family is that crate's disc model, GPL-3.0 or later
 license = "GPL-2.0-or-later AND GPL-3.0-or-later"
@@ -21,6 +21,7 @@ nsz-rs = { path = "../nsz-rs", default-features = false, optional = true }
 ps3 = { path = "../ps3", optional = true }
 sha1 = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
+zstd = { workspace = true, optional = true }
 
 [features]
 # The synthetic GameCube and Wii discs, as rvz-rs, wbfs-rs and ore-rs are
@@ -36,3 +37,5 @@ ps3 = ["dep:crc32fast", "dep:flate2", "dep:md-5", "dep:ps3"]
 vita = []
 # The synthetic Nintendo Switch NSP, as nsz-rs and oxyromon are tested on it
 switch = ["dep:nsz-rs", "dep:sha2"]
+# The synthetic NUP containers, as nup-rs and oxyromon are tested on them
+nup = ["dep:sha2", "dep:zstd"]

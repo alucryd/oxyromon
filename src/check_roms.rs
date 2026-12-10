@@ -8,6 +8,7 @@ use super::database::*;
 use super::mimetype::*;
 use super::model::*;
 use super::nsz::AsNsz;
+use super::nup::AsNup;
 use super::ore::{AsOre, check_store, system_store};
 use super::progress::*;
 use super::prompt::*;
@@ -189,6 +190,14 @@ async fn check_system(
                 .as_common(&mut transaction)
                 .await?
                 .as_nsz()?
+                .check(&mut transaction, progress_bar, &header, &romfile_roms)
+                .await
+        } else if NUP_EXTENSION == romfile_extension {
+            // the container as it is, then each file against its SHA-256
+            romfile
+                .as_common(&mut transaction)
+                .await?
+                .as_nup()?
                 .check(&mut transaction, progress_bar, &header, &romfile_roms)
                 .await
         } else if ORE_EXTENSION == romfile_extension {

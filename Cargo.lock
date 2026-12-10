@@ -2349,6 +2349,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nup-rs"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "console",
+ "indicatif",
+ "sha2 0.11.3",
+ "tempfile",
+ "test-support",
+ "thiserror",
+ "zstd 0.14.5",
+]
+
+[[package]]
 name = "objc2-core-foundation"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2472,6 +2486,7 @@ dependencies = [
  "nsz-rs",
  "num-derive",
  "num-traits",
+ "nup-rs",
  "oxyromon-rom-enclosure",
  "percent-encoding",
  "phf",
@@ -3978,6 +3993,7 @@ dependencies = [
  "ps3",
  "sha1 0.11.0",
  "sha2 0.11.3",
+ "zstd 0.14.5",
 ]
 
 [[package]]

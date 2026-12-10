@@ -13,6 +13,7 @@
 - The web UI follows changes to the collection from anywhere, the command line and MCP over stdio included, a few seconds after they settle and at least every 30 seconds during a long job
 - The ORE cores workflow also builds the libretro cores' `.info` files with `ore` added, which RetroArch needs to offer a core an ORE
 - `convert-roms` and `export-roms` accept `--game-exact <NAME>` to select complete games by exact case-sensitive title without SQL `LIKE` wildcard matching (`%` and `_`), repeatable without prompting and mutually exclusive with `--game`
+- NUP containers of decrypted Switch and Switch 2 dumps are read by nup-rs: `create-dats` lists each as one game, `<Name> [<title ID>] (v<version>)` after the game it bundles, its newest update's display version as the version, the title ID as the serial, and the updates and DLC it holds in the description, and `check-roms` also checks each file inside against its SHA-256 (#425)
 - `create-dats` names a Switch NSP, NSZ or XCI after the title it holds, an XCI after the game on its card, read with your Switch keys: `<Name> [<title ID>]`, plus its file name's region tag and `(Update) (v<version>)` or `(DLC)`, updates and DLC in DATs of their own, `<System> (Updates)` and `<System> (DLC)`, its title ID the serial and its version number the version, and lists an NSZ as the NSP it holds; a file name without a region tag takes the regions whose boards rated the game, and a game of several languages a language tag, both from its NACP, and its updates and DLC follow it (#424)
 
 ## Improvements
