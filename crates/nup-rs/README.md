@@ -28,7 +28,12 @@ Reading only, of major version 1:
 - **Refused** with an error rather than misread: another major version, codecs
   other than raw and Zstandard, package kinds 5 and up, flag bits the
   specification doesn't define, a second base package, one extent shared by
-  files of two codecs, and a tree deeper than 64 directories.
+  files of two codecs, and a tree deeper than 64 directories. So are sizes
+  past what any dump needs, which a crafted container could make a reader
+  allocate, write or hash: a table of contents over 256 MiB, a meta block over
+  64 MiB, and files adding up to more than 1 TiB.
+- **Reading** goes by position, never through the file's cursor, so one open
+  container serves several threads.
 - **Packages** give their title ID, version, kind, whether an update is
   standalone, and the metadata their meta block records: title name, localized
   titles, display version, publisher and build ID. Other records are skipped.
@@ -36,7 +41,9 @@ Reading only, of major version 1:
   each file against its SHA-256.
 - **Extracting** writes a package's tree to `<output>.part`, renamed into place
   once complete, checking each file as it goes. Names are labels, not paths:
-  one holding a separator, or `..`, fails the extraction.
+  one that isn't a plain file name on every system fails the extraction, a
+  separator, a drive (`C:`), `..` or what Windows trims to it, or a Windows
+  device name such as `CON`.
 
 The reference packer wrote every meta type one too low from November 2026
 ([a55uka/nup#35](https://github.com/a55uka/nup/issues/35)). Such a block tells
@@ -63,7 +70,10 @@ nuprs --verify *.nup           # checks them, writing nothing
 | `--verify` | check every file against its SHA-256 instead       |
 
 Like every oxyROMon tool, `nuprs` draws oxyROMon's progress bar, reports each
-input on a line of its own, and exits non-zero when any of them failed.
+input on a line of its own, and exits non-zero when any of them failed. It
+extracts every package to `<folder>.part` before replacing the folder, so a
+failure leaves an earlier extraction whole, and refuses a folder holding an
+input.
 
 ## Verification
 

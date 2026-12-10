@@ -65,6 +65,13 @@ fn package_dir(packages: &[Package], index: usize) -> PathBuf {
     }
 }
 
+/// `<output>.part`.
+fn part(output: &Path) -> PathBuf {
+    let mut part = output.as_os_str().to_owned();
+    part.push(".part");
+    PathBuf::from(part)
+}
+
 fn convert(
     input: &Path,
     matches: &ArgMatches,
@@ -85,17 +92,45 @@ fn convert(
     }
     let dir = ui::output_dir(input, matches)?;
     let output = outputs.claim(dir.join(input.file_stem().unwrap_or_default()))?;
+    // replacing the folder would delete an input inside it
+    let absolute = |path: &Path| std::path::absolute(path).map_err(|e| e.to_string());
+    let (folder, part) = (absolute(&output)?, absolute(&part(&output))?);
+    for other in matches.get_many::<PathBuf>("INPUTS").unwrap() {
+        let other = absolute(other)?;
+        if other.starts_with(&folder) || other.starts_with(&part) {
+            return Err(format!(
+                "would replace \"{}\", which holds \"{}\", one of the inputs",
+                output.display(),
+                other.display()
+            ));
+        }
+    }
+    // every package staged in <output>.part, so a failure leaves nothing
+    // behind and an earlier extraction whole
+    if part.exists() {
+        std::fs::remove_dir_all(&part).map_err(|e| format!("{}: {e}", part.display()))?;
+    }
     let total = packages.iter().map(|package| package.stored_size).sum();
     let bar = ui::progress_bar(total, "Extracting", input);
-    let result = (0..packages.len()).try_for_each(|index| {
-        nup.extract(
-            index,
-            &output.join(package_dir(packages, index)),
-            &mut |n| bar.inc(n),
-        )
-    });
+    let result = (0..packages.len())
+        .try_for_each(|index| {
+            nup.extract(index, &part.join(package_dir(packages, index)), &mut |n| {
+                bar.inc(n)
+            })
+        })
+        .map_err(|e| e.to_string())
+        .and_then(|()| {
+            if folder.exists() {
+                std::fs::remove_dir_all(&folder)
+                    .map_err(|e| format!("{}: {e}", folder.display()))?;
+            }
+            std::fs::rename(&part, &folder).map_err(|e| format!("{}: {e}", folder.display()))
+        });
     bar.finish_and_clear();
-    result.map_err(|e| e.to_string())?;
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&part);
+    }
+    result?;
     let files: u64 = packages.iter().map(|package| package.files).sum();
     Ok(format!(
         "{} ({} packages, {files} files)",

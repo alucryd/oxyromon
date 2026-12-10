@@ -25,7 +25,7 @@ use sha1::{Digest, Sha1};
 use shiratsu_naming::naming::TokenizedName;
 use shiratsu_naming::naming::nointro::{NoIntroName, NoIntroToken};
 use sqlx::sqlite::SqliteConnection;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
@@ -341,6 +341,7 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
     let [mut switch_base, switch_updates, switch_dlcs] =
         switch_games_xml(progress_bar, switch_games);
     games_xml.append(&mut switch_base);
+    unique_names(progress_bar, &mut games_xml);
 
     let output_directory = match output_directory {
         Some(directory) => {
@@ -423,6 +424,40 @@ async fn write_dat(
     dat_file.flush().await.context("Failed to write DAT file")?;
 
     Ok(())
+}
+
+/// Rename each game whose name an earlier one took, after its first ROM's
+/// file name, numbered if that is taken too: importing a DAT with two games
+/// of one name would keep one of them.
+fn unique_names(progress_bar: &ProgressBar, games: &mut [GameXml]) {
+    let mut taken: HashSet<String> = games.iter().map(|game| game.name.clone()).collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    for game in games.iter_mut() {
+        if seen.insert(game.name.clone()) {
+            continue;
+        }
+        let file_name = game
+            .roms
+            .first()
+            .map_or_else(|| game.name.clone(), |rom| rom.name.clone());
+        let mut name = file_name.clone();
+        let mut n = 2;
+        while taken.contains(&name) {
+            name = format!("{file_name} ({n})");
+            n += 1;
+        }
+        print_warning(
+            progress_bar,
+            &format!(
+                "\"{}\" is already listed, \"{file_name}\" is named \"{name}\"",
+                game.name
+            ),
+        );
+        taken.insert(name.clone());
+        seen.insert(name.clone());
+        game.name = name.clone();
+        game.description = name;
+    }
 }
 
 fn game_xml(name: String, roms: Vec<RomXml>) -> GameXml {

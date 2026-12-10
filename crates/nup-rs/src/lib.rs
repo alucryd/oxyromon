@@ -32,6 +32,18 @@ const NO_DIR: u32 = u32::MAX;
 const STANDALONE_UPDATE: u8 = 0x01;
 /// Deeper than any dump's tree, and short enough that walking one stays cheap.
 const MAX_DEPTH: usize = 64;
+/// Far above a dump's table of contents, a few MiB for 100,000 files, and
+/// its meta blocks, kept in memory whole.
+const MAX_TOC: u64 = 256 << 20;
+const MAX_META: u64 = 64 << 20;
+/// What a container's files may add up to once decoded, far above any game
+/// with its updates and DLC: what a crafted one may make extract write.
+const MAX_CONTENT: u64 = 1 << 40;
+/// Names Windows keeps for its devices, whatever their extension.
+const DEVICES: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
 
 /// What a package holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,6 +237,11 @@ impl Nup {
             return corrupt("no package");
         }
 
+        if toc_size > MAX_TOC {
+            return Err(Error::Unsupported(format!(
+                "table of contents of {toc_size} bytes"
+            )));
+        }
         let mut toc = vec![0; toc_size as usize];
         file.seek(SeekFrom::Start(toc_offset))?;
         file.read_exact(&mut toc)?;
@@ -391,6 +408,16 @@ impl Nup {
             return corrupt("the directories don't use every child slot");
         }
 
+        if files
+            .iter()
+            .try_fold(0u64, |total, entry| total.checked_add(entry.size))
+            .is_none_or(|total| total > MAX_CONTENT)
+        {
+            return Err(Error::Unsupported(
+                "files adding up to more than 1 TiB".into(),
+            ));
+        }
+
         // Extents are distinct or shared whole (dedup) by files of one codec,
         // and meta blocks sit apart from them
         let mut extents: Vec<(u64, u64, bool)> = files
@@ -506,9 +533,11 @@ impl Nup {
         if size == 0 {
             return Ok(meta);
         }
+        if size > MAX_META {
+            return Err(Error::Unsupported(format!("meta block of {size} bytes")));
+        }
         let mut block = vec![0; size as usize];
-        (&self.file).seek(SeekFrom::Start(offset))?;
-        (&self.file).read_exact(&mut block)?;
+        At::new(&self.file, offset, size).read_exact(&mut block)?;
         let mut records = vec![];
         let mut at = 0;
         while at + 8 <= block.len() {
@@ -548,14 +577,14 @@ impl Nup {
     /// `progress` is called with the container bytes read, adding up to its
     /// size.
     pub fn verify(&self, progress: &mut dyn FnMut(u64)) -> Result<()> {
-        let mut checked: HashMap<(u64, u64, bool), [u8; 32]> = HashMap::new();
+        let mut checked: HashMap<(u64, u64, bool), ([u8; 32], u64)> = HashMap::new();
         let mut read = 0;
         for entry in &self.files {
             match checked.get(&(entry.offset, entry.stored, entry.zstd)) {
-                Some(sha256) if *sha256 == entry.sha256 => continue,
+                Some(&(sha256, size)) if sha256 == entry.sha256 && size == entry.size => continue,
                 Some(_) => {
                     return corrupt(format!(
-                        "\"{}\" shares an extent with a file of another SHA-256",
+                        "\"{}\" shares an extent with a file of another SHA-256 or size",
                         entry.name
                     ));
                 }
@@ -565,7 +594,10 @@ impl Nup {
                 read += n;
                 progress(n)
             })?;
-            checked.insert((entry.offset, entry.stored, entry.zstd), entry.sha256);
+            checked.insert(
+                (entry.offset, entry.stored, entry.zstd),
+                (entry.sha256, entry.size),
+            );
         }
         progress(self.size - read);
         Ok(())
@@ -601,11 +633,7 @@ impl Nup {
                         Some(file) => &self.files[file].name,
                         None => &self.dirs[node].name,
                     };
-                    if name.is_empty()
-                        || name == "."
-                        || name == ".."
-                        || name.contains(['/', '\\', '\0'])
-                    {
+                    if !plain_name(name) {
                         return corrupt(format!("\"{name}\" isn't a file name"));
                     }
                     at.push(name);
@@ -630,7 +658,10 @@ impl Nup {
         } else if output.exists() {
             std::fs::remove_file(output)?;
         }
-        std::fs::rename(&part, output)?;
+        if let Err(error) = std::fs::rename(&part, output) {
+            let _ = std::fs::remove_dir_all(&part);
+            return Err(error.into());
+        }
         Ok(())
     }
 
@@ -641,10 +672,8 @@ impl Nup {
         out: &mut dyn Write,
         progress: &mut dyn FnMut(u64),
     ) -> Result<()> {
-        let mut file = &self.file;
-        file.seek(SeekFrom::Start(entry.offset))?;
         let extent = Counted {
-            inner: file.take(entry.stored),
+            inner: At::new(&self.file, entry.offset, entry.stored),
             progress,
         };
         let mut content: Box<dyn Read> = if entry.zstd {
@@ -706,6 +735,56 @@ fn localized(mut payload: &[u8]) -> Result<Vec<(String, String)>> {
         payload = &rest[length + 4 + size..];
     }
     Ok(names)
+}
+
+/// Whether `name` is one plain file name on every system: no separator, no
+/// drive (`C:`), nothing Windows trims away to `.` or `..`, and no device.
+fn plain_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    !name.contains(['/', '\\', '\0', ':'])
+        && !name.trim_end_matches(['.', ' ']).is_empty()
+        && !DEVICES
+            .iter()
+            .any(|device| stem.eq_ignore_ascii_case(device))
+        && matches!(
+            Path::new(name).components().collect::<Vec<_>>()[..],
+            [std::path::Component::Normal(_)]
+        )
+}
+
+/// A file's bytes from `offset`, `length` of them, read at their position
+/// rather than through the file's cursor, which readers sharing the file
+/// would move under each other.
+struct At<'a> {
+    file: &'a File,
+    offset: u64,
+    end: u64,
+}
+
+impl<'a> At<'a> {
+    fn new(file: &'a File, offset: u64, length: u64) -> At<'a> {
+        At {
+            file,
+            offset,
+            end: offset + length,
+        }
+    }
+}
+
+impl Read for At<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let length = buf.len().min((self.end - self.offset) as usize);
+        if length == 0 {
+            return Ok(0);
+        }
+        #[cfg(unix)]
+        let n = std::os::unix::fs::FileExt::read_at(self.file, &mut buf[..length], self.offset)?;
+        #[cfg(windows)]
+        let n =
+            std::os::windows::fs::FileExt::seek_read(self.file, &mut buf[..length], self.offset)?;
+        self.offset += n as u64;
+        Ok(n)
+    }
 }
 
 /// `<output>.part`.

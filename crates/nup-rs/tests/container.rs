@@ -371,17 +371,103 @@ fn an_extent_shared_by_two_codecs_is_refused() {
 }
 
 #[test]
-fn a_zstd_file_of_the_largest_size_fails_verify() {
+fn files_adding_up_to_more_than_a_tebibyte_are_refused() {
+    // a zstd record may claim any size its frame decodes to
+    for size in [u64::MAX, 2 << 40] {
+        let mut bytes = nup::game(true);
+        let (_, files, _) = records(&bytes);
+        let mut at = files;
+        while bytes[at + 0x40] != 1 {
+            at += 0x50;
+        }
+        bytes[at + 0x08..at + 0x10].copy_from_slice(&size.to_le_bytes());
+        nup::rehash(&mut bytes);
+        assert!(matches!(open(&bytes), Err(Error::Unsupported(_))));
+    }
+}
+
+#[test]
+fn a_table_of_contents_too_large_to_hold_is_refused() {
+    // a sparse file whose superblock claims a 300 MiB table of contents
+    let mut bytes = nup::game(false);
+    let toc_size: u64 = 300 << 20;
+    let blob_offset = (TOC as u64 + toc_size).div_ceil(16) * 16;
+    bytes[0x10..0x18].copy_from_slice(&toc_size.to_le_bytes());
+    bytes[0x38..0x40].copy_from_slice(&blob_offset.to_le_bytes());
+    bytes[0x40..0x48].copy_from_slice(&blob_offset.to_le_bytes());
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(dir.path(), &bytes);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(blob_offset)
+        .unwrap();
+    assert!(matches!(Nup::open(&path), Err(Error::Unsupported(_))));
+}
+
+#[test]
+fn files_sharing_an_extent_must_share_their_size() {
+    // level.bin and same.bin share one extent: tell one it's a byte longer
     let mut bytes = nup::game(true);
     let (_, files, _) = records(&bytes);
-    let mut at = files;
-    while bytes[at + 0x40] != 1 {
-        at += 0x50;
-    }
-    bytes[at + 0x08..at + 0x10].copy_from_slice(&u64::MAX.to_le_bytes());
+    let count = u64_at(&bytes, TOC + 0x10) as usize;
+    let size = (b"oxyromon ".len() * 512) as u64;
+    let shared = (0..count)
+        .map(|i| files + i * 0x50)
+        .filter(|&at| u64_at(&bytes, at + 0x08) == size)
+        .nth(1)
+        .unwrap();
+    bytes[shared + 0x08..shared + 0x10].copy_from_slice(&(size + 1).to_le_bytes());
     nup::rehash(&mut bytes);
     let nup = open(&bytes).unwrap();
     assert!(matches!(nup.verify(&mut |_| {}), Err(Error::Corrupt(_))));
+}
+
+#[test]
+fn one_container_reads_from_several_threads() {
+    let nup = open(&nup::game(true)).unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for _ in 0..8 {
+                    nup.verify(&mut |_| {}).unwrap();
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn names_windows_reads_as_paths_or_devices_are_refused() {
+    for name in [
+        "C:evil", "a:stream", ". .", "...", "CON", "con.txt", "Lpt1", "nul .bin",
+    ] {
+        let bytes = nup::build(
+            &[Package::new(BASE, 1, 0).file(&format!("romfs/{name}"), b"x".to_vec())],
+            false,
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let nup = Nup::open(&write(dir.path(), &bytes)).unwrap();
+        let output = dir.path().join("base");
+        assert!(
+            matches!(nup.extract(0, &output, &mut |_| {}), Err(Error::Corrupt(_))),
+            "{name}"
+        );
+        assert!(!output.exists());
+    }
+    // what merely looks like them is a name
+    let bytes = nup::build(
+        &[Package::new(BASE, 1, 0)
+            .file("romfs/console.bin", b"x".to_vec())
+            .file("romfs/.hidden", b"x".to_vec())
+            .file("romfs/COM10", b"x".to_vec())],
+        false,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let nup = Nup::open(&write(dir.path(), &bytes)).unwrap();
+    nup.extract(0, &dir.path().join("base"), &mut |_| {})
+        .unwrap();
 }
 
 #[test]

@@ -5,6 +5,7 @@ Name and description default to the directory's name, and the version to the cur
 Each file becomes a game named after the file without its extension, with all three checksums, computed in one read.
 A file whose name is not valid UTF-8 is skipped with a warning, the DAT having no way to describe it.
 A directory whose name is not valid UTF-8 is skipped the same way, its name being the one the DAT would give the system.
+A game whose name an earlier one took, two files of one stem say, is named after its file name, extension included, numbered if that is taken too, with a warning: importing two games of one name would keep only one.
 
 Files are hashed as they are and subdirectories are ignored, with three exceptions.
 A WUX is listed as the WUD it holds, decompressed as it is hashed, so the DAT matches the disc in either format.

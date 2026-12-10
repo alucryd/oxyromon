@@ -4,6 +4,7 @@
 //! it holds checks itself, each file against its SHA-256.
 
 use super::common::*;
+use super::config::HashAlgorithm;
 use super::model::*;
 use super::progress::*;
 use anyhow::{Result, bail};
@@ -13,6 +14,38 @@ use sqlx::SqliteConnection;
 
 pub struct NupRomfile {
     pub romfile: CommonRomfile,
+}
+
+impl GetRomfile for NupRomfile {
+    fn romfile(&self) -> &CommonRomfile {
+        &self.romfile
+    }
+}
+
+// a NUP is its own ROM, sized and hashed as it is
+impl Size for NupRomfile {
+    async fn get_size(
+        &self,
+        connection: &mut SqliteConnection,
+        progress_bar: &ProgressBar,
+    ) -> Result<u64> {
+        self.romfile.get_size(connection, progress_bar).await
+    }
+}
+
+impl HashAndSize for NupRomfile {
+    async fn get_hash_and_size(
+        &self,
+        connection: &mut SqliteConnection,
+        progress_bar: &ProgressBar,
+        position: usize,
+        total: usize,
+        hash_algorithm: &HashAlgorithm,
+    ) -> Result<(String, u64)> {
+        self.romfile
+            .get_hash_and_size(connection, progress_bar, position, total, hash_algorithm)
+            .await
+    }
 }
 
 impl Check for NupRomfile {

@@ -192,7 +192,7 @@ async fn check_system(
                 .as_nsz()?
                 .check(&mut transaction, progress_bar, &header, &romfile_roms)
                 .await
-        } else if NUP_EXTENSION == romfile_extension {
+        } else if romfile_extension.eq_ignore_ascii_case(NUP_EXTENSION) {
             // the container as it is, then each file against its SHA-256
             romfile
                 .as_common(&mut transaction)
