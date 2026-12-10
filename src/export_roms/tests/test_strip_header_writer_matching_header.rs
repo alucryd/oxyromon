@@ -1,12 +1,13 @@
 use super::strip_header_support::*;
 use super::*;
-use tempfile::tempdir;
+use crate::test_support::TestEnv;
 
 #[tokio::test]
 async fn test() {
-    let dir = tempdir().unwrap();
-    let source = dir.path().join("source.nes");
-    let destination = dir.path().join("dest.v1.nes");
+    let env = TestEnv::new().await;
+    let dir = &env.tmp_directory;
+    let source = dir.join("source.nes");
+    let destination = dir.join("dest.v1.nes");
 
     let payload = payload_bytes();
     let mut rom_bytes = vec![0u8; 16];
@@ -32,5 +33,19 @@ async fn test() {
 
     assert!(stripped);
     assert_eq!(std::fs::read(&destination).unwrap(), payload);
-    assert!(!has_part_files(dir.path()));
+    assert!(!has_part_files(dir));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let probe = dir.join("umask-probe");
+        std::fs::File::create(&probe).unwrap();
+        let expected_mode = std::fs::metadata(&probe).unwrap().permissions().mode() & 0o777;
+        let actual_mode = std::fs::metadata(&destination)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(actual_mode, expected_mode);
+    }
 }

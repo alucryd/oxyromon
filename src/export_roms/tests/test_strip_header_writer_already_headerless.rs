@@ -1,12 +1,13 @@
 use super::strip_header_support::*;
 use super::*;
-use tempfile::tempdir;
+use crate::test_support::TestEnv;
 
 #[tokio::test]
 async fn test() {
-    let dir = tempdir().unwrap();
-    let source = dir.path().join("source.nes");
-    let destination = dir.path().join("dest.nes");
+    let env = TestEnv::new().await;
+    let dir = &env.tmp_directory;
+    let source = dir.join("source.nes");
+    let destination = dir.join("dest.nes");
 
     let payload = payload_bytes();
     assert_eq!(payload.len(), 256);
@@ -29,5 +30,5 @@ async fn test() {
 
     assert!(!stripped);
     assert_eq!(std::fs::read(&destination).unwrap(), payload);
-    assert!(!has_part_files(dir.path()));
+    assert!(!has_part_files(dir));
 }

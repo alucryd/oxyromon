@@ -1,12 +1,13 @@
 use super::strip_header_support::*;
 use super::*;
-use tempfile::tempdir;
+use crate::test_support::TestEnv;
 
 #[tokio::test]
 async fn test() {
-    let dir = tempdir().unwrap();
-    let source = dir.path().join("truncated.nes");
-    let destination = dir.path().join("dest.nes");
+    let env = TestEnv::new().await;
+    let dir = &env.tmp_directory;
+    let source = dir.join("truncated.nes");
+    let destination = dir.join("dest.nes");
     std::fs::write(&source, b"NES\x1a\x00\x00\x00\x00").unwrap();
 
     let header = make_header(16);
@@ -24,6 +25,6 @@ async fn test() {
     .await;
 
     assert!(result.is_err());
-    assert!(!has_part_files(dir.path()));
+    assert!(!has_part_files(dir));
     assert!(!destination.exists());
 }

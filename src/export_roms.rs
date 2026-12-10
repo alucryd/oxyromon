@@ -468,11 +468,14 @@ fn paths_refer_to_same_file(left: &Path, right: &Path) -> bool {
 
 async fn collect_managed_romfile_paths(
     connection: &mut SqliteConnection,
-    romfiles_by_id: &HashMap<i64, Romfile>,
 ) -> Result<HashSet<PathBuf>> {
-    let mut managed_paths = HashSet::with_capacity(romfiles_by_id.len());
-    for romfile in romfiles_by_id.values() {
-        let path = romfile.as_common(connection).await?.path;
+    let romfiles = find_romfiles(connection).await;
+    let mut rom_directories = RomDirectories::default();
+    let mut managed_paths = HashSet::with_capacity(romfiles.len());
+    for romfile in &romfiles {
+        let path = rom_directories
+            .resolve(connection, romfile.system_id, &romfile.path)
+            .await;
         let resolved = tokio::fs::canonicalize(&path).await.unwrap_or(path);
         managed_paths.insert(resolved);
     }
@@ -513,6 +516,62 @@ async fn export_stripped_original(
     Ok(())
 }
 
+fn create_export_part_file(parent: &Path) -> Result<tempfile::NamedTempFile> {
+    if !parent.is_dir() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("Failed to create \"{}\"", parent.display()))?;
+    }
+    tempfile::Builder::new()
+        .prefix(".oxyromon-export-")
+        .suffix(".part")
+        .make_in(parent, |path| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+        })
+        .with_context(|| {
+            format!(
+                "Failed to create temporary file in \"{}\"",
+                parent.display()
+            )
+        })
+}
+
+fn persist_staged_archive_via_sibling(
+    staged_archive: &Path,
+    destination_archive: &Path,
+) -> Result<()> {
+    let parent = match destination_archive.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let mut source = open_file_sync(&staged_archive)?;
+    let mut sibling = create_export_part_file(parent)?;
+    let sibling_path = sibling.path().to_path_buf();
+    std::io::copy(&mut source, &mut sibling).with_context(|| {
+        format!(
+            "Failed to copy \"{}\" to \"{}\"",
+            staged_archive.display(),
+            sibling_path.display()
+        )
+    })?;
+    sibling
+        .flush()
+        .with_context(|| format!("Failed to flush \"{}\"", sibling_path.display()))?;
+    sibling
+        .persist(destination_archive)
+        .map_err(|err| err.error)
+        .with_context(|| {
+            format!(
+                "Failed to persist \"{}\" to \"{}\"",
+                sibling_path.display(),
+                destination_archive.display()
+            )
+        })?;
+    Ok(())
+}
+
 async fn finalize_staged_archive(
     archive_stage: TempDir,
     destination_directory: &Path,
@@ -522,15 +581,18 @@ async fn finalize_staged_archive(
     let archive_name = format!("{}.{}", game_name, archive_extension(archive_type));
     let staged_archive = archive_stage.path().join(&archive_name);
     let destination_archive = destination_directory.join(&archive_name);
-    tokio::fs::rename(&staged_archive, &destination_archive)
+    if tokio::fs::rename(&staged_archive, &destination_archive)
         .await
-        .with_context(|| {
-            format!(
-                "Failed to rename \"{}\" to \"{}\"",
-                staged_archive.display(),
-                destination_archive.display()
-            )
-        })?;
+        .is_err()
+    {
+        let staged_copy = staged_archive.clone();
+        let destination_copy = destination_archive.clone();
+        tokio::task::spawn_blocking(move || {
+            persist_staged_archive_via_sibling(&staged_copy, &destination_copy)
+        })
+        .await
+        .context("Archive finalization task failed")??;
+    }
     archive_stage
         .close()
         .context("Failed to remove temporary export staging directory")?;
@@ -616,7 +678,7 @@ async fn to_archive(
     header_spec: Option<(&Header, &[Rule])>,
 ) -> Result<()> {
     let managed_paths = if header_spec.is_some() {
-        collect_managed_romfile_paths(connection, &romfiles_by_id).await?
+        collect_managed_romfile_paths(connection).await?
     } else {
         HashSet::new()
     };
@@ -907,9 +969,7 @@ async fn to_archive(
                 archive_extension(&archive_type)
             ));
             ensure_not_managed_library_path(&destination_archive, &managed_paths).await?;
-            let archive_stage = tempfile::Builder::new()
-                .prefix(".oxyromon-export-")
-                .tempdir_in(destination_directory)?;
+            let archive_stage = create_tmp_directory(connection).await?;
             for roms in ore_roms_list {
                 let first_rom = roms.first().context("Missing ROM in ORE group")?;
                 let romfile_id = first_rom
@@ -1017,9 +1077,7 @@ async fn to_archive(
             ensure_not_managed_library_path(&destination_archive, &managed_paths).await?;
             Some((
                 create_tmp_directory(connection).await?,
-                tempfile::Builder::new()
-                    .prefix(".oxyromon-export-")
-                    .tempdir_in(destination_directory)?,
+                create_tmp_directory(connection).await?,
             ))
         } else {
             None
@@ -1147,9 +1205,7 @@ async fn to_archive(
             ));
             ensure_not_managed_library_path(&destination_archive, &managed_paths).await?;
             let staged_roms = create_tmp_directory(connection).await?;
-            let archive_stage = tempfile::Builder::new()
-                .prefix(".oxyromon-export-")
-                .tempdir_in(destination_directory)?;
+            let archive_stage = create_tmp_directory(connection).await?;
             let strip_ctx = StripArchiveContext {
                 staged_directory: staged_roms.path(),
                 archive_stage_directory: archive_stage.path(),
@@ -2558,7 +2614,7 @@ async fn to_original(
     // name would overwrite each other
     let mut exported: HashMap<PathBuf, String> = HashMap::new();
     let managed_paths = if header_spec.is_some() {
-        collect_managed_romfile_paths(connection, &romfiles_by_id).await?
+        collect_managed_romfile_paths(connection).await?
     } else {
         HashSet::new()
     };
@@ -2988,38 +3044,6 @@ async fn to_original(
     Ok(())
 }
 
-#[derive(Default)]
-struct PartFileGuard {
-    path: Option<PathBuf>,
-}
-
-impl PartFileGuard {
-    fn arm(&mut self, path: PathBuf) {
-        self.path = Some(path);
-    }
-
-    fn disarm(&mut self) {
-        self.path = None;
-    }
-}
-
-impl Drop for PartFileGuard {
-    fn drop(&mut self) {
-        if let Some(path) = self.path.take() {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
-
-fn part_file_path(destination: &Path) -> Result<PathBuf> {
-    let file_name = destination
-        .file_name()
-        .with_context(|| format!("Destination \"{}\" has no file name", destination.display()))?;
-    let mut part_name = file_name.to_os_string();
-    part_name.push(".part");
-    Ok(destination.with_file_name(part_name))
-}
-
 fn verify_optional_hash(
     rom_name: &str,
     algorithm: &str,
@@ -3040,9 +3064,10 @@ fn verify_optional_hash(
     Ok(())
 }
 
-/// Copies `source` to `destination` atomically via a sibling `.part` file,
-/// stripping a matching `header` whose `rules` all match and verifying size
-/// and every present checksum on `rom` before renaming into place.
+/// Copies `source` to `destination` atomically via an exclusively created
+/// random sibling `.part` file, stripping a matching `header` whose `rules`
+/// all match and verifying size and every present checksum on `rom` before
+/// persisting into place.
 async fn write_stripped_rom(
     progress_bar: &ProgressBar,
     source: &Path,
@@ -3085,7 +3110,6 @@ async fn write_stripped_rom(
             .ok()
             .filter(|&size| size > 0)
             .with_context(|| format!("Invalid header size: {}", raw_header_size))?;
-        let part_path = part_file_path(&destination_path)?;
 
         let mut source_file = open_file_sync(&source_path)?;
         let source_len = source_file
@@ -3116,18 +3140,12 @@ async fn write_stripped_rom(
         bar.set_style(get_bytes_progress_style());
         bar.set_length(expected_read_len);
 
-        if let Some(parent) = destination_path.parent()
-            && !parent.as_os_str().is_empty()
-            && !parent.is_dir()
-        {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("Failed to create \"{}\"", parent.display()))?;
-        }
-
-        let mut guard = PartFileGuard::default();
-        let mut part_file = std::fs::File::create(&part_path)
-            .with_context(|| format!("Failed to create \"{}\"", part_path.display()))?;
-        guard.arm(part_path.clone());
+        let parent = match destination_path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
+        let mut part_file = create_export_part_file(parent)?;
+        let part_path = part_file.path().to_path_buf();
 
         let mut crc_hasher = expected_crc.as_ref().map(|_| Crc32::new());
         let mut md5_hasher = expected_md5.as_ref().map(|_| Md5::new());
@@ -3194,15 +3212,16 @@ async fn write_stripped_rom(
         part_file
             .flush()
             .with_context(|| format!("Failed to flush \"{}\"", part_path.display()))?;
-        drop(part_file);
-        std::fs::rename(&part_path, &destination_path).with_context(|| {
-            format!(
-                "Failed to rename \"{}\" to \"{}\"",
-                part_path.display(),
-                destination_path.display()
-            )
-        })?;
-        guard.disarm();
+        part_file
+            .persist(&destination_path)
+            .map_err(|err| err.error)
+            .with_context(|| {
+                format!(
+                    "Failed to persist \"{}\" to \"{}\"",
+                    part_path.display(),
+                    destination_path.display()
+                )
+            })?;
 
         Ok(stripped)
     })

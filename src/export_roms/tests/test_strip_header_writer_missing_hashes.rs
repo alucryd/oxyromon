@@ -1,12 +1,13 @@
 use super::strip_header_support::*;
 use super::*;
-use tempfile::tempdir;
+use crate::test_support::TestEnv;
 
 #[tokio::test]
 async fn test() {
-    let dir = tempdir().unwrap();
-    let source = dir.path().join("source.nes");
-    let destination = dir.path().join("dest.nes");
+    let env = TestEnv::new().await;
+    let dir = &env.tmp_directory;
+    let source = dir.join("source.nes");
+    let destination = dir.join("dest.nes");
     std::fs::write(&destination, b"existing").unwrap();
 
     let mut rom_bytes = vec![0u8; 16];
@@ -34,6 +35,6 @@ async fn test() {
     .to_string();
 
     assert!(err.contains("Missing checksums"), "{err}");
-    assert!(!has_part_files(dir.path()));
+    assert!(!has_part_files(dir));
     assert_eq!(std::fs::read(&destination).unwrap(), b"existing");
 }
