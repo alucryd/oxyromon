@@ -26,8 +26,9 @@ Reading only, of major version 1:
   against the file and against each other: extents, meta blocks, directories
   and their children, and every package's tree, which must be one.
 - **Refused** with an error rather than misread: another major version, codecs
-  other than raw and Zstandard, package kinds 5 and up, and flag bits the
-  specification doesn't define.
+  other than raw and Zstandard, package kinds 5 and up, flag bits the
+  specification doesn't define, a second base package, one extent shared by
+  files of two codecs, and a tree deeper than 64 directories.
 - **Packages** give their title ID, version, kind, whether an update is
   standalone, and the metadata their meta block records: title name, localized
   titles, display version, publisher and build ID. Other records are skipped.
@@ -46,7 +47,9 @@ read as it meant.
 
 `nuprs` extracts each container to a folder named after it, its packages laid
 out as the reference packer reads a dump: `base/`, `updates/<version>/` and
-`dlc/<title ID>/<index>/`.
+`dlc/<title ID>/<index>/`. The kinds the specification reserves, add-on
+updates and system data, go in `addon_update/` and `system/`, as
+`<title ID>/<version>/`.
 
 ```
 cargo build --release -p nup-rs

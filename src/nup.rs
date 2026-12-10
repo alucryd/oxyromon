@@ -60,7 +60,7 @@ pub async fn get_version() -> Result<String> {
 
 /// A container's game, as create-dats lists it: `<Name> [<title ID>]
 /// (v<display version>)`, the name and title ID the base package's, the
-/// version its newest update's, else its own, and a description naming the
+/// version its newest update's that records one, else its own, and a description naming the
 /// updates and DLC it bundles. None without a title name, when the game is
 /// named after its file.
 pub fn game_name(packages: &[Package]) -> Option<(String, String, String, Option<String>)> {

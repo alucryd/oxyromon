@@ -101,7 +101,7 @@ Nothing in it is encrypted, so it needs no keys.
 
 - **The name** is the title name the container records, with `Title: Subtitle` written `Title - Subtitle`.
 - **The title ID** is the base game's, and is also the game's serial.
-- **The version** is the display version of its newest update, else the game's own, and is also the game's version.
+- **The version** is the display version of its newest update that records one, else the game's own, and is also the game's version.
 - **The description** lists the updates and DLC it bundles, as `+ Update v1.2.0 + DLC [<title ID>]`.
 
 A NUP without a title name is named after its file, as is a second NUP of a game and version already listed.

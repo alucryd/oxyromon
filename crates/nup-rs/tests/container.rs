@@ -345,3 +345,63 @@ fn malformed_records_are_refused() {
         Error::Corrupt(_)
     ));
 }
+
+#[test]
+fn an_extent_shared_by_two_codecs_is_refused() {
+    // a raw file pointed at a zstd file's extent, which verify would read
+    // twice, past the container's size
+    let mut b = nup::game(true);
+    let (_, files, _) = records(&b);
+    let count = u64_at(&b, TOC + 0x10) as usize;
+    let record = |i: usize| files + i * 0x50;
+    let zstd = (0..count).find(|&i| b[record(i) + 0x40] == 1).unwrap();
+    let raw = (0..count)
+        .find(|&i| b[record(i) + 0x40] == 0 && u64_at(&b, record(i) + 0x08) > 0)
+        .unwrap();
+    let (offset, stored) = (
+        u64_at(&b, record(zstd) + 0x10),
+        u64_at(&b, record(zstd) + 0x18),
+    );
+    let at = record(raw);
+    b[at + 0x08..at + 0x10].copy_from_slice(&stored.to_le_bytes());
+    b[at + 0x10..at + 0x18].copy_from_slice(&offset.to_le_bytes());
+    b[at + 0x18..at + 0x20].copy_from_slice(&stored.to_le_bytes());
+    nup::rehash(&mut b);
+    assert!(matches!(open(&b), Err(Error::Corrupt(_))));
+}
+
+#[test]
+fn a_zstd_file_of_the_largest_size_fails_verify() {
+    let mut bytes = nup::game(true);
+    let (_, files, _) = records(&bytes);
+    let mut at = files;
+    while bytes[at + 0x40] != 1 {
+        at += 0x50;
+    }
+    bytes[at + 0x08..at + 0x10].copy_from_slice(&u64::MAX.to_le_bytes());
+    nup::rehash(&mut bytes);
+    let nup = open(&bytes).unwrap();
+    assert!(matches!(nup.verify(&mut |_| {}), Err(Error::Corrupt(_))));
+}
+
+#[test]
+fn a_second_base_is_refused() {
+    let bytes = nup::build(&[Package::new(BASE, 1, 0), Package::new(BASE, 2, 0)], false);
+    assert!(matches!(open(&bytes), Err(Error::Corrupt(_))));
+}
+
+#[test]
+fn a_tree_too_deep_is_refused() {
+    let path = format!("{}file", "d/".repeat(65));
+    let bytes = nup::build(
+        &[Package::new(BASE, 1, 0).file(&path, b"x".to_vec())],
+        false,
+    );
+    assert!(matches!(open(&bytes), Err(Error::Corrupt(_))));
+    let path = format!("{}file", "d/".repeat(64));
+    let bytes = nup::build(
+        &[Package::new(BASE, 1, 0).file(&path, b"x".to_vec())],
+        false,
+    );
+    open(&bytes).unwrap();
+}

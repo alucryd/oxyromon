@@ -35,7 +35,7 @@ Without keys, after one warning, games are named after their files, as is an NSP
 ## NUP
 
 A NUP, a container of a decrypted Switch or Switch 2 game with its updates and DLC, is one game whose ROM is the file itself, as it is.
-It is named `<Name> [<title ID>] (v<version>)`: the title name it records, the base game's title ID, also its serial, and the display version of its newest update, else the game's, also its version.
+It is named `<Name> [<title ID>] (v<version>)`: the title name it records, the base game's title ID, also its serial, and the display version of its newest update that records one, else the game's, also its version.
 Its description lists the updates and DLC it bundles, and it goes in the system's DAT, which needs no keys.
 A NUP without a title name, or a second NUP of a game and version already listed, is named after its file.
 [Nintendo Switch](../switch.md#nup) says more.

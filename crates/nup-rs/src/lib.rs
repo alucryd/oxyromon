@@ -30,6 +30,8 @@ const FILE: u64 = 0x50;
 const ALIGN: u64 = 16;
 const NO_DIR: u32 = u32::MAX;
 const STANDALONE_UPDATE: u8 = 0x01;
+/// Deeper than any dump's tree, and short enough that walking one stays cheap.
+const MAX_DEPTH: usize = 64;
 
 /// What a package holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -389,12 +391,12 @@ impl Nup {
             return corrupt("the directories don't use every child slot");
         }
 
-        // Extents are distinct or shared whole (dedup), and meta blocks sit
-        // apart from them
-        let mut extents: Vec<(u64, u64)> = files
+        // Extents are distinct or shared whole (dedup) by files of one codec,
+        // and meta blocks sit apart from them
+        let mut extents: Vec<(u64, u64, bool)> = files
             .iter()
             .filter(|entry| entry.size > 0)
-            .map(|entry| (entry.offset, entry.offset + entry.stored))
+            .map(|entry| (entry.offset, entry.offset + entry.stored, entry.zstd))
             .collect();
         extents.sort_unstable();
         extents.dedup();
@@ -402,16 +404,23 @@ impl Nup {
             return corrupt("two extents overlap");
         }
         for &(offset, size) in metas.iter().filter(|(_, size)| *size > 0) {
-            let at = extents.partition_point(|&(_, end)| end <= offset);
+            let at = extents.partition_point(|&(_, end, _)| end <= offset);
             if extents
                 .get(at)
-                .is_some_and(|&(start, _)| start < offset + size)
+                .is_some_and(|&(start, _, _)| start < offset + size)
             {
                 return corrupt("a meta block overlaps an extent");
             }
         }
 
-        let has_base = packages.iter().any(|package| package.kind == Kind::Base);
+        let bases = packages
+            .iter()
+            .filter(|package| package.kind == Kind::Base)
+            .count();
+        if bases > 1 {
+            return corrupt("more than one base package");
+        }
+        let has_base = bases == 1;
         if packages
             .iter()
             .any(|package| package.kind == Kind::Update && !has_base && !package.standalone_update)
@@ -455,7 +464,7 @@ impl Nup {
 
     /// Every node under the directory `root`, depth first, each with its path
     /// relative to `root`. A directory reached twice is a cycle, or a tree
-    /// that isn't one.
+    /// that isn't one, and one past [`MAX_DEPTH`] refused.
     fn walk(&self, root: u32) -> Result<Vec<Node>> {
         let mut nodes = vec![];
         let mut seen = HashSet::from([root as usize]);
@@ -473,6 +482,9 @@ impl Nup {
                         ));
                     }
                     child.push(node);
+                    if child.len() > MAX_DEPTH {
+                        return corrupt(format!("a tree is deeper than {MAX_DEPTH} directories"));
+                    }
                     stack.push((node, child.clone()));
                     nodes.push((child, Ok(node)));
                 } else {
@@ -651,13 +663,16 @@ impl Nup {
             hasher: Sha256::new(),
         };
         // one byte more than recorded tells a file that is too long
-        let written = std::io::copy(&mut (&mut content).take(entry.size + 1), &mut hashed)
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::Other | std::io::ErrorKind::InvalidData if entry.zstd => {
-                    Error::Corrupt(format!("\"{}\": {e}", entry.name))
-                }
-                _ => Error::Io(e),
-            })?;
+        let written = std::io::copy(
+            &mut (&mut content).take(entry.size.saturating_add(1)),
+            &mut hashed,
+        )
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::Other | std::io::ErrorKind::InvalidData if entry.zstd => {
+                Error::Corrupt(format!("\"{}\": {e}", entry.name))
+            }
+            _ => Error::Io(e),
+        })?;
         if written != entry.size {
             return corrupt(format!(
                 "\"{}\" holds {written} bytes, not {}",

@@ -2,7 +2,7 @@
 
 ## Features
 
-- Added reading NUP 1.0 containers of decrypted Switch and Switch 2 dumps: the superblock, the table of contents checked against its SHA-256 before anything in it is read, and every offset and size bounded against the file and the others, refusing other major versions, unknown codecs, package kinds and flags
+- Added reading NUP 1.0 containers of decrypted Switch and Switch 2 dumps: the superblock, the table of contents checked against its SHA-256 before anything in it is read, and every offset and size bounded against the file and the others, refusing other major versions, unknown codecs, package kinds and flags, a second base package, an extent shared by two codecs, and trees deeper than 64 directories
 - Added listing a container's packages, base game, updates and DLC, with their title ID, version, kind, standalone flag and the metadata of their meta block: title name, localized titles, display version, publisher and build ID
 - Added reading the meta blocks the reference packer wrote with every type one too low, as they meant
 - Added verifying every file of a container against its SHA-256, raw or Zstandard, each extent decoded once
