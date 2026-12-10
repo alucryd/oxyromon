@@ -640,25 +640,32 @@ impl Size for CommonRomfile {
 impl HashAndSize for CommonRomfile {
     async fn get_hash_and_size(
         &self,
-        connection: &mut SqliteConnection,
+        _connection: &mut SqliteConnection,
         progress_bar: &ProgressBar,
         position: usize,
         total: usize,
         hash_algorithm: &HashAlgorithm,
     ) -> Result<(String, u64)> {
+        let mut file = open_file_sync(&self.path)?;
+        let file_size = file
+            .metadata()
+            .context("Failed to read file metadata")?
+            .len();
+
         progress_bar.reset();
         progress_bar.set_message(format!(
             "Computing {} ({}/{})",
             hash_algorithm, position, total
         ));
+        progress_bar.set_style(get_bytes_progress_style());
+        progress_bar.set_length(file_size);
 
-        let mut file = open_file_sync(&self.path)?;
         let (hash, _) = hash_reader(&mut file, progress_bar, hash_algorithm)?;
-        let size = self.get_size(connection, progress_bar).await?;
 
         progress_bar.set_message("");
+        progress_bar.set_style(get_none_progress_style());
 
-        Ok((hash, size))
+        Ok((hash, file_size))
     }
 }
 
