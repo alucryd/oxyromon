@@ -48,7 +48,17 @@ fn keys_path() -> Option<(PathBuf, bool)> {
     {
         return Some((path, true));
     }
-    dirs::home_dir().map(|home| (home.join(".switch").join("prod.keys"), false))
+    home_keys_path().map(|path| (path, false))
+}
+
+/// `~/.switch/prod.keys`, where nsz keeps the Switch keys.
+fn home_keys_path() -> Option<PathBuf> {
+    dirs::home_dir().map(|home| home.join(".switch").join("prod.keys"))
+}
+
+/// The keys the imported file derives from when it holds only title keys.
+fn fallback_keys_path(imported: bool) -> Option<PathBuf> {
+    home_keys_path().filter(|fallback| imported && fallback.is_file())
 }
 
 /// Load and derive the Switch key set.
@@ -64,9 +74,7 @@ pub fn load_keys() -> nsz_rs::Result<Keys> {
             "no Switch keys imported, run import-keys",
         )
     })?;
-    let fallback = dirs::home_dir()
-        .map(|home| home.join(".switch").join("prod.keys"))
-        .filter(|fallback| imported && fallback.is_file());
+    let fallback = fallback_keys_path(imported);
     let mut keys = match (Keys::load(&path, true), fallback) {
         (Err(nsz_rs::Error::MissingKey(_)), Some(fallback)) => Keys::load(fallback, true)?,
         (result, _) => result?,
@@ -79,22 +87,22 @@ pub fn load_keys() -> nsz_rs::Result<Keys> {
 
 /// The Switch keys ORE decrypts a game card's or an NSP's NCAs with, found
 /// as [`load_keys`] finds them, or `None` without any: its NCAs then go in
-/// encrypted.
-pub fn load_ore_keys() -> Option<ore_rs::SwitchKeys> {
-    let (path, imported) = keys_path()?;
-    let fallback = dirs::home_dir()
-        .map(|home| home.join(".switch").join("prod.keys"))
-        .filter(|fallback| imported && fallback.is_file());
-    let mut keys = match (ore_rs::SwitchKeys::load(&path), fallback) {
-        (Err(ore_rs::Error::MissingKey(_)), Some(fallback)) => {
-            ore_rs::SwitchKeys::load(&fallback).ok()?
-        }
-        (result, _) => result.ok()?,
+/// encrypted. Keys that are there but fail to load are an error.
+pub fn load_ore_keys() -> ore_rs::Result<Option<ore_rs::SwitchKeys>> {
+    let Some((path, imported)) = keys_path().filter(|(path, _)| path.is_file()) else {
+        return Ok(None);
+    };
+    let mut keys = match (
+        ore_rs::SwitchKeys::load(&path),
+        fallback_keys_path(imported),
+    ) {
+        (Err(ore_rs::Error::MissingKey(_)), Some(fallback)) => ore_rs::SwitchKeys::load(&fallback)?,
+        (result, _) => result?,
     };
     if imported {
-        keys.load_title_keys(&path).ok()?;
+        keys.load_title_keys(&path)?;
     }
-    Some(keys)
+    Ok(Some(keys))
 }
 
 pub struct NspRomfile {
