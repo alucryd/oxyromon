@@ -51,6 +51,7 @@
 - Fixed `rebuild-roms` looking for an arcade set's ZIPs only in the system directory, so that merging a set `sort-roms` had filed under `1G1R` started another parent ZIP there: it now finds a game's ZIP through its ROMs wherever it is, the trash aside (#437)
 - Fixed `convert-roms`, and `import-roms`'s conversion to `PREFER_FORMAT`, reverting every conversion of a system whose DAT declares a header, such as the NES, between the original ROM, 7Z, ZIP and ORE: its integrity check hashed the ROM with its header, which the DAT's hashes leave out, so it always failed; it now leaves the header out, as `check-roms` does
 - Fixed `create-dats` showing its checksum progress bar with no total or ETA: it now counts up to the file's size, or the decompressed disc's for a WUX (#452)
+- Fixed `import-roms` and `check-roms` showing only a spinner while hashing a plain file: it now shows a progress bar with its rate and ETA (#454)
 
 # 0.26.0
 
