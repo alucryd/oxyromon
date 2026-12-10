@@ -663,6 +663,7 @@ impl HashAndSize for CommonRomfile {
         let (hash, _) = hash_reader(&mut file, progress_bar, hash_algorithm)?;
 
         progress_bar.set_message("");
+        progress_bar.set_style(get_none_progress_style());
 
         Ok((hash, file_size))
     }
