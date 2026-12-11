@@ -197,15 +197,12 @@ impl Callbacks {
 /// by the ORE's `open_store`.
 struct VfsStore {
     ore: Arc<Callbacks>,
+    open_store:
+        unsafe extern "C" fn(user: *mut c_void, name: *const c_char, file: *mut SmeltIo) -> i32,
 }
 
 impl StoreFiles for VfsStore {
     fn open(&self, name: &str) -> std::io::Result<Arc<dyn Source>> {
-        let open_store = self
-            .ore
-            .io
-            .open_store
-            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
         let cname = CString::new(name).map_err(std::io::Error::other)?;
         let mut file = SmeltIo {
             user: std::ptr::null_mut(),
@@ -216,7 +213,7 @@ impl StoreFiles for VfsStore {
         };
         let opened = {
             let _lock = self.ore.lock();
-            unsafe { open_store(self.ore.io.user, cname.as_ptr(), &mut file) }
+            unsafe { (self.open_store)(self.ore.io.user, cname.as_ptr(), &mut file) }
         };
         if opened != 0 {
             return Err(std::io::Error::new(
@@ -224,7 +221,8 @@ impl StoreFiles for VfsStore {
                 format!("the VFS has no store file {name}"),
             ));
         }
-        // Its close is called however it ends, outside the lock
+        // Built after the lock above is released: dropping it on the way
+        // out takes the lock again to call its close
         let file = Callbacks {
             io: SmeltIo {
                 open_store: None,
@@ -489,9 +487,12 @@ pub unsafe extern "C" fn smelt_open_io(
             Ok(options) => options,
             Err(error) => return error,
         };
-        let store = io
-            .open_store
-            .map(|_| Arc::new(VfsStore { ore: ore.clone() }) as Arc<dyn StoreFiles>);
+        let store = io.open_store.map(|open_store| {
+            Arc::new(VfsStore {
+                ore: ore.clone(),
+                open_store,
+            }) as Arc<dyn StoreFiles>
+        });
         let reader = match Reader::open_source(
             ore,
             store,
