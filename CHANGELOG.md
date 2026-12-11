@@ -13,6 +13,7 @@
 - The web UI follows changes to the collection from anywhere, the command line and MCP over stdio included, a few seconds after they settle and at least every 30 seconds during a long job
 - The ORE cores workflow also builds the libretro cores' `.info` files with `ore` added, which RetroArch needs to offer a core an ORE
 - `convert-roms` and `export-roms` accept `--game-exact <NAME>` to select complete games by exact case-sensitive title without SQL `LIKE` wildcard matching (`%` and `_`), repeatable without prompting and mutually exclusive with `--game`
+- NUP containers of decrypted Switch and Switch 2 dumps are read by nup-rs: `create-dats` lists each as one game, `<Name> [<title ID>] (v<version>)` after the game it bundles, the display version of its newest update that records one as the version, the title ID as the serial, and the updates and DLC it holds in the description, and `check-roms` also checks each file inside against its SHA-256 (#425)
 - `create-dats` names a Switch NSP, NSZ or XCI after the title it holds, an XCI after the game on its card, read with your Switch keys: `<Name> [<title ID>]`, plus its file name's region tag and `(Update) (v<version>)` or `(DLC)`, updates and DLC in DATs of their own, `<System> (Updates)` and `<System> (DLC)`, its title ID the serial and its version number the version, and lists an NSZ as the NSP it holds; a file name without a region tag takes the regions whose boards rated the game, and a game of several languages a language tag, both from its NACP, and its updates and DLC follow it (#424)
 
 ## Improvements
@@ -32,6 +33,7 @@
 
 ## Fixes
 
+- Fixed `create-dats` listing two games of one name, of which importing kept only one: a game whose name an earlier one took, from another file of the same stem or a title read from a Switch file or a NUP, is named after its file name, extension included, numbered if need be
 - Fixed colliding archive members (`<name>` against `<clone>/<name>`) in merged sets being disambiguated by CRC32 alone: `check-roms`, `export-roms` and `rebuild-roms` now resolve them by size, CRC32, MD5/SHA1 and game folder, archive extraction rejects member paths that escape the extraction directory, `export-roms` no longer copies a shared archive once per clone, and arcade archives holding unregistered members are now flagged with a warning instead of moved to trash
 - Fixed `romfiles.path` enforcing global uniqueness across systems, which prevented two systems with separate per-system `ROM_DIRECTORY` paths from tracking files at the same relative path (such as `neogeo.zip`)
 - Fixed `export-roms --format ORIGINAL` writing two games' ROMs of the same name onto one path, the second silently overwriting the first: the export now bails naming both sources and the shared path, as sorting does

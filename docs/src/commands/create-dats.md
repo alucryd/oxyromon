@@ -5,11 +5,13 @@ Name and description default to the directory's name, and the version to the cur
 Each file becomes a game named after the file without its extension, with all three checksums, computed in one read.
 A file whose name is not valid UTF-8 is skipped with a warning, the DAT having no way to describe it.
 A directory whose name is not valid UTF-8 is skipped the same way, its name being the one the DAT would give the system.
+A game whose name an earlier one took, two files of one stem say, is named after its file name, extension included, numbered if that is taken too, with a warning: importing two games of one name would keep only one.
 
 Files are hashed as they are and subdirectories are ignored, with three exceptions.
 A WUX is listed as the WUD it holds, decompressed as it is hashed, so the DAT matches the disc in either format.
 A Wii U title's folder, found by its TMD, becomes one game whose ROMs are its files, as No-Intro lists updates and DLC.
 A Switch NSZ is listed as the NSP it holds, as `import-roms` hashes it.
+A NUP is named after the game it bundles, as [NUP](#nup) describes.
 Otherwise, use original, uncompressed files if you plan to import the DAT and then convert or export its ROMs.
 
 ## Switch
@@ -30,6 +32,14 @@ A Switch DAT made before oxyromon 0.27 lists its updates and DLC with its games,
 Importing the new base DAT over it moves those files to the system's `Trash`; import the `(Updates)` and `(DLC)` DATs, then import the `Trash` directory into them with `import-roms -s "<System> (Updates)" -s "<System> (DLC)" <Trash directory>`.
 
 Without keys, after one warning, games are named after their files, as is an NSP or NSZ holding more than one title, or an XCI holding more than one game, or a second file of a title and version already listed.
+
+## NUP
+
+A NUP, a container of a decrypted Switch or Switch 2 game with its updates and DLC, is one game whose ROM is the file itself, as it is.
+It is named `<Name> [<title ID>] (v<version>)`: the title name it records, the base game's title ID, also its serial, and the display version of its newest update that records one, else the game's, also its version.
+Its description lists the updates and DLC it bundles, and it goes in the system's DAT, which needs no keys.
+A NUP without a title name, or a second NUP of a game and version already listed, is named after its file.
+[Nintendo Switch](../switch.md#nup) says more.
 
 ```text
 {{#include help/create-dats.txt}}

@@ -17,6 +17,7 @@ pub const ISO_EXTENSION: &str = "iso";
 pub const M3U_EXTENSION: &str = "m3u";
 pub const NSP_EXTENSION: &str = "nsp";
 pub const NSZ_EXTENSION: &str = "nsz";
+pub const NUP_EXTENSION: &str = "nup";
 pub const ORE_EXTENSION: &str = "ore";
 pub const PKG_EXTENSION: &str = "pkg";
 pub const PSV_EXTENSION: &str = "psv";
@@ -100,6 +101,11 @@ fn ird_matcher(buf: &[u8]) -> bool {
     buf.len() >= 4 && buf[0] == 0x33 && buf[1] == 0x49 && buf[2] == 0x52 && buf[3] == 0x44
 }
 
+/// A NUP container of the major version nup-rs reads.
+fn nup_matcher(buf: &[u8]) -> bool {
+    buf.starts_with(nup_rs::MAGIC)
+}
+
 fn ore_matcher(buf: &[u8]) -> bool {
     buf.starts_with(b"ORE1")
 }
@@ -143,6 +149,7 @@ fn init_matcher() -> Infer {
     matcher.add("application/x-cso", CSO_EXTENSION, cso_matcher);
     matcher.add("application/x-ips", IPS_EXTENSION, ips_matcher);
     matcher.add("application/x-ird", IRD_EXTENSION, ird_matcher);
+    matcher.add("application/x-nup", NUP_EXTENSION, nup_matcher);
     matcher.add("application/x-ore", ORE_EXTENSION, ore_matcher);
     matcher.add("application/x-psv", PSV_EXTENSION, psv_matcher);
     matcher.add("application/x-rdsk", RDSK_EXTENSION, rdsk_matcher);

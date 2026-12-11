@@ -10,6 +10,7 @@ fn every_cli_shares_one_ui() {
         "crates/cia-rs/src/bin/ciars/ui.rs",
         "crates/gdi-rs/src/bin/gdirs/ui.rs",
         "crates/nsz-rs/src/bin/nszrs/ui.rs",
+        "crates/nup-rs/src/bin/nuprs/ui.rs",
         "crates/ore-rs/src/bin/orers/ui.rs",
         "crates/ird-rs/src/bin/irdrs/ui.rs",
         "crates/psv-rs/src/bin/psvrs/ui.rs",

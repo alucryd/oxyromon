@@ -91,3 +91,24 @@ An NSP converts to [NSZ](formats.md) and back, losslessly, and an NSZ is listed 
 An XCI is kept as it is: oxyROMon does not compress XCIs to XCZ.
 
 An XCI or an NSP also converts to [ORE](ore.md) and back, byte for byte. With your keys imported, its NCAs go in decrypted, which compresses them, and their keys go in with them; without, they go in as they are, encrypted, and an ORE saves little.
+
+## NUP
+
+[NUP](https://github.com/a55uka/nup/blob/HEAD/SPEC.md) is a container for decrypted Switch and Switch 2 dumps: one file holds a game's program and RomFS, its updates and its DLC, each file with its SHA-256.
+Nothing in it is encrypted, so it needs no keys.
+
+`create-dats` lists a NUP as one game, the file itself as its ROM, named `<Name> [<title ID>] (v<version>)` after the game it bundles:
+
+- **The name** is the title name the container records, with `Title: Subtitle` written `Title - Subtitle`.
+- **The title ID** is the base game's, and is also the game's serial.
+- **The version** is the display version of its newest update that records one, else the game's own, and is also the game's version.
+- **The description** lists the updates and DLC it bundles, as `+ Update v1.2.0 + DLC [<title ID>]`.
+
+A NUP without a title name is named after its file, as is a second NUP of a game and version already listed.
+It goes in the system's DAT, even when it bundles updates and DLC: it is one file.
+
+No official DAT lists a NUP, as it is a decrypted repack, and repacking a dump gives another file, its hash depending on the Zstandard version that compressed it.
+A DAT made from NUPs matches those exact files.
+`check-roms` also checks every file inside a NUP against its SHA-256, so it catches a NUP that was already corrupt when its DAT was made.
+
+oxyROMon reads NUP 1.0 with nup-rs, which also installs as `nuprs`, extracting a NUP's packages to folders, or with `--verify` checking it.

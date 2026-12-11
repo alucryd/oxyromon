@@ -1,0 +1,39 @@
+[package]
+name = "nup-rs"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "NUP (NX Package) containers of decrypted Nintendo Switch and Switch 2 dumps: reading, verifying and extracting them"
+license = "MIT"
+repository.workspace = true
+keywords = ["nintendo-switch", "nup", "switch2", "container"]
+categories = ["command-line-utilities", "parser-implementations"]
+# The tests build their containers with test-support, an unpublished
+# dev-dependency, so they stay out of the package
+include = ["src/**/*", "LICENSE", "README.md", "CHANGELOG.md"]
+
+[lib]
+name = "nup_rs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nuprs"
+path = "src/bin/nuprs/main.rs"
+required-features = ["cli"]
+
+[dependencies]
+sha2.workspace = true
+thiserror.workspace = true
+zstd.workspace = true
+clap = { workspace = true, optional = true }
+console = { workspace = true, optional = true }
+indicatif = { workspace = true, optional = true }
+
+[dev-dependencies]
+# The synthetic containers the tests run on.
+test-support = { path = "../test-support", features = ["nup"] }
+tempfile.workspace = true
+
+[features]
+default = ["cli"]
+cli = ["dep:clap", "dep:console", "dep:indicatif"]
