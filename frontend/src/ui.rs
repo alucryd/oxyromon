@@ -323,10 +323,32 @@ fn Tile(#[prop(into)] label: String, children: Children) -> impl IntoView {
     }
 }
 
-/// One figure and its label. Used by the statistics panel and the About dialog.
+/// One figure and its label, as text. Used by the About dialog.
 #[component]
 pub fn StatTile(#[prop(into)] label: String, #[prop(into)] value: Signal<String>) -> impl IntoView {
     view! { <Tile label=label>{move || value.get()}</Tile> }
+}
+
+/// A count, or a share with `percent`, and its label, formatted by
+/// `<wa-format-number>` to follow the reader's locale.
+#[component]
+pub fn NumberTile(
+    #[prop(into)] label: String,
+    #[prop(into)] value: Signal<f64>,
+    #[prop(default = false)] percent: bool,
+    #[prop(default = false.into(), into)] loading: Signal<bool>,
+) -> impl IntoView {
+    view! {
+        <Tile label=label>
+            <Show when=move || !loading.get() fallback=|| view! { "—" }>
+                <wa-format-number
+                    prop:value=move || value.get()
+                    type=if percent { "percent" } else { "decimal" }
+                    maximum-fraction-digits=if percent { "1" } else { "0" }
+                ></wa-format-number>
+            </Show>
+        </Tile>
+    }
 }
 
 /// A size and its label, formatted by `<wa-format-bytes>` so the figure, its

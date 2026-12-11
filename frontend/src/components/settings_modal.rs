@@ -6,6 +6,7 @@
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use wasm_bindgen::JsValue;
 
 use crate::api::{
     add_to_list, get_raw_settings, remove_from_list, report_error, set_bool, set_directory,
@@ -500,70 +501,52 @@ fn ListField(
     reload: Callback<()>,
 ) -> impl IntoView {
     let state = expect_context::<AppState>();
-    let draft = RwSignal::new(String::new());
 
-    let add = move || {
-        let value = draft.get_untracked();
-        if value.is_empty() {
-            return;
-        }
-        draft.set(String::new());
+    // The tag input edits its own copy; each change is written back as the
+    // tags it added and removed, then the settings reload over it.
+    let change = move |ev: web_sys::Event| {
+        let tags: Vec<String> = ev
+            .target()
+            .and_then(|target| js_sys::Reflect::get(&target, &JsValue::from_str("value")).ok())
+            .map(|value| {
+                js_sys::Array::from(&value)
+                    .iter()
+                    .filter_map(|tag| tag.as_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let old = items.get_untracked();
+        let added: Vec<String> = tags
+            .iter()
+            .filter(|tag| !old.contains(tag))
+            .cloned()
+            .collect();
+        let removed: Vec<String> = old.into_iter().filter(|tag| !tags.contains(tag)).collect();
         let sid = system_id.get_untracked();
         spawn_local(async move {
-            if let Err(e) = add_to_list(setting_key, &value, sid).await {
-                report_error(state.notifier, "Updating settings", &e);
+            for value in &added {
+                if let Err(e) = add_to_list(setting_key, value, sid).await {
+                    report_error(state.notifier, "Updating settings", &e);
+                }
             }
-            reload.run(());
-        });
-    };
-
-    let remove = move |value: String| {
-        let sid = system_id.get_untracked();
-        spawn_local(async move {
-            if let Err(e) = remove_from_list(setting_key, &value, sid).await {
-                report_error(state.notifier, "Updating settings", &e);
+            for value in &removed {
+                if let Err(e) = remove_from_list(setting_key, value, sid).await {
+                    report_error(state.notifier, "Updating settings", &e);
+                }
             }
             reload.run(());
         });
     };
 
     view! {
-        <div class="wa-stack wa-gap-2xs">
-            <wa-input
-                label=label
-                hint=hint
-                prop:value=move || draft.get()
-                on:input=move |ev| draft.set(control_value(&ev))
-                on:keydown=move |ev: web_sys::KeyboardEvent| {
-                    if ev.key() == "Enter" {
-                        add();
-                    }
-                }
-            >
-                // In the input's own end slot, so it lines up with the field
-                // rather than with the hint underneath it.
-                <wa-button slot="end" appearance="plain" size="small" on:click=move |_| add()>
-                    <wa-icon name="plus" label="Add"></wa-icon>
-                </wa-button>
-            </wa-input>
-            <Show when=move || !items.get().is_empty()>
-                <div class="wa-cluster wa-gap-2xs">
-                    <For each=move || items.get() key=|item| item.clone() let:item>
-                        {
-                            let value = item.clone();
-                            view! {
-                                <wa-tag
-                                    with-remove=""
-                                    size="small"
-                                    on:wa-remove=move |_: web_sys::Event| remove(value.clone())
-                                >
-                                    {item.clone()}
-                                </wa-tag>
-                            }
-                        }
-                    </For>
-                </div>
-            </Show>
-        </div>
+        <wa-tag-input
+            label=label
+            hint=hint
+            with-clear=""
+            prop:value=move || {
+                JsValue::from(items.get().into_iter().map(JsValue::from).collect::<js_sys::Array>())
+            }
+            on:change=change
+        ></wa-tag-input>
     }
 }

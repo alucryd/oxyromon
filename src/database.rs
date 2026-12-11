@@ -289,6 +289,35 @@ pub async fn find_systems(connection: &mut SqliteConnection) -> Vec<System> {
     .expect("Error while finding systems")
 }
 
+/// The library's counts for the statistics card, its sizes left at zero
+/// for the caller to fill.
+#[cfg(feature = "server")]
+pub async fn count_library(connection: &mut SqliteConnection) -> LibraryStats {
+    let row = sqlx::query!(
+        r#"
+        SELECT
+            (SELECT COUNT(*) FROM systems) AS "systems!: i64",
+            (SELECT COUNT(*) FROM games WHERE sorting != 2) AS "games!: i64",
+            (SELECT COUNT(*) FROM games WHERE sorting != 2 AND completion = 2) AS "games_complete!: i64",
+            (SELECT COUNT(*) FROM games WHERE sorting != 2 AND completion = 1) AS "games_incomplete!: i64",
+            (SELECT COUNT(*) FROM roms) AS "roms!: i64",
+            (SELECT COUNT(DISTINCT romfile_id) FROM roms) AS "romfiles!: i64"
+        "#,
+    )
+    .fetch_one(connection)
+    .await
+    .expect("Error while counting the library");
+    LibraryStats {
+        systems: row.systems,
+        games: row.games,
+        games_complete: row.games_complete,
+        games_incomplete: row.games_incomplete,
+        roms: row.roms,
+        romfiles: row.romfiles,
+        ..Default::default()
+    }
+}
+
 pub async fn find_arcade_systems(connection: &mut SqliteConnection) -> Vec<System> {
     sqlx::query_as!(
         System,

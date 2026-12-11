@@ -77,16 +77,23 @@ pub struct Info {
     pub rom_count: i64,
 }
 
-/// The four aggregate sizes reported for the current selection. The store's
-/// own figures are not part of it — they describe the store, not the
-/// selection, and live in [`StoreInfo`] for the system's info modal.
+/// The whole library's figures, for the statistics card; one system's are
+/// in its info modal.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct Sizes {
+pub struct LibraryStats {
+    pub systems: i64,
+    pub games: i64,
+    pub games_complete: i64,
+    pub games_incomplete: i64,
+    pub roms: i64,
+    pub romfiles: i64,
     pub total_original_size: i64,
     pub one_region_original_size: i64,
     pub total_actual_size: i64,
     pub one_region_actual_size: i64,
+    pub store_dedup_saved: Option<i64>,
+    pub store_parity_cost: Option<i64>,
 }
 
 /// One system, with the figures its info modal shows and no other list

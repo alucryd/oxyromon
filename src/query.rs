@@ -703,6 +703,35 @@ impl QueryRoot {
         system_size(ctx, system_id, true, true).await
     }
 
+    /// The statistics card's figures for the whole library. The sizes and
+    /// the store figures add up the systems' own: a shared store's figures
+    /// are split between its systems, so their sum counts it once.
+    async fn library_stats(&self, ctx: &Context<'_>) -> Result<LibraryStats> {
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        // The connection goes back before the sizes: each asks the store
+        // loader first, whose batch needs one of its own.
+        let (mut stats, system_ids) = {
+            let mut connection = pool.acquire().await?;
+            let stats = count_library(&mut connection).await;
+            let systems = find_systems(&mut connection).await;
+            (
+                stats,
+                systems.into_iter().map(|system| system.id).collect_vec(),
+            )
+        };
+        for system_id in system_ids {
+            stats.total_original_size += system_size(ctx, system_id, false, false).await?;
+            stats.one_region_original_size += system_size(ctx, system_id, false, true).await?;
+            stats.total_actual_size += system_size(ctx, system_id, true, false).await?;
+            stats.one_region_actual_size += system_size(ctx, system_id, true, true).await?;
+            if let Some(savings) = store_savings_of(ctx, system_id).await {
+                *stats.store_dedup_saved.get_or_insert(0) += savings.dedup_saved as i64;
+                *stats.store_parity_cost.get_or_insert(0) += savings.parity as i64;
+            }
+        }
+        Ok(stats)
+    }
+
     async fn store_dedup_saved(&self, ctx: &Context<'_>, system_id: i64) -> Result<Option<i64>> {
         Ok(store_savings_of(ctx, system_id)
             .await

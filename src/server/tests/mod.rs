@@ -24,6 +24,7 @@ mod test_download_per_system_rom_directory;
 mod test_event_listeners;
 mod test_import_rom_source;
 mod test_info_fields;
+mod test_library_stats;
 mod test_mutations;
 mod test_queries;
 mod test_safe_filename;
