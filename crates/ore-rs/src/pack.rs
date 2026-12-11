@@ -2,10 +2,10 @@
 //! Stored chunks gathered into groups, each compressed on its own, and
 //! groups read back.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-
-use rayon::prelude::*;
 
 use super::codec;
 use super::error::{Error, Result};
@@ -20,15 +20,18 @@ pub struct Packed {
     pub crc: u32,
 }
 
-/// Chunks gathered into groups, in the order they come, the groups
-/// compressed several at once.
+/// Chunks gathered into groups, in the order they come, each group
+/// compressed in the background once closed, while the next fill: a
+/// writer reads at the pace its cores compress, rather than reading a
+/// core's worth of groups and then waiting on them all.
 pub struct Packer {
     pub codec: Codec,
     group_size: usize,
     group: Vec<u8>,
     chunks: u64,
-    /// Groups closed but not yet compressed.
-    closed: Vec<(Vec<u8>, u64)>,
+    /// Groups closed and not yet taken, in order, compressing or
+    /// compressed, with their logical length.
+    closed: VecDeque<(Receiver<Result<Packed>>, u64)>,
 }
 
 impl Packer {
@@ -38,14 +41,14 @@ impl Packer {
             group_size,
             group: Vec::with_capacity(group_size),
             chunks: 0,
-            closed: Vec::new(),
+            closed: VecDeque::new(),
         }
     }
 
     /// The bytes pushed and not yet taken.
     pub fn pending(&self) -> u64 {
-        let closed: usize = self.closed.iter().map(|(data, _)| data.len()).sum();
-        (self.group.len() + closed) as u64
+        let closed: u64 = self.closed.iter().map(|(_, len)| len).sum();
+        self.group.len() as u64 + closed
     }
 
     /// The most bytes a group holds.
@@ -72,40 +75,97 @@ impl Packer {
         (self.closed.len(), offset)
     }
 
+    /// Close the group being filled and start compressing it.
     fn close(&mut self) {
-        if self.chunks > 0 {
-            let group = std::mem::replace(&mut self.group, Vec::with_capacity(self.group_size));
-            self.closed.push((group, self.chunks));
-            self.chunks = 0;
+        if self.chunks == 0 {
+            return;
         }
+        let data = std::mem::replace(&mut self.group, Vec::with_capacity(self.group_size));
+        let (codec, group_size, chunks) = (self.codec, self.group_size, self.chunks);
+        let len = data.len() as u64;
+        let (tx, rx) = mpsc::sync_channel(1);
+        rayon::spawn(move || {
+            let packed = catch_unwind(AssertUnwindSafe(|| {
+                compress(codec, group_size, data, chunks)
+            }))
+            .unwrap_or_else(|_| Err(internal("a group's compression panicked")));
+            let _ = tx.send(packed);
+        });
+        self.closed.push_back((rx, len));
+        self.chunks = 0;
     }
 
-    /// The groups closed, compressed, in order: once there are enough to
-    /// keep every core busy, or with `all`, every one, the last closed as
-    /// it is.
+    /// The groups compressed, in order: those done, waiting on the oldest
+    /// while more than a core's worth are compressing, or with `all`, every
+    /// one, the last closed as it is.
     pub fn take(&mut self, all: bool) -> Result<Vec<Packed>> {
         if all {
             self.close();
-        } else if self.closed.len() < rayon::current_num_threads() {
-            return Ok(Vec::new());
         }
-        let (codec, group_size) = (self.codec, self.group_size);
-        std::mem::take(&mut self.closed)
-            .into_par_iter()
-            .map(|(data, chunks)| {
-                let (codec, stored) = codec::compress_best(codec, &data, group_size)?;
-                Ok(Packed {
-                    group: Group {
-                        codec,
-                        chunks,
-                        logical_len: data.len() as u64,
-                        stored_len: stored.len() as u64,
-                    },
-                    stored,
-                    crc: crc32c::crc32c(&data),
-                })
-            })
-            .collect()
+        let window = if all { 0 } else { rayon::current_num_threads() };
+        let mut out = Vec::new();
+        while let Some((rx, _)) = self.closed.front() {
+            let packed = if self.closed.len() > window {
+                wait(rx)?
+            } else {
+                match rx.try_recv() {
+                    Ok(packed) => packed?,
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return Err(lost()),
+                }
+            };
+            self.closed.pop_front();
+            out.push(packed);
+        }
+        Ok(out)
+    }
+}
+
+fn compress(codec: Codec, group_size: usize, data: Vec<u8>, chunks: u64) -> Result<Packed> {
+    let (codec, stored) = codec::compress_best(codec, &data, group_size)?;
+    Ok(Packed {
+        group: Group {
+            codec,
+            chunks,
+            logical_len: data.len() as u64,
+            stored_len: stored.len() as u64,
+        },
+        stored,
+        crc: crc32c::crc32c(&data),
+    })
+}
+
+fn lost() -> Error {
+    internal("a group's compression was lost")
+}
+
+/// A failure of the packer itself, not of the data: no corrupt-data error,
+/// which would blame the input.
+fn internal(what: &str) -> Error {
+    Error::Io(std::io::Error::other(what))
+}
+
+/// A group's compression, waited for. A rayon worker waiting runs other
+/// rayon work meanwhile, so a writer on one never waits on a job queued
+/// behind itself.
+fn wait(rx: &Receiver<Result<Packed>>) -> Result<Packed> {
+    loop {
+        match rx.try_recv() {
+            Ok(packed) => return packed,
+            Err(TryRecvError::Disconnected) => return Err(lost()),
+            Err(TryRecvError::Empty) => match rayon::yield_now() {
+                None => return rx.recv().map_err(|_| lost())?,
+                Some(rayon::Yield::Executed) => {}
+                // Nothing to run: wait a moment on the group instead
+                Some(rayon::Yield::Idle) => {
+                    match rx.recv_timeout(std::time::Duration::from_millis(1)) {
+                        Ok(packed) => return packed,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return Err(lost()),
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    }
+                }
+            },
+        }
     }
 }
 
@@ -385,6 +445,51 @@ impl Drop for Claim<'_> {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// 48 chunks of 40 KiB, a byte each, into groups of 128 KiB: 16 groups
+    /// of 3 chunks; each group taken checked against the chunks pushed.
+    fn pack_and_check(packer: &mut Packer, flush_every: usize) {
+        let chunk = |i: usize| vec![i as u8; 40 << 10];
+        let mut taken = Vec::new();
+        for i in 0..48 {
+            let (group, offset) = packer.push(&chunk(i));
+            // Counted from the first group not yet taken
+            assert_eq!(taken.len() + group, i / 3);
+            assert_eq!(offset as usize, (i % 3) * (40 << 10));
+            if i % flush_every == 0 {
+                taken.extend(packer.take(false).unwrap());
+            }
+        }
+        taken.extend(packer.take(true).unwrap());
+        assert_eq!(taken.len(), 16);
+        assert_eq!(packer.pending(), 0);
+        for (g, packed) in taken.iter().enumerate() {
+            let mut bytes = envelope(packed.group.codec, 0, packed.group.stored_len, packed.crc);
+            let envelope_len = bytes.len() as u64;
+            bytes.extend_from_slice(&packed.stored);
+            let data = decode_group(&bytes, 0, envelope_len, &packed.group).unwrap();
+            let want: Vec<u8> = (g * 3..g * 3 + 3).flat_map(chunk).collect();
+            assert!(data == want, "group {g}");
+            assert_eq!(packed.group.chunks, 3);
+        }
+    }
+
+    #[test]
+    fn groups_come_back_compressed_in_the_order_they_closed() {
+        pack_and_check(&mut Packer::new(Codec::Zstd, 128 << 10), 1);
+        pack_and_check(&mut Packer::new(Codec::Zstd, 128 << 10), 7);
+    }
+
+    #[test]
+    fn a_writer_on_a_one_thread_pool_does_not_wait_on_itself() {
+        // The writer runs on the pool's only worker, which also runs the
+        // groups' compression: waiting must run them rather than block
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        pool.install(|| pack_and_check(&mut Packer::new(Codec::Zstd, 128 << 10), 1));
+    }
 
     #[test]
     fn the_least_recently_read_group_leaves_first() {
