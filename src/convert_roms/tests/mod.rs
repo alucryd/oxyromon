@@ -62,6 +62,7 @@ mod test_sevenzip_gb_to_ore_store;
 mod test_sevenzip_gb_to_ore_store_run;
 mod test_sevenzip_multiple_tracks_cue_bin_to_chd;
 mod test_sevenzip_to_zip_multiple_files;
+mod test_switch_nsp_to_ore_to_original;
 mod test_wua_rejected;
 mod test_wua_to_ore_to_original;
 mod test_wua_to_original;

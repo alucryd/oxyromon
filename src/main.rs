@@ -34,6 +34,7 @@ mod model;
 #[cfg(feature = "server")]
 mod mutation;
 mod nsz;
+mod nup;
 mod ore;
 mod progress;
 mod prompt;

@@ -23,7 +23,6 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-#[cfg(any(feature = "mcp", test))]
 use std::sync::Arc;
 use strum::{Display, EnumString, VariantNames};
 use tokio::task::spawn_blocking;
@@ -681,9 +680,30 @@ async fn compress(
             OreCompressionAlgorithm::Lzma2 => Codec::Lzma2,
         },
         platform,
-        // shortcut: Switch dumps go in as they are, encrypted, until the
-        // imported Switch keys are passed here
-        switch_keys: None,
+        switch_keys: match super::wux::has_extension(source, NSP_EXTENSION)
+            || super::wux::has_extension(source, XCI_EXTENSION)
+        {
+            true => match super::nsz::load_ore_keys() {
+                Ok(Some(keys)) => Some(Arc::new(keys)),
+                Ok(None) => {
+                    print_warning(
+                        progress_bar,
+                        "No Switch keys imported, its NCAs go in encrypted",
+                    );
+                    None
+                }
+                Err(error) => {
+                    print_warning(
+                        progress_bar,
+                        &format!(
+                            "Failed to read the Switch keys, its NCAs go in encrypted: {error:#}"
+                        ),
+                    );
+                    None
+                }
+            },
+            false => None,
+        },
     };
     // Taken whole as its system says, but told when its header disagrees:
     // a ROM's, or each of a set's

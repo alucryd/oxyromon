@@ -1,10 +1,12 @@
 use super::common::{CommonRomfile, FromPath, to_hex};
 use super::crc32::Crc32;
 use super::mimetype::{
-    ISO_EXTENSION, NSP_EXTENSION, NSZ_EXTENSION, WUA_EXTENSION, WUX_EXTENSION, XCI_EXTENSION,
+    ISO_EXTENSION, NSP_EXTENSION, NSZ_EXTENSION, NUP_EXTENSION, WUA_EXTENSION, WUX_EXTENSION,
+    XCI_EXTENSION,
 };
 use super::model::*;
 use super::nsz::{AsNsz, ToNsp, load_keys};
+use super::nup;
 use super::progress::*;
 use super::util::*;
 use super::wux::has_extension;
@@ -23,7 +25,7 @@ use sha1::{Digest, Sha1};
 use shiratsu_naming::naming::TokenizedName;
 use shiratsu_naming::naming::nointro::{NoIntroName, NoIntroToken};
 use sqlx::sqlite::SqliteConnection;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
@@ -183,7 +185,8 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
     // update or DLC as Nintendo's servers deliver it, as one game whose ROMs
     // are its files, as No-Intro lists them. A Switch NSP, NSZ or XCI is named
     // after the title it holds once they are all read, an NSZ listed as its
-    // NSP, an XCI after the game on its card.
+    // NSP, an XCI after the game on its card. A NUP is one game, named after
+    // the game it bundles with its updates and DLC.
     let mut games_xml: Vec<GameXml> = vec![];
     let mut switch_games: Vec<(String, RomXml, Option<Title>)> = vec![];
     // loaded on the first NSP, None once they failed to
@@ -247,6 +250,50 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
                 }
                 false => None,
             };
+            if is(NUP_EXTENSION) {
+                let nup_path = path.to_path_buf();
+                let named = match run_blocking(progress_bar, 0, move |_| {
+                    nup_rs::Nup::open(&nup_path).map(|nup| nup.packages().to_vec())
+                })
+                .await
+                {
+                    Ok(packages) => nup::game_name(&packages),
+                    Err(error) => {
+                        print_warning(
+                            progress_bar,
+                            &format!(
+                                "Failed to read \"{}\", it is named after its file: {error:#}",
+                                path.display()
+                            ),
+                        );
+                        None
+                    }
+                };
+                let rom = rom_xml(progress_bar, path, file_name)?;
+                // two dumps of one game and version would share a name
+                let game = match named {
+                    Some((name, ..)) if games_xml.iter().any(|game| game.name == name) => {
+                        print_warning(
+                            progress_bar,
+                            &format!(
+                                "\"{}\" holds a game already listed, it is named after its file",
+                                rom.name
+                            ),
+                        );
+                        game_xml(game_name, vec![rom])
+                    }
+                    Some((name, description, serial, version)) => {
+                        let mut game = game_xml(name, vec![rom]);
+                        game.description = description;
+                        game.serials = vec![serial];
+                        game.version = version;
+                        game
+                    }
+                    None => game_xml(game_name, vec![rom]),
+                };
+                games_xml.push(game);
+                continue;
+            }
             if is(NSP_EXTENSION) || is(NSZ_EXTENSION) || is(XCI_EXTENSION) {
                 let keys = switch_keys.get_or_insert_with(|| match load_switch_keys() {
                     Ok(keys) => Some(keys),
@@ -294,6 +341,7 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
     let [mut switch_base, switch_updates, switch_dlcs] =
         switch_games_xml(progress_bar, switch_games);
     games_xml.append(&mut switch_base);
+    unique_names(progress_bar, &mut games_xml);
 
     let output_directory = match output_directory {
         Some(directory) => {
@@ -376,6 +424,40 @@ async fn write_dat(
     dat_file.flush().await.context("Failed to write DAT file")?;
 
     Ok(())
+}
+
+/// Rename each game whose name an earlier one took, after its first ROM's
+/// file name, numbered if that is taken too: importing a DAT with two games
+/// of one name would keep one of them.
+fn unique_names(progress_bar: &ProgressBar, games: &mut [GameXml]) {
+    let mut taken: HashSet<String> = games.iter().map(|game| game.name.clone()).collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    for game in games.iter_mut() {
+        if seen.insert(game.name.clone()) {
+            continue;
+        }
+        let file_name = game
+            .roms
+            .first()
+            .map_or_else(|| game.name.clone(), |rom| rom.name.clone());
+        let mut name = file_name.clone();
+        let mut n = 2;
+        while taken.contains(&name) {
+            name = format!("{file_name} ({n})");
+            n += 1;
+        }
+        print_warning(
+            progress_bar,
+            &format!(
+                "\"{}\" is already listed, \"{file_name}\" is named \"{name}\"",
+                game.name
+            ),
+        );
+        taken.insert(name.clone());
+        seen.insert(name.clone());
+        game.name = name.clone();
+        game.description = name;
+    }
 }
 
 fn game_xml(name: String, roms: Vec<RomXml>) -> GameXml {
@@ -533,7 +615,7 @@ fn languages_tag(title: &Title) -> String {
 
 /// A Switch title's name made fit for a file name, as No-Intro writes them:
 /// "Title: Subtitle" as "Title - Subtitle".
-fn switch_name(name: &str) -> String {
+pub fn switch_name(name: &str) -> String {
     name.replace(": ", " - ")
         .replace(':', "-")
         .chars()
@@ -651,15 +733,26 @@ fn disc_rom_xml(name: String, info: &wux_rs::DiscInfo) -> RomXml {
 /// `path` as a ROM named `name`, hashed in one pass; a WUX as the WUD it holds,
 /// decompressed as it is read.
 fn rom_xml(progress_bar: &ProgressBar, path: &Path, name: String) -> Result<RomXml> {
-    let mut reader: Box<dyn Read> = match has_extension(path, WUX_EXTENSION) {
-        true => Box::new(
-            wux_rs::Image::open(path)
-                .with_context(|| format!("Failed to open \"{}\"", path.display()))?,
-        ),
-        false => Box::new(open_file_sync(&path)?),
+    let (mut reader, length): (Box<dyn Read>, u64) = match has_extension(path, WUX_EXTENSION) {
+        true => {
+            let image = wux_rs::Image::open(path)
+                .with_context(|| format!("Failed to open \"{}\"", path.display()))?;
+            // the loop reads the disc, decompressed, not the file on disk
+            let length = image.size();
+            (Box::new(image), length)
+        }
+        false => {
+            let file = open_file_sync(&path)?;
+            let length = file
+                .metadata()
+                .with_context(|| format!("Failed to read the size of \"{}\"", path.display()))?
+                .len();
+            (Box::new(file), length)
+        }
     };
     progress_bar.reset();
     progress_bar.set_style(get_bytes_progress_style());
+    progress_bar.set_length(length);
     progress_bar.set_message("Computing CRC, MD5 and SHA1");
     let (mut crc, mut md5, mut sha1) = (Crc32::new(), Md5::new(), Sha1::new());
     let mut buffer = vec![0; 1 << 20];

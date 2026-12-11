@@ -7,12 +7,14 @@
 - `import-dats --into <SYSTEM>` adds the games of a supplement DAT to an existing system as custom games, which its official DAT updates keep, so the games that fill a gap in an incomplete DAT survive them; an update listing a custom game's ROM set again replaces it with the official game, and MCP's `import_dats` takes `into`
 - `import-roms --in-place` (and MCP `import_roms` with `in_place`) adopts existing merged arcade ZIP sets (including Zstandard-compressed ZIPs) directly inside the system's or global `ROM_DIRECTORY` without extracting them, switching `Split` systems to `Merged` automatically so `sort-roms` and `rebuild-roms` can manage them normally (#437)
 - PS Vita game cards convert to and from ORE, as BlackFin, PSVgameSD or VCI dumps or images alone, each file of the card cut apart so that a store shares it; a dump with a header is matched by the image it holds, as the PSVgameSD DAT lists it, and comes back under its own extension
+- Switch game cards and NSPs convert to and from ORE, byte for byte, their NCAs decrypted with your imported Switch keys and their keys carried, or kept as they are without them (#445)
 - PS Vita game cards import against No-Intro's PSVgameSD DAT from a PSVgameSD or VCI dump, matched by the image behind its header and kept whole, as a `.psv` or `.vci` under its game's name; a BlackFin dump imports against the BlackFin DAT as it is, as before
 - `ARCADE_CLONE_STUBS` has `sort-roms` write an empty ZIP for each clone of a merged arcade set, beside its parent's, so that RetroArch lists the clones as well: MAME, HBMAME and FBNeo cores load them from their parent's ZIP
 - The web UI follows changes to the collection from anywhere, the command line and MCP over stdio included, a few seconds after they settle and at least every 30 seconds during a long job
 - The ORE cores workflow also builds the libretro cores' `.info` files with `ore` added, which RetroArch needs to offer a core an ORE
 - `convert-roms` and `export-roms` accept `--game-exact <NAME>` to select complete games by exact case-sensitive title without SQL `LIKE` wildcard matching (`%` and `_`), repeatable without prompting and mutually exclusive with `--game`
 - `export-roms --strip-header` strips a system's DAT-declared header when exporting to `ORIGINAL`, `ZIP` or `7Z`, verifying each ROM against the DAT's unheadered size and hashes while leaving already-headerless ROMs and your library untouched
+- NUP containers of decrypted Switch and Switch 2 dumps are read by nup-rs: `create-dats` lists each as one game, `<Name> [<title ID>] (v<version>)` after the game it bundles, the display version of its newest update that records one as the version, the title ID as the serial, and the updates and DLC it holds in the description, and `check-roms` also checks each file inside against its SHA-256 (#425)
 - `create-dats` names a Switch NSP, NSZ or XCI after the title it holds, an XCI after the game on its card, read with your Switch keys: `<Name> [<title ID>]`, plus its file name's region tag and `(Update) (v<version>)` or `(DLC)`, updates and DLC in DATs of their own, `<System> (Updates)` and `<System> (DLC)`, its title ID the serial and its version number the version, and lists an NSZ as the NSP it holds; a file name without a region tag takes the regions whose boards rated the game, and a game of several languages a language tag, both from its NACP, and its updates and DLC follow it (#424)
 
 ## Improvements
@@ -32,6 +34,7 @@
 
 ## Fixes
 
+- Fixed `create-dats` listing two games of one name, of which importing kept only one: a game whose name an earlier one took, from another file of the same stem or a title read from a Switch file or a NUP, is named after its file name, extension included, numbered if need be
 - Fixed colliding archive members (`<name>` against `<clone>/<name>`) in merged sets being disambiguated by CRC32 alone: `check-roms`, `export-roms` and `rebuild-roms` now resolve them by size, CRC32, MD5/SHA1 and game folder, archive extraction rejects member paths that escape the extraction directory, `export-roms` no longer copies a shared archive once per clone, and arcade archives holding unregistered members are now flagged with a warning instead of moved to trash
 - Fixed `romfiles.path` enforcing global uniqueness across systems, which prevented two systems with separate per-system `ROM_DIRECTORY` paths from tracking files at the same relative path (such as `neogeo.zip`)
 - Fixed `export-roms --format ORIGINAL` writing two games' ROMs of the same name onto one path, the second silently overwriting the first: the export now bails naming both sources and the shared path, as sorting does
@@ -51,6 +54,8 @@
 - Fixed an NSZ decompressing to another NSP than the one compressed when its dumper did not pad its header to 0x20 as nxdumptool does: it was re-padded, so its hashes changed, `import-roms` and `check-roms` missed it, and converting such an NSP to NSZ failed its check; an NSZ imported before as the re-padded NSP is flagged by `check-roms`, and matches a DAT of the original NSPs, or one created again from the NSZs (#432)
 - Fixed `rebuild-roms` looking for an arcade set's ZIPs only in the system directory, so that merging a set `sort-roms` had filed under `1G1R` started another parent ZIP there: it now finds a game's ZIP through its ROMs wherever it is, the trash aside (#437)
 - Fixed `convert-roms`, and `import-roms`'s conversion to `PREFER_FORMAT`, reverting every conversion of a system whose DAT declares a header, such as the NES, between the original ROM, 7Z, ZIP and ORE: its integrity check hashed the ROM with its header, which the DAT's hashes leave out, so it always failed; it now leaves the header out, as `check-roms` does
+- Fixed `create-dats` showing its checksum progress bar with no total or ETA: it now counts up to the file's size, or the decompressed disc's for a WUX (#452)
+- Fixed `import-roms` and `check-roms` showing only a spinner while hashing a plain file: it now shows a progress bar with its rate and ETA (#454)
 
 # 0.26.0
 

@@ -50,10 +50,11 @@ and desktop** waits for the web UI, then builds the release binary with it
 through `desktop/scripts/stage-sidecar.sh` and lints the desktop shell, which
 `tauri-build` refuses to compile until that sidecar exists. Only that job
 installs the webkit2gtk and xdo development packages. The format crates'
-reference tools (`mame-tools`, `ffmpeg`, `xdelta3`) are not installed in CI
-at all: the interop tests that compare against them skip themselves without
-the tools, and a separate **Interop** workflow installs the tools and runs
-those tests on PRs touching chd-rs or xdelta-rs, weekly, and on demand.
+reference tools (`mame-tools`, `ffmpeg`, `xdelta3`, the Python `nup`) are not
+installed in CI at all: the interop tests that compare against them skip
+themselves without the tools, and a separate **Interop** workflow installs the
+tools and runs those tests on PRs touching chd-rs, nup-rs or xdelta-rs,
+weekly, and on demand.
 A **Docs** workflow builds the mdBook on PRs touching `docs/` and publishes it
 to GitHub Pages with each release, and a **Packages** workflow publishes each
 release to winget, Homebrew and Scoop.
@@ -128,10 +129,15 @@ global `MultiProgress`.
 
 ## Tests
 
-- Each test case is its own file: `src/<module>/tests/test_<case>.rs`,
+- Each scenario is its own file: `src/<module>/tests/test_<scenario>.rs`,
   declared in `src/<module>/tests/mod.rs`, which starts with `pub use
-  super::*;`. The module itself has one `#[cfg(test)] mod tests;` at the bottom.
-  Reach root modules as `crate::<module>`.
+  super::*;`. A file may hold several `#[test]`s when they are edge cases of
+  one unit (a validator's valid and invalid inputs, one helper's corner
+  cases); a different behaviour or pipeline gets its own file. Helpers the
+  files share live in `mod.rs`. The module itself has one `#[cfg(test)] mod
+  tests;` at the bottom. Reach root modules as `crate::<module>`. The format
+  crates' integration tests in `crates/*/tests/` are grouped by topic
+  instead (`container.rs`, `cli.rs`, `interop.rs`).
 - New tests use `test_support::TestEnv`, which owns its own database, ROM and
   tmp directories and config, with fixtures read from `CARGO_MANIFEST_DIR` and
   scratch space in the system temp directory. Older tests still build this by
@@ -156,7 +162,9 @@ run (chdman, ctrtool, gdidrop, nsz, Dolphin, wit, xdelta3, Flips, maxcso),
 published on its own and keeping its upstream's license — MIT for `cia-rs`, whose upstream shipped none. `wux-rs`
 follows wudd and Cemu instead, under wudd's GPL-3.0+, and ships no key. `ird-rs`
 rebuilds Redump's PS3 ISOs from a JB folder and its IRD and extracts them back,
-oxyROMon's own, under GPL-3.0+, and ships no key either. `psv-rs`
+oxyROMon's own, under GPL-3.0+, and ships no key either. `nup-rs`
+reads NUP containers of decrypted Switch and Switch 2 dumps, from the NUP
+specification, under its MIT. `psv-rs`
 reads PS Vita game card dumps (PSVgameSD, VCI, BlackFin), takes a PSV or VCI
 header off and puts it back, and extracts a card's files, oxyROMon's own,
 under GPL-3.0+, petra (GPL-3.0-only) its reference but never its source. `ore-rs`

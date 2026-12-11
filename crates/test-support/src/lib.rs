@@ -10,6 +10,8 @@
 
 #[cfg(feature = "gcwii")]
 pub mod gcwii;
+#[cfg(feature = "nup")]
+pub mod nup;
 #[cfg(feature = "ps3")]
 pub mod ps3;
 #[cfg(feature = "switch")]

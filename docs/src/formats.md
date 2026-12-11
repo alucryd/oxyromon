@@ -22,11 +22,12 @@ Set `PREFER_FORMAT` and imported ROMs are converted to it as they come in.
 | CIA                                   | ✔                |         |        | cia-rs                                                       |
 | [JB folders](ps3.md) (PS3)            | ✔                | ✔       |        | ird-rs, from IRD files                                       |
 | [PSV, VCI](vita.md) (PS Vita)         | ✔                |         |        | psv-rs                                                       |
+| [NUP](switch.md#nup) (Switch, Switch 2) | ✔              |         |        | nup-rs                                                       |
 | BPS, IPS, XDELTA patches              | ✔                |         |        | xps-rs, xdelta-rs                                            |
 
 The crates without a link are oxyROMon's own, in [`crates/`](https://github.com/alucryd/oxyromon/tree/develop/crates).
 Each began as a port of the tool oxyROMon used to run: chdman, ctrtool, maxcso, nsz, gdidrop, Flips, xdelta3, Dolphin's and wit.
-wux-rs instead follows wudd and Cemu, as oxyROMon never ran a tool for the Wii U, and ird-rs ps3-disc-dumper's IRDs.
+wux-rs instead follows wudd and Cemu, as oxyROMon never ran a tool for the Wii U, ird-rs ps3-disc-dumper's IRDs, and nup-rs the NUP specification.
 Each also installs as a standalone command-line tool, as `cargo install chd-rs`.
 
 ## Notes per format
