@@ -2,6 +2,7 @@
 
 ## Changes
 
+- A group is compressed in the background as soon as it closes, while the next ones fill, where the writer read a core's worth of groups and then compressed them all at once: compressing moves its progress steadily rather than in bursts, its longest pause on 256 MiB halved from 353 ms to 171 ms on 16 cores, and finishes sooner, 3.6 s rather than 5.0 s there; a writer on a rayon worker runs other work while it waits, so a one-thread pool does not wait on itself (#298)
 - Published as `oxyromon-rom-enclosure`, `ore-rs` being taken on crates.io; the library is still `ore_rs`
 - The cd, gcwii, ps3 and wiiu crates are copied into `src/` rather than reached outside the crate, so that it packages
 - A store's index is version 3, checked by pages: a CRC-32C each 64 KiB page of its header and tables, then one over those, where version 2 had one CRC over the whole file, so a thin ORE's reader checks the pages holding its game's records and reads nothing else: LBP's disc ORE opens reading 31 MB of the PS3 store's 623 MB index, where it read all of it; a writer writes version 3, so a store's next commit converts it, versions 1 and 2 still read, and SPEC.md §12.1 and §13 say so
