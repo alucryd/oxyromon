@@ -12,27 +12,46 @@ use ore_rs::Options;
 use smelt::*;
 use tempfile::TempDir;
 
-/// A VFS file: the ORE's bytes in memory, whether reads fail, and a count
+/// How a VFS file misbehaves.
+#[derive(Clone, Copy, PartialEq)]
+enum Fault {
+    None,
+    /// `read` fails.
+    Read,
+    /// `read` claims a byte more than it was asked for.
+    OverRead,
+    /// `size` fails.
+    Size,
+}
+
+/// A VFS file: the ORE's bytes in memory, how it misbehaves, and a count
 /// of its closes.
 struct Vfs {
     bytes: Vec<u8>,
-    failing: bool,
+    fault: Fault,
     closed: Arc<AtomicUsize>,
 }
 
 unsafe extern "C" fn read(user: *mut c_void, offset: u64, buf: *mut u8, len: usize) -> i64 {
     let vfs = unsafe { &*(user as *const Vfs) };
-    if vfs.failing {
+    if vfs.fault == Fault::Read {
         return -1;
     }
     let start = (offset as usize).min(vfs.bytes.len());
     let n = len.min(vfs.bytes.len() - start);
     unsafe { ptr::copy_nonoverlapping(vfs.bytes[start..].as_ptr(), buf, n) };
+    if vfs.fault == Fault::OverRead {
+        return len as i64 + 1;
+    }
     n as i64
 }
 
 unsafe extern "C" fn size(user: *mut c_void) -> i64 {
-    unsafe { &*(user as *const Vfs) }.bytes.len() as i64
+    let vfs = unsafe { &*(user as *const Vfs) };
+    if vfs.fault == Fault::Size {
+        return -1;
+    }
+    vfs.bytes.len() as i64
 }
 
 unsafe extern "C" fn close(user: *mut c_void) {
@@ -43,13 +62,13 @@ unsafe extern "C" fn close(user: *mut c_void) {
 /// Open `bytes` through a VFS, with `opts`; the count of its closes.
 fn open(
     bytes: Vec<u8>,
-    failing: bool,
+    fault: Fault,
     opts: *const OpenOptions,
 ) -> (Result<*mut Ingot, SmeltErr>, Arc<AtomicUsize>) {
     let closed = Arc::new(AtomicUsize::new(0));
     let vfs = Box::new(Vfs {
         bytes,
-        failing,
+        fault,
         closed: closed.clone(),
     });
     let io = SmeltIo {
@@ -98,7 +117,7 @@ const NO_THREADS: OpenOptions = OpenOptions {
 fn an_ore_reads_through_a_vfs_as_by_path_and_closes_it_once() {
     let dir = TempDir::new().unwrap();
     let (rom, ore) = ore(dir.path());
-    let (ingot, closed) = open(ore, false, &NO_THREADS);
+    let (ingot, closed) = open(ore, Fault::None, &NO_THREADS);
     let ingot = ingot.unwrap();
     let mut back = vec![0u8; rom.len()];
     assert_eq!(
@@ -126,7 +145,7 @@ fn an_ore_reads_through_a_vfs_as_by_path_and_closes_it_once() {
 fn defaults_read_through_a_vfs_too() {
     let dir = TempDir::new().unwrap();
     let (rom, ore) = ore(dir.path());
-    let (ingot, closed) = open(ore, false, ptr::null());
+    let (ingot, closed) = open(ore, Fault::None, ptr::null());
     let ingot = ingot.unwrap();
     let mut back = vec![0u8; rom.len()];
     for at in (0..rom.len()).step_by(4096) {
@@ -151,14 +170,32 @@ fn defaults_read_through_a_vfs_too() {
 fn a_failing_vfs_is_an_io_error_and_still_closed() {
     let dir = TempDir::new().unwrap();
     let (_, ore) = ore(dir.path());
-    let (ingot, closed) = open(ore, true, &NO_THREADS);
+    let (ingot, closed) = open(ore, Fault::Read, &NO_THREADS);
+    assert_eq!(ingot, Err(SmeltErr::SmeltErrIo));
+    assert_eq!(closed.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_read_claiming_more_than_asked_is_an_io_error_and_still_closed() {
+    let dir = TempDir::new().unwrap();
+    let (_, ore) = ore(dir.path());
+    let (ingot, closed) = open(ore, Fault::OverRead, &NO_THREADS);
+    assert_eq!(ingot, Err(SmeltErr::SmeltErrIo));
+    assert_eq!(closed.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_failing_size_is_an_io_error_and_still_closed() {
+    let dir = TempDir::new().unwrap();
+    let (_, ore) = ore(dir.path());
+    let (ingot, closed) = open(ore, Fault::Size, &NO_THREADS);
     assert_eq!(ingot, Err(SmeltErr::SmeltErrIo));
     assert_eq!(closed.load(Ordering::SeqCst), 1);
 }
 
 #[test]
 fn what_is_no_ore_through_a_vfs_is_refused_and_closed() {
-    let (ingot, closed) = open(vec![0; 4096], false, &NO_THREADS);
+    let (ingot, closed) = open(vec![0; 4096], Fault::None, &NO_THREADS);
     assert!(ingot.is_err());
     assert_eq!(closed.load(Ordering::SeqCst), 1);
 }
@@ -176,7 +213,7 @@ fn a_thin_ore_through_a_vfs_is_a_missing_store() {
         ..Options::default()
     };
     ore_rs::compress_to_store(&input, &ore, &store, &options, &[], &mut |_| {}).unwrap();
-    let (ingot, closed) = open(std::fs::read(ore).unwrap(), false, &NO_THREADS);
+    let (ingot, closed) = open(std::fs::read(ore).unwrap(), Fault::None, &NO_THREADS);
     assert_eq!(ingot, Err(SmeltErr::SmeltErrMissingStore));
     assert_eq!(closed.load(Ordering::SeqCst), 1);
 }
@@ -186,7 +223,7 @@ fn a_missing_callback_is_refused_and_still_closed() {
     let closed = Arc::new(AtomicUsize::new(0));
     let vfs = Box::new(Vfs {
         bytes: Vec::new(),
-        failing: false,
+        fault: Fault::None,
         closed: closed.clone(),
     });
     let io = SmeltIo {
