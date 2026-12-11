@@ -24,8 +24,11 @@ Unpublished, and its ABI unstable, until ORE's specification is.
   `smelt_io`, `read`, `size` and `close` callbacks over a `user` pointer,
   for a VFS, an Android content URI or HTTP. The callbacks are never
   called at once, but may be from smelt's read-ahead and precache threads:
-  `SMELT_READ_AHEAD_OFF` and no precache keep them on the caller's. Only a
-  standalone ORE opens this way; a thin one is `SMELT_ERR_MISSING_STORE`.
+  `SMELT_READ_AHEAD_OFF` and no precache keep them on the caller's. A thin
+  ORE's store is reached through `open_store`, which opens a store file by
+  name (`store.index`, `store.index.copy`, `segment-000001.ores`) in the
+  nearest `.ore-store` up from the ORE, as the frontend finds it; without
+  it, a thin ORE is `SMELT_ERR_MISSING_STORE`.
 - **The drive view**, for a CD: `smelt_track_count` and `smelt_track_at`,
   each track's number, mode, LBA, the pregap its file holds, its length,
   and where its file lies in the byte view; `smelt_read_sectors`, whole

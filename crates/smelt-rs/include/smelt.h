@@ -134,8 +134,9 @@ typedef struct smelt_open_opts {
 
 /**
  * A frontend's own file access, for [`smelt_open_io`]: an ORE it reaches
- * through a VFS, an Android content URI or HTTP, rather than a path. The
- * callbacks are never called at once, but may be called from smelt's
+ * through a VFS, an Android content URI or HTTP, rather than a path, and
+ * a thin one's store. The callbacks of an ORE and of every store file it
+ * opens are never called at once, but may be called from smelt's
  * threads: a frontend that must answer on its own thread opens with
  * SMELT_READ_AHEAD_OFF and no precache.
  */
@@ -159,6 +160,18 @@ typedef struct smelt_io {
    * none.
    */
   void (*close)(void *user);
+  /**
+   * Open the file `name` of the store a thin ORE's chunks lie in, the
+   * nearest `.ore-store` up from the ORE as the frontend sees it:
+   * `store.index`, `store.index.copy`, or a segment such as
+   * `segment-000001.ores`. It fills `file` with that file's own `user`,
+   * `read`, `size` and `close`, and returns 0; anything else when there
+   * is no such file. Called with the ORE's `user`, which stays smelt's
+   * while any store file is open. NULL for none: a thin ORE then fails
+   * with SMELT_ERR_MISSING_STORE. A store file's own `open_store` is
+   * ignored.
+   */
+  int32_t (*open_store)(void *user, const char *name, struct smelt_io *file);
 } smelt_io;
 
 /**
@@ -228,8 +241,9 @@ enum smelt_err smelt_open(const char *path,
 /**
  * [`smelt_open`] reading through `io`, a frontend's own file access,
  * rather than a path. A thin ORE has no folder to find its store from
- * this way, and fails with SMELT_ERR_MISSING_STORE: only a standalone
- * one opens. Unless `io` is NULL, `io->user` is smelt's from this call
+ * this way: `io->open_store` opens its store's files, and without it a
+ * thin ORE fails with SMELT_ERR_MISSING_STORE, as with a store that
+ * lacks a file or is another one. Unless `io` is NULL, `io->user` is smelt's from this call
  * on, whether the open succeeds or not: `io->close` is called once
  * nothing reads through it any more, which a read-ahead or precache
  * thread winding down may put after `smelt_close` returns.

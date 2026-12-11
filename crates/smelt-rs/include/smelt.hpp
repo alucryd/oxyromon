@@ -43,7 +43,7 @@ public:
     ingot(const std::string &path, const smelt_open_opts &opts) {
         check(smelt_open(path.c_str(), &opts, &raw_));
     }
-    /* Through a frontend's own file access, a standalone ORE only: smelt_open_io. */
+    /* Through a frontend's own file access, a thin ORE's store too: smelt_open_io. */
     explicit ingot(const smelt_io &io) { check(smelt_open_io(&io, nullptr, &raw_)); }
     ingot(const smelt_io &io, const smelt_open_opts &opts) {
         check(smelt_open_io(&io, &opts, &raw_));

@@ -30,7 +30,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use ore_rs::{Error, Reader, Source, Track, TrackMode, TreeEntry};
+use ore_rs::{Error, Reader, Source, StoreFiles, Track, TrackMode, TreeEntry};
 
 /// What a call came to.
 #[repr(C)]
@@ -134,8 +134,9 @@ pub const SMELT_READ_AHEAD_OFF: u32 = u32::MAX;
 pub const SMELT_OPEN_DECRYPTED: u32 = 1;
 
 /// A frontend's own file access, for [`smelt_open_io`]: an ORE it reaches
-/// through a VFS, an Android content URI or HTTP, rather than a path. The
-/// callbacks are never called at once, but may be called from smelt's
+/// through a VFS, an Android content URI or HTTP, rather than a path, and
+/// a thin one's store. The callbacks of an ORE and of every store file it
+/// opens are never called at once, but may be called from smelt's
 /// threads: a frontend that must answer on its own thread opens with
 /// SMELT_READ_AHEAD_OFF and no precache.
 #[repr(C)]
@@ -153,13 +154,26 @@ pub struct SmeltIo {
     /// over it, clones included, closed, or the open failed; NULL for
     /// none.
     pub close: Option<unsafe extern "C" fn(user: *mut c_void)>,
+    /// Open the file `name` of the store a thin ORE's chunks lie in, the
+    /// nearest `.ore-store` up from the ORE as the frontend sees it:
+    /// `store.index`, `store.index.copy`, or a segment such as
+    /// `segment-000001.ores`. It fills `file` with that file's own `user`,
+    /// `read`, `size` and `close`, and returns 0; anything else when there
+    /// is no such file. Called with the ORE's `user`, which stays smelt's
+    /// while any store file is open. NULL for none: a thin ORE then fails
+    /// with SMELT_ERR_MISSING_STORE. A store file's own `open_store` is
+    /// ignored.
+    pub open_store: Option<
+        unsafe extern "C" fn(user: *mut c_void, name: *const c_char, file: *mut SmeltIo) -> i32,
+    >,
 }
 
 /// An [`SmeltIo`] as ore-rs reads it.
 struct Callbacks {
     io: SmeltIo,
-    /// Serialises the callbacks, so the frontend never answers two at once.
-    lock: Mutex<()>,
+    /// Serialises the callbacks of an ORE and of its store's files, so the
+    /// frontend never answers two at once.
+    lock: Arc<Mutex<()>>,
 }
 
 // SAFETY: the callbacks run one at a time, under `lock`, and the caller
@@ -171,15 +185,66 @@ impl Callbacks {
     fn failed(what: &str) -> std::io::Error {
         std::io::Error::other(format!("the VFS failed to {what}"))
     }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// The store of an ORE opened through [`smelt_open_io`], its files opened
+/// by the ORE's `open_store`.
+struct VfsStore {
+    ore: Arc<Callbacks>,
+}
+
+impl StoreFiles for VfsStore {
+    fn open(&self, name: &str) -> std::io::Result<Arc<dyn Source>> {
+        let open_store = self
+            .ore
+            .io
+            .open_store
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        let cname = CString::new(name).map_err(std::io::Error::other)?;
+        let mut file = SmeltIo {
+            user: std::ptr::null_mut(),
+            read: None,
+            size: None,
+            close: None,
+            open_store: None,
+        };
+        let opened = {
+            let _lock = self.ore.lock();
+            unsafe { open_store(self.ore.io.user, cname.as_ptr(), &mut file) }
+        };
+        if opened != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("the VFS has no store file {name}"),
+            ));
+        }
+        // Its close is called however it ends, outside the lock
+        let file = Callbacks {
+            io: SmeltIo {
+                open_store: None,
+                ..file
+            },
+            lock: self.ore.lock.clone(),
+        };
+        if file.io.read.is_none() || file.io.size.is_none() {
+            return Err(std::io::Error::other(format!(
+                "the VFS opened the store file {name} without a read or size callback"
+            )));
+        }
+        Ok(Arc::new(file))
+    }
 }
 
 impl Source for Callbacks {
     fn read_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
         let read = self.io.read.ok_or_else(|| Self::failed("read"))?;
-        let _lock = self
-            .lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _lock = self.lock();
         let n = unsafe { read(self.io.user, offset, buf.as_mut_ptr(), buf.len()) };
         usize::try_from(n)
             .ok()
@@ -189,10 +254,7 @@ impl Source for Callbacks {
 
     fn size(&self) -> std::io::Result<u64> {
         let size = self.io.size.ok_or_else(|| Self::failed("give the size"))?;
-        let _lock = self
-            .lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _lock = self.lock();
         u64::try_from(unsafe { size(self.io.user) }).map_err(|_| Self::failed("give the size"))
     }
 }
@@ -200,6 +262,7 @@ impl Source for Callbacks {
 impl Drop for Callbacks {
     fn drop(&mut self) {
         if let Some(close) = self.io.close {
+            let _lock = self.lock();
             unsafe { close(self.io.user) };
         }
     }
@@ -383,8 +446,9 @@ pub unsafe extern "C" fn smelt_open(
 
 /// [`smelt_open`] reading through `io`, a frontend's own file access,
 /// rather than a path. A thin ORE has no folder to find its store from
-/// this way, and fails with SMELT_ERR_MISSING_STORE: only a standalone
-/// one opens. Unless `io` is NULL, `io->user` is smelt's from this call
+/// this way: `io->open_store` opens its store's files, and without it a
+/// thin ORE fails with SMELT_ERR_MISSING_STORE, as with a store that
+/// lacks a file or is another one. Unless `io` is NULL, `io->user` is smelt's from this call
 /// on, whether the open succeeds or not: `io->close` is called once
 /// nothing reads through it any more, which a read-ahead or precache
 /// thread winding down may put after `smelt_close` returns.
@@ -405,14 +469,15 @@ pub unsafe extern "C" fn smelt_open_io(
         }
         let io = unsafe { &*io };
         // Taken now, so every way out below closes it
-        let source: Arc<dyn Source> = Arc::new(Callbacks {
+        let ore = Arc::new(Callbacks {
             io: SmeltIo {
                 user: io.user,
                 read: io.read,
                 size: io.size,
                 close: io.close,
+                open_store: io.open_store,
             },
-            lock: Mutex::new(()),
+            lock: Arc::new(Mutex::new(())),
         });
         if out.is_null() {
             return fail(SmeltErrArgument, "a NULL argument");
@@ -424,14 +489,22 @@ pub unsafe extern "C" fn smelt_open_io(
             Ok(options) => options,
             Err(error) => return error,
         };
-        let reader =
-            match Reader::open_source(source, cache_bytes as usize, read_ahead, precache != 0) {
-                Ok(reader) => reader,
-                Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                    return fail(SmeltErrMissingStore, error.to_string());
-                }
-                Err(error) => return fail_with(error),
-            };
+        let store = io
+            .open_store
+            .map(|_| Arc::new(VfsStore { ore: ore.clone() }) as Arc<dyn StoreFiles>);
+        let reader = match Reader::open_source(
+            ore,
+            store,
+            cache_bytes as usize,
+            read_ahead,
+            precache != 0,
+        ) {
+            Ok(reader) => reader,
+            Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                return fail(SmeltErrMissingStore, error.to_string());
+            }
+            Err(error) => return fail_with(error),
+        };
         unsafe { finish_open(reader, flags, out) }
     })
 }

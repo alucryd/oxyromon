@@ -2,6 +2,8 @@
 //! Where a reader's bytes come from: a file, or a frontend's own reads.
 
 use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::io;
 
@@ -42,4 +44,28 @@ pub fn read_exact_at(source: &dyn Source, buf: &mut [u8], offset: u64) -> std::i
         }
     }
     Ok(())
+}
+
+/// Where a store's files come from: its folder, or a frontend's own opens.
+pub trait StoreFiles: Send + Sync {
+    /// The store's file `name`: `store.index`, `store.index.copy` or a
+    /// segment, `segment-000001.ores`; [`std::io::ErrorKind::NotFound`]
+    /// when there is none.
+    fn open(&self, name: &str) -> std::io::Result<Arc<dyn Source>>;
+
+    /// The store's folder, when it has one: an index read from a path is
+    /// checked once a process for each version of the file.
+    fn folder(&self) -> Option<&Path> {
+        None
+    }
+}
+
+impl StoreFiles for PathBuf {
+    fn open(&self, name: &str) -> std::io::Result<Arc<dyn Source>> {
+        Ok(Arc::new(File::open(self.join(name))?))
+    }
+
+    fn folder(&self) -> Option<&Path> {
+        Some(self)
+    }
 }

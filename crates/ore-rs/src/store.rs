@@ -21,6 +21,7 @@ use super::parity::{self, Layout};
 use super::precache::Warm;
 use super::reader::Reader;
 use super::reader::is_ore;
+use super::source::{Source, StoreFiles, read_exact_at};
 
 #[cfg(feature = "write")]
 mod write;
@@ -366,7 +367,7 @@ fn runs(at: u64, size: u64, ids: &[u64], page: u64, max: u64) -> Vec<(u64, u64, 
 /// version 3 index, read as they are for an older one, which is checked
 /// whole.
 struct IndexFile<'a> {
-    file: &'a File,
+    file: &'a dyn Source,
     body: u64,
     crcs: Option<Vec<[u8; 4]>>,
 }
@@ -377,7 +378,7 @@ impl IndexFile<'_> {
     fn read(&self, first: u64, last: u64) -> Result<Vec<u8>> {
         let start = first * PAGE;
         let mut buf = vec![0; ((last * PAGE).min(self.body) - start) as usize];
-        io::read_exact_at(self.file, &mut buf, start)?;
+        read_exact_at(self.file, &mut buf, start)?;
         if let Some(crcs) = &self.crcs {
             for (page, bytes) in (first as usize..).zip(buf.chunks(PAGE as usize)) {
                 if crc32c::crc32c(bytes).to_be_bytes() != crcs[page] {
@@ -428,29 +429,35 @@ fn stamp(meta: &std::fs::Metadata) -> Option<Stamp> {
 
 /// Check the CRC of the index `file` at `path`, unless this process has
 /// checked this version of it already.
-fn verify_once(path: &Path, file: &File, len: u64, stamp: Option<Stamp>) -> Result<()> {
+fn verify_once(path: &Path, file: &dyn Source, len: u64, stamp: Option<Stamp>) -> Result<()> {
     static VERIFIED: Mutex<Vec<(PathBuf, Stamp)>> = Mutex::new(Vec::new());
     let verified = || VERIFIED.lock().unwrap_or_else(|poison| poison.into_inner());
     if stamp.is_some_and(|stamp| verified().iter().any(|e| e.0 == path && e.1 == stamp)) {
         return Ok(());
     }
-    let body = len - 4;
-    let (mut crc, mut buf, mut at) = (0, vec![0; 1 << 20], 0);
-    while at < body {
-        let n = buf.len().min((body - at) as usize);
-        io::read_exact_at(file, &mut buf[..n], at)?;
-        crc = crc32c::crc32c_append(crc, &buf[..n]);
-        at += n as u64;
-    }
-    let mut stored = [0; 4];
-    io::read_exact_at(file, &mut stored, body)?;
-    if crc.to_be_bytes() != stored {
-        return Err(corrupt("fails its CRC"));
-    }
+    verify(file, len)?;
     if let Some(stamp) = stamp {
         let mut list = verified();
         list.retain(|e| e.0 != path);
         list.push((path.to_path_buf(), stamp));
+    }
+    Ok(())
+}
+
+/// Check the CRC of the index `file`, streamed through a small buffer.
+fn verify(file: &dyn Source, len: u64) -> Result<()> {
+    let body = len - 4;
+    let (mut crc, mut buf, mut at) = (0, vec![0; 1 << 20], 0);
+    while at < body {
+        let n = buf.len().min((body - at) as usize);
+        read_exact_at(file, &mut buf[..n], at)?;
+        crc = crc32c::crc32c_append(crc, &buf[..n]);
+        at += n as u64;
+    }
+    let mut stored = [0; 4];
+    read_exact_at(file, &mut stored, body)?;
+    if crc.to_be_bytes() != stored {
+        return Err(corrupt("fails its CRC"));
     }
     Ok(())
 }
@@ -556,7 +563,19 @@ impl Index {
     /// small buffer. Ids past the table are left out, for the
     /// caller to refuse.
     pub(crate) fn load_for(dir: &Path, ids: &[u64]) -> Result<Self> {
-        let read = |name| Self::read_for(&dir.join(name), ids);
+        Self::load_from(&dir.to_path_buf(), ids)
+    }
+
+    /// [`Self::load_for`] of the store whose files `files` opens.
+    pub(crate) fn load_from(files: &dyn StoreFiles, ids: &[u64]) -> Result<Self> {
+        let read = |name| match files.folder() {
+            Some(dir) => Self::read_for(&dir.join(name), ids),
+            // No path to know a version of the file by: checked each time
+            None => {
+                let file = files.open(name)?;
+                Self::read_from(&*file, file.size()?, ids, |file, len| verify(file, len))
+            }
+        };
         read(INDEX).or_else(|error| read(COPY).map_err(|_| error))
     }
 
@@ -565,26 +584,38 @@ impl Index {
         // under another inode, and this one keeps reading the old
         let file = File::open(path)?;
         let meta = file.metadata()?;
-        let len = meta.len();
+        Self::read_from(&file, meta.len(), ids, |file, len| {
+            verify_once(path, file, len, stamp(&meta))
+        })
+    }
+
+    /// The index `file`, `len` bytes long, `verify` checking an older
+    /// one's CRC whole.
+    fn read_from(
+        file: &dyn Source,
+        len: u64,
+        ids: &[u64],
+        verify: impl FnOnce(&dyn Source, u64) -> Result<()>,
+    ) -> Result<Self> {
         if len < (INDEX_HEADER + 4) as u64 {
             return Err(corrupt("cut short"));
         }
         let mut header = [0; INDEX_HEADER];
-        io::read_exact_at(&file, &mut header, 0)?;
+        read_exact_at(file, &mut header, 0)?;
         check_magic(&header)?;
         // Version 3 checks the pages read; an older index, whole
         let (head, crcs) = if version_of(&header) >= 3 {
             let head = Head::read(&header, len)?;
             let mut crcs = vec![0; (len - head.body) as usize];
-            io::read_exact_at(&file, &mut crcs, head.body)?;
+            read_exact_at(file, &mut crcs, head.body)?;
             let (crcs, crc) = crcs.split_at(crcs.len() - 4);
             (head, Some(page_crcs(crcs, crc)?))
         } else {
-            verify_once(path, &file, len, stamp(&meta))?;
+            verify(file, len)?;
             (Head::read(&header, len)?, None)
         };
         let pages = IndexFile {
-            file: &file,
+            file,
             body: head.body,
             crcs,
         };
@@ -752,7 +783,11 @@ impl Index {
 }
 
 fn segment_path(dir: &Path, number: u32) -> PathBuf {
-    dir.join(format!("segment-{number:06}.ores"))
+    dir.join(segment_name(number))
+}
+
+fn segment_name(number: u32) -> String {
+    format!("segment-{number:06}.ores")
 }
 
 fn segment_header(uuid: &[u8; 16], number: u32) -> [u8; SEGMENT_HEADER as usize] {
@@ -765,10 +800,10 @@ fn segment_header(uuid: &[u8; 16], number: u32) -> [u8; SEGMENT_HEADER as usize]
 }
 
 /// Open a segment to read, checking it is the store's.
-fn open_segment(dir: &Path, uuid: &[u8; 16], number: u32) -> Result<File> {
-    let file = File::open(segment_path(dir, number))?;
+fn open_segment(files: &dyn StoreFiles, uuid: &[u8; 16], number: u32) -> Result<Arc<dyn Source>> {
+    let file = files.open(&segment_name(number))?;
     let mut header = [0; SEGMENT_HEADER as usize];
-    io::read_exact_at(&file, &mut header, 0)?;
+    read_exact_at(&*file, &mut header, 0)?;
     if header != segment_header(uuid, number) {
         return Err(Error::Corrupt(format!(
             "segment {number} is not this store's"
@@ -797,9 +832,12 @@ pub fn find_store(path: &Path) -> Option<PathBuf> {
 // Readers take no lock: a segment a compaction or a fold removed under one
 // is found again in the index, which the writer saves before removing it
 pub(super) struct StoreReader {
+    /// Its folder, or what messages call a store reached otherwise.
     dir: PathBuf,
+    /// Where its files open from.
+    opener: Arc<dyn StoreFiles>,
     pub index: Arc<Index>,
-    files: HashMap<u32, File>,
+    files: HashMap<u32, Arc<dyn Source>>,
     /// Shared with every clone of the reader this store belongs to.
     cache: Arc<Cache>,
     /// The compressed bytes a precache thread has brought in for this
@@ -813,8 +851,19 @@ pub(super) struct StoreReader {
 
 impl StoreReader {
     pub fn new(dir: PathBuf, index: Arc<Index>, cache_bytes: usize) -> Self {
+        Self::opened(dir.clone(), Arc::new(dir), index, cache_bytes)
+    }
+
+    /// The store whose files `opener` opens, `dir` its name in messages.
+    pub fn opened(
+        dir: PathBuf,
+        opener: Arc<dyn StoreFiles>,
+        index: Arc<Index>,
+        cache_bytes: usize,
+    ) -> Self {
         Self {
             dir,
+            opener,
             index,
             files: HashMap::new(),
             cache: Cache::shared(cache_bytes),
@@ -828,6 +877,7 @@ impl StoreReader {
     pub fn shared(&self) -> Self {
         Self {
             dir: self.dir.clone(),
+            opener: self.opener.clone(),
             index: self.index.clone(),
             files: HashMap::new(),
             cache: self.cache.clone(),
@@ -894,7 +944,7 @@ impl StoreReader {
         // behind again, never ahead.
         let generation = self.cache.generation();
         let index = match self.index.held_ids() {
-            Some(ids) => Arc::new(Index::load_for(&self.dir, ids)?),
+            Some(ids) => Arc::new(Index::load_from(&*self.opener, ids)?),
             None => Index::load_shared(&self.dir)?,
         };
         if index.uuid != self.index.uuid || index.chunk(id).is_none() {
@@ -917,14 +967,14 @@ impl StoreReader {
             .ok_or_else(|| corrupt("a chunk in no group"))?;
         let warm = self.warm.clone();
         if !self.files.contains_key(&at.segment) {
-            let file = open_segment(&self.dir, &self.index.uuid, at.segment)?;
+            let file = open_segment(&*self.opener, &self.index.uuid, at.segment)?;
             self.files.insert(at.segment, file);
         }
         let file = &self.files[&at.segment];
         let group = self.cache.get_in(chunk.group, Some(self.generation), || {
             match warm.as_ref().and_then(|w| w.get((at.segment, at.offset))) {
                 Some(bytes) => decode_group(&bytes, at.offset, at.envelope_len(), &at.group),
-                None => read_group(file, at.offset, at.envelope_len(), &at.group),
+                None => read_group(&**file, at.offset, at.envelope_len(), &at.group),
             }
         })?;
         Ok((group, chunk.offset as usize))
@@ -955,12 +1005,12 @@ impl StoreReader {
     /// A handle on a segment's file for a precache thread to read
     /// through: the store opens it once, on the thread's own reader,
     /// and every call after hands out a fresh clone of it.
-    pub(crate) fn file_for(&mut self, segment: u32) -> Result<File> {
+    pub(crate) fn file_for(&mut self, segment: u32) -> Result<Arc<dyn Source>> {
         if !self.files.contains_key(&segment) {
-            let file = open_segment(&self.dir, &self.index.uuid, segment)?;
+            let file = open_segment(&*self.opener, &self.index.uuid, segment)?;
             self.files.insert(segment, file);
         }
-        Ok(self.files[&segment].try_clone()?)
+        Ok(self.files[&segment].clone())
     }
 }
 

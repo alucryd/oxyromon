@@ -122,7 +122,7 @@ pub use reader::{
     DEFAULT_READ_AHEAD, OreWeight, READ_AHEAD_OFF, Reader, Savings, Sizes, Stats, Track, TrackMode,
     decompress, game_sizes, is_ore, ore_weights, savings, shares,
 };
-pub use source::Source;
+pub use source::{Source, StoreFiles};
 pub use store::Index;
 #[cfg(feature = "write")]
 pub use store::{Compacted, Recounted, compact, create_store, recount, set_parity};
