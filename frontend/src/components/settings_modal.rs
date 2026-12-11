@@ -134,12 +134,22 @@ pub fn SettingsModal(
     let state = expect_context::<AppState>();
     let local = Local::new();
 
+    let list_writes = ListWrites::default();
+    provide_context(list_writes);
+
     // (Re)load settings for the active system into the local copies.
     let reload = Callback::new(move |_: ()| {
         let sid = system_id.get_untracked();
+        let before = list_writes.0.get_value();
         spawn_local(async move {
             match get_raw_settings(sid).await {
-                Ok(settings) => local.populate(&settings),
+                // A list write in flight when the fetch began, or one begun
+                // or ended during it, makes it older than the tags shown:
+                // the reload after the last write applies instead.
+                Ok(settings) if before.1 == 0 && list_writes.0.get_value() == before => {
+                    local.populate(&settings)
+                }
+                Ok(_) => {}
                 Err(e) => report_error(state.notifier, "Loading settings", &e),
             }
         });
@@ -491,6 +501,33 @@ fn SelectField(
     }
 }
 
+/// The list settings' writes: bumped as each starts and ends, and how many
+/// are in flight, so a reload can tell its snapshot predates one.
+#[derive(Clone, Copy)]
+struct ListWrites(StoredValue<(u64, usize)>);
+
+impl Default for ListWrites {
+    fn default() -> Self {
+        Self(StoredValue::new((0, 0)))
+    }
+}
+
+impl ListWrites {
+    fn start(self) {
+        self.0.update_value(|(epoch, in_flight)| {
+            *epoch += 1;
+            *in_flight += 1;
+        });
+    }
+
+    fn end(self) {
+        self.0.update_value(|(epoch, in_flight)| {
+            *epoch += 1;
+            *in_flight -= 1;
+        });
+    }
+}
+
 /// A free-form list of short values, entered one at a time and shown as tags.
 #[component]
 fn ListField(
@@ -502,6 +539,7 @@ fn ListField(
     reload: Callback<()>,
 ) -> impl IntoView {
     let state = expect_context::<AppState>();
+    let writes = expect_context::<ListWrites>();
 
     // Each change is diffed against the tags last shown, set at once rather
     // than after the save, so a quick second edit sees the first. The writes
@@ -544,11 +582,13 @@ fn ListField(
         let sid = system_id.get_untracked();
         spawn_local(async move {
             while let Some((add, value)) = queue.try_update_value(VecDeque::pop_front).flatten() {
+                writes.start();
                 let result = if add {
                     add_to_list(setting_key, &value, sid).await
                 } else {
                     remove_from_list(setting_key, &value, sid).await
                 };
+                writes.end();
                 if let Err(e) = result {
                     report_error(state.notifier, "Updating settings", &e);
                 }
