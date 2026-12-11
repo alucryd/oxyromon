@@ -40,6 +40,8 @@ struct Probe {
     closed_reading: AtomicBool,
     /// Store files `open_store` opened.
     opened: AtomicUsize,
+    /// The ORE's `close` called while a store file was still open.
+    ore_closed_first: AtomicBool,
     opener: ThreadId,
 }
 
@@ -62,6 +64,7 @@ impl Probe {
     /// Whether the ORE and every store file it opened closed, once each.
     fn all_closed(&self) -> bool {
         self.closed() == self.opened.load(Ordering::SeqCst) + 1
+            && !self.ore_closed_first.load(Ordering::SeqCst)
     }
 }
 
@@ -117,6 +120,12 @@ unsafe extern "C" fn close(user: *mut c_void) {
     if vfs.probe.reading.load(Ordering::SeqCst) {
         vfs.probe.closed_reading.store(true, Ordering::SeqCst);
     }
+    // The ORE is the file with a store: every store file closed before it
+    if vfs.store.is_some()
+        && vfs.probe.closed.load(Ordering::SeqCst) < vfs.probe.opened.load(Ordering::SeqCst)
+    {
+        vfs.probe.ore_closed_first.store(true, Ordering::SeqCst);
+    }
     vfs.probe.closed.fetch_add(1, Ordering::SeqCst);
 }
 
@@ -124,13 +133,25 @@ unsafe extern "C" fn close(user: *mut c_void) {
 /// through the ORE's probe, slow as the ORE is.
 unsafe extern "C" fn open_store(user: *mut c_void, name: *const c_char, file: *mut SmeltIo) -> i32 {
     let vfs = unsafe { &*(user as *const Vfs) };
+    let probe = &vfs.probe;
+    // Under the same one-at-a-time promise as a read
+    if probe.reading.swap(true, Ordering::SeqCst) {
+        probe.overlaps.fetch_add(1, Ordering::SeqCst);
+    }
+    if vfs.slow {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let name = unsafe { CStr::from_ptr(name) }.to_str().unwrap();
-    let Some(Ok(bytes)) = vfs.store.as_ref().map(|dir| std::fs::read(dir.join(name))) else {
-        return -1;
+    let opened = match vfs.store.as_ref().map(|dir| std::fs::read(dir.join(name))) {
+        Some(Ok(bytes)) => {
+            probe.opened.fetch_add(1, Ordering::SeqCst);
+            unsafe { *file = vfs_file(bytes, Fault::None, vfs.slow, probe.clone(), None) };
+            0
+        }
+        _ => -1,
     };
-    vfs.probe.opened.fetch_add(1, Ordering::SeqCst);
-    unsafe { *file = vfs_file(bytes, Fault::None, vfs.slow, vfs.probe.clone(), None) };
-    0
+    probe.reading.store(false, Ordering::SeqCst);
+    opened
 }
 
 fn vfs_file(
@@ -172,6 +193,7 @@ fn vfs_in(
         background: AtomicUsize::new(0),
         closed_reading: AtomicBool::new(false),
         opened: AtomicUsize::new(0),
+        ore_closed_first: AtomicBool::new(false),
         opener: std::thread::current().id(),
     });
     (vfs_file(bytes, fault, slow, probe.clone(), store), probe)
@@ -517,6 +539,31 @@ fn a_thin_ores_precache_reads_its_store_one_call_at_a_time() {
     );
     assert_eq!(probe.overlaps.load(Ordering::SeqCst), 0);
     assert!(!probe.closed_reading.load(Ordering::SeqCst));
+    assert!(probe.all_closed());
+}
+
+#[test]
+fn a_store_missing_a_segment_fails_the_read_that_needs_it() {
+    let dir = TempDir::new().unwrap();
+    let (_, ore, store) = thin(dir.path(), 64 << 10);
+    // The indexes alone
+    let indexes = dir.path().join("indexes");
+    std::fs::create_dir(&indexes).unwrap();
+    for entry in std::fs::read_dir(&store).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        if name.starts_with("store.index") {
+            std::fs::copy(&path, indexes.join(name)).unwrap();
+        }
+    }
+    let (ingot, probe) = open_in(ore, false, Some(indexes), &NO_THREADS);
+    let ingot = ingot.unwrap();
+    let mut buf = [0u8; 4096];
+    assert_eq!(
+        unsafe { smelt_read(ingot, 0, buf.as_mut_ptr(), buf.len()) },
+        SmeltErr::SmeltErrIo
+    );
+    unsafe { smelt_close(ingot) };
     assert!(probe.all_closed());
 }
 

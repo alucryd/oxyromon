@@ -160,9 +160,12 @@ pub struct SmeltIo {
     /// `segment-000001.ores`. It fills `file` with that file's own `user`,
     /// `read`, `size` and `close`, and returns 0; anything else when there
     /// is no such file. Called with the ORE's `user`, which stays smelt's
-    /// while any store file is open. NULL for none: a thin ORE then fails
-    /// with SMELT_ERR_MISSING_STORE. A store file's own `open_store` is
-    /// ignored.
+    /// while any store file is open: the ORE's `close` comes after every
+    /// store file's. NULL for none: a thin ORE then fails with
+    /// SMELT_ERR_MISSING_STORE, as it does when neither index opens or the
+    /// store is another one; a segment that does not open fails the read
+    /// that needs it, with SMELT_ERR_IO. A store file's own `open_store`
+    /// is ignored.
     pub open_store: Option<
         unsafe extern "C" fn(user: *mut c_void, name: *const c_char, file: *mut SmeltIo) -> i32,
     >,
@@ -174,6 +177,9 @@ struct Callbacks {
     /// Serialises the callbacks of an ORE and of its store's files, so the
     /// frontend never answers two at once.
     lock: Arc<Mutex<()>>,
+    /// A store file's ORE, kept until the file's close has run: the
+    /// ORE's close comes after its store files'.
+    _ore: Option<Arc<Callbacks>>,
 }
 
 // SAFETY: the callbacks run one at a time, under `lock`, and the caller
@@ -229,6 +235,7 @@ impl StoreFiles for VfsStore {
                 ..file
             },
             lock: self.ore.lock.clone(),
+            _ore: Some(self.ore.clone()),
         };
         if file.io.read.is_none() || file.io.size.is_none() {
             return Err(std::io::Error::other(format!(
@@ -445,8 +452,9 @@ pub unsafe extern "C" fn smelt_open(
 /// [`smelt_open`] reading through `io`, a frontend's own file access,
 /// rather than a path. A thin ORE has no folder to find its store from
 /// this way: `io->open_store` opens its store's files, and without it a
-/// thin ORE fails with SMELT_ERR_MISSING_STORE, as with a store that
-/// lacks a file or is another one. Unless `io` is NULL, `io->user` is smelt's from this call
+/// thin ORE fails with SMELT_ERR_MISSING_STORE, as with a store whose
+/// index does not open or that is another one. Unless `io` is NULL,
+/// `io->user` is smelt's from this call
 /// on, whether the open succeeds or not: `io->close` is called once
 /// nothing reads through it any more, which a read-ahead or precache
 /// thread winding down may put after `smelt_close` returns.
@@ -476,6 +484,7 @@ pub unsafe extern "C" fn smelt_open_io(
                 open_store: io.open_store,
             },
             lock: Arc::new(Mutex::new(())),
+            _ore: None,
         });
         if out.is_null() {
             return fail(SmeltErrArgument, "a NULL argument");
