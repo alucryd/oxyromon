@@ -88,7 +88,7 @@ impl Packer {
             let packed = catch_unwind(AssertUnwindSafe(|| {
                 compress(codec, group_size, data, chunks)
             }))
-            .unwrap_or_else(|_| Err(Error::Corrupt("a group's compression panicked".into())));
+            .unwrap_or_else(|_| Err(internal("a group's compression panicked")));
             let _ = tx.send(packed);
         });
         self.closed.push_back((rx, len));
@@ -136,7 +136,13 @@ fn compress(codec: Codec, group_size: usize, data: Vec<u8>, chunks: u64) -> Resu
 }
 
 fn lost() -> Error {
-    Error::Corrupt("a group's compression was lost".into())
+    internal("a group's compression was lost")
+}
+
+/// A failure of the packer itself, not of the data: no corrupt-data error,
+/// which would blame the input.
+fn internal(what: &str) -> Error {
+    Error::Io(std::io::Error::other(what))
 }
 
 /// A group's compression, waited for. A rayon worker waiting runs other
