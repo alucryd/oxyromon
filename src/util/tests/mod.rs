@@ -5,6 +5,8 @@ pub use super::*;
 mod test_compute_alpha_subfolder;
 #[cfg(unix)]
 mod test_non_utf8_filename;
+#[cfg(unix)]
+mod test_replace_via_sibling_keeps_permissions;
 mod test_safe_relative_name;
 mod test_system_directory_custom_name;
 mod test_system_directory_group_non_redump;

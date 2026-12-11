@@ -180,6 +180,20 @@ pub fn replace_via_sibling(source_path: &Path, destination: &Path) -> Result<()>
     sibling
         .flush()
         .with_context(|| format!("Failed to flush \"{}\"", sibling_path.display()))?;
+    // as fs::copy does: a move keeps the source's permissions
+    let permissions = source
+        .metadata()
+        .with_context(|| format!("Failed to read \"{}\"", source_path.display()))?
+        .permissions();
+    sibling
+        .as_file()
+        .set_permissions(permissions)
+        .with_context(|| {
+            format!(
+                "Failed to set permissions on \"{}\"",
+                sibling_path.display()
+            )
+        })?;
     sibling
         .persist(destination)
         .map_err(|err| err.error)
