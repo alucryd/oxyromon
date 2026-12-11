@@ -839,18 +839,20 @@ fn StatsCard() -> impl IntoView {
                     <InfoRow label="Games">{number(|stats| stats.games)}</InfoRow>
                     <InfoRow label="ROMs">{number(|stats| stats.roms)}</InfoRow>
                     <InfoRow label="ROM Files">{number(|stats| stats.romfiles)}</InfoRow>
+                    <InfoRow label="Patches">{number(|stats| stats.patches)}</InfoRow>
                 </div>
                 <div class="wa-stack wa-gap-3xs">
-                    <wa-progress-bar
-                        prop:value=complete
-                        label="Complete games"
-                        class="library-completion"
-                    ></wa-progress-bar>
+                    // A row of its own, as tall as the others, so the
+                    // three columns line up.
+                    <div class="wa-cluster library-completion">
+                        <wa-progress-bar prop:value=complete label="Complete games"></wa-progress-bar>
+                    </div>
                     <InfoRow label="Complete">{number(|stats| stats.games_complete)}</InfoRow>
                     <InfoRow label="Incomplete">{number(|stats| stats.games_incomplete)}</InfoRow>
                     <InfoRow label="Wanted">
                         {number(|stats| stats.games - stats.games_complete - stats.games_incomplete)}
                     </InfoRow>
+                    <InfoRow label="Ignored">{number(|stats| stats.games_ignored)}</InfoRow>
                 </div>
                 <div class="wa-stack wa-gap-3xs">
                     <InfoRow label="Total">
@@ -862,22 +864,24 @@ fn StatsCard() -> impl IntoView {
                             |stats| stats.one_region_actual_size,
                         )}
                     </InfoRow>
-                    <Show when=move || !loading.get() && saved().is_some()>
-                        <InfoRow label="Saved">
+                    // Always a row, a dash until there is a saving to tell,
+                    // so the card does not change height as it loads.
+                    <InfoRow label="Saved">
+                        <Show when=move || !loading.get() && saved().is_some() fallback=|| "—">
                             <wa-format-number
                                 prop:value=move || saved().unwrap_or_default()
                                 type="percent"
                                 maximum-fraction-digits="1"
                             ></wa-format-number>
-                        </InfoRow>
-                    </Show>
+                        </Show>
+                    </InfoRow>
                     // Each system's store figures are its share, so their sum
                     // counts a store shared by a group once.
                     <Show when=move || state.library.with(|stats| stats.store_dedup_saved.is_some())>
-                        <InfoRow label="Store Dedup Saved">
+                        <InfoRow label="Dedup Savings">
                             {bytes(|stats| stats.store_dedup_saved.unwrap_or_default())}
                         </InfoRow>
-                        <InfoRow label="Store Parity Cost">
+                        <InfoRow label="Parity Cost">
                             {bytes(|stats| stats.store_parity_cost.unwrap_or_default())}
                         </InfoRow>
                     </Show>

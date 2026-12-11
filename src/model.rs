@@ -219,8 +219,8 @@ pub struct StoreInfo {
 }
 
 /// The whole library at a glance, as the web's statistics card shows it.
-/// Games and their completion leave out the ones sorting discarded, as
-/// the systems' own counts do.
+/// Games and their completion leave out the ones sorting ignored, as the
+/// systems' own counts do; `games_ignored` counts those.
 #[cfg(feature = "server")]
 #[derive(Clone, Default, SimpleObject)]
 pub struct LibraryStats {
@@ -228,9 +228,12 @@ pub struct LibraryStats {
     pub games: i64,
     pub games_complete: i64,
     pub games_incomplete: i64,
+    pub games_ignored: i64,
     pub roms: i64,
     /// Distinct files holding at least one ROM.
     pub romfiles: i64,
+    /// Patches imported, for every ROM.
+    pub patches: i64,
     pub total_original_size: i64,
     pub one_region_original_size: i64,
     pub total_actual_size: i64,

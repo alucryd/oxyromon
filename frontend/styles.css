@@ -364,9 +364,14 @@
     padding: var(--wa-space-s) var(--wa-space-m);
   }
 
+  /* The completion bar's row: one line high, the bar centred in it. */
   .library-completion {
-    --track-height: var(--wa-space-2xs);
-    margin-block: var(--wa-space-2xs);
+    block-size: 1lh;
+
+    wa-progress-bar {
+      flex: 1;
+      --track-height: var(--wa-space-2xs);
+    }
   }
 
   .stat-tile {
