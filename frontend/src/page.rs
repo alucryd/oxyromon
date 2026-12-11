@@ -13,12 +13,13 @@ use crate::api::purge_irds;
 use crate::api::purge_system;
 use crate::api::sort_roms;
 use crate::components::game_info_modal::GameInfoModal;
+use crate::components::info::InfoRow;
 use crate::components::rom_info_modal::RomInfoModal;
 use crate::components::settings_modal::SettingsModal;
 use crate::components::system_info_modal::SystemInfoModal;
 use crate::model::{Game, LibraryStats, Rom, Romfile, System};
 use crate::state::{AppState, ROW_HEIGHT};
-use crate::ui::{DeleteDialog, NumberTile, SizeTile, control_number, use_media_query};
+use crate::ui::{DeleteDialog, control_number, use_media_query};
 use crate::ui::{ScrollWindow, Spacer};
 
 fn system_color(system: &System) -> &'static str {
@@ -791,88 +792,96 @@ fn RomfilesCard() -> impl IntoView {
 fn StatsCard() -> impl IntoView {
     let state = expect_context::<AppState>();
     let loading = state.loading_library;
-    let count = move |value: fn(&LibraryStats) -> i64| {
-        Signal::derive(move || state.library.with(value) as f64)
-    };
-    let sized =
-        move |value: fn(&LibraryStats) -> i64| Signal::derive(move || state.library.with(value));
+    let stat = move |value: fn(&LibraryStats) -> i64| move || state.library.with(value);
     // What conversion saved against what the DATs declare: nothing to say
     // before there is anything to save on.
-    let saved = Signal::derive(move || {
+    let saved = move || {
         state.library.with(|stats| {
             (stats.total_original_size > 0)
                 .then(|| 1.0 - stats.total_actual_size as f64 / stats.total_original_size as f64)
         })
-    });
+    };
+    let complete = move || {
+        state.library.with(|stats| {
+            if stats.games > 0 {
+                100.0 * stats.games_complete as f64 / stats.games as f64
+            } else {
+                0.0
+            }
+        })
+    };
+    // A figure, or a dash while the library is being weighed.
+    let number = move |value: fn(&LibraryStats) -> i64| {
+        view! {
+            <Show when=move || !loading.get() fallback=|| "—">
+                <wa-format-number prop:value=move || stat(value)() as f64></wa-format-number>
+            </Show>
+        }
+    };
+    let bytes = move |value: fn(&LibraryStats) -> i64| {
+        view! {
+            <Show when=move || !loading.get() fallback=|| "—">
+                <wa-format-bytes prop:value=move || stat(value)() as f64 display="short"></wa-format-bytes>
+            </Show>
+        }
+    };
+    // What the DATs declare, then what it weighs on disk.
+    let weighed = move |original: fn(&LibraryStats) -> i64, actual: fn(&LibraryStats) -> i64| {
+        view! { {bytes(original)} " → " {bytes(actual)} }
+    };
 
     view! {
         <div class="panel" style="flex: none;">
             <div class="panel-header">Library</div>
-            <div
-                class="wa-grid wa-gap-s"
-                style="--min-column-size: 8rem; padding: var(--wa-space-m);"
-            >
-                <NumberTile label="Systems" value=count(|stats| stats.systems) loading=loading />
-                <NumberTile label="Games" value=count(|stats| stats.games) loading=loading />
-                <NumberTile
-                    label="Complete"
-                    value=count(|stats| stats.games_complete)
-                    loading=loading
-                />
-                <NumberTile
-                    label="Incomplete"
-                    value=count(|stats| stats.games_incomplete)
-                    loading=loading
-                />
-                <NumberTile
-                    label="Wanted"
-                    value=count(|stats| stats.games - stats.games_complete - stats.games_incomplete)
-                    loading=loading
-                />
-                <NumberTile label="ROMs" value=count(|stats| stats.roms) loading=loading />
-                <NumberTile label="ROM Files" value=count(|stats| stats.romfiles) loading=loading />
-                <SizeTile
-                    label="Total Size (Original)"
-                    bytes=sized(|stats| stats.total_original_size)
-                    loading=loading
-                />
-                <SizeTile
-                    label="Total Size (Actual)"
-                    bytes=sized(|stats| stats.total_actual_size)
-                    loading=loading
-                />
-                <SizeTile
-                    label="1G1R Size (Original)"
-                    bytes=sized(|stats| stats.one_region_original_size)
-                    loading=loading
-                />
-                <SizeTile
-                    label="1G1R Size (Actual)"
-                    bytes=sized(|stats| stats.one_region_actual_size)
-                    loading=loading
-                />
-                <Show when=move || saved.get().is_some()>
-                    <NumberTile
-                        label="Saved"
-                        value=Signal::derive(move || saved.get().unwrap_or_default())
-                        percent=true
-                        loading=loading
-                    />
-                </Show>
-                // Each system's store figures are its share, so their sum
-                // counts a store shared by a group once.
-                <Show when=move || state.library.with(|stats| stats.store_dedup_saved.is_some())>
-                    <SizeTile
-                        label="Store Dedup Saved"
-                        bytes=sized(|stats| stats.store_dedup_saved.unwrap_or_default())
-                        loading=loading
-                    />
-                    <SizeTile
-                        label="Store Parity Cost"
-                        bytes=sized(|stats| stats.store_parity_cost.unwrap_or_default())
-                        loading=loading
-                    />
-                </Show>
+            <div class="wa-grid wa-gap-l library-stats">
+                <div class="wa-stack wa-gap-3xs">
+                    <InfoRow label="Systems">{number(|stats| stats.systems)}</InfoRow>
+                    <InfoRow label="Games">{number(|stats| stats.games)}</InfoRow>
+                    <InfoRow label="ROMs">{number(|stats| stats.roms)}</InfoRow>
+                    <InfoRow label="ROM Files">{number(|stats| stats.romfiles)}</InfoRow>
+                </div>
+                <div class="wa-stack wa-gap-3xs">
+                    <wa-progress-bar
+                        prop:value=complete
+                        label="Complete games"
+                        class="library-completion"
+                    ></wa-progress-bar>
+                    <InfoRow label="Complete">{number(|stats| stats.games_complete)}</InfoRow>
+                    <InfoRow label="Incomplete">{number(|stats| stats.games_incomplete)}</InfoRow>
+                    <InfoRow label="Wanted">
+                        {number(|stats| stats.games - stats.games_complete - stats.games_incomplete)}
+                    </InfoRow>
+                </div>
+                <div class="wa-stack wa-gap-3xs">
+                    <InfoRow label="Total">
+                        {weighed(|stats| stats.total_original_size, |stats| stats.total_actual_size)}
+                    </InfoRow>
+                    <InfoRow label="1G1R">
+                        {weighed(
+                            |stats| stats.one_region_original_size,
+                            |stats| stats.one_region_actual_size,
+                        )}
+                    </InfoRow>
+                    <Show when=move || !loading.get() && saved().is_some()>
+                        <InfoRow label="Saved">
+                            <wa-format-number
+                                prop:value=move || saved().unwrap_or_default()
+                                type="percent"
+                                maximum-fraction-digits="1"
+                            ></wa-format-number>
+                        </InfoRow>
+                    </Show>
+                    // Each system's store figures are its share, so their sum
+                    // counts a store shared by a group once.
+                    <Show when=move || state.library.with(|stats| stats.store_dedup_saved.is_some())>
+                        <InfoRow label="Store Dedup Saved">
+                            {bytes(|stats| stats.store_dedup_saved.unwrap_or_default())}
+                        </InfoRow>
+                        <InfoRow label="Store Parity Cost">
+                            {bytes(|stats| stats.store_parity_cost.unwrap_or_default())}
+                        </InfoRow>
+                    </Show>
+                </div>
             </div>
         </div>
     }
