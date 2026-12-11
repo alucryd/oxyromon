@@ -25,11 +25,12 @@
 //! which build a host has.
 
 use std::cell::RefCell;
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
-use ore_rs::{Error, Reader, Track, TrackMode, TreeEntry};
+use ore_rs::{Error, Reader, Source, Track, TrackMode, TreeEntry};
 
 /// What a call came to.
 #[repr(C)]
@@ -131,6 +132,78 @@ pub const SMELT_READ_AHEAD_OFF: u32 = u32::MAX;
 /// written without its key reads encrypted all the same, as does any other
 /// ORE; `smelt_identity` stays the encrypted disc's.
 pub const SMELT_OPEN_DECRYPTED: u32 = 1;
+
+/// A frontend's own file access, for [`smelt_open_io`]: an ORE it reaches
+/// through a VFS, an Android content URI or HTTP, rather than a path. The
+/// callbacks are never called at once, but may be called from smelt's
+/// threads: a frontend that must answer on its own thread opens with
+/// SMELT_READ_AHEAD_OFF and no precache.
+#[repr(C)]
+pub struct SmeltIo {
+    /// Handed back to every callback; smelt never looks inside.
+    pub user: *mut c_void,
+    /// Read up to `len` bytes at `offset` into `buf`: the count read, fewer
+    /// only at the end of the file, 0 there; negative on an error.
+    pub read: Option<
+        unsafe extern "C" fn(user: *mut c_void, offset: u64, buf: *mut u8, len: usize) -> i64,
+    >,
+    /// The ORE's size in bytes; negative on an error.
+    pub size: Option<unsafe extern "C" fn(user: *mut c_void) -> i64>,
+    /// Called once nothing reads through `user` any more: the last ingot
+    /// over it, clones included, closed, or the open failed; NULL for
+    /// none.
+    pub close: Option<unsafe extern "C" fn(user: *mut c_void)>,
+}
+
+/// An [`SmeltIo`] as ore-rs reads it.
+struct Callbacks {
+    io: SmeltIo,
+    /// Serialises the callbacks, so the frontend never answers two at once.
+    lock: Mutex<()>,
+}
+
+// SAFETY: the callbacks run one at a time, under `lock`, and the caller
+// vouches for `user` being usable from any thread.
+unsafe impl Send for Callbacks {}
+unsafe impl Sync for Callbacks {}
+
+impl Callbacks {
+    fn failed(what: &str) -> std::io::Error {
+        std::io::Error::other(format!("the VFS failed to {what}"))
+    }
+}
+
+impl Source for Callbacks {
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+        let read = self.io.read.ok_or_else(|| Self::failed("read"))?;
+        let _lock = self
+            .lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let n = unsafe { read(self.io.user, offset, buf.as_mut_ptr(), buf.len()) };
+        usize::try_from(n)
+            .ok()
+            .filter(|&n| n <= buf.len())
+            .ok_or_else(|| Self::failed("read"))
+    }
+
+    fn size(&self) -> std::io::Result<u64> {
+        let size = self.io.size.ok_or_else(|| Self::failed("give the size"))?;
+        let _lock = self
+            .lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        u64::try_from(unsafe { size(self.io.user) }).map_err(|_| Self::failed("give the size"))
+    }
+}
+
+impl Drop for Callbacks {
+    fn drop(&mut self) {
+        if let Some(close) = self.io.close {
+            unsafe { close(self.io.user) };
+        }
+    }
+}
 
 /// A sector's frame from 00:00:00, and the 10 bytes of Q its SBI gives it.
 type Replacement = (u64, [u8; 10]);
@@ -284,45 +357,107 @@ pub unsafe extern "C" fn smelt_open(
         if path.is_null() || out.is_null() {
             return fail(SmeltErrArgument, "a NULL argument");
         }
-        let (cache_bytes, read_ahead, precache, flags) = if opts.is_null() {
-            (0, 0, 0, 0)
-        } else {
-            let flags = unsafe { (*opts).flags };
-            if flags & !SMELT_OPEN_DECRYPTED != 0 {
-                return fail(SmeltErrArgument, "options this build does not know");
-            }
-            (
-                unsafe { (*opts).cache_bytes },
-                unsafe { (*opts).read_ahead },
-                unsafe { (*opts).precache },
-                flags,
-            )
+        let (cache_bytes, read_ahead, precache, flags) = match unsafe { options(opts) } {
+            Ok(options) => options,
+            Err(error) => return error,
         };
         let Ok(path) = unsafe { CStr::from_ptr(path) }.to_str() else {
             return fail(SmeltErrArgument, "a path not UTF-8");
         };
         let path = Path::new(path);
-        let mut reader =
-            match Reader::open_opts(path, cache_bytes as usize, read_ahead, precache != 0) {
+        let reader = match Reader::open_opts(path, cache_bytes as usize, read_ahead, precache != 0)
+        {
+            Ok(reader) => reader,
+            // The ORE reads, but not the store it needs
+            Err(Error::Io(error))
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && Reader::inspect(path).is_ok_and(|ore| ore.store_uuid().is_some()) =>
+            {
+                return fail(SmeltErrMissingStore, error.to_string());
+            }
+            Err(error) => return fail_with(error),
+        };
+        unsafe { finish_open(reader, flags, out) }
+    })
+}
+
+/// [`smelt_open`] reading through `io`, a frontend's own file access,
+/// rather than a path. A thin ORE has no folder to find its store from
+/// this way, and fails with SMELT_ERR_MISSING_STORE: only a standalone
+/// one opens. Unless `io` is NULL, `io->user` is smelt's from this call
+/// on, whether the open succeeds or not: `io->close` is called once
+/// nothing reads through it any more, which a read-ahead or precache
+/// thread winding down may put after `smelt_close` returns.
+///
+/// # Safety
+///
+/// `io` valid, its callbacks callable with its `user` from any thread, one
+/// at a time, until `close`; `opts` NULL or valid, `out` valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn smelt_open_io(
+    io: *const SmeltIo,
+    opts: *const OpenOptions,
+    out: *mut *mut Ingot,
+) -> SmeltErr {
+    guard(|| {
+        if io.is_null() {
+            return fail(SmeltErrArgument, "a NULL argument");
+        }
+        let io = unsafe { &*io };
+        // Taken now, so every way out below closes it
+        let source: Arc<dyn Source> = Arc::new(Callbacks {
+            io: SmeltIo {
+                user: io.user,
+                read: io.read,
+                size: io.size,
+                close: io.close,
+            },
+            lock: Mutex::new(()),
+        });
+        if out.is_null() {
+            return fail(SmeltErrArgument, "a NULL argument");
+        }
+        if io.read.is_none() || io.size.is_none() {
+            return fail(SmeltErrArgument, "a NULL read or size callback");
+        }
+        let (cache_bytes, read_ahead, precache, flags) = match unsafe { options(opts) } {
+            Ok(options) => options,
+            Err(error) => return error,
+        };
+        let reader =
+            match Reader::open_source(source, cache_bytes as usize, read_ahead, precache != 0) {
                 Ok(reader) => reader,
-                // The ORE reads, but not the store it needs
-                Err(Error::Io(error))
-                    if error.kind() == std::io::ErrorKind::NotFound
-                        && Reader::inspect(path).is_ok_and(|ore| ore.store_uuid().is_some()) =>
-                {
+                Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
                     return fail(SmeltErrMissingStore, error.to_string());
                 }
                 Err(error) => return fail_with(error),
             };
-        reader.set_decrypted(flags & SMELT_OPEN_DECRYPTED != 0);
-        match Ingot::new(reader) {
-            Ok(ingot) => {
-                unsafe { *out = Box::into_raw(Box::new(ingot)) };
-                SmeltOk
-            }
-            Err(error) => fail_with(error),
-        }
+        unsafe { finish_open(reader, flags, out) }
     })
+}
+
+/// `opts` as `(cache_bytes, read_ahead, precache, flags)`, NULL the
+/// defaults.
+unsafe fn options(opts: *const OpenOptions) -> std::result::Result<(u32, u32, u32, u32), SmeltErr> {
+    if opts.is_null() {
+        return Ok((0, 0, 0, 0));
+    }
+    let opts = unsafe { &*opts };
+    if opts.flags & !SMELT_OPEN_DECRYPTED != 0 {
+        return Err(fail(SmeltErrArgument, "options this build does not know"));
+    }
+    Ok((opts.cache_bytes, opts.read_ahead, opts.precache, opts.flags))
+}
+
+unsafe fn finish_open(mut reader: Reader, flags: u32, out: *mut *mut Ingot) -> SmeltErr {
+    reader.set_decrypted(flags & SMELT_OPEN_DECRYPTED != 0);
+    match Ingot::new(reader) {
+        Ok(ingot) => {
+            unsafe { *out = Box::into_raw(Box::new(ingot)) };
+            SmeltOk
+        }
+        Err(error) => fail_with(error),
+    }
 }
 
 /// Another ingot over the same ORE, for another thread, sharing a thin

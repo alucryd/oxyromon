@@ -43,6 +43,11 @@ public:
     ingot(const std::string &path, const smelt_open_opts &opts) {
         check(smelt_open(path.c_str(), &opts, &raw_));
     }
+    /* Through a frontend's own file access, a standalone ORE only: smelt_open_io. */
+    explicit ingot(const smelt_io &io) { check(smelt_open_io(&io, nullptr, &raw_)); }
+    ingot(const smelt_io &io, const smelt_open_opts &opts) {
+        check(smelt_open_io(&io, &opts, &raw_));
+    }
     ingot(ingot &&other) noexcept : raw_(other.raw_) { other.raw_ = nullptr; }
     ingot &operator=(ingot &&other) noexcept {
         if (this != &other) {

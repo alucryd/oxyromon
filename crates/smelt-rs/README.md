@@ -20,6 +20,12 @@ Unpublished, and its ABI unstable, until ORE's specification is.
   floppy's image, an Amiga or Atari ST IPF or an FDS disk, as it was
   written from. A thin ORE reads through its store, the nearest `.ore-store`
   up from its folder; one away from it is `SMELT_ERR_MISSING_STORE`.
+- **A frontend's own file access**: `smelt_open_io` reads through a
+  `smelt_io`, `read`, `size` and `close` callbacks over a `user` pointer,
+  for a VFS, an Android content URI or HTTP. The callbacks are never
+  called at once, but may be from smelt's read-ahead and precache threads:
+  `SMELT_READ_AHEAD_OFF` and no precache keep them on the caller's. Only a
+  standalone ORE opens this way; a thin one is `SMELT_ERR_MISSING_STORE`.
 - **The drive view**, for a CD: `smelt_track_count` and `smelt_track_at`,
   each track's number, mode, LBA, the pregap its file holds, its length,
   and where its file lies in the byte view; `smelt_read_sectors`, whole

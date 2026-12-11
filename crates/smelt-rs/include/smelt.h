@@ -133,6 +133,35 @@ typedef struct smelt_open_opts {
 } smelt_open_opts;
 
 /**
+ * A frontend's own file access, for [`smelt_open_io`]: an ORE it reaches
+ * through a VFS, an Android content URI or HTTP, rather than a path. The
+ * callbacks are never called at once, but may be called from smelt's
+ * threads: a frontend that must answer on its own thread opens with
+ * SMELT_READ_AHEAD_OFF and no precache.
+ */
+typedef struct smelt_io {
+  /**
+   * Handed back to every callback; smelt never looks inside.
+   */
+  void *user;
+  /**
+   * Read up to `len` bytes at `offset` into `buf`: the count read, fewer
+   * only at the end of the file, 0 there; negative on an error.
+   */
+  int64_t (*read)(void *user, uint64_t offset, uint8_t *buf, size_t len);
+  /**
+   * The ORE's size in bytes; negative on an error.
+   */
+  int64_t (*size)(void *user);
+  /**
+   * Called once nothing reads through `user` any more: the last ingot
+   * over it, clones included, closed, or the open failed; NULL for
+   * none.
+   */
+  void (*close)(void *user);
+} smelt_io;
+
+/**
  * A CD track, as its cue sheet and the ORE give it. LBAs count from
  * 00:02:00, and a GD-ROM's high-density area starts at LBA 45,000.
  */
@@ -195,6 +224,24 @@ const char *smelt_last_error(void);
 enum smelt_err smelt_open(const char *path,
                           const struct smelt_open_opts *opts,
                           struct smelt_ingot **out);
+
+/**
+ * [`smelt_open`] reading through `io`, a frontend's own file access,
+ * rather than a path. A thin ORE has no folder to find its store from
+ * this way, and fails with SMELT_ERR_MISSING_STORE: only a standalone
+ * one opens. Unless `io` is NULL, `io->user` is smelt's from this call
+ * on, whether the open succeeds or not: `io->close` is called once
+ * nothing reads through it any more, which a read-ahead or precache
+ * thread winding down may put after `smelt_close` returns.
+ *
+ * # Safety
+ *
+ * `io` valid, its callbacks callable with its `user` from any thread, one
+ * at a time, until `close`; `opts` NULL or valid, `out` valid.
+ */
+enum smelt_err smelt_open_io(const struct smelt_io *io,
+                             const struct smelt_open_opts *opts,
+                             struct smelt_ingot **out);
 
 /**
  * Another ingot over the same ORE, for another thread, sharing a thin

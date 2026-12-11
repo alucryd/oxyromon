@@ -79,6 +79,7 @@ mod range;
 mod reader;
 #[cfg(feature = "write")]
 mod segment;
+mod source;
 mod store;
 // The Switch specifics, shared with nsz-rs: `src/switch` is a copy of the
 // switch crate's source, MIT, which only writing needs
@@ -121,6 +122,7 @@ pub use reader::{
     DEFAULT_READ_AHEAD, OreWeight, READ_AHEAD_OFF, Reader, Savings, Sizes, Stats, Track, TrackMode,
     decompress, game_sizes, is_ore, ore_weights, savings, shares,
 };
+pub use source::Source;
 pub use store::Index;
 #[cfg(feature = "write")]
 pub use store::{Compacted, Recounted, compact, create_store, recount, set_parity};
