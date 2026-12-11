@@ -517,7 +517,7 @@ pub async fn copy_files_between_archives<P: AsRef<Path>, Q: AsRef<Path>>(
                     .size(),
             );
         }
-        bytes_bar(&bar, sizes.iter().sum(), None);
+        bytes_bar(&bar, sizes.iter().sum(), "Copying files between archives");
 
         for ((source_name, destination_name), size) in
             zip(zip(&source_names, &destination_names), &sizes)
@@ -677,7 +677,7 @@ pub async fn hash_zip_entries<P: AsRef<Path>>(
         bytes_bar(
             &bar,
             work.iter().map(|(_, size)| size).sum(),
-            message.as_deref(),
+            message.as_deref().unwrap_or_default(),
         );
         let mut results = Vec::with_capacity(work.len());
         let mut buffer = vec![0u8; 64 * 1024];
@@ -1119,7 +1119,7 @@ async fn extract<P: AsRef<Path>, Q: AsRef<Path>>(
         if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        bytes_bar(&bar, entry_size(&path, &name)?, None);
+        bytes_bar(&bar, entry_size(&path, &name)?, "Extracting file");
         copy_entry(&path, &name, || File::create(&destination), &mut |n| {
             bar.inc(n);
         })
@@ -1255,7 +1255,11 @@ async fn create<P: AsRef<Path>, Q: AsRef<Path>>(
             } else {
                 ZipWriter::new(File::create(&archive_path)?)
             };
-            bytes_bar(&bar, input_size(&source)?, None);
+            bytes_bar(
+                &bar,
+                input_size(&source)?,
+                &format!("Creating {}", archive_type),
+            );
             writer.start_file(&name, options)?;
             let mut counting = Counting {
                 inner: File::open(&source)?,
@@ -1290,7 +1294,11 @@ async fn create<P: AsRef<Path>, Q: AsRef<Path>>(
                     &bar,
                 )
             } else {
-                bytes_bar(&bar, input_size(&source)?, None);
+                bytes_bar(
+                    &bar,
+                    input_size(&source)?,
+                    &format!("Creating {}", archive_type),
+                );
                 let mut writer = ArchiveWriter::create(&archive_path)
                     .with_context(|| format!("Failed to create \"{}\"", archive_path.display()))?;
                 add(&mut writer, &mut |n| bar.inc(n))?;
@@ -1369,7 +1377,7 @@ where
             bytes_bar(
                 &bar,
                 kept_entries.iter().map(|(_, _, size)| size).sum(),
-                None,
+                "Rewriting archive",
             );
             let temporary = temporary_path(&path);
             let mut writer = ZipWriter::new(File::create(&temporary)?);
@@ -1437,7 +1445,7 @@ where
             (None, None) => {}
         }
     }
-    bytes_bar(progress_bar, length, None);
+    bytes_bar(progress_bar, length, "Rewriting archive");
     let temporary = temporary_path(path);
     let mut writer = ArchiveWriter::create(&temporary)
         .with_context(|| format!("Failed to create \"{}\"", temporary.display()))?;
@@ -1551,13 +1559,13 @@ fn open_sevenzip(path: &Path) -> Result<Archive> {
 /// Set `progress_bar` to a bytes bar of `length`, from the blocking thread,
 /// once the helper knows what its work adds up to; `message` rides along when
 /// the caller has one.
-fn bytes_bar(progress_bar: &ProgressBar, length: u64, message: Option<&str>) {
+fn bytes_bar(progress_bar: &ProgressBar, length: u64, message: &str) {
     progress_bar.reset();
     progress_bar.set_style(get_bytes_progress_style());
     progress_bar.set_length(length);
-    if let Some(message) = message {
-        progress_bar.set_message(message.to_string());
-    }
+    // set every time: `reset` keeps the message, which would label this
+    // step with the last one's
+    progress_bar.set_message(message.to_string());
 }
 
 /// A reader that reports every byte it passes on to `progress`.

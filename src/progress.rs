@@ -13,6 +13,9 @@ const PROGRESS_CHARS: &str = "━╸━";
 
 const NONE_TEMPLATE: &str = "  {spinner:.cyan} {wide_msg}";
 const COUNT_TEMPLATE: &str = "  {spinner:.cyan} {wide_msg}\n        {pos}/{len} [{bar:40.cyan/dim}] {per_sec} {elapsed_precise} (ETA {eta_precise})";
+// a count whose end is unknown: no length, no bar, no ETA
+const TALLY_TEMPLATE: &str =
+    "  {spinner:.cyan} {wide_msg}\n        {pos} {per_sec} {elapsed_precise}";
 const BYTES_TEMPLATE: &str = "  {spinner:.cyan} {wide_msg}\n        {bytes}/{total_bytes} [{bar:40.cyan/dim}] {bytes_per_sec} {elapsed_precise} (ETA {eta_precise})";
 
 static MULTI_PROGRESS: LazyLock<MultiProgress> = LazyLock::new(MultiProgress::new);
@@ -112,7 +115,14 @@ where
     let bar = progress_bar.clone();
     spawn_blocking(move || {
         bar.reset();
-        bar.set_style(get_count_progress_style());
+        // `reset` keeps the length, a commit's byte total just before
+        bar.unset_length();
+        bar.set_style(
+            ProgressStyle::default_spinner()
+                .tick_chars(TICK_CHARS)
+                .template(TALLY_TEMPLATE)
+                .expect("Failed to create progress bar"),
+        );
         work(&mut |n| bar.inc(n))
     })
     .await
