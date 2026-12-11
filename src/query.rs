@@ -510,14 +510,25 @@ impl Loader<i64> for StoreIndexLoader {
         let walks = self.walks.clone();
         Ok(spawn_blocking(move || {
             let mut indexes = HashMap::new();
+            // Grouped systems share a store: read it once for all of them.
+            let mut read: HashMap<PathBuf, Option<Arc<ore_rs::Index>>> = HashMap::new();
             for (system_id, store) in stores {
-                if let Ok(index) = ore_rs::Index::load(&store) {
-                    loads.fetch_add(1, Ordering::Relaxed);
+                let index = read
+                    .entry(store.clone())
+                    .or_insert_with(|| {
+                        let index = ore_rs::Index::load(&store).ok().map(Arc::new);
+                        if index.is_some() {
+                            loads.fetch_add(1, Ordering::Relaxed);
+                        }
+                        index
+                    })
+                    .clone();
+                if let Some(index) = index {
                     indexes.insert(
                         system_id,
                         Arc::new(StoreIndex {
                             store,
-                            index: Arc::new(index),
+                            index,
                             hits: hits.clone(),
                             pool: pool.clone(),
                             walks: walks.clone(),
@@ -719,12 +730,43 @@ impl QueryRoot {
                 systems.into_iter().map(|system| system.id).collect_vec(),
             )
         };
-        for system_id in system_ids {
-            stats.total_original_size += system_size(ctx, system_id, false, false).await?;
-            stats.one_region_original_size += system_size(ctx, system_id, false, true).await?;
-            stats.total_actual_size += system_size(ctx, system_id, true, false).await?;
-            stats.one_region_actual_size += system_size(ctx, system_id, true, true).await?;
-            if let Some(savings) = store_savings_of(ctx, system_id).await {
+        // Every field of every system at once, so that all their store keys
+        // reach the loader in one poll and one batch reads each store once;
+        // awaited one by one, each would pay a read of its own.
+        let systems =
+            futures::future::try_join_all(
+                system_ids.into_iter().map(|system_id| async move {
+                    let (
+                        total_original,
+                        one_region_original,
+                        total_actual,
+                        one_region_actual,
+                        savings,
+                    ) = futures::join!(
+                        system_size(ctx, system_id, false, false),
+                        system_size(ctx, system_id, false, true),
+                        system_size(ctx, system_id, true, false),
+                        system_size(ctx, system_id, true, true),
+                        store_savings_of(ctx, system_id),
+                    );
+                    Ok::<_, Error>((
+                        total_original?,
+                        one_region_original?,
+                        total_actual?,
+                        one_region_actual?,
+                        savings,
+                    ))
+                }),
+            )
+            .await?;
+        for (total_original, one_region_original, total_actual, one_region_actual, savings) in
+            systems
+        {
+            stats.total_original_size += total_original;
+            stats.one_region_original_size += one_region_original;
+            stats.total_actual_size += total_actual;
+            stats.one_region_actual_size += one_region_actual;
+            if let Some(savings) = savings {
                 *stats.store_dedup_saved.get_or_insert(0) += savings.dedup_saved as i64;
                 *stats.store_parity_cost.get_or_insert(0) += savings.parity as i64;
             }

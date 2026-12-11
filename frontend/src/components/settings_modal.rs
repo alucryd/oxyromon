@@ -505,16 +505,19 @@ fn ListField(
     // The tag input edits its own copy; each change is written back as the
     // tags it added and removed, then the settings reload over it.
     let change = move |ev: web_sys::Event| {
-        let tags: Vec<String> = ev
+        // A value that is not the list of tags changes nothing: read as an
+        // empty list, it would remove every tag.
+        let Some(value) = ev
             .target()
             .and_then(|target| js_sys::Reflect::get(&target, &JsValue::from_str("value")).ok())
-            .map(|value| {
-                js_sys::Array::from(&value)
-                    .iter()
-                    .filter_map(|tag| tag.as_string())
-                    .collect()
-            })
-            .unwrap_or_default();
+            .filter(js_sys::Array::is_array)
+        else {
+            return;
+        };
+        let tags: Vec<String> = js_sys::Array::from(&value)
+            .iter()
+            .filter_map(|tag| tag.as_string())
+            .collect();
         let old = items.get_untracked();
         let added: Vec<String> = tags
             .iter()
