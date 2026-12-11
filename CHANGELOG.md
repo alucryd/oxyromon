@@ -19,6 +19,8 @@
 
 ## Improvements
 
+- Archive work reports what it costs: creating a ZIP or 7z, extracting an entry, hashing one or a whole archive in memory, renaming, deleting and copying entries all count bytes on a bar sized from the input or the archive's directory, where the helpers ran under a spinner or no bar at all (#461)
+- Moving OREs into a store reports its commits: each batch's sealing and parity get a bar of the bytes the batch has yet to write, as `convert-roms` already did, and a store recount shows a count bar of the OREs it walks, where the sync sat at 100% and the recount on a zero-length bar (#461)
 - Compressing to ORE moves its progress bar steadily rather than in bursts, and finishes sooner: each group compresses in the background while the next is read (#298)
 - ROMs in ZIP archives, Zstandard included, are hashed in memory in a single pass rather than extracted to temporary files, when importing them, checking them without a header, and telling apart same-named ROMs of a merged set in `check-roms`, `export-roms` and `rebuild-roms` (#436)
 - DAT imports keep Redump's serials and version for each game, and `import-irds` matches an IRD to its game by serial, then version, rather than by title alone, so releases sharing a title no longer need picking by hand

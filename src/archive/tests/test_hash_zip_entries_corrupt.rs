@@ -23,7 +23,12 @@ async fn test() {
         .unwrap();
     bytes[offset] ^= 0xff;
     std::fs::write(&stored_zip, &bytes).unwrap();
-    assert!(hash_zip_entries(&stored_zip, None).await.is_err());
+    let bar = ProgressBar::new(0);
+    assert!(
+        hash_zip_entries(&bar, None, &stored_zip, None)
+            .await
+            .is_err()
+    );
 
     // Corrupt Zstandard stream
     let zstd_zip = dir.path().join("corrupt_zstd.zip");
@@ -38,10 +43,14 @@ async fn test() {
     // 42 is inside the Zstandard frame
     zbytes[42] ^= 0xff;
     std::fs::write(&zstd_zip, &zbytes).unwrap();
-    assert!(hash_zip_entries(&zstd_zip, None).await.is_err());
+    assert!(hash_zip_entries(&bar, None, &zstd_zip, None).await.is_err());
 
     // Truncated ZIP
     let trunc_zip = dir.path().join("truncated.zip");
     std::fs::write(&trunc_zip, &bytes[..bytes.len() / 2]).unwrap();
-    assert!(hash_zip_entries(&trunc_zip, None).await.is_err());
+    assert!(
+        hash_zip_entries(&bar, None, &trunc_zip, None)
+            .await
+            .is_err()
+    );
 }

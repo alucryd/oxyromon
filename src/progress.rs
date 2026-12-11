@@ -99,6 +99,26 @@ where
     .map_err(anyhow::Error::from)
 }
 
+/// Run a walk on the blocking pool as a count bar: `work` reports one unit
+/// per step it takes, and how many steps there are is only known at the
+/// last, so the bar counts up without a length.
+pub async fn run_blocking_count<T>(
+    progress_bar: &ProgressBar,
+    work: impl FnOnce(&mut dyn FnMut(u64)) -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<T>
+where
+    T: Send + 'static,
+{
+    let bar = progress_bar.clone();
+    spawn_blocking(move || {
+        bar.reset();
+        bar.set_style(get_count_progress_style());
+        work(&mut |n| bar.inc(n))
+    })
+    .await
+    .context("Counting task failed")?
+}
+
 // ── Categorized output helpers ──────────────────────────────────────────────
 
 /// Print the lines below straight to stderr, without colors, rather than above

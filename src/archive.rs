@@ -134,15 +134,12 @@ impl ArchiveFile for ArchiveRomfile {
         progress_bar: &ProgressBar,
         new_path: &str,
     ) -> Result<ArchiveRomfile> {
-        start_action(progress_bar, Some("Renaming file in archive"));
         print_action(
             progress_bar,
             &format!("Renaming \"{}\" to \"{}\"", self.path, new_path),
         );
 
-        rename(&self.romfile.path, &self.path, new_path).await?;
-
-        stop_action(progress_bar);
+        rename(&self.romfile.path, &self.path, new_path, progress_bar).await?;
 
         Ok(ArchiveRomfile {
             romfile: self.romfile.clone(),
@@ -154,13 +151,9 @@ impl ArchiveFile for ArchiveRomfile {
     }
 
     async fn delete_file(&self, progress_bar: &ProgressBar) -> Result<()> {
-        start_action(progress_bar, Some("Deleting files"));
-
         print_action(progress_bar, &format!("Deleting \"{}\"", self.path));
 
-        delete(&self.romfile.path, &self.path).await?;
-
-        stop_action(progress_bar);
+        delete(&self.romfile.path, &self.path, progress_bar).await?;
 
         if self
             .romfile
@@ -201,9 +194,13 @@ impl ArchiveRomfile {
         progress_bar: &ProgressBar,
         action: &str,
     ) -> Result<ZipEntryHash> {
-        start_action(progress_bar, Some(action));
-        let result = hash_zip_entries(&self.romfile.path, Some(&[self.path.as_str()])).await;
-        stop_action(progress_bar);
+        let result = hash_zip_entries(
+            progress_bar,
+            Some(action),
+            &self.romfile.path,
+            Some(&[self.path.as_str()]),
+        )
+        .await;
         result?.into_iter().next().with_context(|| {
             format!(
                 "Failed to find \"{}\" in \"{}\"",
@@ -294,13 +291,15 @@ impl ToCommon for ArchiveRomfile {
         progress_bar: &ProgressBar,
         directory: &P,
     ) -> Result<CommonRomfile> {
-        start_action(progress_bar, Some("Extracting file"));
-
         print_action(progress_bar, &format!("Extracting \"{}\"", self.path));
 
-        extract(&self.romfile.path, &self.path, directory.as_ref()).await?;
-
-        stop_action(progress_bar);
+        extract(
+            &self.romfile.path,
+            &self.path,
+            directory.as_ref(),
+            progress_bar,
+        )
+        .await?;
 
         CommonRomfile::from_path(&directory.as_ref().join(&self.path))
     }
@@ -331,8 +330,6 @@ impl ToArchive for CommonRomfile {
         compression: &ArchiveCompression,
         solid: bool,
     ) -> Result<ArchiveRomfile> {
-        start_action(progress_bar, Some(&format!("Creating {}", archive_type)));
-
         print_action(progress_bar, &format!("Compressing \"{}\"", self));
 
         let archive_path = destination_directory.as_ref().join(format!(
@@ -365,10 +362,9 @@ impl ToArchive for CommonRomfile {
             archive_type,
             compression,
             solid,
+            progress_bar,
         )
         .await?;
-
-        stop_action(progress_bar);
 
         Ok(ArchiveRomfile {
             romfile: CommonRomfile::from_path(&archive_path)?,
@@ -480,55 +476,83 @@ pub async fn copy_files_between_archives<P: AsRef<Path>, Q: AsRef<Path>>(
     source_names: &[&str],
     destination_names: &[&str],
 ) -> Result<()> {
-    start_action(progress_bar, Some("Copying files between archives"));
-
-    let source_path = source_archive_path.as_ref();
-    let destination_path = destination_archive_path.as_ref();
-    let mut source_archive = open_zip(source_path)?;
-    let mut destination_archive = if destination_path.is_file() {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(destination_path)
-            .with_context(|| format!("Failed to open \"{}\"", destination_path.display()))?;
-        ZipWriter::new_append(file)
-            .with_context(|| format!("Failed to open \"{}\"", destination_path.display()))?
-    } else {
-        let file = File::create(destination_path)
-            .with_context(|| format!("Failed to create \"{}\"", destination_path.display()))?;
-        ZipWriter::new(file)
-    };
-
-    for (&source_name, &destination_name) in zip(source_names, destination_names) {
-        let entry = source_archive.by_name(source_name).with_context(|| {
-            format!(
-                "Failed to find \"{}\" in \"{}\"",
-                source_name,
-                source_path.display()
-            )
-        })?;
-        let copied = if source_name == destination_name {
-            print_action(progress_bar, &format!("Copying \"{}\"", source_name));
-            destination_archive.raw_copy_file(entry)
+    let source_path = source_archive_path.as_ref().to_path_buf();
+    let destination_path = destination_archive_path.as_ref().to_path_buf();
+    let source_names: Vec<String> = source_names.iter().map(|name| name.to_string()).collect();
+    let destination_names: Vec<String> = destination_names
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
+    let bar = progress_bar.clone();
+    spawn_blocking(move || {
+        let mut source_archive = open_zip(&source_path)?;
+        let mut destination_archive = if destination_path.is_file() {
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&destination_path)
+                .with_context(|| format!("Failed to open \"{}\"", destination_path.display()))?;
+            ZipWriter::new_append(file)
+                .with_context(|| format!("Failed to open \"{}\"", destination_path.display()))?
         } else {
-            print_action(
-                progress_bar,
-                &format!("Copying \"{}\" to \"{}\"", source_name, destination_name),
-            );
-            destination_archive.raw_copy_file_rename(entry, destination_name)
+            let file = File::create(&destination_path)
+                .with_context(|| format!("Failed to create \"{}\"", destination_path.display()))?;
+            ZipWriter::new(file)
         };
-        copied.with_context(|| format!("Failed to copy \"{}\"", source_name))?;
-    }
 
-    // the central directory is only written here; dropping the writer would
-    // swallow a failure to write it and leave a corrupt archive behind
-    destination_archive
-        .finish()
-        .with_context(|| format!("Failed to write \"{}\"", destination_path.display()))?;
+        // the sizes come from the source's directory: the bytes of the
+        // entries the copy moves
+        let mut sizes = Vec::with_capacity(source_names.len());
+        for name in &source_names {
+            sizes.push(
+                source_archive
+                    .by_name(name)
+                    .with_context(|| {
+                        format!(
+                            "Failed to find \"{}\" in \"{}\"",
+                            name,
+                            source_path.display()
+                        )
+                    })?
+                    .size(),
+            );
+        }
+        bytes_bar(&bar, sizes.iter().sum(), None);
 
-    stop_action(progress_bar);
+        for ((source_name, destination_name), size) in
+            zip(zip(&source_names, &destination_names), &sizes)
+        {
+            let entry = source_archive.by_name(source_name).with_context(|| {
+                format!(
+                    "Failed to find \"{}\" in \"{}\"",
+                    source_name,
+                    source_path.display()
+                )
+            })?;
+            let copied = if source_name == destination_name {
+                print_action(&bar, &format!("Copying \"{}\"", source_name));
+                destination_archive.raw_copy_file(entry)
+            } else {
+                print_action(
+                    &bar,
+                    &format!("Copying \"{}\" to \"{}\"", source_name, destination_name),
+                );
+                destination_archive.raw_copy_file_rename(entry, destination_name)
+            };
+            copied.with_context(|| format!("Failed to copy \"{}\"", source_name))?;
+            bar.inc(*size);
+        }
 
-    Ok(())
+        // the central directory is only written here; dropping the writer would
+        // swallow a failure to write it and leave a corrupt archive behind
+        destination_archive
+            .finish()
+            .with_context(|| format!("Failed to write \"{}\"", destination_path.display()))?;
+
+        Ok(())
+    })
+    .await
+    .context("Archive task failed")?
 }
 
 /// Reported by `info`.
@@ -612,13 +636,20 @@ pub struct ZipEntryHash {
 /// any temporary files. Results are returned in archive entry order. When
 /// `names` is `Some`, only the named members are decompressed and hashed;
 /// absent names and directory entries are omitted.
+///
+/// The bar counts the decompressed bytes, sized from the directory before
+/// anything is read, and shows `message` while it runs.
 pub async fn hash_zip_entries<P: AsRef<Path>>(
+    progress_bar: &ProgressBar,
+    message: Option<&str>,
     path: P,
     names: Option<&[&str]>,
 ) -> Result<Vec<ZipEntryHash>> {
     let path = path.as_ref().to_path_buf();
     let names: Option<Vec<String>> =
         names.map(|list| list.iter().map(|s| (*s).to_string()).collect());
+    let message = message.map(str::to_string);
+    let bar = progress_bar.clone();
     spawn_blocking(move || {
         let mut archive = open_zip(&path)?;
         let indices: Vec<usize> = match names.as_ref() {
@@ -633,16 +664,27 @@ pub async fn hash_zip_entries<P: AsRef<Path>>(
             }
             None => (0..archive.len()).collect(),
         };
-        let mut results = Vec::with_capacity(indices.len());
-        let mut buffer = vec![0u8; 64 * 1024];
-
+        // what the directory says each entry will decompress to, so the
+        // bar knows its length before the first byte is read
+        let mut work = Vec::with_capacity(indices.len());
         for index in indices {
-            let mut entry = archive.by_index(index)?;
+            let entry = archive.by_index(index)?;
             if entry.is_dir() {
                 continue;
             }
+            work.push((index, entry.size()));
+        }
+        bytes_bar(
+            &bar,
+            work.iter().map(|(_, size)| size).sum(),
+            message.as_deref(),
+        );
+        let mut results = Vec::with_capacity(work.len());
+        let mut buffer = vec![0u8; 64 * 1024];
+
+        for (index, expected_size) in work {
+            let mut entry = archive.by_index(index)?;
             let entry_name = entry.name()?.into_owned();
-            let expected_size = entry.size();
             let expected_crc = entry.crc32();
 
             let mut crc_hasher = crc32fast::Hasher::new();
@@ -667,6 +709,7 @@ pub async fn hash_zip_entries<P: AsRef<Path>>(
                 if n == 0 {
                     break;
                 }
+                bar.inc(n as u64);
                 let chunk = &buffer[..n];
                 crc_hasher.update(chunk);
                 md5_hasher.update(chunk);
@@ -1054,7 +1097,12 @@ async fn parse<P: AsRef<Path>>(path: P) -> Result<Vec<(String, u64, String)>> {
     .context("Archive task failed")?
 }
 
-async fn extract<P: AsRef<Path>, Q: AsRef<Path>>(path: P, name: &str, directory: Q) -> Result<()> {
+async fn extract<P: AsRef<Path>, Q: AsRef<Path>>(
+    path: P,
+    name: &str,
+    directory: Q,
+    progress_bar: &ProgressBar,
+) -> Result<()> {
     if !is_safe_relative_name(name) {
         bail!(
             "Unsafe archive entry path \"{}\" in \"{}\"",
@@ -1065,15 +1113,35 @@ async fn extract<P: AsRef<Path>, Q: AsRef<Path>>(path: P, name: &str, directory:
     let path = path.as_ref().to_path_buf();
     let name = name.to_string();
     let directory = directory.as_ref().to_path_buf();
+    let bar = progress_bar.clone();
     spawn_blocking(move || {
         let destination = directory.join(&name);
         if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        copy_entry(&path, &name, || File::create(&destination))
+        bytes_bar(&bar, entry_size(&path, &name)?, None);
+        copy_entry(&path, &name, || File::create(&destination), &mut |n| {
+            bar.inc(n);
+        })
     })
     .await
     .context("Archive task failed")?
+}
+
+/// The decompressed size the directory gives for the entry `name`.
+fn entry_size(path: &Path, name: &str) -> Result<u64> {
+    let missing = || format!("No \"{}\" in \"{}\"", name, path.display());
+    Ok(match type_of(path)? {
+        ArchiveType::Sevenzip => {
+            open_sevenzip(path)?
+                .files
+                .iter()
+                .find(|entry| entry.name == name)
+                .with_context(missing)?
+                .size
+        }
+        ArchiveType::Zip => open_zip(path)?.by_name(name).with_context(missing)?.size(),
+    })
 }
 
 /// The bytes of the entry holding `rom` in the archive at `path`.
@@ -1082,7 +1150,7 @@ pub async fn read_rom<P: AsRef<Path>>(path: P, rom: &Rom) -> Result<Vec<u8>> {
     let (name, ..) = rom_entry(&parse(&path).await?, rom, &path)?;
     spawn_blocking(move || {
         let mut bytes = Vec::new();
-        copy_entry(&path, &name, || Ok(&mut bytes))?;
+        copy_entry(&path, &name, || Ok(&mut bytes), &mut |_| {})?;
         Ok(bytes)
     })
     .await
@@ -1090,11 +1158,13 @@ pub async fn read_rom<P: AsRef<Path>>(path: P, rom: &Rom) -> Result<Vec<u8>> {
 }
 
 /// Copy the entry `name` of the archive at `path` to the writer `open` gives,
-/// which it calls once the entry is found.
+/// which it calls once the entry is found, reporting the decompressed bytes it
+/// passes to `progress`.
 fn copy_entry<W: io::Write>(
     path: &Path,
     name: &str,
     open: impl FnOnce() -> io::Result<W>,
+    progress: &mut dyn FnMut(u64),
 ) -> Result<()> {
     match type_of(path)? {
         ArchiveType::Sevenzip => {
@@ -1119,7 +1189,11 @@ fn copy_entry<W: io::Write>(
                             return Ok(true);
                         }
                         if let Some(open) = open.take() {
-                            io::copy(data, &mut open()?)?;
+                            let mut counting = Counting {
+                                inner: data,
+                                progress: &mut *progress,
+                            };
+                            io::copy(&mut counting, &mut open()?)?;
                         }
                         Ok(false)
                     })?;
@@ -1131,17 +1205,22 @@ fn copy_entry<W: io::Write>(
         }
         ArchiveType::Zip => {
             let mut archive = open_zip(path)?;
-            let mut entry = archive
+            let entry = archive
                 .by_name(name)
                 .with_context(|| format!("Failed to extract \"{}\"", name))?;
-            io::copy(&mut entry, &mut open()?)?;
+            let mut counting = Counting {
+                inner: entry,
+                progress,
+            };
+            io::copy(&mut counting, &mut open()?)?;
         }
     }
     Ok(())
 }
 
 /// Add an entry to an archive, creating it if needed. `solid` is unused: entries
-/// come one call at a time.
+/// come one call at a time. The bar counts the input file's bytes as they go
+/// into the encoder, and the kept entries' bytes when the archive is rewritten.
 // TODO: batch `to_archive` so a game's files go into one solid block.
 async fn create<P: AsRef<Path>, Q: AsRef<Path>>(
     archive_path: P,
@@ -1150,12 +1229,14 @@ async fn create<P: AsRef<Path>, Q: AsRef<Path>>(
     archive_type: &ArchiveType,
     compression: &ArchiveCompression,
     _solid: bool,
+    progress_bar: &ProgressBar,
 ) -> Result<()> {
     let archive_path = archive_path.as_ref().to_path_buf();
     let source = working_directory.as_ref().join(entry_path);
     let name = entry_path.to_string_lossy().replace('\\', "/");
     let archive_type = *archive_type;
     let compression = *compression;
+    let bar = progress_bar.clone();
     spawn_blocking(move || match archive_type {
         ArchiveType::Zip => {
             let (method, level) = match compression {
@@ -1174,27 +1255,45 @@ async fn create<P: AsRef<Path>, Q: AsRef<Path>>(
             } else {
                 ZipWriter::new(File::create(&archive_path)?)
             };
+            bytes_bar(&bar, input_size(&source)?, None);
             writer.start_file(&name, options)?;
-            io::copy(&mut File::open(&source)?, &mut writer)?;
+            let mut counting = Counting {
+                inner: File::open(&source)?,
+                progress: &mut |n| bar.inc(n),
+            };
+            io::copy(&mut counting, &mut writer)?;
             writer.finish()?;
             Ok(())
         }
         ArchiveType::Sevenzip => {
             let methods = content_methods(compression);
-            let add = |writer: &mut ArchiveWriter<File>| -> Result<usize> {
+            let add = |writer: &mut ArchiveWriter<File>,
+                       progress: &mut dyn FnMut(u64)|
+             -> Result<usize> {
                 writer.set_content_methods(methods.clone());
+                let counting = Counting {
+                    inner: File::open(&source)?,
+                    progress,
+                };
                 writer.push_archive_entry(
                     ArchiveEntry::from_path(&source, name.clone()),
-                    Some(File::open(&source)?),
+                    Some(counting),
                 )?;
                 Ok(1)
             };
             if archive_path.is_file() {
-                rewrite_sevenzip(&archive_path, |entry| Some(entry.to_string()), add)
+                rewrite_sevenzip(
+                    &archive_path,
+                    |entry| Some(entry.to_string()),
+                    input_size(&source)?,
+                    add,
+                    &bar,
+                )
             } else {
+                bytes_bar(&bar, input_size(&source)?, None);
                 let mut writer = ArchiveWriter::create(&archive_path)
                     .with_context(|| format!("Failed to create \"{}\"", archive_path.display()))?;
-                add(&mut writer)?;
+                add(&mut writer, &mut |n| bar.inc(n))?;
                 writer.finish()?;
                 Ok(())
             }
@@ -1204,71 +1303,140 @@ async fn create<P: AsRef<Path>, Q: AsRef<Path>>(
     .context("Archive task failed")?
 }
 
-async fn rename<P: AsRef<Path>>(path: P, from: &str, to: &str) -> Result<()> {
+/// The size of the file a compression starts from.
+fn input_size(path: &Path) -> Result<u64> {
+    Ok(std::fs::metadata(path)
+        .with_context(|| format!("Failed to read \"{}\"", path.display()))?
+        .len())
+}
+
+async fn rename<P: AsRef<Path>>(
+    path: P,
+    from: &str,
+    to: &str,
+    progress_bar: &ProgressBar,
+) -> Result<()> {
     let (from, to) = (from.to_string(), to.to_string());
-    rewrite(path, move |name| {
-        Some(if name == from {
-            to.clone()
-        } else {
-            name.to_string()
-        })
-    })
+    rewrite(
+        path,
+        move |name| {
+            Some(if name == from {
+                to.clone()
+            } else {
+                name.to_string()
+            })
+        },
+        progress_bar,
+    )
     .await
 }
 
-async fn delete<P: AsRef<Path>>(path: P, name: &str) -> Result<()> {
+async fn delete<P: AsRef<Path>>(path: P, name: &str, progress_bar: &ProgressBar) -> Result<()> {
     let name = name.to_string();
-    rewrite(path, move |entry| {
-        (entry != name).then(|| entry.to_string())
-    })
+    rewrite(
+        path,
+        move |entry| (entry != name).then(|| entry.to_string()),
+        progress_bar,
+    )
     .await
 }
 
 /// Write an archive anew, passing entry names through `map` (`None` drops one).
-/// Everything is copied raw; an archive left empty is removed.
-async fn rewrite<P, F>(path: P, map: F) -> Result<()>
+/// Everything is copied raw; an archive left empty is removed. The bar counts
+/// the bytes of the entries it keeps, sized from the directory before the
+/// first copy; `map` must be pure, it is consulted for the size and again for
+/// the copy.
+async fn rewrite<P, F>(path: P, map: F, progress_bar: &ProgressBar) -> Result<()>
 where
     P: AsRef<Path>,
     F: Fn(&str) -> Option<String> + Send + 'static,
 {
     let path = path.as_ref().to_path_buf();
+    let bar = progress_bar.clone();
     spawn_blocking(move || match type_of(&path)? {
         ArchiveType::Zip => {
             let mut archive = open_zip(&path)?;
-            let temporary = temporary_path(&path);
-            let mut writer = ZipWriter::new(File::create(&temporary)?);
-            let mut kept = 0;
+            let mut kept_entries: Vec<(usize, String, u64)> = Vec::new();
             for index in 0..archive.len() {
                 let entry = archive.by_index_raw(index)?;
                 let old_name = entry.name()?.into_owned();
-                match map(&old_name) {
-                    Some(name) if name == old_name => writer.raw_copy_file(entry)?,
-                    Some(name) => writer.raw_copy_file_rename(entry, name)?,
-                    None => continue,
+                let size = entry.size();
+                drop(entry);
+                if let Some(name) = map(&old_name) {
+                    kept_entries.push((index, name, size));
+                }
+            }
+            bytes_bar(
+                &bar,
+                kept_entries.iter().map(|(_, _, size)| size).sum(),
+                None,
+            );
+            let temporary = temporary_path(&path);
+            let mut writer = ZipWriter::new(File::create(&temporary)?);
+            let mut kept = 0;
+            for (index, name, size) in kept_entries {
+                let entry = archive.by_index_raw(index)?;
+                if name == entry.name()? {
+                    writer.raw_copy_file(entry)?
+                } else {
+                    writer.raw_copy_file_rename(entry, name)?
                 }
                 kept += 1;
+                bar.inc(size);
             }
             writer.finish()?;
             replace(&path, &temporary, kept)
         }
-        ArchiveType::Sevenzip => rewrite_sevenzip(&path, map, |_| Ok(0)),
+        ArchiveType::Sevenzip => rewrite_sevenzip(&path, map, 0, |_, _| Ok(0), &bar),
     })
     .await
     .context("Archive task failed")?
 }
 
 /// Blocks `map` keeps whole are copied raw; a solid block it drops entries from
-/// is re-encoded. `add` then writes new entries and returns how many.
+/// is re-encoded. `add` then writes new entries through its own progress, and
+/// returns how many. The bar counts the bytes of the entries the rewrite
+/// moves, at the sizes the directory gives them, plus `added` for what `add`
+/// feeds the encoder; it is sized before the first block is written.
 fn rewrite_sevenzip<F>(
     path: &Path,
     map: F,
-    add: impl FnOnce(&mut ArchiveWriter<File>) -> Result<usize>,
+    added: u64,
+    add: impl FnOnce(&mut ArchiveWriter<File>, &mut dyn FnMut(u64)) -> Result<usize>,
+    progress_bar: &ProgressBar,
 ) -> Result<()>
 where
     F: Fn(&str) -> Option<String>,
 {
     let archive = open_sevenzip(path)?;
     let mut source = File::open(path)?;
+    // the sizes come from the directory: the bytes of the entries the
+    // rewrite moves, block by block, plus what `add` will write
+    let block_sizes: Vec<u64> = (0..archive.blocks.len())
+        .map(|block| {
+            archive
+                .files
+                .iter()
+                .zip(&archive.stream_map.file_block_index)
+                .filter(|(_, index)| **index == Some(block))
+                .filter(|(entry, _)| map(&entry.name).is_some())
+                .map(|(entry, _)| entry.size)
+                .sum()
+        })
+        .collect();
+    let loose: u64 = archive
+        .files
+        .iter()
+        .zip(&archive.stream_map.file_block_index)
+        .filter(|(_, index)| index.is_none())
+        .filter(|(entry, _)| map(&entry.name).is_some())
+        .map(|(entry, _)| entry.size)
+        .sum();
+    bytes_bar(
+        progress_bar,
+        block_sizes.iter().sum::<u64>() + loose + added,
+        None,
+    );
     let temporary = temporary_path(path);
     let mut writer = ArchiveWriter::create(&temporary)
         .with_context(|| format!("Failed to create \"{}\"", temporary.display()))?;
@@ -1279,7 +1447,7 @@ where
     }));
 
     let mut kept = 0;
-    for block in 0..archive.blocks.len() {
+    for (block, &block_bytes) in (0..archive.blocks.len()).zip(&block_sizes) {
         let names: Vec<(&ArchiveEntry, Option<String>)> = archive
             .files
             .iter()
@@ -1296,6 +1464,7 @@ where
         } else if kept_here > 0 {
             reencode(&archive, block, &mut source, &mut writer, &map, path)?;
         }
+        progress_bar.inc(block_bytes);
     }
     // Directories and empty files belong to no block.
     for (entry, _) in archive
@@ -1313,10 +1482,11 @@ where
                 None,
             )?;
             kept += 1;
+            progress_bar.inc(entry.size);
         }
     }
 
-    kept += add(&mut writer)?;
+    kept += add(&mut writer, &mut |n| progress_bar.inc(n))?;
     writer.finish()?;
     replace(path, &temporary, kept)
 }
@@ -1384,6 +1554,34 @@ fn temporary_path(path: &Path) -> PathBuf {
 
 fn open_sevenzip(path: &Path) -> Result<Archive> {
     Archive::open(path).with_context(|| format!("Failed to open \"{}\"", path.display()))
+}
+
+/// Set `progress_bar` to a bytes bar of `length`, from the blocking thread,
+/// once the helper knows what its work adds up to; `message` rides along when
+/// the caller has one.
+fn bytes_bar(progress_bar: &ProgressBar, length: u64, message: Option<&str>) {
+    progress_bar.reset();
+    progress_bar.set_style(get_bytes_progress_style());
+    progress_bar.set_length(length);
+    if let Some(message) = message {
+        progress_bar.set_message(message.to_string());
+    }
+}
+
+/// A reader that reports every byte it passes on to `progress`.
+struct Counting<'a, R> {
+    inner: R,
+    progress: &'a mut dyn FnMut(u64),
+}
+
+impl<R: Read> Read for Counting<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        if n > 0 {
+            (self.progress)(n as u64);
+        }
+        Ok(n)
+    }
 }
 
 fn open_zip(path: &Path) -> Result<ZipArchive<File>> {

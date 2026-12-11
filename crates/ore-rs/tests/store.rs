@@ -470,7 +470,7 @@ fn recount_gives_back_the_refs_a_removal_leaves() {
     // A recount, segments untouched, finds the one game there is and b's
     // share stops lying: the chunks they shared count for b whole
     assert_eq!(
-        ore_rs::recount(&library.store).unwrap(),
+        ore_rs::recount(&library.store, &mut |_| {}).unwrap(),
         ore_rs::Recounted {
             games: 1,
             unreadable: 0
@@ -498,6 +498,23 @@ fn recount_gives_back_the_refs_a_removal_leaves() {
         len(&b)
     );
     check(&b, &discs[1]);
+}
+
+#[test]
+fn recount_reports_every_ore_it_walks() {
+    let library = Library::new(&StoreOptions::default());
+    let discs = discs();
+    library.add("a.ore", &discs[0], &[]);
+    library.add("1G1R/b.ore", &discs[1], &[]);
+    // The walk takes the file's name for these and reads nothing else
+    std::fs::write(library.root.join("notes.txt"), b"not an ore").unwrap();
+
+    let mut walked = 0;
+    let recounted = ore_rs::recount(&library.store, &mut |n| walked += n).unwrap();
+    assert_eq!(recounted.games, 2);
+    // One call per ORE whose header it read: the calls add up to the
+    // number of OREs beneath the store's parent, and to nothing else
+    assert_eq!(walked, 2);
 }
 
 #[test]
@@ -571,7 +588,7 @@ fn a_corrupt_game_in_the_trash_does_not_stop_a_recount() {
     // The recount skips the corrupt file, counts the one game the store
     // really has, and b's share stops being halved for a game in the Trash
     assert_eq!(
-        ore_rs::recount(&library.store).unwrap(),
+        ore_rs::recount(&library.store, &mut |_| {}).unwrap(),
         ore_rs::Recounted {
             games: 1,
             unreadable: 1

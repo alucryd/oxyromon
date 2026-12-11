@@ -59,19 +59,23 @@ async fn a_rename_copies_every_block_as_it_is() {
     let directory = TempDir::new().unwrap();
     let path = fixture(directory.path());
     let before = open_sevenzip(&path).unwrap().pack_sizes().to_vec();
+    let bar = ProgressBar::new(0);
 
-    rename(&path, "b", "renamed/b").await.unwrap();
+    rename(&path, "b", "renamed/b", &bar).await.unwrap();
 
     assert_eq!(entries(&path), named(&["a", "renamed/b", "c", "d"]));
     assert_eq!(open_sevenzip(&path).unwrap().pack_sizes(), before);
+    // the bar counted the bytes of the four entries the rename kept
+    assert_eq!(bar.position(), 4 * content("a").len() as u64);
 }
 
 #[tokio::test]
 async fn a_delete_from_a_solid_block_encodes_what_it_leaves() {
     let directory = TempDir::new().unwrap();
     let path = fixture(directory.path());
+    let bar = ProgressBar::new(0);
 
-    delete(&path, "b").await.unwrap();
+    delete(&path, "b", &bar).await.unwrap();
 
     assert_eq!(entries(&path), named(&["a", "c", "d"]));
     let archive = open_sevenzip(&path).unwrap();
@@ -79,6 +83,8 @@ async fn a_delete_from_a_solid_block_encodes_what_it_leaves() {
     assert_eq!(archive.blocks.len(), 2);
     // Nothing is left behind next to the archive.
     assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    // the bar counted the bytes of the three entries the delete kept
+    assert_eq!(bar.position(), 3 * content("a").len() as u64);
 }
 
 #[tokio::test]
@@ -86,11 +92,14 @@ async fn a_delete_of_a_whole_block_drops_just_it() {
     let directory = TempDir::new().unwrap();
     let path = fixture(directory.path());
     let solid = open_sevenzip(&path).unwrap().pack_sizes()[0];
+    let bar = ProgressBar::new(0);
 
-    delete(&path, "d").await.unwrap();
+    delete(&path, "d", &bar).await.unwrap();
 
     assert_eq!(entries(&path), named(&["a", "b", "c"]));
     assert_eq!(open_sevenzip(&path).unwrap().pack_sizes(), [solid]);
+    // the bar counted the bytes of the three entries the delete kept
+    assert_eq!(bar.position(), 3 * content("a").len() as u64);
 }
 
 #[tokio::test]
@@ -98,6 +107,7 @@ async fn deleting_the_last_entry_removes_the_archive() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("single.7z");
     std::fs::write(directory.path().join("e"), content("e")).unwrap();
+    let create_bar = ProgressBar::new(0);
     create(
         &path,
         directory.path(),
@@ -105,13 +115,19 @@ async fn deleting_the_last_entry_removes_the_archive() {
         &ArchiveType::Sevenzip,
         &ArchiveCompression::Default,
         false,
+        &create_bar,
     )
     .await
     .unwrap();
+    // creating counted the input file whole
+    assert_eq!(create_bar.position(), content("e").len() as u64);
 
-    delete(&path, "e").await.unwrap();
+    let bar = ProgressBar::new(0);
+    delete(&path, "e", &bar).await.unwrap();
 
     assert!(!path.exists());
+    // nothing is kept, so the bar had nothing to count
+    assert_eq!(bar.position(), 0);
 }
 
 #[tokio::test]
@@ -120,6 +136,7 @@ async fn an_append_keeps_what_was_there() {
     let path = fixture(directory.path());
     let before = open_sevenzip(&path).unwrap().pack_sizes().to_vec();
     std::fs::write(directory.path().join("e"), content("e")).unwrap();
+    let bar = ProgressBar::new(0);
 
     create(
         &path,
@@ -128,12 +145,15 @@ async fn an_append_keeps_what_was_there() {
         &ArchiveType::Sevenzip,
         &ArchiveCompression::Lzma2(1),
         false,
+        &bar,
     )
     .await
     .unwrap();
 
     assert_eq!(entries(&path), named(&["a", "b", "c", "d", "e"]));
     assert_eq!(open_sevenzip(&path).unwrap().pack_sizes()[..2], before);
+    // the bar counted the four kept entries and the appended one's bytes
+    assert_eq!(bar.position(), 5 * content("a").len() as u64);
 }
 
 #[tokio::test]
@@ -141,8 +161,11 @@ async fn an_entry_is_extracted_from_the_middle_of_a_solid_block() {
     let directory = TempDir::new().unwrap();
     let path = fixture(directory.path());
     let out = TempDir::new().unwrap();
+    let bar = ProgressBar::new(0);
 
-    extract(&path, "b", out.path()).await.unwrap();
+    extract(&path, "b", out.path(), &bar).await.unwrap();
 
     assert_eq!(std::fs::read(out.path().join("b")).unwrap(), content("b"));
+    // the bar counted the entry's decompressed bytes
+    assert_eq!(bar.position(), content("b").len() as u64);
 }

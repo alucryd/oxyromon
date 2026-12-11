@@ -1031,9 +1031,11 @@ pub async fn recount_store(progress_bar: &ProgressBar, store: &Path) -> Result<b
         return Ok(false);
     }
     let path = store.to_path_buf();
-    let recounted = run_blocking(progress_bar, 0, move |_| ore_rs::recount(&path))
-        .await
-        .with_context(|| format!("Failed to recount \"{}\"", store.display()))?;
+    let recounted = run_blocking_count(progress_bar, move |progress| {
+        ore_rs::recount(&path, progress).map_err(anyhow::Error::from)
+    })
+    .await
+    .with_context(|| format!("Failed to recount \"{}\"", store.display()))?;
     remove_unused_store(progress_bar, store, recounted).await
 }
 
@@ -1342,38 +1344,73 @@ pub async fn sync_store(
         .iter()
         .map(|(path, _)| path.metadata().map(|metadata| metadata.len()))
         .sum::<std::io::Result<u64>>()?;
-    run_blocking(progress_bar, size, move |progress| -> ore_rs::Result<()> {
-        if !store_on {
+    if !store_on {
+        run_blocking(progress_bar, size, move |progress| -> ore_rs::Result<()> {
             for (path, options) in &moving {
                 ore_rs::detach(path, path, options, progress)?;
             }
-            return Ok(());
+            Ok(())
+        })
+        .await
+        .context("Failed to sync the system's ORE store")?;
+        stop_action(progress_bar);
+        return Ok(());
+    }
+    // Attach into a run's or a game's batch, and commit it as a step of its
+    // own: sealing and parity are work the bar can count, and
+    // `StoreBatch::commit` reports it scaled to the batch's `unsealed`, as
+    // `StoreSink::commit` runs it.
+    let mut batch: Option<StoreBatch> = None;
+    for (path, options) in &moving {
+        let length = path.metadata()?.len();
+        let (path, options, store) = (path.clone(), options.clone(), store.clone());
+        let (opened, result) = run_blocking(
+            progress_bar,
+            length,
+            move |progress| -> ore_rs::Result<(StoreBatch, ore_rs::Result<()>)> {
+                let mut opened = match batch {
+                    Some(opened) => opened,
+                    None => StoreBatch::open(&store, &options)?,
+                };
+                // Over itself, landing once the batch is committed
+                let result = opened.attach(&path, &path, &options, progress).map(|_| ());
+                Ok((opened, result))
+            },
+        )
+        .await
+        .context("Failed to sync the system's ORE store")?;
+        batch = Some(opened);
+        result?;
+        if per_game {
+            commit_batch(progress_bar, batch.take().unwrap()).await?;
         }
-        let mut batch: Option<StoreBatch> = None;
-        for (path, options) in &moving {
-            let open = match &mut batch {
-                Some(open) => open,
-                None => batch.insert(StoreBatch::open(&store, options)?),
-            };
-            // Over itself, landing once the batch is committed
-            open.attach(path, path, options, progress)?;
-            if per_game {
-                batch.take().unwrap().commit(&mut |_| {})?;
-            }
-        }
-        if let Some(batch) = batch {
-            batch.commit(&mut |_| {})?;
-        }
-        // The run before this one may have taken OREs out of the store and
-        // back in, a standalone written over the path a thin one had: the
-        // copy it replaced keeps references no batch can give back. One
-        // recount makes the sizes true from now, not from the next check.
-        ore_rs::recount(&store)?;
-        Ok(())
+    }
+    if let Some(opened) = batch {
+        commit_batch(progress_bar, opened).await?;
+    }
+    // The run before this one may have taken OREs out of the store and
+    // back in, a standalone written over the path a thin one had: the
+    // copy it replaced keeps references no batch can give back. One
+    // recount makes the sizes true from now, not from the next check.
+    let recounted = store.clone();
+    run_blocking_count(progress_bar, move |progress| {
+        ore_rs::recount(&recounted, progress).map_err(anyhow::Error::from)
     })
     .await
-    .context("Failed to sync the system's ORE store")?;
+    .context("Failed to recount the system's ORE store")?;
     stop_action(progress_bar);
+    Ok(())
+}
+
+/// Seal what the batch left open and write its parity, on a bytes bar of
+/// what it has yet to seal: [`StoreBatch::commit`] reports that work
+/// itself, scaled to the batch's `unsealed()`.
+async fn commit_batch(progress_bar: &ProgressBar, batch: StoreBatch) -> Result<()> {
+    run_blocking(progress_bar, batch.unsealed(), move |progress| {
+        batch.commit(progress).map(|_| ())
+    })
+    .await
+    .context("Failed to commit the system's ORE store")?;
     Ok(())
 }
 
@@ -1394,7 +1431,10 @@ pub async fn check_store(progress_bar: &ProgressBar, store: &Path) -> Result<()>
             // by them. A store with groups past repair is not recounted: its
             // unreadable games would fail the count for a worse message.
             let recounted = if checked.lost_groups == 0 {
-                Some(ore_rs::recount(&path)?)
+                // The walk is the tail of the check, whose bar counts the
+                // store's bytes: its counts would inflate that bar, so the
+                // recount feeds nothing and the byte bar rests at its end
+                Some(ore_rs::recount(&path, &mut |_| {})?)
             } else {
                 None
             };
