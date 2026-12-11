@@ -247,7 +247,7 @@ pub async fn fetch_library_stats(notifier: Notifier) -> LibraryStats {
         #[serde(rename = "libraryStats")]
         stats: LibraryStats,
     }
-    let query = "{ libraryStats { systems games gamesComplete gamesIncomplete roms romfiles totalOriginalSize oneRegionOriginalSize totalActualSize oneRegionActualSize storeDedupSaved storeParityCost } }";
+    let query = "{ libraryStats { systems games gamesComplete gamesIncomplete gamesIgnored roms romfiles patches totalOriginalSize oneRegionOriginalSize totalActualSize oneRegionActualSize storeDedupSaved storeParityCost } }";
     match graphql::<Data>(query, Value::Null).await {
         Ok(data) => data.stats,
         Err(e) => {

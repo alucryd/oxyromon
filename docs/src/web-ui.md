@@ -7,7 +7,7 @@ From there you can browse systems, games and ROM files, see each system's comple
   <img src="https://github.com/alucryd/oxyromon/raw/master/resources/web.png" alt="the web UI" width="100%">
 </p>
 
-The Library card sums up the whole collection in three columns: how many systems, games, ROMs and ROM files it holds; how many games are complete, incomplete and wanted, with a progress bar; and its sizes, each as the DATs declare it → as it weighs on disk, what conversion saved, and, once an [ORE store](ore.md) exists, what its deduplication saves and its parity costs.
+The Library card sums up the whole collection in three columns: how many systems, games, ROMs, ROM files and patches it holds; how many games are complete, incomplete, wanted and ignored, with a progress bar; and its sizes, each as the DATs declare it → as it weighs on disk, what conversion saved, and, once an [ORE store](ore.md) exists, its dedup savings and its parity cost.
 A system's own figures are in its info dialog, opened from its row's menu.
 
 Weighing [ORE](ore.md) files means reading their headers and their store's index, so the first time the server weighs the library after it starts can take a while on a large one.

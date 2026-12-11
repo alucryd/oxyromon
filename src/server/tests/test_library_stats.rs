@@ -7,7 +7,7 @@ use crate::config::{set_bool, set_string};
 use crate::test_support::TestEnv;
 
 /// Verbatim from `frontend/src/api.rs::fetch_library_stats`.
-const QUERY: &str = "{ libraryStats { systems games gamesComplete gamesIncomplete roms romfiles totalOriginalSize oneRegionOriginalSize totalActualSize oneRegionActualSize storeDedupSaved storeParityCost } }";
+const QUERY: &str = "{ libraryStats { systems games gamesComplete gamesIncomplete gamesIgnored roms romfiles patches totalOriginalSize oneRegionOriginalSize totalActualSize oneRegionActualSize storeDedupSaved storeParityCost } }";
 
 async fn library_stats(env: &TestEnv) -> serde_json::Value {
     let (sse_tx, _) = broadcast::channel::<SseMessage>(100);
@@ -39,6 +39,8 @@ async fn test() {
     assert_eq!(stats["gamesIncomplete"].as_i64().unwrap(), 0);
     assert_eq!(stats["roms"].as_i64().unwrap(), 1);
     assert_eq!(stats["romfiles"].as_i64().unwrap(), 1);
+    assert_eq!(stats["gamesIgnored"].as_i64().unwrap(), 0);
+    assert_eq!(stats["patches"].as_i64().unwrap(), 0);
     assert_eq!(stats["totalOriginalSize"].as_i64().unwrap(), declared);
     assert_eq!(stats["totalActualSize"].as_i64().unwrap(), declared);
     assert!(stats["storeDedupSaved"].is_null());
