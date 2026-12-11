@@ -4,6 +4,7 @@ pub use super::*;
 
 mod test_archive_romfile_headered_zip;
 mod test_archive_romfile_streams_zip;
+mod test_copy_files_between_archives_counts_bytes;
 mod test_extract_rejects_unsafe_paths;
 mod test_hash_cache_avoids_reextraction;
 mod test_hash_zip_entries_corrupt;

@@ -65,7 +65,8 @@ async fn test() {
         writer.finish().unwrap();
     }
 
-    let all = hash_zip_entries(&zip_path, None).await.unwrap();
+    let bar = ProgressBar::new(0);
+    let all = hash_zip_entries(&bar, None, &zip_path, None).await.unwrap();
     assert_eq!(
         all,
         vec![
@@ -79,6 +80,8 @@ async fn test() {
     // A subset comes back in archive order, once per name, without the
     // absent names and the directory
     let subset = hash_zip_entries(
+        &bar,
+        None,
         &zip_path,
         Some(&[
             "empty.rom",
@@ -91,4 +94,6 @@ async fn test() {
     .await
     .unwrap();
     assert_eq!(subset, vec![all[1].clone(), all[3].clone()]);
+    // the bar counted the decompressed bytes of exactly those members
+    assert_eq!(bar.position(), all[1].size + all[3].size);
 }

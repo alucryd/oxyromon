@@ -1031,16 +1031,21 @@ fn lock(dir: &Path) -> Result<File> {
 /// where a game finds its store from. A game that cannot be read fails,
 /// unless `skip_unreadable`: a file whose ORE cannot be parsed then gives
 /// no ids and no error, so it contributes nothing and the walk goes on.
+///
+/// `progress` is called once for every ORE whose header is read, the
+/// unreadable ones included: what it adds up to is only known at the last.
 fn for_each_game(
     store: &Path,
     uuid: &[u8; 16],
     mut unreadable: Option<&mut u64>,
+    progress: &mut dyn FnMut(u64),
     f: &mut dyn FnMut(&Path, Vec<u64>) -> Result<()>,
 ) -> Result<()> {
     fn beneath(
         dir: &Path,
         uuid: &[u8; 16],
         unreadable: &mut Option<&mut u64>,
+        progress: &mut dyn FnMut(u64),
         depth: u32,
         f: &mut dyn FnMut(&Path, Vec<u64>) -> Result<()>,
     ) -> Result<()> {
@@ -1049,7 +1054,7 @@ fn for_each_game(
             if path.is_dir() {
                 // Links may loop
                 if depth < 32 && path.file_name().is_some_and(|name| name != STORE_DIR) {
-                    beneath(&path, uuid, unreadable, depth + 1, f)?;
+                    beneath(&path, uuid, unreadable, progress, depth + 1, f)?;
                 }
                 continue;
             }
@@ -1059,6 +1064,7 @@ fn for_each_game(
             if !ore || !is_ore(&path)? {
                 continue;
             }
+            progress(1);
             let named = |error| Error::Corrupt(format!("{}: {error}", path.display()));
             let reader = match (Reader::inspect(&path), unreadable.as_deref_mut()) {
                 (Ok(reader), _) => reader,
@@ -1079,6 +1085,7 @@ fn for_each_game(
         store.parent().unwrap_or(&store),
         uuid,
         &mut unreadable,
+        progress,
         0,
         f,
     )
@@ -1313,7 +1320,7 @@ pub fn check_store(
             .iter()
             .flat_map(|&number| chunks[number].iter().map(|&id| id as u64))
             .collect();
-        for_each_game(store, &index.uuid, None, &mut |path, used| {
+        for_each_game(store, &index.uuid, None, &mut |_| {}, &mut |path, used| {
             if used.iter().any(|id| ids.contains(id)) {
                 checked.lost_games.push(path.to_path_buf());
             }

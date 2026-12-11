@@ -208,7 +208,13 @@ pub(super) async fn import_archive_in_place(
         );
         return Ok((system_ids, game_ids));
     }
-    let entries = hash_zip_entries(&romfile.path, None).await?;
+    let entries = hash_zip_entries(
+        progress_bar,
+        Some(&format!("Hashing \"{}\"", romfile.path.display())),
+        &romfile.path,
+        None,
+    )
+    .await?;
 
     let mut direct_matches_by_rom: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut fallback_matches_by_rom: HashMap<usize, Vec<usize>> = HashMap::new();

@@ -364,29 +364,39 @@ impl StoreWriter {
     /// its store from. Returns how many games there are. An ORE that
     /// cannot be read fails, unless `unreadable` is given, which counts it
     /// there and only the games it can read.
-    fn recount(&mut self, unreadable: Option<&mut u64>) -> Result<u64> {
+    fn recount(
+        &mut self,
+        unreadable: Option<&mut u64>,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<u64> {
         let chunks = &mut self.index.chunks;
         for chunk in chunks.iter_mut() {
             chunk.refs = 0;
         }
         let mut games = 0;
-        for_each_game(&self.dir, &self.index.uuid, unreadable, &mut |path, ids| {
-            for id in ids {
-                match chunks.get_mut(id as usize) {
-                    Some(chunk) if chunk.group != NOWHERE => {
-                        chunk.refs = chunk.refs.saturating_add(1)
-                    }
-                    _ => {
-                        return Err(Error::Corrupt(format!(
-                            "{}: chunk {id} is not in its store",
-                            path.display()
-                        )));
+        for_each_game(
+            &self.dir,
+            &self.index.uuid,
+            unreadable,
+            progress,
+            &mut |path, ids| {
+                for id in ids {
+                    match chunks.get_mut(id as usize) {
+                        Some(chunk) if chunk.group != NOWHERE => {
+                            chunk.refs = chunk.refs.saturating_add(1)
+                        }
+                        _ => {
+                            return Err(Error::Corrupt(format!(
+                                "{}: chunk {id} is not in its store",
+                                path.display()
+                            )));
+                        }
                     }
                 }
-            }
-            games += 1;
-            Ok(())
-        })?;
+                games += 1;
+                Ok(())
+            },
+        )?;
         Ok(games)
     }
 
@@ -649,7 +659,7 @@ pub fn compact(
     // It copies the small segments itself
     writer.fold = false;
     let before = writer.index.size();
-    let games = writer.recount(None)?;
+    let games = writer.recount(None, &mut |_| {})?;
     writer.compact_segments(threshold, recompress, progress)?;
     let after = writer.index.size();
     // The index first, so it never lists a segment gone, then the
@@ -676,13 +686,17 @@ pub fn compact(
 /// that follows must not sink every check, sync and purge after it. A
 /// readable game that names a chunk the store lacks still fails it, as
 /// in a compaction.
-pub fn recount(store: &Path) -> Result<Recounted> {
+///
+/// `progress` is called once for every ORE whose header it reads beneath
+/// the store's parent, the unreadable ones included: how many that is is
+/// only known at the last, so a bar fed by it counts without a length.
+pub fn recount(store: &Path, progress: &mut dyn FnMut(u64)) -> Result<Recounted> {
     let mut writer = StoreWriter::open(store, Codec::Zstd, 1 << 20)?;
     // Nothing is written, so the last segment is not folded either
     writer.fold = false;
     let before: Vec<u32> = writer.index.chunks.iter().map(|chunk| chunk.refs).collect();
     let mut unreadable = 0;
-    let games = writer.recount(Some(&mut unreadable))?;
+    let games = writer.recount(Some(&mut unreadable), progress)?;
     let changed = writer
         .index
         .chunks
