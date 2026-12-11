@@ -400,7 +400,7 @@ pub unsafe extern "C" fn smelt_open_io(
     out: *mut *mut Ingot,
 ) -> SmeltErr {
     guard(|| {
-        if io.is_null() || out.is_null() {
+        if io.is_null() {
             return fail(SmeltErrArgument, "a NULL argument");
         }
         let io = unsafe { &*io };
@@ -414,6 +414,9 @@ pub unsafe extern "C" fn smelt_open_io(
             },
             lock: Mutex::new(()),
         });
+        if out.is_null() {
+            return fail(SmeltErrArgument, "a NULL argument");
+        }
         if io.read.is_none() || io.size.is_none() {
             return fail(SmeltErrArgument, "a NULL read or size callback");
         }
