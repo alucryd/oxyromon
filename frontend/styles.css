@@ -357,6 +357,18 @@
   /* `align-items` centres the two lines as blocks; a label long enough to wrap
      — "Total Size (Original)" — still needs its own lines centred within its
      block, which is what the tiles were missing. */
+  /* The library card: three short columns of rows, side by side when the
+     page is wide enough. */
+  .library-stats {
+    --min-column-size: 16rem;
+    padding: var(--wa-space-s) var(--wa-space-m);
+  }
+
+  .library-completion {
+    --track-height: var(--wa-space-2xs);
+    margin-block: var(--wa-space-2xs);
+  }
+
   .stat-tile {
     align-items: center;
     text-align: center;
