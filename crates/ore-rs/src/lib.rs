@@ -123,9 +123,9 @@ pub use reader::{
     decompress, game_sizes, is_ore, ore_weights, savings, shares,
 };
 pub use source::{Source, StoreFiles};
-pub use store::Index;
 #[cfg(feature = "write")]
 pub use store::{Compacted, Recounted, compact, create_store, recount, set_parity};
+pub use store::{Index, IndexStamp, index_stamp};
 pub use store::{STORE_DIR, StoreChecked, StoreOptions, check_store, find_store, store_size};
 pub use store::{StoreStats, store_stats};
 pub use wiiu_tree::TreeEntry;

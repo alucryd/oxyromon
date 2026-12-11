@@ -31,6 +31,7 @@ mod test_queries;
 mod test_safe_filename;
 mod test_server;
 mod test_store_index;
+mod test_store_index_rewritten_mid_request;
 mod test_upload_dat;
 mod test_uploads;
 mod test_url_filename;
