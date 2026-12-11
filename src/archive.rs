@@ -1410,33 +1410,34 @@ where
 {
     let archive = open_sevenzip(path)?;
     let mut source = File::open(path)?;
-    // the sizes come from the directory: the bytes of the entries the
-    // rewrite moves, block by block, plus what `add` will write
-    let block_sizes: Vec<u64> = (0..archive.blocks.len())
-        .map(|block| {
-            archive
-                .files
-                .iter()
-                .zip(&archive.stream_map.file_block_index)
-                .filter(|(_, index)| **index == Some(block))
-                .filter(|(entry, _)| map(&entry.name).is_some())
-                .map(|(entry, _)| entry.size)
-                .sum()
-        })
-        .collect();
-    let loose: u64 = archive
+    // One scan decides what the rewrite keeps, block by block, and what it
+    // adds up to: the bar and the writing below consume the same plan, so
+    // the two cannot disagree. `add`'s bytes are counted up front.
+    let mut block_entries: Vec<Vec<(&ArchiveEntry, Option<String>)>> =
+        (0..archive.blocks.len()).map(|_| Vec::new()).collect();
+    let mut loose: Vec<(&ArchiveEntry, String)> = Vec::new();
+    let mut length = added;
+    for (entry, block) in archive
         .files
         .iter()
         .zip(&archive.stream_map.file_block_index)
-        .filter(|(_, index)| index.is_none())
-        .filter(|(entry, _)| map(&entry.name).is_some())
-        .map(|(entry, _)| entry.size)
-        .sum();
-    bytes_bar(
-        progress_bar,
-        block_sizes.iter().sum::<u64>() + loose + added,
-        None,
-    );
+    {
+        let name = map(&entry.name);
+        match (block, name) {
+            (Some(block), name) => {
+                if name.is_some() {
+                    length += entry.size;
+                }
+                block_entries[*block].push((entry, name));
+            }
+            (None, Some(name)) => {
+                length += entry.size;
+                loose.push((entry, name));
+            }
+            (None, None) => {}
+        }
+    }
+    bytes_bar(progress_bar, length, None);
     let temporary = temporary_path(path);
     let mut writer = ArchiveWriter::create(&temporary)
         .with_context(|| format!("Failed to create \"{}\"", temporary.display()))?;
@@ -1447,43 +1448,34 @@ where
     }));
 
     let mut kept = 0;
-    for (block, &block_bytes) in (0..archive.blocks.len()).zip(&block_sizes) {
-        let names: Vec<(&ArchiveEntry, Option<String>)> = archive
-            .files
+    for (block, entries) in block_entries.iter().enumerate() {
+        let (kept_here, bytes) = entries
             .iter()
-            .zip(&archive.stream_map.file_block_index)
-            .filter(|(_, index)| **index == Some(block))
-            .map(|(entry, _)| (entry, map(&entry.name)))
-            .collect();
-        let kept_here = names.iter().filter(|(_, name)| name.is_some()).count();
+            .filter(|(_, name)| name.is_some())
+            .fold((0, 0), |(count, bytes), (entry, _)| {
+                (count + 1, bytes + entry.size)
+            });
         kept += kept_here;
-        if kept_here == names.len() {
+        if kept_here == entries.len() {
             writer.push_raw_block(&archive, block, &mut source, |entry| {
                 map(&entry.name).unwrap_or_default()
             })?;
         } else if kept_here > 0 {
             reencode(&archive, block, &mut source, &mut writer, &map, path)?;
         }
-        progress_bar.inc(block_bytes);
+        progress_bar.inc(bytes);
     }
     // Directories and empty files belong to no block.
-    for (entry, _) in archive
-        .files
-        .iter()
-        .zip(&archive.stream_map.file_block_index)
-        .filter(|(_, index)| index.is_none())
-    {
-        if let Some(name) = map(&entry.name) {
-            writer.push_archive_entry::<&[u8]>(
-                ArchiveEntry {
-                    name,
-                    ..entry.clone()
-                },
-                None,
-            )?;
-            kept += 1;
-            progress_bar.inc(entry.size);
-        }
+    for (entry, name) in loose {
+        writer.push_archive_entry::<&[u8]>(
+            ArchiveEntry {
+                name,
+                ..entry.clone()
+            },
+            None,
+        )?;
+        kept += 1;
+        progress_bar.inc(entry.size);
     }
 
     kept += add(&mut writer, &mut |n| progress_bar.inc(n))?;

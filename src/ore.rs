@@ -1340,11 +1340,11 @@ pub async fn sync_store(
             store.display()
         ),
     );
-    let size = moving
-        .iter()
-        .map(|(path, _)| path.metadata().map(|metadata| metadata.len()))
-        .sum::<std::io::Result<u64>>()?;
     if !store_on {
+        let size = moving
+            .iter()
+            .map(|(path, _)| path.metadata().map(|metadata| metadata.len()))
+            .sum::<std::io::Result<u64>>()?;
         run_blocking(progress_bar, size, move |progress| -> ore_rs::Result<()> {
             for (path, options) in &moving {
                 ore_rs::detach(path, path, options, progress)?;
@@ -1380,7 +1380,7 @@ pub async fn sync_store(
         .await
         .context("Failed to sync the system's ORE store")?;
         batch = Some(opened);
-        result?;
+        result.context("Failed to sync the system's ORE store")?;
         if per_game {
             commit_batch(progress_bar, batch.take().unwrap()).await?;
         }
