@@ -246,11 +246,11 @@ impl StoreWriter {
         let mut raw = Vec::with_capacity(groups.len());
         for g in groups {
             let at = &self.index.groups[g];
-            if read_group(&file, at.offset, at.envelope_len(), &at.group).is_err() {
+            if read_group(&*file, at.offset, at.envelope_len(), &at.group).is_err() {
                 return Ok(None);
             }
             let mut bytes = vec![0; (at.envelope_len() + at.group.stored_len) as usize];
-            io::read_exact_at(&file, &mut bytes, at.offset)?;
+            read_exact_at(&*file, &mut bytes, at.offset)?;
             raw.push((g, bytes));
         }
         Ok(Some((last.number, raw)))
@@ -522,7 +522,7 @@ impl StoreWriter {
                 // recompression to pack as a batch would
                 self.write(true)?;
                 let mut raw = vec![0; (envelope_len + group.stored_len) as usize];
-                io::read_exact_at(file, &mut raw, offset)?;
+                read_exact_at(&**file, &mut raw, offset)?;
                 let (envelope, stored) = raw.split_at(envelope_len as usize);
                 self.append(envelope, stored, group)?;
                 for id in live {
@@ -537,7 +537,7 @@ impl StoreWriter {
                 self.write(true)?;
                 self.packer.set_codec(codec);
             }
-            let data = read_group(file, offset, envelope_len, &group)?;
+            let data = read_group(&**file, offset, envelope_len, &group)?;
             for id in live {
                 let chunk = self.index.chunks[id as usize];
                 let (from, len) = (chunk.offset as usize, chunk.len as usize);

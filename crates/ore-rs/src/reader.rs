@@ -23,7 +23,7 @@ use super::pack::{Cache, decode_group, read_group};
 use super::precache::{BATCH_BYTES, BATCH_PAUSE, Progress, Run as PrecacheRun, Warm};
 use super::ps3::disc::{Crypt, Region};
 use super::ps3::pkg;
-use super::source::{Source, read_exact_at};
+use super::source::{Source, StoreFiles, read_exact_at};
 use super::store::{Index, NOWHERE, StoreReader, find_store, hex};
 use super::wii::{
     self, BLOCK_DATA_SIZE, BLOCK_TOTAL_SIZE, BLOCKS_PER_GROUP, BlockData, GROUP_DATA_SIZE,
@@ -479,23 +479,51 @@ impl Reader {
 
     /// [`Reader::open_opts`] reading through `source` rather than a path:
     /// a frontend that reaches its files through a VFS of its own. A thin
-    /// ORE has no folder to find its store from, so only a standalone one
-    /// opens this way; a thin one fails as its store would be missing.
+    /// ORE has no folder to find its store from: `store` opens its
+    /// store's files, the nearest `.ore-store` up from it as the frontend
+    /// sees it, and without one a thin ORE fails as its store would be
+    /// missing.
     pub fn open_source(
         source: Arc<dyn Source>,
+        store: Option<Arc<dyn StoreFiles>>,
         cache_bytes: usize,
         read_ahead: u32,
         precache: bool,
     ) -> Result<Self> {
         let mut reader = Self::inspect_source(source, cache_bytes)?;
         if let Some(uuid) = reader.store_uuid() {
-            return Err(Error::Io(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                format!(
-                    "needs the ORE store {}, which is not reached through a VFS",
-                    hex(&uuid)
-                ),
-            )));
+            let missing = || {
+                Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!(
+                        "needs the ORE store {}, which the VFS does not open",
+                        hex(&uuid)
+                    ),
+                ))
+            };
+            let store = store.ok_or_else(missing)?;
+            let index =
+                match Index::load_from(&*store, &reader.store_ids(&uuid).unwrap_or_default()) {
+                    Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                        return Err(missing());
+                    }
+                    index => index?,
+                };
+            if index.uuid != uuid {
+                return Err(Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!(
+                        "needs the ORE store {}, not the one the VFS opens",
+                        hex(&uuid)
+                    ),
+                )));
+            }
+            reader.attach_store(StoreReader::opened(
+                PathBuf::from(super::store::STORE_DIR),
+                store,
+                Arc::new(index),
+                cache_bytes,
+            ))?;
         }
         reader.finish_open(read_ahead, precache);
         Ok(reader)
@@ -1851,7 +1879,7 @@ impl Reader {
                     break;
                 };
                 let mut bytes = vec![0u8; (end - start) as usize];
-                if io::read_exact_at(&file, &mut bytes, start).is_err() {
+                if read_exact_at(&*file, &mut bytes, start).is_err() {
                     break;
                 }
                 // A compaction retires the store's warm: the plan is of
