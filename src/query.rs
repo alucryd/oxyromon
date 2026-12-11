@@ -91,32 +91,27 @@ async fn store_savings_of(ctx: &Context<'_>, system_id: i64) -> Option<ore_rs::S
         return store.savings(system_id).await;
     }
     let paths = system_paths(pool, system_id, false).await.ok()?;
-    crate::ore::store_savings_loaded(paths.into_iter().map(|(path, _)| path).collect(), None).await
+    crate::ore::store_savings_loaded(paths, None).await
 }
 
-/// What the files of `romfiles` weigh, a thin ORE's its share of its store,
-/// the system's store index asked of the request's loader first so one read
+/// What the files at `paths` weigh, a thin ORE's its share of its store,
+/// the system's store index asked of the request's loader so one read
 /// serves every share: [`actual_size_loaded`] for a game instead of a system.
-async fn romfiles_size_loaded(
+async fn paths_size_loaded(
     ctx: &Context<'_>,
     system_id: i64,
-    romfiles: Vec<Romfile>,
+    paths: Vec<(PathBuf, u64)>,
 ) -> Result<i64> {
-    let pool = ctx.data_unchecked::<SqlitePool>();
     let store = ctx
         .data_unchecked::<DataLoader<StoreIndexLoader>>()
         .load_one(system_id)
         .await
         .ok()
         .flatten();
-    let paths = {
-        let mut connection = pool.acquire().await?;
-        crate::ore::resolve_romfiles(&mut connection, &romfiles).await
-    };
     Ok(crate::ore::actual_size_loaded(paths, store).await? as i64)
 }
 
-/// What the OREs of `romfiles` weigh in full: each one's own bytes, its
+/// What the OREs among `paths` weigh in full: each one's own bytes, its
 /// share of its store, and what it would weigh detached, summed. The
 /// request's loader answers for the system's own store; one beneath a
 /// directory the preload never heard of — a grouped subsystem moved, a
@@ -127,24 +122,17 @@ async fn romfiles_size_loaded(
 async fn game_ore_sizes(
     ctx: &Context<'_>,
     system_id: i64,
-    romfiles: &[Romfile],
+    paths: &[(PathBuf, u64)],
 ) -> Result<Option<(i64, i64, i64)>> {
-    let pool = ctx.data_unchecked::<SqlitePool>();
-    let mut connection = pool.acquire().await?;
-    let mut rom_directories = crate::common::RomDirectories::default();
-    let mut paths: Vec<PathBuf> = Vec::new();
-    for romfile in romfiles.iter().filter(|romfile| {
-        Path::new(&romfile.path)
-            .extension()
-            .is_some_and(|extension| extension == ORE_EXTENSION)
-    }) {
-        paths.push(
-            rom_directories
-                .resolve(&mut connection, romfile.system_id, &romfile.path)
-                .await,
-        );
-    }
-    drop(connection);
+    let paths: Vec<PathBuf> = paths
+        .iter()
+        .map(|(path, _)| path)
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == ORE_EXTENSION)
+        })
+        .cloned()
+        .collect();
     if paths.is_empty() {
         return Ok(None);
     }
@@ -538,11 +526,13 @@ impl StoreIndex {
             let paths = paths.clone();
             spawn_blocking(move || {
                 let stamp = ore_rs::index_stamp(&store);
+                // the files are stat'ed before the cache is locked, so a
+                // concurrent request waits on lookups, not on the disk
+                let files: Vec<_> = paths.iter().map(|path| file_stamp(path)).collect();
                 let weighed = WEIGHED.lock().unwrap_or_else(PoisonError::into_inner);
                 let mut found = vec![None; paths.len()];
                 let mut missing = Vec::new();
-                for (i, path) in paths.iter().enumerate() {
-                    let file = file_stamp(path);
+                for (i, (path, file)) in paths.iter().zip(files).enumerate() {
                     match (stamp, file, weighed.get(path)) {
                         (Some(stamp), Some(file), Some(known))
                             if known.index == stamp && known.file == file =>
@@ -612,11 +602,7 @@ impl StoreIndex {
             .get_or_init(|| async {
                 let paths = system_paths(&self.pool, system_id, false).await.ok()?;
                 self.walks.fetch_add(1, Ordering::Relaxed);
-                crate::ore::store_savings_loaded(
-                    paths.into_iter().map(|(path, _)| path).collect(),
-                    Some(self.clone()),
-                )
-                .await
+                crate::ore::store_savings_loaded(paths, Some(self.clone())).await
             })
             .await
     }
@@ -882,11 +868,10 @@ impl QueryRoot {
             |(system_id, all, one_region)| {
                 let store = stores.get(&system_id).cloned();
                 async move {
-                    let paths = all.iter().map(|(path, _)| path.clone()).collect();
                     let (total, one_region, savings) = futures::join!(
-                        crate::ore::actual_size_loaded(all, store.clone()),
+                        crate::ore::actual_size_loaded(all.clone(), store.clone()),
                         crate::ore::actual_size_loaded(one_region, store.clone()),
-                        crate::ore::store_savings_loaded(paths, store),
+                        crate::ore::store_savings_loaded(all, store),
                     );
                     Ok::<_, Error>((total?, one_region?, savings))
                 }
@@ -923,38 +908,37 @@ impl QueryRoot {
     /// stats, is an extra an ordinary folder never shows.
     async fn system_store(&self, ctx: &Context<'_>, system_id: i64) -> Result<Option<StoreInfo>> {
         let pool = ctx.data_unchecked::<SqlitePool>();
-        let connection = &mut *pool.acquire().await?;
-        let Some(system) = find_system_by_id_opt(connection, system_id).await else {
-            return Ok(None);
-        };
-        let Ok(store) = crate::ore::system_store(connection, &system).await else {
-            return Ok(None);
-        };
-        if !store.is_dir() {
-            return Ok(None);
-        }
-        // Every system whose directory holds this store: the group
-        // `GROUP_SUBSYSTEMS` builds, this system named too. The directory
-        // walk is disk work, but a system's directory is one stat per
-        // system, and only the info modal asks.
-        let mut systems = Vec::new();
-        let mut shared = false;
-        for other in find_systems(connection).await {
-            if let Ok(other_store) = crate::ore::system_store(connection, &other).await
-                && other_store == store
-            {
-                shared |= other.id == system_id;
-                systems.push(other.name);
+        // What the database knows, on a connection given back before the
+        // store is read: its stats and the system's savings are disk work.
+        let (store, systems, shared) = {
+            let connection = &mut *pool.acquire().await?;
+            let Some(system) = find_system_by_id_opt(connection, system_id).await else {
+                return Ok(None);
+            };
+            let Ok(store) = crate::ore::system_store(connection, &system).await else {
+                return Ok(None);
+            };
+            if !store.is_dir() {
+                return Ok(None);
             }
-        }
+            // Every system whose directory holds this store: the group
+            // `GROUP_SUBSYSTEMS` builds, this system named too. The directory
+            // walk is disk work, but a system's directory is one stat per
+            // system, and only the info modal asks.
+            let mut systems = Vec::new();
+            let mut shared = false;
+            for other in find_systems(connection).await {
+                if let Ok(other_store) = crate::ore::system_store(connection, &other).await
+                    && other_store == store
+                {
+                    shared |= other.id == system_id;
+                    systems.push(other.name);
+                }
+            }
+            (store, systems, shared)
+        };
         let savings = if shared {
-            let romfiles = find_system_romfiles(connection, system_id, false).await?;
-            let paths = crate::ore::resolve_romfiles(connection, &romfiles).await;
-            crate::ore::store_savings_loaded(
-                paths.into_iter().map(|(path, _)| path).collect(),
-                None,
-            )
-            .await
+            store_savings_of(ctx, system_id).await
         } else {
             None
         };
@@ -990,18 +974,24 @@ impl QueryRoot {
     /// index served by the same request loader the sizes share.
     async fn game_sizes(&self, ctx: &Context<'_>, game_id: i64) -> Result<GameSizes> {
         let pool = ctx.data_unchecked::<SqlitePool>();
-        let connection = &mut *pool.acquire().await?;
-        let romfiles = find_romfiles_by_game_id(connection, game_id).await;
-        let original_size: i64 = sqlx::query_as::<_, (i64,)>(AssertSqlSafe(
-            "SELECT COALESCE(SUM(size), 0) FROM roms WHERE game_id = ?",
-        ))
-        .bind(game_id)
-        .fetch_one(&mut *connection)
-        .await
-        .map(|row| row.0)?;
-        let game = find_game_by_id(connection, game_id).await;
-        let actual_size = romfiles_size_loaded(ctx, game.system_id, romfiles.clone()).await?;
-        let ore = game_ore_sizes(ctx, game.system_id, &romfiles).await?;
+        // The connection goes back before any ORE or store index is read:
+        // a field holding one through those starves the pool.
+        let (original_size, system_id, paths) = {
+            let mut connection = pool.acquire().await?;
+            let romfiles = find_romfiles_by_game_id(&mut connection, game_id).await;
+            let original_size: i64 = sqlx::query_as::<_, (i64,)>(AssertSqlSafe(
+                "SELECT COALESCE(SUM(size), 0) FROM roms WHERE game_id = ?",
+            ))
+            .bind(game_id)
+            .fetch_one(&mut *connection)
+            .await
+            .map(|row| row.0)?;
+            let game = find_game_by_id(&mut connection, game_id).await;
+            let paths = crate::ore::resolve_romfiles(&mut connection, &romfiles).await;
+            (original_size, game.system_id, paths)
+        };
+        let actual_size = paths_size_loaded(ctx, system_id, paths.clone()).await?;
+        let ore = game_ore_sizes(ctx, system_id, &paths).await?;
         Ok(GameSizes {
             original_size,
             actual_size,

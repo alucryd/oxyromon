@@ -1066,21 +1066,21 @@ pub async fn store_savings(
     connection: &mut SqliteConnection,
     romfiles: &[Romfile],
 ) -> Option<ore_rs::Savings> {
-    let paths = resolve_romfiles(connection, romfiles)
-        .await
-        .into_iter()
-        .map(|(path, _)| path)
-        .collect();
-    store_savings_in(paths, weigh_from_disk).await
+    store_savings_in(
+        resolve_romfiles(connection, romfiles).await,
+        weigh_from_disk,
+    )
+    .await
 }
 
 /// The same savings, with the system's store index already in hand —
 /// asked of the request's loader by the field before it weighed anything,
-/// as [`actual_size_loaded`] does for the sizes. Takes the files' paths,
-/// resolved beforehand, so no connection is held while the OREs are read.
+/// as [`actual_size_loaded`] does for the sizes. Takes the files resolved
+/// beforehand, as [`resolve_romfiles`] gives them, so no connection is
+/// held while the OREs are read.
 #[cfg(feature = "server")]
 pub async fn store_savings_loaded(
-    paths: Vec<PathBuf>,
+    paths: Vec<(PathBuf, u64)>,
     store: Option<Arc<StoreIndex>>,
 ) -> Option<ore_rs::Savings> {
     store_savings_in(paths, |path, ores| async {
@@ -1097,7 +1097,7 @@ pub async fn store_savings_loaded(
 /// grouped subsystem beneath another directory's store counts its games
 /// into that store's numbers, and the index is read once per store.
 #[cfg(any(feature = "mcp", test))]
-async fn store_savings_in<F, Fut>(paths: Vec<PathBuf>, weigh: F) -> Option<ore_rs::Savings>
+async fn store_savings_in<F, Fut>(paths: Vec<(PathBuf, u64)>, weigh: F) -> Option<ore_rs::Savings>
 where
     F: Fn(PathBuf, Vec<PathBuf>) -> Fut,
     Fut: Future<Output = Option<Vec<Option<ore_rs::Sizes>>>>,
@@ -1106,7 +1106,7 @@ where
     // not an ORE, and what no store lies above, saves and pays nothing
     let ores = spawn_blocking(move || {
         let mut ores: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
-        for path in paths {
+        for (path, _) in paths {
             if path.extension().and_then(|extension| extension.to_str()) != Some(ORE_EXTENSION) {
                 continue;
             }
