@@ -2,6 +2,7 @@
 
 ## Changes
 
+- `index_stamp` tells which version of a store's index is on disk, by its length, mtime and inode, without reading it, so a caller can keep what it derived from an index, an ORE's sizes above all, until the index changes
 - A group is compressed in the background as soon as it closes, while the next ones fill, where the writer read a core's worth of groups and then compressed them all at once: compressing moves its progress steadily rather than in bursts, its longest pause on 256 MiB halved from 353 ms to 171 ms on 16 cores, and finishes sooner, 3.6 s rather than 5.0 s there; a writer on a rayon worker runs other work while it waits, so a one-thread pool does not wait on itself (#298)
 - Published as `oxyromon-rom-enclosure`, `ore-rs` being taken on crates.io; the library is still `ore_rs`
 - The cd, gcwii, ps3 and wiiu crates are copied into `src/` rather than reached outside the crate, so that it packages

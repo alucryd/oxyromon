@@ -7,6 +7,7 @@ use async_graphql::{ComplexObject, Context, Error, Object, Result};
 use futures::stream::TryStreamExt;
 use itertools::Itertools;
 use num_traits::FromPrimitive;
+use rayon::prelude::*;
 use shiratsu_naming::naming::TokenizedName;
 use shiratsu_naming::naming::nointro::{NoIntroName, NoIntroToken};
 use shiratsu_naming::region::Region;
@@ -15,8 +16,9 @@ use sqlx::{AssertSqlSafe, FromRow, SqlitePool};
 use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, PoisonError};
+use std::time::SystemTime;
 use tokio::sync::OnceCell;
 use tokio::task::spawn_blocking;
 
@@ -45,11 +47,10 @@ async fn system_size(
             .await
             .ok()
             .flatten();
-        let mut connection = pool.acquire().await.unwrap();
-        let romfiles = find_system_romfiles(&mut connection, system_id, one_region).await?;
-        return Ok(crate::ore::actual_size_loaded(&mut connection, &romfiles, store).await? as i64);
+        let paths = system_paths(pool, system_id, one_region).await?;
+        return Ok(crate::ore::actual_size_loaded(paths, store).await? as i64);
     }
-    let mut connection = pool.acquire().await.unwrap();
+    let mut connection = pool.acquire().await?;
     let sql = format!(
         "
             SELECT COALESCE(SUM(r.size), 0)
@@ -89,11 +90,8 @@ async fn store_savings_of(ctx: &Context<'_>, system_id: i64) -> Option<ore_rs::S
     if let Some(store) = store {
         return store.savings(system_id).await;
     }
-    let mut connection = pool.acquire().await.ok()?;
-    let romfiles = find_system_romfiles(&mut connection, system_id, false)
-        .await
-        .ok()?;
-    crate::ore::store_savings_loaded(&mut connection, &romfiles, None).await
+    let paths = system_paths(pool, system_id, false).await.ok()?;
+    crate::ore::store_savings_loaded(paths.into_iter().map(|(path, _)| path).collect(), None).await
 }
 
 /// What the files of `romfiles` weigh, a thin ORE's its share of its store,
@@ -111,8 +109,11 @@ async fn romfiles_size_loaded(
         .await
         .ok()
         .flatten();
-    let mut connection = pool.acquire().await.unwrap();
-    Ok(crate::ore::actual_size_loaded(&mut connection, &romfiles, store).await? as i64)
+    let paths = {
+        let mut connection = pool.acquire().await?;
+        crate::ore::resolve_romfiles(&mut connection, &romfiles).await
+    };
+    Ok(crate::ore::actual_size_loaded(paths, store).await? as i64)
 }
 
 /// What the OREs of `romfiles` weigh in full: each one's own bytes, its
@@ -179,7 +180,7 @@ async fn game_ore_sizes(
         if let Some(index) = &store
             && index.store == *store_path
         {
-            indexes.push(index.index.clone());
+            indexes.extend(index.index().await);
             continue;
         }
         let store_path = store_path.clone();
@@ -217,7 +218,7 @@ async fn game_ore_sizes(
 impl System {
     async fn header(&self, ctx: &Context<'_>) -> Result<Option<Header>> {
         let pool = ctx.data_unchecked::<SqlitePool>();
-        Ok(find_header_by_system_id(&mut pool.acquire().await.unwrap(), self.id).await)
+        Ok(find_header_by_system_id(&mut *pool.acquire().await?, self.id).await)
     }
 }
 
@@ -289,7 +290,7 @@ impl Rom {
                     self.parent_id.unwrap()
                 );
                 let row: (bool,) = sqlx::query_as(AssertSqlSafe(sql.as_str()))
-                    .fetch_one(&mut *pool.acquire().await.unwrap())
+                    .fetch_one(&mut *pool.acquire().await?)
                     .await?;
                 row.0
             }
@@ -370,7 +371,7 @@ impl<T: TableRow + 'static> Loader<i64> for IdLoader<T> {
             ids.iter().join(",")
         );
         Ok(sqlx::query_as(AssertSqlSafe(sql.as_str()))
-            .fetch(&mut *self.pool.acquire().await.unwrap())
+            .fetch(&mut *self.pool.acquire().await?)
             .map_ok(|row: T| (row.row_id(), row))
             .try_collect()
             .await?)
@@ -446,18 +447,44 @@ impl StoreIndexLoader {
     }
 }
 
-/// A store's index, with the store it was read from: sizes that find a
-/// different store than the system names read that one themselves. It
-/// also remembers the system's savings once they have been asked for:
-/// the two stats fields of one request reach this value through the same
-/// key, and the walk that answers the first serves the second too.
+/// An ORE's sizes, kept across requests while neither its file nor its
+/// store's index changes, by their stamps: a refresh of the statistics
+/// stats each file rather than reading every header and every index again.
+/// shortcut: entries of files since deleted stay until the process ends,
+/// a few dozen bytes each; prune them if a library's churn ever shows.
+struct Weighed {
+    file: (u64, SystemTime),
+    index: ore_rs::IndexStamp,
+    sizes: Option<ore_rs::Sizes>,
+}
+
+static WEIGHED: LazyLock<std::sync::Mutex<HashMap<PathBuf, Weighed>>> =
+    LazyLock::new(Default::default);
+
+fn file_stamp(path: &Path) -> Option<(u64, SystemTime)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+/// What the systems of one store share within a request: its index, read
+/// on the first ORE no cache answers for, and the lock its weighing runs
+/// under.
+#[derive(Default)]
+struct SharedStore {
+    index: OnceCell<Option<Arc<ore_rs::Index>>>,
+    lock: tokio::sync::Mutex<()>,
+}
+
+/// A system's store, with its index read when first needed: sizes that
+/// find a different store than the system names read that one
+/// themselves. It also remembers the system's savings once they have been
+/// asked for: the two stats fields of one request reach this value
+/// through the same key, and the walk that answers the first serves the
+/// second too.
 pub struct StoreIndex {
     pub store: PathBuf,
-    pub index: Arc<ore_rs::Index>,
-    /// The sizes of the store's OREs read so far in this request, shared
-    /// by every system of the store: the total, the 1G1R and the savings
-    /// read each header once between them.
-    sizes: Arc<tokio::sync::Mutex<HashMap<PathBuf, Option<ore_rs::Sizes>>>>,
+    shared: Arc<SharedStore>,
+    loads: Arc<AtomicUsize>,
     hits: Arc<AtomicUsize>,
     reads: Arc<AtomicUsize>,
     pool: SqlitePool,
@@ -466,55 +493,112 @@ pub struct StoreIndex {
 }
 
 impl StoreIndex {
-    /// The index of `store` when it is the preloaded one, the disk's
-    /// otherwise: a thin ORE beneath another system's store — a grouped
-    /// subsystem, or a misplaced file — weighs what lies before it.
-    ///
-    /// The sizes of the thin OREs at `paths`, whose chunks lie in `store`.
-    /// The preloaded store's are read once a request: the lock is held
-    /// through the read, so passes asking at the same time wait for the
-    /// first rather than all reading the same headers.
+    /// The store's index, read once a request and only when asked: `None`
+    /// when it cannot be read.
+    pub async fn index(&self) -> Option<Arc<ore_rs::Index>> {
+        self.shared
+            .index
+            .get_or_init(|| async {
+                let store = self.store.clone();
+                let index = spawn_blocking(move || ore_rs::Index::load(&store).ok().map(Arc::new))
+                    .await
+                    .ok()
+                    .flatten();
+                if index.is_some() {
+                    self.loads.fetch_add(1, Ordering::Relaxed);
+                }
+                index
+            })
+            .await
+            .clone()
+    }
+
+    /// The sizes of the thin OREs at `paths`, whose chunks lie in `store`;
+    /// `None` when that store cannot be read. What [`WEIGHED`] still holds
+    /// is taken from it; the rest is read, through the preloaded index for
+    /// the system's own store, off disk for another, a grouped subsystem's
+    /// or a misplaced file's. The own store's weighing runs under its lock,
+    /// so passes asking at once wait for the first rather than all reading
+    /// the same headers.
     pub async fn sizes_for(
         &self,
         store: &Path,
         paths: Vec<PathBuf>,
     ) -> Option<Vec<Option<ore_rs::Sizes>>> {
-        if self.store != store {
+        let own = self.store == store;
+        let _guard = if own {
+            self.hits.fetch_add(1, Ordering::Relaxed);
+            Some(self.shared.lock.lock().await)
+        } else {
+            None
+        };
+        let paths = Arc::new(paths);
+        let (stamp, mut found, missing) = {
             let store = store.to_path_buf();
-            return spawn_blocking(move || {
-                let index = ore_rs::Index::load(&store).ok()?;
-                let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
-                Some(index.game_sizes(&paths))
+            let paths = paths.clone();
+            spawn_blocking(move || {
+                let stamp = ore_rs::index_stamp(&store);
+                let weighed = WEIGHED.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut found = vec![None; paths.len()];
+                let mut missing = Vec::new();
+                for (i, path) in paths.iter().enumerate() {
+                    let file = file_stamp(path);
+                    match (stamp, file, weighed.get(path)) {
+                        (Some(stamp), Some(file), Some(known))
+                            if known.index == stamp && known.file == file =>
+                        {
+                            found[i] = Some(known.sizes)
+                        }
+                        _ => missing.push((i, file)),
+                    }
+                }
+                (stamp, found, missing)
             })
             .await
-            .ok()
-            .flatten();
-        }
-        self.hits.fetch_add(1, Ordering::Relaxed);
-        let mut known = self.sizes.lock().await;
-        let missing: Vec<PathBuf> = paths
-            .iter()
-            .filter(|path| !known.contains_key(*path))
-            .cloned()
-            .collect();
+            .ok()?
+        };
         if !missing.is_empty() {
+            let index = if own {
+                self.index().await?
+            } else {
+                let store = store.to_path_buf();
+                spawn_blocking(move || ore_rs::Index::load(&store).ok().map(Arc::new))
+                    .await
+                    .ok()
+                    .flatten()?
+            };
             self.reads.fetch_add(missing.len(), Ordering::Relaxed);
-            let index = self.index.clone();
+            let paths = paths.clone();
             let read = spawn_blocking(move || {
-                let refs: Vec<&Path> = missing.iter().map(PathBuf::as_path).collect();
-                let sizes = index.game_sizes(&refs);
-                missing.into_iter().zip(sizes).collect::<Vec<_>>()
+                let read: Vec<_> = missing
+                    .into_par_iter()
+                    .map(|(i, file)| {
+                        let sizes = index.game_sizes(&[paths[i].as_path()]).pop().flatten();
+                        (i, file, sizes)
+                    })
+                    .collect();
+                let mut weighed = WEIGHED.lock().unwrap_or_else(PoisonError::into_inner);
+                for (i, file, sizes) in &read {
+                    if let (Some(index), Some(file)) = (stamp, *file) {
+                        weighed.insert(
+                            paths[*i].clone(),
+                            Weighed {
+                                file,
+                                index,
+                                sizes: *sizes,
+                            },
+                        );
+                    }
+                }
+                read
             })
             .await
             .ok()?;
-            known.extend(read);
+            for (i, _, sizes) in read {
+                found[i] = Some(sizes);
+            }
         }
-        Some(
-            paths
-                .iter()
-                .map(|path| known.get(path).copied().flatten())
-                .collect(),
-        )
+        Some(found.into_iter().map(Option::flatten).collect())
     }
 
     /// The savings of the system named by `system_id`, computed once and
@@ -526,16 +610,30 @@ impl StoreIndex {
         *self
             .savings
             .get_or_init(|| async {
-                let mut connection = self.pool.acquire().await.ok()?;
-                let romfiles = find_system_romfiles(&mut connection, system_id, false)
-                    .await
-                    .ok()?;
+                let paths = system_paths(&self.pool, system_id, false).await.ok()?;
                 self.walks.fetch_add(1, Ordering::Relaxed);
-                crate::ore::store_savings_loaded(&mut connection, &romfiles, Some(self.clone()))
-                    .await
+                crate::ore::store_savings_loaded(
+                    paths.into_iter().map(|(path, _)| path).collect(),
+                    Some(self.clone()),
+                )
+                .await
             })
             .await
     }
+}
+
+/// The files of a system, all of them or its 1G1R games', resolved to
+/// absolute paths on a connection given back before anything is weighed:
+/// a field holding one while it reads OREs, or waits on another that does,
+/// starves the pool into its acquire timeout.
+async fn system_paths(
+    pool: &SqlitePool,
+    system_id: i64,
+    one_region: bool,
+) -> Result<Vec<(PathBuf, u64)>> {
+    let mut connection = pool.acquire().await?;
+    let romfiles = find_system_romfiles(&mut connection, system_id, one_region).await?;
+    Ok(crate::ore::resolve_romfiles(&mut connection, &romfiles).await)
 }
 
 impl Loader<i64> for StoreIndexLoader {
@@ -552,54 +650,31 @@ impl Loader<i64> for StoreIndexLoader {
                 stores.push((*system_id, store));
             }
         }
-        // The parse reads no database: the connection goes back to the pool
-        // before the multi-second read, not after it. Failing the batch is
-        // graceful too — a field that reaches no store here weighs or walks
-        // what lies under the system itself, off disk.
         drop(connection);
-        let loads = self.loads.clone();
-        let hits = self.hits.clone();
-        let pool = self.pool.clone();
-        let walks = self.walks.clone();
-        let reads = self.reads.clone();
-        Ok(spawn_blocking(move || {
-            let mut indexes = HashMap::new();
-            // Grouped systems share a store: read it once for all of them,
-            // and share the sizes read through it too.
-            type Sizes = Arc<tokio::sync::Mutex<HashMap<PathBuf, Option<ore_rs::Sizes>>>>;
-            let mut read: HashMap<PathBuf, Option<(Arc<ore_rs::Index>, Sizes)>> = HashMap::new();
-            for (system_id, store) in stores {
-                let index = read
-                    .entry(store.clone())
-                    .or_insert_with(|| {
-                        let index = ore_rs::Index::load(&store)
-                            .ok()
-                            .map(|index| (Arc::new(index), Sizes::default()));
-                        if index.is_some() {
-                            loads.fetch_add(1, Ordering::Relaxed);
-                        }
-                        index
-                    })
-                    .clone();
-                if let Some((index, sizes)) = index {
-                    indexes.insert(
-                        system_id,
-                        Arc::new(StoreIndex {
-                            store,
-                            index,
-                            sizes,
-                            hits: hits.clone(),
-                            reads: reads.clone(),
-                            pool: pool.clone(),
-                            walks: walks.clone(),
-                            savings: OnceCell::new(),
-                        }),
-                    );
-                }
+        // Nothing is read here: a store's index waits for the first ORE no
+        // cache answers for. Grouped systems share their store's.
+        let mut shared: HashMap<PathBuf, Arc<SharedStore>> = HashMap::new();
+        let mut indexes = HashMap::new();
+        for (system_id, store) in stores {
+            if !store.is_dir() {
+                continue;
             }
-            indexes
-        })
-        .await?)
+            let shared = shared.entry(store.clone()).or_default().clone();
+            indexes.insert(
+                system_id,
+                Arc::new(StoreIndex {
+                    store,
+                    shared,
+                    loads: self.loads.clone(),
+                    hits: self.hits.clone(),
+                    reads: self.reads.clone(),
+                    pool: self.pool.clone(),
+                    walks: self.walks.clone(),
+                    savings: OnceCell::new(),
+                }),
+            );
+        }
+        Ok(indexes)
     }
 }
 
@@ -630,34 +705,34 @@ impl QueryRoot {
         #[graphql(default = false)] update: bool,
     ) -> Result<Vec<String>> {
         let pool = ctx.data_unchecked::<SqlitePool>();
-        Ok(find_redump_systems(&mut pool.acquire().await.unwrap(), update).await)
+        Ok(find_redump_systems(&mut *pool.acquire().await?, update).await)
     }
 
     async fn system_count(&self, ctx: &Context<'_>) -> Result<i64> {
         let pool = ctx.data_unchecked::<SqlitePool>();
-        Ok(count_systems(&mut pool.acquire().await.unwrap()).await)
+        Ok(count_systems(&mut *pool.acquire().await?).await)
     }
 
     async fn game_count(&self, ctx: &Context<'_>) -> Result<i64> {
         let pool = ctx.data_unchecked::<SqlitePool>();
-        Ok(count_games(&mut pool.acquire().await.unwrap()).await)
+        Ok(count_games(&mut *pool.acquire().await?).await)
     }
 
     async fn rom_count(&self, ctx: &Context<'_>) -> Result<i64> {
         let pool = ctx.data_unchecked::<SqlitePool>();
-        Ok(count_roms(&mut pool.acquire().await.unwrap()).await)
+        Ok(count_roms(&mut *pool.acquire().await?).await)
     }
 
     async fn settings(&self, ctx: &Context<'_>) -> Result<Vec<Setting>> {
         log::debug!("query::get settings()");
         let pool = ctx.data_unchecked::<SqlitePool>();
-        Ok(find_settings(&mut pool.acquire().await.unwrap(), None).await)
+        Ok(find_settings(&mut *pool.acquire().await?, None).await)
     }
 
     async fn system_settings(&self, ctx: &Context<'_>, system_id: i64) -> Result<Vec<Setting>> {
         log::debug!("query::system_settings({})", system_id);
         let pool = ctx.data_unchecked::<SqlitePool>();
-        let mut conn = pool.acquire().await.unwrap();
+        let mut conn = pool.acquire().await?;
         let global = find_settings(&mut conn, None).await;
         let overrides = find_settings(&mut conn, Some(system_id)).await;
         let mut merged: HashMap<String, Setting> =
@@ -672,7 +747,7 @@ impl QueryRoot {
 
     async fn systems(&self, ctx: &Context<'_>) -> Result<Vec<System>> {
         let pool = ctx.data_unchecked::<SqlitePool>();
-        Ok(find_systems(&mut pool.acquire().await.unwrap()).await)
+        Ok(find_systems(&mut *pool.acquire().await?).await)
     }
 
     /// One system by id, through the loader the games' `system` field
@@ -698,7 +773,7 @@ impl QueryRoot {
         limit: Option<i64>,
     ) -> Result<Vec<Game>> {
         let pool = ctx.data_unchecked::<SqlitePool>();
-        let connection = &mut pool.acquire().await.unwrap();
+        let connection = &mut *pool.acquire().await?;
         Ok(match limit {
             Some(limit) => {
                 find_games_by_system_id_paged(connection, system_id, offset.unwrap_or(0), limit)
@@ -755,7 +830,7 @@ impl QueryRoot {
 
     async fn roms(&self, ctx: &Context<'_>, game_id: i64) -> Result<Vec<Rom>> {
         let pool = ctx.data_unchecked::<SqlitePool>();
-        Ok(find_roms_by_game_id_parents(&mut pool.acquire().await.unwrap(), game_id).await)
+        Ok(find_roms_by_game_id_parents(&mut *pool.acquire().await?, game_id).await)
     }
 
     async fn total_original_size(&self, ctx: &Context<'_>, system_id: i64) -> Result<i64> {
@@ -779,53 +854,48 @@ impl QueryRoot {
     /// are split between its systems, so their sum counts it once.
     async fn library_stats(&self, ctx: &Context<'_>) -> Result<LibraryStats> {
         let pool = ctx.data_unchecked::<SqlitePool>();
-        // The connection goes back before the sizes: each asks the store
-        // loader first, whose batch needs one of its own.
-        let (mut stats, system_ids) = {
+        // The counts, the original sizes and every system's files on one
+        // connection, given back before any store is touched.
+        let (mut stats, systems) = {
             let mut connection = pool.acquire().await?;
             let stats = count_library(&mut connection).await;
-            let systems = find_systems(&mut connection).await;
-            (
-                stats,
-                systems.into_iter().map(|system| system.id).collect_vec(),
-            )
+            let mut systems = Vec::new();
+            for system in find_systems(&mut connection).await {
+                let all = find_system_romfiles(&mut connection, system.id, false).await?;
+                let one_region = find_system_romfiles(&mut connection, system.id, true).await?;
+                systems.push((
+                    system.id,
+                    crate::ore::resolve_romfiles(&mut connection, &all).await,
+                    crate::ore::resolve_romfiles(&mut connection, &one_region).await,
+                ));
+            }
+            (stats, systems)
         };
-        // Every field of every system at once, so that all their store keys
-        // reach the loader in one poll and one batch reads each store once;
-        // awaited one by one, each would pay a read of its own.
-        let systems =
-            futures::future::try_join_all(
-                system_ids.into_iter().map(|system_id| async move {
-                    let (
-                        total_original,
-                        one_region_original,
-                        total_actual,
-                        one_region_actual,
-                        savings,
-                    ) = futures::join!(
-                        system_size(ctx, system_id, false, false),
-                        system_size(ctx, system_id, false, true),
-                        system_size(ctx, system_id, true, false),
-                        system_size(ctx, system_id, true, true),
-                        store_savings_of(ctx, system_id),
+        let stores = ctx
+            .data_unchecked::<DataLoader<StoreIndexLoader>>()
+            .load_many(systems.iter().map(|(system_id, _, _)| *system_id))
+            .await
+            .unwrap_or_default();
+        // Every system at once: a store's weighing runs under its lock, and
+        // what one system of a group reads serves the others.
+        let weighed = futures::future::try_join_all(systems.into_iter().map(
+            |(system_id, all, one_region)| {
+                let store = stores.get(&system_id).cloned();
+                async move {
+                    let paths = all.iter().map(|(path, _)| path.clone()).collect();
+                    let (total, one_region, savings) = futures::join!(
+                        crate::ore::actual_size_loaded(all, store.clone()),
+                        crate::ore::actual_size_loaded(one_region, store.clone()),
+                        crate::ore::store_savings_loaded(paths, store),
                     );
-                    Ok::<_, Error>((
-                        total_original?,
-                        one_region_original?,
-                        total_actual?,
-                        one_region_actual?,
-                        savings,
-                    ))
-                }),
-            )
-            .await?;
-        for (total_original, one_region_original, total_actual, one_region_actual, savings) in
-            systems
-        {
-            stats.total_original_size += total_original;
-            stats.one_region_original_size += one_region_original;
-            stats.total_actual_size += total_actual;
-            stats.one_region_actual_size += one_region_actual;
+                    Ok::<_, Error>((total?, one_region?, savings))
+                }
+            },
+        ))
+        .await?;
+        for (total, one_region, savings) in weighed {
+            stats.total_actual_size += total as i64;
+            stats.one_region_actual_size += one_region as i64;
             if let Some(savings) = savings {
                 *stats.store_dedup_saved.get_or_insert(0) += savings.dedup_saved as i64;
                 *stats.store_parity_cost.get_or_insert(0) += savings.parity as i64;
@@ -853,7 +923,7 @@ impl QueryRoot {
     /// stats, is an extra an ordinary folder never shows.
     async fn system_store(&self, ctx: &Context<'_>, system_id: i64) -> Result<Option<StoreInfo>> {
         let pool = ctx.data_unchecked::<SqlitePool>();
-        let connection = &mut *pool.acquire().await.unwrap();
+        let connection = &mut *pool.acquire().await?;
         let Some(system) = find_system_by_id_opt(connection, system_id).await else {
             return Ok(None);
         };
@@ -879,7 +949,12 @@ impl QueryRoot {
         }
         let savings = if shared {
             let romfiles = find_system_romfiles(connection, system_id, false).await?;
-            crate::ore::store_savings_loaded(connection, &romfiles, None).await
+            let paths = crate::ore::resolve_romfiles(connection, &romfiles).await;
+            crate::ore::store_savings_loaded(
+                paths.into_iter().map(|(path, _)| path).collect(),
+                None,
+            )
+            .await
         } else {
             None
         };
@@ -915,7 +990,7 @@ impl QueryRoot {
     /// index served by the same request loader the sizes share.
     async fn game_sizes(&self, ctx: &Context<'_>, game_id: i64) -> Result<GameSizes> {
         let pool = ctx.data_unchecked::<SqlitePool>();
-        let connection = &mut *pool.acquire().await.unwrap();
+        let connection = &mut *pool.acquire().await?;
         let romfiles = find_romfiles_by_game_id(connection, game_id).await;
         let original_size: i64 = sqlx::query_as::<_, (i64,)>(AssertSqlSafe(
             "SELECT COALESCE(SUM(size), 0) FROM roms WHERE game_id = ?",

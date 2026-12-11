@@ -46,6 +46,15 @@ async fn graphql<T: DeserializeOwned>(query: &str, variables: Value) -> Result<T
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    // A failure the server did not answer in GraphQL, a crash or a proxy's
+    // error page, is told by its status rather than as unparsable JSON.
+    if !response.ok() {
+        return Err(format!(
+            "the server answered {} {}",
+            response.status(),
+            response.status_text()
+        ));
+    }
     let response: GraphQlResponse<T> = response.json().await.map_err(|e| e.to_string())?;
     // Surface the first message rather than the raw errors array, which is what
     // ends up in front of the user.

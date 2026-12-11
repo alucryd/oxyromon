@@ -65,4 +65,37 @@ async fn test() {
         .count();
     assert!(ores > 0);
     assert_eq!(loader.reads(), ores);
+
+    // when the card asks again, with nothing changed since
+    let again = StoreIndexLoader::new(env.pool.clone());
+    let (sse_tx, _) = broadcast::channel::<SseMessage>(100);
+    let schema = build_schema(env.pool.clone(), sse_tx, again.clone());
+    let response = schema
+        .execute("{ libraryStats { storeDedupSaved storeParityCost } }")
+        .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+
+    // then the same figures come back without reading the index or a
+    // header: the sizes were kept, their files and index unchanged
+    assert_eq!(response.data.into_json().unwrap(), data);
+    assert_eq!(again.loads(), 0);
+    assert_eq!(again.reads(), 0);
+
+    // when the store's index is written again, as a commit replaces it
+    let index = store.join("store.index");
+    let rewritten = store.join("store.index.rewritten");
+    std::fs::copy(&index, &rewritten).unwrap();
+    std::fs::rename(&rewritten, &index).unwrap();
+    let rewrite = StoreIndexLoader::new(env.pool.clone());
+    let (sse_tx, _) = broadcast::channel::<SseMessage>(100);
+    let schema = build_schema(env.pool.clone(), sse_tx, rewrite.clone());
+    let response = schema
+        .execute("{ libraryStats { storeDedupSaved storeParityCost } }")
+        .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+
+    // then every ORE is weighed again, against the new index
+    assert_eq!(response.data.into_json().unwrap(), data);
+    assert_eq!(rewrite.loads(), 1);
+    assert_eq!(rewrite.reads(), ores);
 }

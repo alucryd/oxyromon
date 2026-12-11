@@ -427,6 +427,21 @@ fn stamp(meta: &std::fs::Metadata) -> Option<Stamp> {
     Some((meta.len(), meta.modified().ok()?, ino))
 }
 
+/// Which version of a store's index is on disk: equal stamps, the same
+/// index, as far as its file tells, with the limits of [`Stamp`]. What a
+/// caller keeps derived from an index, sizes above all, holds while it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct IndexStamp(Stamp);
+
+/// The [`IndexStamp`] of the index of the store at `dir`; `None` without
+/// one, or when the platform keeps no mtime.
+pub fn index_stamp(dir: &Path) -> Option<IndexStamp> {
+    std::fs::metadata(dir.join(INDEX))
+        .ok()
+        .and_then(|meta| stamp(&meta))
+        .map(IndexStamp)
+}
+
 /// Check the CRC of the index `file` at `path`, unless this process has
 /// checked this version of it already.
 fn verify_once(path: &Path, file: &dyn Source, len: u64, stamp: Option<Stamp>) -> Result<()> {

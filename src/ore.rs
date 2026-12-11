@@ -1064,19 +1064,24 @@ pub async fn store_savings(
     connection: &mut SqliteConnection,
     romfiles: &[Romfile],
 ) -> Option<ore_rs::Savings> {
-    store_savings_in(connection, romfiles, weigh_from_disk).await
+    let paths = resolve_romfiles(connection, romfiles)
+        .await
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+    store_savings_in(paths, weigh_from_disk).await
 }
 
 /// The same savings, with the system's store index already in hand —
 /// asked of the request's loader by the field before it weighed anything,
-/// as [`actual_size_loaded`] does for the sizes.
+/// as [`actual_size_loaded`] does for the sizes. Takes the files' paths,
+/// resolved beforehand, so no connection is held while the OREs are read.
 #[cfg(feature = "server")]
 pub async fn store_savings_loaded(
-    connection: &mut SqliteConnection,
-    romfiles: &[Romfile],
+    paths: Vec<PathBuf>,
     store: Option<Arc<StoreIndex>>,
 ) -> Option<ore_rs::Savings> {
-    store_savings_in(connection, romfiles, |path, ores| async {
+    store_savings_in(paths, |path, ores| async {
         match &store {
             Some(store) => store.sizes_for(&path, ores).await,
             None => weigh_from_disk(path, ores).await,
@@ -1085,29 +1090,16 @@ pub async fn store_savings_loaded(
     .await
 }
 
-/// The savings of `romfiles`, with every store's index obtained through
-/// `index_of`: every thin ORE asks its own store, as the sizes do, so a
+/// The savings of the files at `paths`, each store's OREs weighed by
+/// `weigh`: every thin ORE asks its own store, as the sizes do, so a
 /// grouped subsystem beneath another directory's store counts its games
 /// into that store's numbers, and the index is read once per store.
 #[cfg(any(feature = "mcp", test))]
-async fn store_savings_in<F, Fut>(
-    connection: &mut SqliteConnection,
-    romfiles: &[Romfile],
-    weigh: F,
-) -> Option<ore_rs::Savings>
+async fn store_savings_in<F, Fut>(paths: Vec<PathBuf>, weigh: F) -> Option<ore_rs::Savings>
 where
     F: Fn(PathBuf, Vec<PathBuf>) -> Fut,
     Fut: Future<Output = Option<Vec<Option<ore_rs::Sizes>>>>,
 {
-    let mut rom_directories = RomDirectories::default();
-    let mut paths: Vec<PathBuf> = Vec::new();
-    for romfile in romfiles {
-        paths.push(
-            rom_directories
-                .resolve(connection, romfile.system_id, &romfile.path)
-                .await,
-        );
-    }
     // the thin OREs, grouped by the store holding their chunks: what is
     // not an ORE, and what no store lies above, saves and pays nothing
     let ores = spawn_blocking(move || {
@@ -1149,7 +1141,32 @@ where
 /// ORE's header and its store's index.
 #[cfg(any(feature = "mcp", test))]
 pub async fn actual_size(connection: &mut SqliteConnection, romfiles: &[Romfile]) -> Result<u64> {
-    actual_size_in(connection, romfiles, weigh_from_disk).await
+    actual_size_in(
+        resolve_romfiles(connection, romfiles).await,
+        weigh_from_disk,
+    )
+    .await
+}
+
+/// The absolute path of each of `romfiles`, with its size: what the sizes
+/// and the savings weigh, resolved first so a caller can give its
+/// connection back before any ORE is read.
+#[cfg(any(feature = "mcp", test))]
+pub async fn resolve_romfiles(
+    connection: &mut SqliteConnection,
+    romfiles: &[Romfile],
+) -> Vec<(PathBuf, u64)> {
+    let mut rom_directories = RomDirectories::default();
+    let mut resolved = Vec::with_capacity(romfiles.len());
+    for romfile in romfiles {
+        resolved.push((
+            rom_directories
+                .resolve(connection, romfile.system_id, &romfile.path)
+                .await,
+            romfile.size as u64,
+        ));
+    }
+    resolved
 }
 
 /// The same weight, with the system's store index already in hand — asked
@@ -1159,11 +1176,10 @@ pub async fn actual_size(connection: &mut SqliteConnection, romfiles: &[Romfile]
 /// each index once, whatever the number of fields that need it.
 #[cfg(feature = "server")]
 pub async fn actual_size_loaded(
-    connection: &mut SqliteConnection,
-    romfiles: &[Romfile],
+    weighed: Vec<(PathBuf, u64)>,
     store: Option<Arc<StoreIndex>>,
 ) -> Result<u64> {
-    actual_size_in(connection, romfiles, |path, ores| async {
+    actual_size_in(weighed, |path, ores| async {
         match &store {
             Some(store) => store.sizes_for(&path, ores).await,
             None => weigh_from_disk(path, ores).await,
@@ -1172,30 +1188,15 @@ pub async fn actual_size_loaded(
     .await
 }
 
-/// The weight of `romfiles`, with every store's index obtained through
-/// `index_of` — read off disk by [`actual_size`], handed over by the
-/// request's loader by [`actual_size_loaded`] — so a caller that reads
-/// the same store many times parses it once.
+/// The weight of the files `weighed`, each store's OREs weighed by `weigh`
+/// — off disk for [`actual_size`], through the request's loader and the
+/// server's cache for [`actual_size_loaded`].
 #[cfg(any(feature = "mcp", test))]
-async fn actual_size_in<F, Fut>(
-    connection: &mut SqliteConnection,
-    romfiles: &[Romfile],
-    weigh: F,
-) -> Result<u64>
+async fn actual_size_in<F, Fut>(weighed: Vec<(PathBuf, u64)>, weigh: F) -> Result<u64>
 where
     F: Fn(PathBuf, Vec<PathBuf>) -> Fut,
     Fut: Future<Output = Option<Vec<Option<ore_rs::Sizes>>>>,
 {
-    let mut rom_directories = RomDirectories::default();
-    let mut weighed: Vec<(PathBuf, u64)> = Vec::new();
-    for romfile in romfiles {
-        weighed.push((
-            rom_directories
-                .resolve(connection, romfile.system_id, &romfile.path)
-                .await,
-            romfile.size as u64,
-        ));
-    }
     // what weighs alone and what shares a store: the thin OREs grouped by the
     // store holding their chunks
     let (alone, ores) = spawn_blocking(move || {
