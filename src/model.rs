@@ -218,6 +218,29 @@ pub struct StoreInfo {
     pub systems: Vec<String>,
 }
 
+/// The whole library at a glance, as the web's statistics card shows it.
+/// Games and their completion leave out the ones sorting discarded, as
+/// the systems' own counts do.
+#[cfg(feature = "server")]
+#[derive(Clone, Default, SimpleObject)]
+pub struct LibraryStats {
+    pub systems: i64,
+    pub games: i64,
+    pub games_complete: i64,
+    pub games_incomplete: i64,
+    pub roms: i64,
+    /// Distinct files holding at least one ROM.
+    pub romfiles: i64,
+    pub total_original_size: i64,
+    pub one_region_original_size: i64,
+    pub total_actual_size: i64,
+    pub one_region_actual_size: i64,
+    /// What every store's dedup saves; null when no system has a store.
+    pub store_dedup_saved: Option<i64>,
+    /// What every store's parity costs; null as above.
+    pub store_parity_cost: Option<i64>,
+}
+
 /// What one game weighs, as the web's game info modal shows it: the two
 /// figures every game has, and the three a thin ORE in a store adds.
 #[cfg(feature = "server")]

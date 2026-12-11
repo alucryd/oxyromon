@@ -6,6 +6,8 @@
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use std::collections::VecDeque;
+use wasm_bindgen::JsValue;
 
 use crate::api::{
     add_to_list, get_raw_settings, remove_from_list, report_error, set_bool, set_directory,
@@ -132,12 +134,22 @@ pub fn SettingsModal(
     let state = expect_context::<AppState>();
     let local = Local::new();
 
+    let list_writes = ListWrites::default();
+    provide_context(list_writes);
+
     // (Re)load settings for the active system into the local copies.
     let reload = Callback::new(move |_: ()| {
         let sid = system_id.get_untracked();
+        let before = list_writes.0.get_value();
         spawn_local(async move {
             match get_raw_settings(sid).await {
-                Ok(settings) => local.populate(&settings),
+                // A list write in flight when the fetch began, or one begun
+                // or ended during it, makes it older than the tags shown:
+                // the reload after the last write applies instead.
+                Ok(settings) if before.1 == 0 && list_writes.0.get_value() == before => {
+                    local.populate(&settings)
+                }
+                Ok(_) => {}
                 Err(e) => report_error(state.notifier, "Loading settings", &e),
             }
         });
@@ -489,6 +501,33 @@ fn SelectField(
     }
 }
 
+/// The list settings' writes: bumped as each starts and ends, and how many
+/// are in flight, so a reload can tell its snapshot predates one.
+#[derive(Clone, Copy)]
+struct ListWrites(StoredValue<(u64, usize)>);
+
+impl Default for ListWrites {
+    fn default() -> Self {
+        Self(StoredValue::new((0, 0)))
+    }
+}
+
+impl ListWrites {
+    fn start(self) {
+        self.0.update_value(|(epoch, in_flight)| {
+            *epoch += 1;
+            *in_flight += 1;
+        });
+    }
+
+    fn end(self) {
+        self.0.update_value(|(epoch, in_flight)| {
+            *epoch += 1;
+            *in_flight -= 1;
+        });
+    }
+}
+
 /// A free-form list of short values, entered one at a time and shown as tags.
 #[component]
 fn ListField(
@@ -500,70 +539,77 @@ fn ListField(
     reload: Callback<()>,
 ) -> impl IntoView {
     let state = expect_context::<AppState>();
-    let draft = RwSignal::new(String::new());
+    let writes = expect_context::<ListWrites>();
 
-    let add = move || {
-        let value = draft.get_untracked();
-        if value.is_empty() {
+    // Each change is diffed against the tags last shown, set at once rather
+    // than after the save, so a quick second edit sees the first. The writes
+    // queue up and go one at a time, in order, and the settings reload once
+    // the queue is empty.
+    let queue = StoredValue::new(VecDeque::<(bool, String)>::new());
+    let busy = StoredValue::new(false);
+    let change = move |ev: web_sys::Event| {
+        // A value that is not the list of tags changes nothing: read as an
+        // empty list, it would remove every tag.
+        let Some(value) = ev
+            .target()
+            .and_then(|target| js_sys::Reflect::get(&target, &JsValue::from_str("value")).ok())
+            .filter(js_sys::Array::is_array)
+        else {
+            return;
+        };
+        let tags: Vec<String> = js_sys::Array::from(&value)
+            .iter()
+            .filter_map(|tag| tag.as_string())
+            .collect();
+        let old = items.get_untracked();
+        queue.update_value(|queue| {
+            queue.extend(
+                tags.iter()
+                    .filter(|tag| !old.contains(tag))
+                    .map(|tag| (true, tag.clone())),
+            );
+            queue.extend(
+                old.iter()
+                    .filter(|tag| !tags.contains(tag))
+                    .map(|tag| (false, tag.clone())),
+            );
+        });
+        items.set(tags);
+        if busy.get_value() {
             return;
         }
-        draft.set(String::new());
+        busy.set_value(true);
         let sid = system_id.get_untracked();
         spawn_local(async move {
-            if let Err(e) = add_to_list(setting_key, &value, sid).await {
-                report_error(state.notifier, "Updating settings", &e);
+            while let Some((add, value)) = queue.try_update_value(VecDeque::pop_front).flatten() {
+                writes.start();
+                let result = if add {
+                    add_to_list(setting_key, &value, sid).await
+                } else {
+                    remove_from_list(setting_key, &value, sid).await
+                };
+                writes.end();
+                if let Err(e) = result {
+                    report_error(state.notifier, "Updating settings", &e);
+                }
             }
-            reload.run(());
-        });
-    };
-
-    let remove = move |value: String| {
-        let sid = system_id.get_untracked();
-        spawn_local(async move {
-            if let Err(e) = remove_from_list(setting_key, &value, sid).await {
-                report_error(state.notifier, "Updating settings", &e);
-            }
+            busy.set_value(false);
             reload.run(());
         });
     };
 
     view! {
-        <div class="wa-stack wa-gap-2xs">
-            <wa-input
-                label=label
-                hint=hint
-                prop:value=move || draft.get()
-                on:input=move |ev| draft.set(control_value(&ev))
-                on:keydown=move |ev: web_sys::KeyboardEvent| {
-                    if ev.key() == "Enter" {
-                        add();
-                    }
-                }
-            >
-                // In the input's own end slot, so it lines up with the field
-                // rather than with the hint underneath it.
-                <wa-button slot="end" appearance="plain" size="small" on:click=move |_| add()>
-                    <wa-icon name="plus" label="Add"></wa-icon>
-                </wa-button>
-            </wa-input>
-            <Show when=move || !items.get().is_empty()>
-                <div class="wa-cluster wa-gap-2xs">
-                    <For each=move || items.get() key=|item| item.clone() let:item>
-                        {
-                            let value = item.clone();
-                            view! {
-                                <wa-tag
-                                    with-remove=""
-                                    size="small"
-                                    on:wa-remove=move |_: web_sys::Event| remove(value.clone())
-                                >
-                                    {item.clone()}
-                                </wa-tag>
-                            }
-                        }
-                    </For>
-                </div>
-            </Show>
-        </div>
+        <wa-tag-input
+            label=label
+            hint=hint
+            // values may hold commas, a DAT category's above all: Enter
+            // alone ends a tag
+            delimiter=""
+            with-clear=""
+            prop:value=move || {
+                JsValue::from(items.get().into_iter().map(JsValue::from).collect::<js_sys::Array>())
+            }
+            on:change=change
+        ></wa-tag-input>
     }
 }

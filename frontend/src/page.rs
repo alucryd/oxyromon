@@ -16,9 +16,9 @@ use crate::components::game_info_modal::GameInfoModal;
 use crate::components::rom_info_modal::RomInfoModal;
 use crate::components::settings_modal::SettingsModal;
 use crate::components::system_info_modal::SystemInfoModal;
-use crate::model::{Game, Rom, Romfile, Sizes, System};
+use crate::model::{Game, LibraryStats, Rom, Romfile, System};
 use crate::state::{AppState, ROW_HEIGHT};
-use crate::ui::{DeleteDialog, SizeTile, StatTile, control_number, use_media_query};
+use crate::ui::{DeleteDialog, NumberTile, SizeTile, control_number, use_media_query};
 use crate::ui::{ScrollWindow, Spacer};
 
 fn system_color(system: &System) -> &'static str {
@@ -790,66 +790,89 @@ fn RomfilesCard() -> impl IntoView {
 #[component]
 fn StatsCard() -> impl IntoView {
     let state = expect_context::<AppState>();
-
-    // A figure, or a dash while the number behind it is still being fetched.
-    let counted = move |loading: RwSignal<bool>, count: Memo<usize>| {
-        Signal::derive(move || {
-            if loading.get() {
-                "—".to_string()
-            } else {
-                count.get().to_string()
-            }
-        })
+    let loading = state.loading_library;
+    let count = move |value: fn(&LibraryStats) -> i64| {
+        Signal::derive(move || state.library.with(value) as f64)
     };
-    let sized = move |value: fn(&Sizes) -> i64| Signal::derive(move || state.sizes.with(value));
+    let sized =
+        move |value: fn(&LibraryStats) -> i64| Signal::derive(move || state.library.with(value));
+    // What conversion saved against what the DATs declare: nothing to say
+    // before there is anything to save on.
+    let saved = Signal::derive(move || {
+        state.library.with(|stats| {
+            (stats.total_original_size > 0)
+                .then(|| 1.0 - stats.total_actual_size as f64 / stats.total_original_size as f64)
+        })
+    });
 
     view! {
         <div class="panel" style="flex: none;">
-            <div class="panel-header">Statistics</div>
+            <div class="panel-header">Library</div>
             <div
                 class="wa-grid wa-gap-s"
                 style="--min-column-size: 8rem; padding: var(--wa-space-m);"
             >
-                <StatTile
-                    label="Systems"
-                    value=counted(state.loading_systems, state.system_count)
+                <NumberTile label="Systems" value=count(|stats| stats.systems) loading=loading />
+                <NumberTile label="Games" value=count(|stats| stats.games) loading=loading />
+                <NumberTile
+                    label="Complete"
+                    value=count(|stats| stats.games_complete)
+                    loading=loading
                 />
-                <StatTile label="Games" value=counted(state.loading_games, state.game_count) />
-                <StatTile label="ROMs" value=counted(state.loading_roms, state.rom_count) />
-                <StatTile
-                    label="ROM Files"
-                    value=Signal::derive(move || {
-                        if state.loading_roms.get() {
-                            "—".to_string()
-                        } else {
-                            state.romfiles.with(Vec::len).to_string()
-                        }
-                    })
+                <NumberTile
+                    label="Incomplete"
+                    value=count(|stats| stats.games_incomplete)
+                    loading=loading
                 />
+                <NumberTile
+                    label="Wanted"
+                    value=count(|stats| stats.games - stats.games_complete - stats.games_incomplete)
+                    loading=loading
+                />
+                <NumberTile label="ROMs" value=count(|stats| stats.roms) loading=loading />
+                <NumberTile label="ROM Files" value=count(|stats| stats.romfiles) loading=loading />
                 <SizeTile
                     label="Total Size (Original)"
-                    bytes=sized(|sizes| sizes.total_original_size)
-                    loading=state.loading_sizes
-                />
-                <SizeTile
-                    label="1G1R Size (Original)"
-                    bytes=sized(|sizes| sizes.one_region_original_size)
-                    loading=state.loading_sizes
+                    bytes=sized(|stats| stats.total_original_size)
+                    loading=loading
                 />
                 <SizeTile
                     label="Total Size (Actual)"
-                    bytes=sized(|sizes| sizes.total_actual_size)
-                    loading=state.loading_sizes
+                    bytes=sized(|stats| stats.total_actual_size)
+                    loading=loading
+                />
+                <SizeTile
+                    label="1G1R Size (Original)"
+                    bytes=sized(|stats| stats.one_region_original_size)
+                    loading=loading
                 />
                 <SizeTile
                     label="1G1R Size (Actual)"
-                    bytes=sized(|sizes| sizes.one_region_actual_size)
-                    loading=state.loading_sizes
+                    bytes=sized(|stats| stats.one_region_actual_size)
+                    loading=loading
                 />
-                // The store's two figures are not here: they describe the
-                // store, not the selection, and a shared store repeats them
-                // across every system in its group. The system info modal
-                // shows them where they belong, with the group beside them.
+                <Show when=move || saved.get().is_some()>
+                    <NumberTile
+                        label="Saved"
+                        value=Signal::derive(move || saved.get().unwrap_or_default())
+                        percent=true
+                        loading=loading
+                    />
+                </Show>
+                // Each system's store figures are its share, so their sum
+                // counts a store shared by a group once.
+                <Show when=move || state.library.with(|stats| stats.store_dedup_saved.is_some())>
+                    <SizeTile
+                        label="Store Dedup Saved"
+                        bytes=sized(|stats| stats.store_dedup_saved.unwrap_or_default())
+                        loading=loading
+                    />
+                    <SizeTile
+                        label="Store Parity Cost"
+                        bytes=sized(|stats| stats.store_parity_cost.unwrap_or_default())
+                        loading=loading
+                    />
+                </Show>
             </div>
         </div>
     }

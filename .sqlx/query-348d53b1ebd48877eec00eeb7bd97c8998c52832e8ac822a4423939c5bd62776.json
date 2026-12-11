@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            (SELECT COUNT(*) FROM systems) AS \"systems!: i64\",\n            (SELECT COUNT(*) FROM games WHERE sorting != 2) AS \"games!: i64\",\n            (SELECT COUNT(*) FROM games WHERE sorting != 2 AND completion = 2) AS \"games_complete!: i64\",\n            (SELECT COUNT(*) FROM games WHERE sorting != 2 AND completion = 1) AS \"games_incomplete!: i64\",\n            (SELECT COUNT(*) FROM roms) AS \"roms!: i64\",\n            (SELECT COUNT(DISTINCT romfile_id) FROM roms) AS \"romfiles!: i64\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "systems!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "games!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "games_complete!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "games_incomplete!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "roms!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "romfiles!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "348d53b1ebd48877eec00eeb7bd97c8998c52832e8ac822a4423939c5bd62776"
+}

@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::model::{
-    Game, GameSizes, Info, NotificationKind, Rom, Setting, Sizes, System, SystemDetails,
+    Game, GameSizes, Info, LibraryStats, NotificationKind, Rom, Setting, System, SystemDetails,
 };
 use crate::notify::{Notifier, push_notification};
 use crate::state::AppState;
@@ -231,28 +231,25 @@ pub async fn fetch_game_roms(game_id: i64) -> Result<Vec<Rom>, String> {
         .map(|data| data.roms)
 }
 
-/// Fetch the aggregate sizes of a system.
-pub async fn fetch_sizes(notifier: Notifier, system_id: i64) -> Sizes {
-    if system_id < 0 {
-        return Sizes::default();
+/// Fetch the whole library's figures for the statistics card.
+pub async fn fetch_library_stats(notifier: Notifier) -> LibraryStats {
+    #[derive(Deserialize)]
+    struct Data {
+        #[serde(rename = "libraryStats")]
+        stats: LibraryStats,
     }
-    let query = format!(
-        "{{ totalOriginalSize(systemId: {id}) oneRegionOriginalSize(systemId: {id}) totalActualSize(systemId: {id}) oneRegionActualSize(systemId: {id}) }}",
-        id = system_id
-    );
-    match graphql::<Sizes>(&query, Value::Null).await {
-        Ok(sizes) => sizes,
+    let query = "{ libraryStats { systems games gamesComplete gamesIncomplete roms romfiles totalOriginalSize oneRegionOriginalSize totalActualSize oneRegionActualSize storeDedupSaved storeParityCost } }";
+    match graphql::<Data>(query, Value::Null).await {
+        Ok(data) => data.stats,
         Err(e) => {
             report_error(notifier, "Loading statistics", &e);
-            Sizes::default()
+            LibraryStats::default()
         }
     }
 }
 
 /// Everything the system info modal shows, in one request: the counts the
 /// row already had, the DAT, the four sizes, and the store beneath it.
-/// The sizes are the expensive part and only the modal asks them, so the
-/// statistics card's own `fetch_sizes` stays free of the DAT and store.
 ///
 /// The query text is pinned verbatim by `src/server/tests/test_info_fields.rs`
 /// against the live schema — change one, change the other.

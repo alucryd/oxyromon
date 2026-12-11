@@ -15,8 +15,8 @@ use std::ops::ControlFlow;
 
 use leptos::task::spawn_local;
 
-use crate::api::{fetch_roms, fetch_sizes, fetch_systems, stream_games};
-use crate::model::{Game, Rom, Romfile, Sizes, System};
+use crate::api::{fetch_library_stats, fetch_roms, fetch_systems, stream_games};
+use crate::model::{Game, LibraryStats, Rom, Romfile, System};
 use crate::notify::Notifier;
 
 // Setting keys (mirror store.js).
@@ -154,7 +154,7 @@ pub struct AppState {
 
     // === Async data ===
     //
-    // The games, roms and sizes resources re-run whenever the selection they
+    // The games and roms resources re-run whenever the selection they
     // read changes, so nothing has to remember to kick off a fetch; they are
     // reached only through the memos below. The systems resource reads no
     // signal, so it is kept here to be refetched explicitly when an SSE event
@@ -180,18 +180,14 @@ pub struct AppState {
     /// kept as indices and the visible window is cloned out at draw time.
     pub filtered_games: Memo<Vec<usize>>,
 
-    /// Totals for the statistics card (unfiltered).
-    pub system_count: Memo<usize>,
-    pub game_count: Memo<usize>,
-    pub rom_count: Memo<usize>,
-
-    pub sizes: Memo<Sizes>,
+    /// The whole library's figures, for the statistics card.
+    pub library: Memo<LibraryStats>,
 
     /// Set for the duration of each fetch, by the resource wrappers above.
     pub loading_systems: RwSignal<bool>,
     pub loading_games: RwSignal<bool>,
     pub loading_roms: RwSignal<bool>,
-    pub loading_sizes: RwSignal<bool>,
+    pub loading_library: RwSignal<bool>,
 }
 
 impl AppState {
@@ -303,24 +299,21 @@ impl AppState {
             }
         });
 
-        let loading_sizes = RwSignal::new(true);
-        let sizes_resource = LocalResource::new(move || {
+        // Library-wide, so only a refresh asks again, not a selection.
+        let loading_library = RwSignal::new(true);
+        let library_resource = LocalResource::new(move || {
             refresh.track();
-            let system_id = system_id.get();
-            loading_sizes.set(true);
+            loading_library.set(true);
             async move {
-                let sizes = fetch_sizes(notifier, system_id).await;
-                loading_sizes.set(false);
-                sizes
+                let stats = fetch_library_stats(notifier).await;
+                loading_library.set(false);
+                stats
             }
         });
 
-        let sizes = Memo::new(move |_| sizes_resource.map(|sizes| *sizes).unwrap_or_default());
+        let library = Memo::new(move |_| library_resource.map(|stats| *stats).unwrap_or_default());
 
         // --- Derived ---
-        let system_count = Memo::new(move |_| systems_resource.map(Vec::len).unwrap_or(0));
-        let game_count = Memo::new(move |_| games.with(Vec::len));
-        let rom_count = Memo::new(move |_| roms_resource.map(Vec::len).unwrap_or(0));
 
         let systems = Memo::new(move |_| {
             systems_resource
@@ -423,15 +416,12 @@ impl AppState {
             romfiles,
             filtered_games,
 
-            system_count,
-            game_count,
-            rom_count,
-            sizes,
+            library,
 
             loading_systems,
             loading_games,
             loading_roms,
-            loading_sizes,
+            loading_library,
         }
     }
 

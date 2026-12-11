@@ -8,7 +8,7 @@
 # script is a no-op when the pinned version is already unpacked.
 set -eu
 
-WEBAWESOME_VERSION=3.11.0
+WEBAWESOME_VERSION=3.16.0
 FONTAWESOME_VERSION=7.3.1
 
 # Every icon name referenced from inside a Web Awesome component, plus the ones
