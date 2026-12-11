@@ -440,14 +440,27 @@ impl StoreIndexLoader {
 /// stats each file rather than reading every header and every index again.
 /// shortcut: entries of files since deleted stay until the process ends,
 /// a few dozen bytes each; prune them if a library's churn ever shows.
+/// Only sizes read are kept: a failed read is tried again next time.
 struct Weighed {
     file: (u64, SystemTime),
     index: ore_rs::IndexStamp,
-    sizes: Option<ore_rs::Sizes>,
+    sizes: ore_rs::Sizes,
 }
 
 static WEIGHED: LazyLock<std::sync::Mutex<HashMap<PathBuf, Weighed>>> =
     LazyLock::new(Default::default);
+
+/// A store's index, with the stamp it was loaded under: `None` when its
+/// file changed while it was read, so nothing read through it is kept
+/// under a stamp that is not its own.
+type Stamped = (Option<ore_rs::IndexStamp>, Arc<ore_rs::Index>);
+
+fn load_stamped(store: &Path) -> Option<Stamped> {
+    let before = ore_rs::index_stamp(store);
+    let index = ore_rs::Index::load(store).ok()?;
+    let stamp = before.filter(|before| ore_rs::index_stamp(store) == Some(*before));
+    Some((stamp, Arc::new(index)))
+}
 
 fn file_stamp(path: &Path) -> Option<(u64, SystemTime)> {
     let meta = std::fs::metadata(path).ok()?;
@@ -459,7 +472,7 @@ fn file_stamp(path: &Path) -> Option<(u64, SystemTime)> {
 /// under.
 #[derive(Default)]
 struct SharedStore {
-    index: OnceCell<Option<Arc<ore_rs::Index>>>,
+    index: OnceCell<Option<Stamped>>,
     lock: tokio::sync::Mutex<()>,
 }
 
@@ -484,11 +497,16 @@ impl StoreIndex {
     /// The store's index, read once a request and only when asked: `None`
     /// when it cannot be read.
     pub async fn index(&self) -> Option<Arc<ore_rs::Index>> {
+        self.stamped().await.map(|(_, index)| index)
+    }
+
+    /// [`Self::index`], with the stamp it was loaded under.
+    async fn stamped(&self) -> Option<Stamped> {
         self.shared
             .index
             .get_or_init(|| async {
                 let store = self.store.clone();
-                let index = spawn_blocking(move || ore_rs::Index::load(&store).ok().map(Arc::new))
+                let index = spawn_blocking(move || load_stamped(&store))
                     .await
                     .ok()
                     .flatten();
@@ -521,7 +539,7 @@ impl StoreIndex {
             None
         };
         let paths = Arc::new(paths);
-        let (stamp, mut found, missing) = {
+        let (mut found, missing) = {
             let store = store.to_path_buf();
             let paths = paths.clone();
             spawn_blocking(move || {
@@ -537,22 +555,25 @@ impl StoreIndex {
                         (Some(stamp), Some(file), Some(known))
                             if known.index == stamp && known.file == file =>
                         {
-                            found[i] = Some(known.sizes)
+                            found[i] = Some(Some(known.sizes))
                         }
                         _ => missing.push((i, file)),
                     }
                 }
-                (stamp, found, missing)
+                (found, missing)
             })
             .await
             .ok()?
         };
         if !missing.is_empty() {
-            let index = if own {
-                self.index().await?
+            // Kept under the stamp the index was loaded under, not the one
+            // just looked up: the index may predate a rewrite since, and
+            // what it gives must not pass for the new one's.
+            let (stamp, index) = if own {
+                self.stamped().await?
             } else {
                 let store = store.to_path_buf();
-                spawn_blocking(move || ore_rs::Index::load(&store).ok().map(Arc::new))
+                spawn_blocking(move || load_stamped(&store))
                     .await
                     .ok()
                     .flatten()?
@@ -569,15 +590,8 @@ impl StoreIndex {
                     .collect();
                 let mut weighed = WEIGHED.lock().unwrap_or_else(PoisonError::into_inner);
                 for (i, file, sizes) in &read {
-                    if let (Some(index), Some(file)) = (stamp, *file) {
-                        weighed.insert(
-                            paths[*i].clone(),
-                            Weighed {
-                                file,
-                                index,
-                                sizes: *sizes,
-                            },
-                        );
+                    if let (Some(index), Some(file), Some(sizes)) = (stamp, *file, *sizes) {
+                        weighed.insert(paths[*i].clone(), Weighed { file, index, sizes });
                     }
                 }
                 read
