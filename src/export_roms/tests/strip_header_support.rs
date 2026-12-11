@@ -71,7 +71,7 @@ pub fn has_staging_dirs(dir: &Path) -> bool {
             .unwrap()
             .file_name()
             .to_string_lossy()
-            .starts_with(".oxyromon-export-")
+            .starts_with(".oxyromon-")
     })
 }
 

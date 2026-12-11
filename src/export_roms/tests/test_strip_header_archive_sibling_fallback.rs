@@ -1,5 +1,4 @@
 use super::strip_header_support::*;
-use super::*;
 use crate::test_support::TestEnv;
 
 #[tokio::test]
@@ -23,7 +22,7 @@ async fn test() {
         victim
     };
 
-    persist_staged_archive_via_sibling(&staged, &destination).unwrap();
+    crate::util::replace_via_sibling(&staged, &destination).unwrap();
     assert_eq!(std::fs::read(&destination).unwrap(), b"new-archive-bytes");
 
     #[cfg(unix)]
@@ -43,7 +42,7 @@ async fn test() {
 
     // Missing staged archive fails without altering destination or leaving .part files
     let missing = stage_dir.join("missing.zip");
-    let err = persist_staged_archive_via_sibling(&missing, &destination).unwrap_err();
+    let err = crate::util::replace_via_sibling(&missing, &destination).unwrap_err();
     assert!(!err.to_string().is_empty());
     assert_eq!(std::fs::read(&destination).unwrap(), b"new-archive-bytes");
 

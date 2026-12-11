@@ -516,83 +516,21 @@ async fn export_stripped_original(
     Ok(())
 }
 
-fn create_export_part_file(parent: &Path) -> Result<tempfile::NamedTempFile> {
-    if !parent.is_dir() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("Failed to create \"{}\"", parent.display()))?;
-    }
-    tempfile::Builder::new()
-        .prefix(".oxyromon-export-")
-        .suffix(".part")
-        .make_in(parent, |path| {
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)
-        })
-        .with_context(|| {
-            format!(
-                "Failed to create temporary file in \"{}\"",
-                parent.display()
-            )
-        })
-}
-
-fn persist_staged_archive_via_sibling(
-    staged_archive: &Path,
-    destination_archive: &Path,
-) -> Result<()> {
-    let parent = match destination_archive.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    let mut source = open_file_sync(&staged_archive)?;
-    let mut sibling = create_export_part_file(parent)?;
-    let sibling_path = sibling.path().to_path_buf();
-    std::io::copy(&mut source, &mut sibling).with_context(|| {
-        format!(
-            "Failed to copy \"{}\" to \"{}\"",
-            staged_archive.display(),
-            sibling_path.display()
-        )
-    })?;
-    sibling
-        .flush()
-        .with_context(|| format!("Failed to flush \"{}\"", sibling_path.display()))?;
-    sibling
-        .persist(destination_archive)
-        .map_err(|err| err.error)
-        .with_context(|| {
-            format!(
-                "Failed to persist \"{}\" to \"{}\"",
-                sibling_path.display(),
-                destination_archive.display()
-            )
-        })?;
-    Ok(())
-}
-
 async fn finalize_staged_archive(
+    progress_bar: &ProgressBar,
     archive_stage: TempDir,
     destination_directory: &Path,
     game_name: &str,
     archive_type: &archive::ArchiveType,
 ) -> Result<()> {
     let archive_name = format!("{}.{}", game_name, archive_extension(archive_type));
-    let staged_archive = archive_stage.path().join(&archive_name);
-    let destination_archive = destination_directory.join(&archive_name);
-    if tokio::fs::rename(&staged_archive, &destination_archive)
-        .await
-        .is_err()
-    {
-        let staged_copy = staged_archive.clone();
-        let destination_copy = destination_archive.clone();
-        tokio::task::spawn_blocking(move || {
-            persist_staged_archive_via_sibling(&staged_copy, &destination_copy)
-        })
-        .await
-        .context("Archive finalization task failed")??;
-    }
+    rename_file(
+        progress_bar,
+        &archive_stage.path().join(&archive_name),
+        &destination_directory.join(&archive_name),
+        true,
+    )
+    .await?;
     archive_stage
         .close()
         .context("Failed to remove temporary export staging directory")?;
@@ -1013,6 +951,7 @@ async fn to_archive(
                 }
             }
             finalize_staged_archive(
+                progress_bar,
                 archive_stage,
                 destination_directory,
                 &game.name,
@@ -1180,6 +1119,7 @@ async fn to_archive(
         }
         if let Some((_, archive_stage)) = staged {
             finalize_staged_archive(
+                progress_bar,
                 archive_stage,
                 destination_directory,
                 &game.name,
@@ -1237,6 +1177,7 @@ async fn to_archive(
                 .await?;
             }
             finalize_staged_archive(
+                progress_bar,
                 archive_stage,
                 destination_directory,
                 &game.name,
@@ -3144,7 +3085,7 @@ async fn write_stripped_rom(
             Some(parent) if !parent.as_os_str().is_empty() => parent,
             _ => Path::new("."),
         };
-        let mut part_file = create_export_part_file(parent)?;
+        let mut part_file = create_part_file(parent)?;
         let part_path = part_file.path().to_path_buf();
 
         let mut crc_hasher = expected_crc.as_ref().map(|_| Crc32::new());

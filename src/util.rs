@@ -14,7 +14,7 @@ use regex::Regex;
 use sqlx::sqlite::SqliteConnection;
 use std::cmp::Ordering;
 use std::collections::HashSet;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 use tempfile::TempDir;
@@ -120,12 +120,76 @@ pub async fn rename_file<P: AsRef<Path>, Q: AsRef<Path>>(
             );
         }
         let result = fs::rename(old_path, new_path).await;
-        // rename doesn't work across filesystems, use copy/remove as fallback
+        // rename doesn't work across filesystems: copy beside the
+        // destination, rename that over it, then remove the source
         if result.is_err() {
-            copy_file(progress_bar, old_path, new_path, quiet).await?;
+            let (source, destination) = (
+                old_path.as_ref().to_path_buf(),
+                new_path.as_ref().to_path_buf(),
+            );
+            tokio::task::spawn_blocking(move || replace_via_sibling(&source, &destination))
+                .await
+                .context("File move task failed")??;
             remove_file(progress_bar, old_path, quiet).await?;
         }
     }
+    Ok(())
+}
+
+/// An exclusively created, randomly named file in `parent`, so a planted
+/// symlink is never followed; persisted onto its destination when complete.
+pub fn create_part_file(parent: &Path) -> Result<tempfile::NamedTempFile> {
+    if !parent.is_dir() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("Failed to create \"{}\"", parent.display()))?;
+    }
+    tempfile::Builder::new()
+        .prefix(".oxyromon-")
+        .suffix(".part")
+        .make_in(parent, |path| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+        })
+        .with_context(|| {
+            format!(
+                "Failed to create temporary file in \"{}\"",
+                parent.display()
+            )
+        })
+}
+
+/// Copies `source` beside `destination` and renames it over it, so the
+/// destination is replaced whole or not at all, across filesystems too.
+pub fn replace_via_sibling(source_path: &Path, destination: &Path) -> Result<()> {
+    let parent = match destination.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let mut source = open_file_sync(&source_path)?;
+    let mut sibling = create_part_file(parent)?;
+    let sibling_path = sibling.path().to_path_buf();
+    std::io::copy(&mut source, &mut sibling).with_context(|| {
+        format!(
+            "Failed to copy \"{}\" to \"{}\"",
+            source_path.display(),
+            sibling_path.display()
+        )
+    })?;
+    sibling
+        .flush()
+        .with_context(|| format!("Failed to flush \"{}\"", sibling_path.display()))?;
+    sibling
+        .persist(destination)
+        .map_err(|err| err.error)
+        .with_context(|| {
+            format!(
+                "Failed to persist \"{}\" to \"{}\"",
+                sibling_path.display(),
+                destination.display()
+            )
+        })?;
     Ok(())
 }
 
