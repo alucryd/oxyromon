@@ -98,12 +98,17 @@ fn convert(
     outputs.claim(part(&output))?;
     // replacing the folder would delete an input inside it; paths resolved,
     // `..` and symlinks included, the folder's by its existing parent
-    let resolved =
-        |path: &Path| std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()));
-    let dir = resolved(&dir)?;
+    // a bare file name's parent is empty, the current directory
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        &dir
+    };
+    let dir = std::fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let (folder, part) = (dir.join(stem), part(&dir.join(stem)));
-    for other in matches.get_many::<PathBuf>("INPUTS").unwrap() {
-        let other = resolved(other)?;
+    // an input that doesn't resolve isn't there to delete, and fails on its own
+    let others = matches.get_many::<PathBuf>("INPUTS").unwrap();
+    for other in others.filter_map(|other| std::fs::canonicalize(other).ok()) {
         if other.starts_with(&folder) || other.starts_with(&part) {
             return Err(format!(
                 "would replace \"{}\", which holds \"{}\", one of the inputs",

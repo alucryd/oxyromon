@@ -137,3 +137,30 @@ fn staging_never_deletes_an_earlier_output() {
     assert!(out.join("Game.part/base/exefs/main").is_file());
     assert!(!out.join("Game").exists());
 }
+
+#[test]
+fn a_bare_file_name_is_extracted_next_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Game.nup"), nup::game(false)).unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_nuprs"))
+        .current_dir(dir.path())
+        .arg("Game.nup")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(dir.path().join("Game/base/exefs/main").is_file());
+}
+
+#[test]
+fn a_missing_input_fails_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("Game.nup");
+    std::fs::write(&input, nup::game(false)).unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_nuprs"))
+        .arg(&input)
+        .arg(dir.path().join("Missing.nup"))
+        .status()
+        .unwrap();
+    assert!(!status.success());
+    assert!(dir.path().join("Game/base/exefs/main").is_file());
+}
