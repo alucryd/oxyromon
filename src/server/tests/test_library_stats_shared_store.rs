@@ -2,6 +2,7 @@
 //! store's figures counted once, and its index read once for the request.
 
 use super::*;
+use crate::database::find_romfiles;
 use crate::test_support::TestEnv;
 
 #[tokio::test]
@@ -53,6 +54,15 @@ async fn test() {
     let saved = data["libraryStats"]["storeDedupSaved"].as_i64().unwrap() as u64;
     assert!(saved.abs_diff(stats.dedup_saved) < 0x400);
 
-    // and the three systems' fields shared one read of the store's index
+    // and the three systems' fields shared one read of the store's index,
+    // and one read of each ORE's header between the total, the 1G1R and
+    // the savings
     assert_eq!(loader.loads(), 1);
+    let ores = find_romfiles(&mut env.connection)
+        .await
+        .into_iter()
+        .filter(|romfile| romfile.path.ends_with(".ore"))
+        .count();
+    assert!(ores > 0);
+    assert_eq!(loader.reads(), ores);
 }

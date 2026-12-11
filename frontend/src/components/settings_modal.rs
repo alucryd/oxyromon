@@ -6,6 +6,7 @@
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use std::collections::VecDeque;
 use wasm_bindgen::JsValue;
 
 use crate::api::{
@@ -502,8 +503,12 @@ fn ListField(
 ) -> impl IntoView {
     let state = expect_context::<AppState>();
 
-    // The tag input edits its own copy; each change is written back as the
-    // tags it added and removed, then the settings reload over it.
+    // Each change is diffed against the tags last shown, set at once rather
+    // than after the save, so a quick second edit sees the first. The writes
+    // queue up and go one at a time, in order, and the settings reload once
+    // the queue is empty.
+    let queue = StoredValue::new(VecDeque::<(bool, String)>::new());
+    let busy = StoredValue::new(false);
     let change = move |ev: web_sys::Event| {
         // A value that is not the list of tags changes nothing: read as an
         // empty list, it would remove every tag.
@@ -519,24 +524,36 @@ fn ListField(
             .filter_map(|tag| tag.as_string())
             .collect();
         let old = items.get_untracked();
-        let added: Vec<String> = tags
-            .iter()
-            .filter(|tag| !old.contains(tag))
-            .cloned()
-            .collect();
-        let removed: Vec<String> = old.into_iter().filter(|tag| !tags.contains(tag)).collect();
+        queue.update_value(|queue| {
+            queue.extend(
+                tags.iter()
+                    .filter(|tag| !old.contains(tag))
+                    .map(|tag| (true, tag.clone())),
+            );
+            queue.extend(
+                old.iter()
+                    .filter(|tag| !tags.contains(tag))
+                    .map(|tag| (false, tag.clone())),
+            );
+        });
+        items.set(tags);
+        if busy.get_value() {
+            return;
+        }
+        busy.set_value(true);
         let sid = system_id.get_untracked();
         spawn_local(async move {
-            for value in &added {
-                if let Err(e) = add_to_list(setting_key, value, sid).await {
+            while let Some((add, value)) = queue.try_update_value(VecDeque::pop_front).flatten() {
+                let result = if add {
+                    add_to_list(setting_key, &value, sid).await
+                } else {
+                    remove_from_list(setting_key, &value, sid).await
+                };
+                if let Err(e) = result {
                     report_error(state.notifier, "Updating settings", &e);
                 }
             }
-            for value in &removed {
-                if let Err(e) = remove_from_list(setting_key, value, sid).await {
-                    report_error(state.notifier, "Updating settings", &e);
-                }
-            }
+            busy.set_value(false);
             reload.run(());
         });
     };
@@ -545,6 +562,9 @@ fn ListField(
         <wa-tag-input
             label=label
             hint=hint
+            // values may hold commas, a DAT category's above all: Enter
+            // alone ends a tag
+            delimiter=""
             with-clear=""
             prop:value=move || {
                 JsValue::from(items.get().into_iter().map(JsValue::from).collect::<js_sys::Array>())

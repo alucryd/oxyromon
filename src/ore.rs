@@ -1064,13 +1064,7 @@ pub async fn store_savings(
     connection: &mut SqliteConnection,
     romfiles: &[Romfile],
 ) -> Option<ore_rs::Savings> {
-    store_savings_in(connection, romfiles, |store| async move {
-        spawn_blocking(move || ore_rs::Index::load(&store).ok().map(Arc::new))
-            .await
-            .ok()
-            .flatten()
-    })
-    .await
+    store_savings_in(connection, romfiles, weigh_from_disk).await
 }
 
 /// The same savings, with the system's store index already in hand —
@@ -1082,13 +1076,10 @@ pub async fn store_savings_loaded(
     romfiles: &[Romfile],
     store: Option<Arc<StoreIndex>>,
 ) -> Option<ore_rs::Savings> {
-    store_savings_in(connection, romfiles, |path| async {
+    store_savings_in(connection, romfiles, |path, ores| async {
         match &store {
-            Some(store) => store.index_for(&path).await,
-            None => spawn_blocking(move || ore_rs::Index::load(&path).ok().map(Arc::new))
-                .await
-                .ok()
-                .flatten(),
+            Some(store) => store.sizes_for(&path, ores).await,
+            None => weigh_from_disk(path, ores).await,
         }
     })
     .await
@@ -1102,11 +1093,11 @@ pub async fn store_savings_loaded(
 async fn store_savings_in<F, Fut>(
     connection: &mut SqliteConnection,
     romfiles: &[Romfile],
-    index_of: F,
+    weigh: F,
 ) -> Option<ore_rs::Savings>
 where
-    F: Fn(PathBuf) -> Fut,
-    Fut: Future<Output = Option<Arc<ore_rs::Index>>>,
+    F: Fn(PathBuf, Vec<PathBuf>) -> Fut,
+    Fut: Future<Output = Option<Vec<Option<ore_rs::Sizes>>>>,
 {
     let mut rom_directories = RomDirectories::default();
     let mut paths: Vec<PathBuf> = Vec::new();
@@ -1140,18 +1131,12 @@ where
     let mut some_store = false;
     for (store, paths) in ores {
         // a store that cannot be read neither pays nor is paid for
-        let Some(index) = index_of(store).await else {
+        let Some(games) = weigh(store, paths).await else {
             continue;
         };
         some_store = true;
-        let games = spawn_blocking(move || {
-            let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
-            index.savings(&paths)
-        })
-        .await
-        .ok()?;
         for game in games.into_iter().flatten() {
-            savings.dedup_saved += game.dedup_saved;
+            savings.dedup_saved += game.standalone - game.share;
             savings.parity += game.parity;
         }
     }
@@ -1164,13 +1149,7 @@ where
 /// ORE's header and its store's index.
 #[cfg(any(feature = "mcp", test))]
 pub async fn actual_size(connection: &mut SqliteConnection, romfiles: &[Romfile]) -> Result<u64> {
-    actual_size_in(connection, romfiles, |store| async move {
-        spawn_blocking(move || ore_rs::Index::load(&store).ok().map(Arc::new))
-            .await
-            .ok()
-            .flatten()
-    })
-    .await
+    actual_size_in(connection, romfiles, weigh_from_disk).await
 }
 
 /// The same weight, with the system's store index already in hand — asked
@@ -1184,13 +1163,10 @@ pub async fn actual_size_loaded(
     romfiles: &[Romfile],
     store: Option<Arc<StoreIndex>>,
 ) -> Result<u64> {
-    actual_size_in(connection, romfiles, |path| async {
+    actual_size_in(connection, romfiles, |path, ores| async {
         match &store {
-            Some(store) => store.index_for(&path).await,
-            None => spawn_blocking(move || ore_rs::Index::load(&path).ok().map(Arc::new))
-                .await
-                .ok()
-                .flatten(),
+            Some(store) => store.sizes_for(&path, ores).await,
+            None => weigh_from_disk(path, ores).await,
         }
     })
     .await
@@ -1204,11 +1180,11 @@ pub async fn actual_size_loaded(
 async fn actual_size_in<F, Fut>(
     connection: &mut SqliteConnection,
     romfiles: &[Romfile],
-    index_of: F,
+    weigh: F,
 ) -> Result<u64>
 where
-    F: Fn(PathBuf) -> Fut,
-    Fut: Future<Output = Option<Arc<ore_rs::Index>>>,
+    F: Fn(PathBuf, Vec<PathBuf>) -> Fut,
+    Fut: Future<Output = Option<Vec<Option<ore_rs::Sizes>>>>,
 {
     let mut rom_directories = RomDirectories::default();
     let mut weighed: Vec<(PathBuf, u64)> = Vec::new();
@@ -1238,30 +1214,37 @@ where
         (alone, ores)
     })
     .await?;
-    // one index per store, however the caller chose to obtain it; a store
-    // that cannot be read keeps none, as it counts as its files
-    let mut indexes: HashMap<PathBuf, Arc<ore_rs::Index>> = HashMap::new();
-    for store in ores.keys() {
-        if let Some(index) = index_of(store.clone()).await {
-            indexes.insert(store.clone(), index);
+    let mut size = alone;
+    for (store, ores) in ores {
+        // an unreadable store or ORE counts as its files, this is a size, not a check
+        let paths = ores.iter().map(|(path, _)| path.clone()).collect();
+        let sizes = weigh(store, paths).await.unwrap_or_default();
+        for (i, (_, file_size)) in ores.iter().enumerate() {
+            size += sizes
+                .get(i)
+                .copied()
+                .flatten()
+                .map_or(*file_size, |sizes| sizes.share);
         }
     }
-    Ok(spawn_blocking(move || {
-        let mut size = alone;
-        for (store, ores) in ores {
-            // an unreadable store or ORE counts as its files, this is a size, not a check
-            let paths: Vec<&Path> = ores.iter().map(|(path, _)| path.as_path()).collect();
-            let shares = indexes
-                .get(&store)
-                .map(|index| index.shares(&paths))
-                .unwrap_or_default();
-            for (i, (_, file_size)) in ores.iter().enumerate() {
-                size += shares.get(i).copied().flatten().unwrap_or(*file_size);
-            }
-        }
-        size
+    Ok(size)
+}
+
+/// The sizes of the thin OREs at `paths`, whose chunks lie in `store`,
+/// read with its index loaded off disk; `None` when it cannot be read.
+#[cfg(any(feature = "mcp", test))]
+async fn weigh_from_disk(
+    store: PathBuf,
+    paths: Vec<PathBuf>,
+) -> Option<Vec<Option<ore_rs::Sizes>>> {
+    spawn_blocking(move || {
+        let index = ore_rs::Index::load(&store).ok()?;
+        let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        Some(index.game_sizes(&paths))
     })
-    .await?)
+    .await
+    .ok()
+    .flatten()
 }
 
 /// Bring the OREs among `romfiles` in line with the system's `ORE_STORE`:

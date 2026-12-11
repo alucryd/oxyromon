@@ -400,6 +400,10 @@ pub struct StoreIndexLoader {
     /// the one walk of the system's ORE headers, rather than each paying.
     #[cfg_attr(not(test), allow(dead_code))]
     walks: Arc<AtomicUsize>,
+    /// ORE headers read through a preloaded index: proves the total, the
+    /// 1G1R and the savings read each one once between them.
+    #[cfg_attr(not(test), allow(dead_code))]
+    reads: Arc<AtomicUsize>,
 }
 
 impl StoreIndexLoader {
@@ -409,6 +413,7 @@ impl StoreIndexLoader {
             loads: Arc::new(AtomicUsize::new(0)),
             hits: Arc::new(AtomicUsize::new(0)),
             walks: Arc::new(AtomicUsize::new(0)),
+            reads: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -432,6 +437,13 @@ impl StoreIndexLoader {
     pub fn walks(&self) -> usize {
         self.walks.load(Ordering::Relaxed)
     }
+
+    /// How many ORE headers were read through a preloaded index: one per
+    /// ORE, however many sizes of the request asked for it.
+    #[cfg(test)]
+    pub fn reads(&self) -> usize {
+        self.reads.load(Ordering::Relaxed)
+    }
 }
 
 /// A store's index, with the store it was read from: sizes that find a
@@ -442,7 +454,12 @@ impl StoreIndexLoader {
 pub struct StoreIndex {
     pub store: PathBuf,
     pub index: Arc<ore_rs::Index>,
+    /// The sizes of the store's OREs read so far in this request, shared
+    /// by every system of the store: the total, the 1G1R and the savings
+    /// read each header once between them.
+    sizes: Arc<tokio::sync::Mutex<HashMap<PathBuf, Option<ore_rs::Sizes>>>>,
     hits: Arc<AtomicUsize>,
+    reads: Arc<AtomicUsize>,
     pool: SqlitePool,
     walks: Arc<AtomicUsize>,
     savings: OnceCell<Option<ore_rs::Savings>>,
@@ -452,16 +469,52 @@ impl StoreIndex {
     /// The index of `store` when it is the preloaded one, the disk's
     /// otherwise: a thin ORE beneath another system's store — a grouped
     /// subsystem, or a misplaced file — weighs what lies before it.
-    pub async fn index_for(&self, store: &Path) -> Option<Arc<ore_rs::Index>> {
-        if self.store == store {
-            self.hits.fetch_add(1, Ordering::Relaxed);
-            return Some(self.index.clone());
-        }
-        let store = store.to_path_buf();
-        spawn_blocking(move || ore_rs::Index::load(&store).ok().map(Arc::new))
+    ///
+    /// The sizes of the thin OREs at `paths`, whose chunks lie in `store`.
+    /// The preloaded store's are read once a request: the lock is held
+    /// through the read, so passes asking at the same time wait for the
+    /// first rather than all reading the same headers.
+    pub async fn sizes_for(
+        &self,
+        store: &Path,
+        paths: Vec<PathBuf>,
+    ) -> Option<Vec<Option<ore_rs::Sizes>>> {
+        if self.store != store {
+            let store = store.to_path_buf();
+            return spawn_blocking(move || {
+                let index = ore_rs::Index::load(&store).ok()?;
+                let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+                Some(index.game_sizes(&paths))
+            })
             .await
             .ok()
-            .flatten()
+            .flatten();
+        }
+        self.hits.fetch_add(1, Ordering::Relaxed);
+        let mut known = self.sizes.lock().await;
+        let missing: Vec<PathBuf> = paths
+            .iter()
+            .filter(|path| !known.contains_key(*path))
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            self.reads.fetch_add(missing.len(), Ordering::Relaxed);
+            let index = self.index.clone();
+            let read = spawn_blocking(move || {
+                let refs: Vec<&Path> = missing.iter().map(PathBuf::as_path).collect();
+                let sizes = index.game_sizes(&refs);
+                missing.into_iter().zip(sizes).collect::<Vec<_>>()
+            })
+            .await
+            .ok()?;
+            known.extend(read);
+        }
+        Some(
+            paths
+                .iter()
+                .map(|path| known.get(path).copied().flatten())
+                .collect(),
+        )
     }
 
     /// The savings of the system named by `system_id`, computed once and
@@ -508,28 +561,35 @@ impl Loader<i64> for StoreIndexLoader {
         let hits = self.hits.clone();
         let pool = self.pool.clone();
         let walks = self.walks.clone();
+        let reads = self.reads.clone();
         Ok(spawn_blocking(move || {
             let mut indexes = HashMap::new();
-            // Grouped systems share a store: read it once for all of them.
-            let mut read: HashMap<PathBuf, Option<Arc<ore_rs::Index>>> = HashMap::new();
+            // Grouped systems share a store: read it once for all of them,
+            // and share the sizes read through it too.
+            type Sizes = Arc<tokio::sync::Mutex<HashMap<PathBuf, Option<ore_rs::Sizes>>>>;
+            let mut read: HashMap<PathBuf, Option<(Arc<ore_rs::Index>, Sizes)>> = HashMap::new();
             for (system_id, store) in stores {
                 let index = read
                     .entry(store.clone())
                     .or_insert_with(|| {
-                        let index = ore_rs::Index::load(&store).ok().map(Arc::new);
+                        let index = ore_rs::Index::load(&store)
+                            .ok()
+                            .map(|index| (Arc::new(index), Sizes::default()));
                         if index.is_some() {
                             loads.fetch_add(1, Ordering::Relaxed);
                         }
                         index
                     })
                     .clone();
-                if let Some(index) = index {
+                if let Some((index, sizes)) = index {
                     indexes.insert(
                         system_id,
                         Arc::new(StoreIndex {
                             store,
                             index,
+                            sizes,
                             hits: hits.clone(),
+                            reads: reads.clone(),
                             pool: pool.clone(),
                             walks: walks.clone(),
                             savings: OnceCell::new(),

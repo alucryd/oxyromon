@@ -7,6 +7,12 @@ From there you can browse systems, games and ROM files, see each system's comple
   <img src="https://github.com/alucryd/oxyromon/raw/master/resources/web.png" alt="the web UI" width="100%">
 </p>
 
+The Library card sums up the whole collection: systems, games by completion, ROMs and ROM files, sizes as the DATs declare them and as they weigh on disk, and, once an [ORE store](ore.md) exists, what its deduplication saves and its parity costs.
+A system's own figures are in its info dialog, opened from its row's menu.
+
+In the settings, a free-form list such as discarded flags or categories is edited as tags: type a value and press Enter to add it, or remove a tag with its ×.
+A value may contain commas: only Enter ends it.
+
 The UI loads nothing from the internet, so it works offline.
 
 The page keeps itself up to date: a change shows a few seconds after it is made, whether from the web UI, MCP or the command line, and a long job such as an import refreshes it at least every 30 seconds.
