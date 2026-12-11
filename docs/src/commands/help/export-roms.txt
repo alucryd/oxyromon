@@ -9,4 +9,5 @@ Options:
   -s, --system <SYSTEM>        Select systems by name
   -d, --directory <DIRECTORY>  Set the output directory
   -o, --1g1r                   Export 1G1R games only
+      --strip-header           Strip the DAT-declared header from exported ROMs
   -h, --help                   Print help

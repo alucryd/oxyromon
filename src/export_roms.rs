@@ -6,6 +6,7 @@ use super::archive::{
 use super::chd::{ChdType, ToChd, ToRdsk, ToRiff};
 use super::common::*;
 use super::config::*;
+use super::crc32::Crc32;
 use super::database::*;
 use super::gdi::*;
 use super::mimetype::*;
@@ -23,14 +24,18 @@ use super::wux::{
     is_nus_title, is_tmd_name, to_plain_wua, write_missing_h3,
 };
 use super::xso::{AsXso, ToXso, XsoType};
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgAction, ArgMatches, Command};
+use digest::Digest;
 use indexmap::map::IndexMap;
 use indicatif::ProgressBar;
+use md5::Md5;
 use rayon::prelude::*;
+use sha1::Sha1;
 use sqlx::sqlite::SqliteConnection;
 use std::collections::{HashMap, HashSet};
+use std::io::{Read, Seek, Write};
 use std::mem::drop;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -41,6 +46,7 @@ const ALL_FORMATS: &[&str] = &[
     "ZIP", "ZSO",
 ];
 const ARCADE_FORMATS: &[&str] = &["ORIGINAL", "ZIP"];
+const STRIP_HEADER_FORMATS: &[&str] = &["ORIGINAL", "7Z", "ZIP"];
 
 pub fn subcommand() -> Command {
     Command::new("export-roms")
@@ -97,6 +103,13 @@ pub fn subcommand() -> Command {
                 .required(false)
                 .action(ArgAction::SetTrue),
         )
+        .arg(
+            Arg::new("STRIP_HEADER")
+                .long("strip-header")
+                .help("Strip the DAT-declared header from exported ROMs")
+                .required(false)
+                .action(ArgAction::SetTrue),
+        )
 }
 
 pub async fn main(
@@ -115,13 +128,25 @@ pub async fn main(
         }
         None => prompt_for_systems(connection, None, false, false, false).await?,
     };
+    let strip_header = matches.get_flag("STRIP_HEADER");
     let format = match matches.get_one::<String>("FORMAT") {
         Some(format) => format.as_str().to_owned(),
-        None => ALL_FORMATS
-            .get(select(ALL_FORMATS, "Please select a format", None, None)?)
-            .map(|&s| s.to_owned())
-            .unwrap(),
+        None => {
+            let formats = if strip_header {
+                STRIP_HEADER_FORMATS
+            } else {
+                ALL_FORMATS
+            };
+            formats
+                .get(select(formats, "Please select a format", None, None)?)
+                .map(|&s| s.to_owned())
+                .unwrap()
+        }
     };
+
+    if strip_header && !STRIP_HEADER_FORMATS.contains(&format.as_str()) {
+        bail!("--strip-header is only supported for ORIGINAL, ZIP and 7Z formats");
+    }
 
     let destination_directory =
         get_canonicalized_path(matches.get_one::<String>("DIRECTORY").unwrap()).await?;
@@ -166,6 +191,26 @@ pub async fn main(
             continue;
         }
 
+        let header_rules = if strip_header {
+            let Some(header) = find_header_by_system_id(connection, system.id)
+                .await
+                .filter(|header| header.size > 0)
+            else {
+                print_warning(
+                    progress_bar,
+                    &format!("System \"{}\" has no header defined, skipping", system.name),
+                );
+                continue;
+            };
+            let rules = find_rules_by_header_id(connection, header.id).await;
+            Some((header, rules))
+        } else {
+            None
+        };
+        let header_spec = header_rules
+            .as_ref()
+            .map(|(header, rules)| (header, rules.as_slice()));
+
         let mut games = select_games(connection, matches, system.id).await?;
 
         if matches.get_flag("1G1R") {
@@ -190,6 +235,7 @@ pub async fn main(
                     games_by_id,
                     roms_by_game_id,
                     romfiles_by_id,
+                    header_spec,
                 )
                 .await?
             }
@@ -213,6 +259,7 @@ pub async fn main(
                     archive::ArchiveType::Sevenzip,
                     &compression,
                     solid,
+                    header_spec,
                 )
                 .await?
             }
@@ -234,6 +281,7 @@ pub async fn main(
                     archive::ArchiveType::Zip,
                     &compression,
                     false,
+                    header_spec,
                 )
                 .await?
             }
@@ -401,6 +449,158 @@ pub async fn main(
     Ok(())
 }
 
+fn archive_extension(archive_type: &archive::ArchiveType) -> &'static str {
+    match archive_type {
+        archive::ArchiveType::Sevenzip => SEVENZIP_EXTENSION,
+        archive::ArchiveType::Zip => ZIP_EXTENSION,
+    }
+}
+
+fn paths_refer_to_same_file(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+async fn collect_managed_romfile_paths(
+    connection: &mut SqliteConnection,
+) -> Result<HashSet<PathBuf>> {
+    let romfiles = find_romfiles(connection).await;
+    let mut rom_directories = RomDirectories::default();
+    let mut managed_paths = HashSet::with_capacity(romfiles.len());
+    for romfile in &romfiles {
+        let path = rom_directories
+            .resolve(connection, romfile.system_id, &romfile.path)
+            .await;
+        let resolved = tokio::fs::canonicalize(&path).await.unwrap_or(path);
+        managed_paths.insert(resolved);
+    }
+    Ok(managed_paths)
+}
+
+async fn ensure_not_managed_library_path(
+    target_path: &Path,
+    managed_paths: &HashSet<PathBuf>,
+) -> Result<()> {
+    let resolved = tokio::fs::canonicalize(target_path)
+        .await
+        .unwrap_or_else(|_| target_path.to_path_buf());
+    if managed_paths.contains(&resolved) {
+        bail!(
+            "Refusing to overwrite managed library file \"{}\"",
+            target_path.display()
+        );
+    }
+    Ok(())
+}
+
+async fn export_stripped_original(
+    progress_bar: &ProgressBar,
+    source: &Path,
+    destination: &Path,
+    header: &Header,
+    rules: &[Rule],
+    rom: &Rom,
+    managed_paths: &HashSet<PathBuf>,
+) -> Result<()> {
+    ensure_not_managed_library_path(destination, managed_paths).await?;
+    print_action(
+        progress_bar,
+        &format!("Exporting to \"{}\"", destination.display()),
+    );
+    write_stripped_rom(progress_bar, source, destination, header, rules, rom).await?;
+    Ok(())
+}
+
+async fn finalize_staged_archive(
+    progress_bar: &ProgressBar,
+    archive_stage: TempDir,
+    destination_directory: &Path,
+    game_name: &str,
+    archive_type: &archive::ArchiveType,
+) -> Result<()> {
+    let archive_name = format!("{}.{}", game_name, archive_extension(archive_type));
+    rename_file(
+        progress_bar,
+        &archive_stage.path().join(&archive_name),
+        &destination_directory.join(&archive_name),
+        true,
+    )
+    .await?;
+    archive_stage
+        .close()
+        .context("Failed to remove temporary export staging directory")?;
+    Ok(())
+}
+
+fn resolve_ore_extracted_path(
+    extracted_files: &[CommonRomfile],
+    tmp_directory: &Path,
+    rom: &Rom,
+    total_roms: usize,
+) -> Result<PathBuf> {
+    let expected = tmp_directory.join(&rom.name);
+    if let Some(found) = extracted_files.iter().find(|file| file.path == expected) {
+        return Ok(found.path.clone());
+    }
+    if total_roms == 1 && extracted_files.len() == 1 {
+        return Ok(extracted_files[0].path.clone());
+    }
+    bail!(
+        "Extracted ORE file for \"{}\" not found in \"{}\"",
+        rom.name,
+        tmp_directory.display()
+    );
+}
+
+struct StripArchiveContext<'a> {
+    staged_directory: &'a Path,
+    archive_stage_directory: &'a Path,
+    game_name: &'a str,
+    header: &'a Header,
+    rules: &'a [Rule],
+    archive_type: &'a archive::ArchiveType,
+    compression: &'a ArchiveCompression,
+    solid: bool,
+}
+
+async fn strip_and_pack_rom(
+    progress_bar: &ProgressBar,
+    source_path: &Path,
+    staged_relative_name: &Path,
+    rom: &Rom,
+    ctx: &StripArchiveContext<'_>,
+) -> Result<()> {
+    let staged_path = ctx.staged_directory.join(staged_relative_name);
+    write_stripped_rom(
+        progress_bar,
+        source_path,
+        &staged_path,
+        ctx.header,
+        ctx.rules,
+        rom,
+    )
+    .await?;
+    let stripped = CommonRomfile::from_path(&staged_path)?;
+    stripped
+        .to_archive(
+            progress_bar,
+            &ctx.staged_directory,
+            &ctx.archive_stage_directory,
+            ctx.game_name,
+            ctx.archive_type,
+            ctx.compression,
+            ctx.solid,
+        )
+        .await?;
+    stripped.delete(progress_bar, true).await?;
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn to_archive(
     connection: &mut SqliteConnection,
@@ -413,7 +613,14 @@ async fn to_archive(
     archive_type: archive::ArchiveType,
     compression: &ArchiveCompression,
     solid: bool,
+    header_spec: Option<(&Header, &[Rule])>,
 ) -> Result<()> {
+    let managed_paths = if header_spec.is_some() {
+        collect_managed_romfile_paths(connection).await?
+    } else {
+        HashSet::new()
+    };
+
     // partition CHDs
     let (chds, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[CHD_EXTENSION]);
@@ -683,27 +890,98 @@ async fn to_archive(
     }
 
     // export OREs, as the files they hold
-    for roms in ores.values() {
-        let tmp_directory = create_tmp_directory(connection).await?;
-        let rom = roms.first().unwrap();
-        let game = games_by_id.get(&rom.game_id).unwrap();
-        let ore = romfiles_by_id
-            .get(&rom.romfile_id.unwrap())
-            .unwrap()
-            .as_common(connection)
-            .await?
-            .as_ore()?;
-        for file in ore_to_files(progress_bar, &ore, roms, tmp_directory.path()).await? {
-            file.to_archive(
+    if let Some((header, rules)) = header_spec {
+        let mut ores_by_game: IndexMap<i64, Vec<Vec<Rom>>> = IndexMap::new();
+        for roms in ores.into_values() {
+            if let Some(first) = roms.first() {
+                ores_by_game.entry(first.game_id).or_default().push(roms);
+            }
+        }
+        for (game_id, ore_roms_list) in ores_by_game {
+            let game = games_by_id
+                .get(&game_id)
+                .with_context(|| format!("Missing game with id {}", game_id))?;
+            let destination_archive = destination_directory.join(format!(
+                "{}.{}",
+                game.name,
+                archive_extension(&archive_type)
+            ));
+            ensure_not_managed_library_path(&destination_archive, &managed_paths).await?;
+            let archive_stage = create_tmp_directory(connection).await?;
+            for roms in ore_roms_list {
+                let first_rom = roms.first().context("Missing ROM in ORE group")?;
+                let romfile_id = first_rom
+                    .romfile_id
+                    .with_context(|| format!("Missing romfile id for \"{}\"", first_rom.name))?;
+                let ore = romfiles_by_id
+                    .get(&romfile_id)
+                    .with_context(|| format!("Missing romfile with id {}", romfile_id))?
+                    .as_common(connection)
+                    .await?
+                    .as_ore()?;
+                let tmp_directory = create_tmp_directory(connection).await?;
+                let staged_roms = create_tmp_directory(connection).await?;
+                let strip_ctx = StripArchiveContext {
+                    staged_directory: staged_roms.path(),
+                    archive_stage_directory: archive_stage.path(),
+                    game_name: &game.name,
+                    header,
+                    rules,
+                    archive_type: &archive_type,
+                    compression,
+                    solid,
+                };
+                let extracted_files =
+                    ore_to_files(progress_bar, &ore, &roms, tmp_directory.path()).await?;
+                for rom in &roms {
+                    let extracted_path = resolve_ore_extracted_path(
+                        &extracted_files,
+                        tmp_directory.path(),
+                        rom,
+                        roms.len(),
+                    )?;
+                    strip_and_pack_rom(
+                        progress_bar,
+                        &extracted_path,
+                        Path::new(&rom.name),
+                        rom,
+                        &strip_ctx,
+                    )
+                    .await?;
+                }
+            }
+            finalize_staged_archive(
                 progress_bar,
-                &tmp_directory.path(),
+                archive_stage,
                 destination_directory,
                 &game.name,
                 &archive_type,
-                compression,
-                solid,
             )
             .await?;
+        }
+    } else {
+        for roms in ores.values() {
+            let tmp_directory = create_tmp_directory(connection).await?;
+            let rom = roms.first().unwrap();
+            let game = games_by_id.get(&rom.game_id).unwrap();
+            let ore = romfiles_by_id
+                .get(&rom.romfile_id.unwrap())
+                .unwrap()
+                .as_common(connection)
+                .await?
+                .as_ore()?;
+            for file in ore_to_files(progress_bar, &ore, roms, tmp_directory.path()).await? {
+                file.to_archive(
+                    progress_bar,
+                    &tmp_directory.path(),
+                    destination_directory,
+                    &game.name,
+                    &archive_type,
+                    compression,
+                    solid,
+                )
+                .await?;
+            }
         }
     }
 
@@ -721,15 +999,49 @@ async fn to_archive(
         }
     }
     let mut hash_caches_by_romfile_id: HashMap<i64, ArchiveHashCache> = HashMap::new();
-    for roms in archives.values() {
+    for (game_id, roms) in archives {
+        if roms.is_empty() {
+            continue;
+        }
         let tmp_directory = create_tmp_directory(connection).await?;
-        for rom in roms {
-            let game = games_by_id.get(&rom.game_id).unwrap();
+        let game = games_by_id
+            .get(&game_id)
+            .with_context(|| format!("Missing game with id {}", game_id))?;
+        let staged = if header_spec.is_some() {
+            let destination_archive = destination_directory.join(format!(
+                "{}.{}",
+                game.name,
+                archive_extension(&archive_type)
+            ));
+            ensure_not_managed_library_path(&destination_archive, &managed_paths).await?;
+            Some((
+                create_tmp_directory(connection).await?,
+                create_tmp_directory(connection).await?,
+            ))
+        } else {
+            None
+        };
+        let strip_ctx = match (header_spec, staged.as_ref()) {
+            (Some((header, rules)), Some((staged_roms, archive_stage))) => {
+                Some(StripArchiveContext {
+                    staged_directory: staged_roms.path(),
+                    archive_stage_directory: archive_stage.path(),
+                    game_name: &game.name,
+                    header,
+                    rules,
+                    archive_type: &archive_type,
+                    compression,
+                    solid,
+                })
+            }
+            _ => None,
+        };
+        for rom in &roms {
             let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
             let common_romfile = romfile.as_common(connection).await?;
             let source_archive_type = archive_type_of(&common_romfile.path)?;
-            // skip archives that are the same type
-            if source_archive_type == archive_type {
+            // skip archives that are the same type unless stripping headers
+            if header_spec.is_none() && source_archive_type == archive_type {
                 if copied_romfile_ids.insert(romfile.id) {
                     copy_file(
                         progress_bar,
@@ -774,30 +1086,105 @@ async fn to_archive(
             let extracted = archive_romfile
                 .to_common(progress_bar, &tmp_directory)
                 .await?;
-            let target_path = tmp_directory.path().join(&rom.name);
-            let extracted = if extracted.path != target_path {
-                extracted.rename(progress_bar, &target_path, true).await?
-            } else {
-                extracted
-            };
-            extracted
-                .to_archive(
+            if let Some(strip_ctx) = strip_ctx.as_ref() {
+                strip_and_pack_rom(
                     progress_bar,
-                    &tmp_directory.path(),
-                    destination_directory,
-                    &game.name,
-                    &archive_type,
-                    compression,
-                    solid,
+                    &extracted.path,
+                    Path::new(&rom.name),
+                    rom,
+                    strip_ctx,
                 )
                 .await?;
-            extracted.delete(progress_bar, true).await?;
+                extracted.delete(progress_bar, true).await?;
+            } else {
+                let target_path = tmp_directory.path().join(&rom.name);
+                let extracted = if extracted.path != target_path {
+                    extracted.rename(progress_bar, &target_path, true).await?
+                } else {
+                    extracted
+                };
+                extracted
+                    .to_archive(
+                        progress_bar,
+                        &tmp_directory.path(),
+                        destination_directory,
+                        &game.name,
+                        &archive_type,
+                        compression,
+                        solid,
+                    )
+                    .await?;
+                extracted.delete(progress_bar, true).await?;
+            }
+        }
+        if let Some((_, archive_stage)) = staged {
+            finalize_staged_archive(
+                progress_bar,
+                archive_stage,
+                destination_directory,
+                &game.name,
+                &archive_type,
+            )
+            .await?;
         }
     }
 
     // export others
     for (game_id, mut roms) in roms_by_game_id {
-        if roms.len() == 1 && !system.arcade {
+        if let Some((header, rules)) = header_spec {
+            if roms.is_empty() {
+                continue;
+            }
+            let game = games_by_id
+                .get(&game_id)
+                .with_context(|| format!("Missing game with id {}", game_id))?;
+            let destination_archive = destination_directory.join(format!(
+                "{}.{}",
+                game.name,
+                archive_extension(&archive_type)
+            ));
+            ensure_not_managed_library_path(&destination_archive, &managed_paths).await?;
+            let staged_roms = create_tmp_directory(connection).await?;
+            let archive_stage = create_tmp_directory(connection).await?;
+            let strip_ctx = StripArchiveContext {
+                staged_directory: staged_roms.path(),
+                archive_stage_directory: archive_stage.path(),
+                game_name: &game.name,
+                header,
+                rules,
+                archive_type: &archive_type,
+                compression,
+                solid,
+            };
+            for rom in &roms {
+                let romfile_id = rom
+                    .romfile_id
+                    .with_context(|| format!("Missing romfile id for \"{}\"", rom.name))?;
+                let romfile = romfiles_by_id
+                    .get(&romfile_id)
+                    .with_context(|| format!("Missing romfile with id {}", romfile_id))?;
+                let source_path = romfile.as_common(connection).await?.path;
+                let file_name = source_path.file_name().with_context(|| {
+                    format!("Romfile \"{}\" has no file name", source_path.display())
+                })?;
+                strip_and_pack_rom(
+                    progress_bar,
+                    &source_path,
+                    Path::new(file_name),
+                    rom,
+                    &strip_ctx,
+                )
+                .await?;
+            }
+            finalize_staged_archive(
+                progress_bar,
+                archive_stage,
+                destination_directory,
+                &game.name,
+                &archive_type,
+            )
+            .await?;
+        } else if roms.len() == 1 && !system.arcade {
             let rom = roms.first().unwrap();
             let game = games_by_id.get(&rom.game_id).unwrap();
             let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
@@ -2152,6 +2539,7 @@ fn remember_exported(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn to_original(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -2160,11 +2548,17 @@ async fn to_original(
     games_by_id: HashMap<i64, Game>,
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
+    header_spec: Option<(&Header, &[Rule])>,
 ) -> Result<()> {
     // destinations written by this run, each with its source: games share one
     // flat directory unless they are arcade or NUS, so their ROMs of alike
     // name would overwrite each other
     let mut exported: HashMap<PathBuf, String> = HashMap::new();
+    let managed_paths = if header_spec.is_some() {
+        collect_managed_romfile_paths(connection).await?
+    } else {
+        HashSet::new()
+    };
 
     // partition archives
     let (archives, others) = partition_games_by_extensions(
@@ -2211,7 +2605,31 @@ async fn to_original(
                 &romfile.path,
             )?;
         }
-        ore_to_files(progress_bar, &ore, roms, destination_directory).await?;
+        if let Some((header, rules)) = header_spec {
+            let tmp_directory = create_tmp_directory(connection).await?;
+            let extracted_files =
+                ore_to_files(progress_bar, &ore, roms, tmp_directory.path()).await?;
+            for rom in roms {
+                let extracted_path = resolve_ore_extracted_path(
+                    &extracted_files,
+                    tmp_directory.path(),
+                    rom,
+                    roms.len(),
+                )?;
+                export_stripped_original(
+                    progress_bar,
+                    &extracted_path,
+                    &destination_directory.join(&rom.name),
+                    header,
+                    rules,
+                    rom,
+                    &managed_paths,
+                )
+                .await?;
+            }
+        } else {
+            ore_to_files(progress_bar, &ore, roms, destination_directory).await?;
+        }
     }
 
     // export archives
@@ -2267,7 +2685,7 @@ async fn to_original(
                 Some(&mut hash_cache),
             )
             .await?;
-            ArchiveRomfile {
+            let extracted = ArchiveRomfile {
                 romfile: common_romfile.clone(),
                 path: entry_path,
                 archive_type,
@@ -2275,9 +2693,23 @@ async fn to_original(
                 crc,
             }
             .to_common(progress_bar, &tmp_directory)
-            .await?
-            .rename(progress_bar, &destination_directory.join(&rom.name), true)
             .await?;
+            let target_path = destination_directory.join(&rom.name);
+            if let Some((header, rules)) = header_spec {
+                export_stripped_original(
+                    progress_bar,
+                    &extracted.path,
+                    &target_path,
+                    header,
+                    rules,
+                    rom,
+                    &managed_paths,
+                )
+                .await?;
+                extracted.delete(progress_bar, true).await?;
+            } else {
+                extracted.rename(progress_bar, &target_path, true).await?;
+            }
         }
     }
 
@@ -2522,20 +2954,27 @@ async fn to_original(
         for rom in roms {
             let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
             let path = romfile.as_common(connection).await?.path;
+            let file_name = path
+                .file_name()
+                .with_context(|| format!("Romfile \"{}\" has no file name", path.display()))?;
+            let target_path = destination_directory.join(file_name);
             // loose files are copied flat, under their library name: two
             // games of a like name would overwrite each other
-            remember_exported(
-                &mut exported,
-                destination_directory.join(path.file_name().unwrap()),
-                &romfile.path,
-            )?;
-            copy_file(
-                progress_bar,
-                &path,
-                &destination_directory.join(path.file_name().unwrap()),
-                false,
-            )
-            .await?;
+            remember_exported(&mut exported, target_path.clone(), &romfile.path)?;
+            if let Some((header, rules)) = header_spec {
+                export_stripped_original(
+                    progress_bar,
+                    &path,
+                    &target_path,
+                    header,
+                    rules,
+                    &rom,
+                    &managed_paths,
+                )
+                .await?;
+            } else {
+                copy_file(progress_bar, &path, &target_path, false).await?;
+            }
         }
         if nus_title {
             add_stored_ticket(connection, progress_bar, &destination_directory).await?;
@@ -2544,6 +2983,196 @@ async fn to_original(
     }
 
     Ok(())
+}
+
+fn verify_optional_hash(
+    rom_name: &str,
+    algorithm: &str,
+    expected: Option<&str>,
+    actual: Option<String>,
+) -> Result<()> {
+    if let (Some(expected), Some(actual)) = (expected, actual)
+        && actual != expected.to_ascii_lowercase()
+    {
+        bail!(
+            "{} mismatch for \"{}\": expected {}, got {}",
+            algorithm,
+            rom_name,
+            expected,
+            actual
+        );
+    }
+    Ok(())
+}
+
+/// Copies `source` to `destination` atomically via an exclusively created
+/// random sibling `.part` file, stripping a matching `header` whose `rules`
+/// all match and verifying size and every present checksum on `rom` before
+/// persisting into place.
+async fn write_stripped_rom(
+    progress_bar: &ProgressBar,
+    source: &Path,
+    destination: &Path,
+    header: &Header,
+    rules: &[Rule],
+    rom: &Rom,
+) -> Result<bool> {
+    if rom.crc.is_none() && rom.md5.is_none() && rom.sha1.is_none() {
+        bail!("Missing checksums for \"{}\"", rom.name);
+    }
+
+    let source_path = source.to_path_buf();
+    let destination_path = destination.to_path_buf();
+    let raw_header_size = header.size;
+    let rules: Vec<Rule> = rules
+        .iter()
+        .map(|rule| Rule {
+            id: rule.id,
+            start_byte: rule.start_byte,
+            hex_value: rule.hex_value.clone(),
+            header_id: rule.header_id,
+        })
+        .collect();
+    let rom_name = rom.name.clone();
+    let rom_size = rom.size;
+    let expected_crc = rom.crc.clone();
+    let expected_md5 = rom.md5.clone();
+    let expected_sha1 = rom.sha1.clone();
+    let bar = progress_bar.clone();
+
+    let result = tokio::task::spawn_blocking(move || -> Result<bool> {
+        if paths_refer_to_same_file(&source_path, &destination_path) {
+            bail!(
+                "Refusing to overwrite source file \"{}\"",
+                destination_path.display()
+            );
+        }
+        let header_size = usize::try_from(raw_header_size)
+            .ok()
+            .filter(|&size| size > 0)
+            .with_context(|| format!("Invalid header size: {}", raw_header_size))?;
+
+        let mut source_file = open_file_sync(&source_path)?;
+        let source_len = source_file
+            .metadata()
+            .with_context(|| format!("Failed to read metadata for \"{}\"", source_path.display()))?
+            .len();
+
+        let mut prefix = Vec::with_capacity(header_size);
+        (&mut source_file)
+            .take(header_size as u64)
+            .read_to_end(&mut prefix)
+            .with_context(|| format!("Failed to read header from \"{}\"", source_path.display()))?;
+
+        let stripped = matches_header_rules(&prefix, header_size, &rules);
+        if !stripped {
+            source_file
+                .rewind()
+                .with_context(|| format!("Failed to rewind \"{}\"", source_path.display()))?;
+        }
+
+        let expected_read_len = if stripped {
+            source_len.saturating_sub(header_size as u64)
+        } else {
+            source_len
+        };
+        bar.reset();
+        bar.set_message(format!("Exporting \"{}\"", rom_name));
+        bar.set_style(get_bytes_progress_style());
+        bar.set_length(expected_read_len);
+
+        let parent = match destination_path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
+        let mut part_file = create_part_file(parent)?;
+        let part_path = part_file.path().to_path_buf();
+
+        let mut crc_hasher = expected_crc.as_ref().map(|_| Crc32::new());
+        let mut md5_hasher = expected_md5.as_ref().map(|_| Md5::new());
+        let mut sha1_hasher = expected_sha1.as_ref().map(|_| Sha1::new());
+
+        let mut buffer = vec![0u8; 64 * 1024];
+        let mut written_size: u64 = 0;
+        loop {
+            let read = match source_file.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => {
+                    return Err(err)
+                        .with_context(|| format!("Failed to read \"{}\"", source_path.display()));
+                }
+            };
+            let chunk = &buffer[..read];
+            part_file
+                .write_all(chunk)
+                .with_context(|| format!("Failed to write \"{}\"", part_path.display()))?;
+            if let Some(hasher) = crc_hasher.as_mut() {
+                Digest::update(hasher, chunk);
+            }
+            if let Some(hasher) = md5_hasher.as_mut() {
+                hasher.update(chunk);
+            }
+            if let Some(hasher) = sha1_hasher.as_mut() {
+                hasher.update(chunk);
+            }
+            written_size += read as u64;
+            bar.inc(read as u64);
+        }
+        drop(source_file);
+
+        if rom_size > 0 && written_size != rom_size as u64 {
+            bail!(
+                "Size mismatch for \"{}\": expected {} bytes, got {} bytes",
+                rom_name,
+                rom_size,
+                written_size
+            );
+        }
+
+        verify_optional_hash(
+            &rom_name,
+            "CRC",
+            expected_crc.as_deref(),
+            crc_hasher.map(|hasher| to_hex(&hasher.finalize())),
+        )?;
+        verify_optional_hash(
+            &rom_name,
+            "MD5",
+            expected_md5.as_deref(),
+            md5_hasher.map(|hasher| to_hex(&hasher.finalize())),
+        )?;
+        verify_optional_hash(
+            &rom_name,
+            "SHA1",
+            expected_sha1.as_deref(),
+            sha1_hasher.map(|hasher| to_hex(&hasher.finalize())),
+        )?;
+
+        part_file
+            .flush()
+            .with_context(|| format!("Failed to flush \"{}\"", part_path.display()))?;
+        part_file
+            .persist(&destination_path)
+            .map_err(|err| err.error)
+            .with_context(|| {
+                format!(
+                    "Failed to persist \"{}\" to \"{}\"",
+                    part_path.display(),
+                    destination_path.display()
+                )
+            })?;
+
+        Ok(stripped)
+    })
+    .await;
+
+    progress_bar.reset();
+    progress_bar.set_message("");
+    progress_bar.set_style(get_none_progress_style());
+
+    result.context("Header-stripping export task failed")?
 }
 
 #[cfg(test)]

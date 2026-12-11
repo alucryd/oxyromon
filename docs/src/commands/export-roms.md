@@ -9,6 +9,10 @@ An ORE, thin or not, exports as the files it holds to `ORIGINAL`, `7Z` and `ZIP`
 Games and systems are selected by case-insensitive name with SQL `LIKE` wildcards (`%` and `_`) using `-g`/`--game` and `-s`/`--system`, and both flags can be repeated.
 To target titles containing `%` or `_` unambiguously, pass `--game-exact <NAME>` instead; it matches the exact case-sensitive catalog title, cannot be combined with `--game`, and executes every matched game without prompting when repeated.
 
+Pass `--strip-header` with `ORIGINAL`, `ZIP` or `7Z` to strip the system's DAT-declared header from exported ROMs while leaving your library untouched.
+When a ROM's prefix matches every header rule, its header is removed; already-headerless ROMs are kept intact, and each exported ROM is verified against the DAT's unheadered size and hashes before being finalized.
+Systems without a DAT-declared header are skipped with a warning.
+
 ```text
 {{#include help/export-roms.txt}}
 ```
