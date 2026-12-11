@@ -23,6 +23,7 @@ use super::pack::{Cache, decode_group, read_group};
 use super::precache::{BATCH_BYTES, BATCH_PAUSE, Progress, Run as PrecacheRun, Warm};
 use super::ps3::disc::{Crypt, Region};
 use super::ps3::pkg;
+use super::source::{Source, read_exact_at};
 use super::store::{Index, NOWHERE, StoreReader, find_store, hex};
 use super::wii::{
     self, BLOCK_DATA_SIZE, BLOCK_TOTAL_SIZE, BLOCKS_PER_GROUP, BlockData, GROUP_DATA_SIZE,
@@ -373,7 +374,7 @@ fn reader_sizes(path: &Path, index: Option<&Index>) -> Option<Sizes> {
 
 /// An ORE, read as the disc it holds.
 pub struct Reader {
-    file: File,
+    file: Arc<dyn Source>,
     file_size: u64,
     pub(super) header: Header,
     pub(super) meta: Meta,
@@ -472,7 +473,36 @@ impl Reader {
     ) -> Result<Self> {
         let mut reader = Self::inspect_with(path, cache_bytes)?;
         reader.attach_found_store(path, None, cache_bytes)?;
-        reader.ahead.window = match read_ahead {
+        reader.finish_open(read_ahead, precache);
+        Ok(reader)
+    }
+
+    /// [`Reader::open_opts`] reading through `source` rather than a path:
+    /// a frontend that reaches its files through a VFS of its own. A thin
+    /// ORE has no folder to find its store from, so only a standalone one
+    /// opens this way; a thin one fails as its store would be missing.
+    pub fn open_source(
+        source: Arc<dyn Source>,
+        cache_bytes: usize,
+        read_ahead: u32,
+        precache: bool,
+    ) -> Result<Self> {
+        let mut reader = Self::inspect_source(source, cache_bytes)?;
+        if let Some(uuid) = reader.store_uuid() {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!(
+                    "needs the ORE store {}, which is not reached through a VFS",
+                    hex(&uuid)
+                ),
+            )));
+        }
+        reader.finish_open(read_ahead, precache);
+        Ok(reader)
+    }
+
+    fn finish_open(&mut self, read_ahead: u32, precache: bool) {
+        self.ahead.window = match read_ahead {
             0 => DEFAULT_READ_AHEAD as usize,
             READ_AHEAD_OFF => 0,
             // The cap keeps a fanciful window out of the sector
@@ -480,9 +510,8 @@ impl Reader {
             groups => groups.clamp(1, 16) as usize,
         };
         if precache {
-            reader.start_precache();
+            self.start_precache();
         }
-        Ok(reader)
     }
 
     /// Check a thin ORE's records against its store's index, and read
@@ -550,10 +579,13 @@ impl Reader {
     /// [`Self::inspect`] with a byte budget for the groups it keeps
     /// decoded; 0 asks for the default.
     fn inspect_with(path: &Path, cache_bytes: usize) -> Result<Self> {
-        let file = File::open(path)?;
-        let file_size = file.metadata()?.len();
+        Self::inspect_source(Arc::new(File::open(path)?), cache_bytes)
+    }
+
+    fn inspect_source(file: Arc<dyn Source>, cache_bytes: usize) -> Result<Self> {
+        let file_size = file.size()?;
         let mut bytes = [0; HEADER_LEN];
-        io::read_exact_at(&file, &mut bytes, 0)?;
+        read_exact_at(&*file, &mut bytes, 0)?;
         let header = Header::read(&bytes)?;
 
         let region = |offset: u64, len: u64, crc: u32, what: &str| -> Result<Vec<u8>> {
@@ -565,7 +597,7 @@ impl Reader {
                 )));
             }
             let mut out = vec![0; len as usize];
-            io::read_exact_at(&file, &mut out, offset)?;
+            read_exact_at(&*file, &mut out, offset)?;
             if crc32c::crc32c(&out) != crc {
                 return Err(Error::Corrupt(format!("{what} fails its CRC")));
             }
@@ -898,7 +930,7 @@ impl Reader {
     /// was opened on.
     pub fn try_clone(&self) -> Result<Self> {
         Ok(Self {
-            file: self.file.try_clone()?,
+            file: Arc::clone(&self.file),
             file_size: self.file_size,
             header: self.header.clone(),
             meta: self.meta.clone(),
@@ -1681,7 +1713,7 @@ impl Reader {
     fn group(&mut self, index: u32) -> Result<Arc<Vec<u8>>> {
         let at = &self.groups[index as usize];
         let warm = self.warm.clone();
-        let file = &self.file;
+        let file = &*self.file;
         self.cache.get(index, || {
             match warm.as_ref().and_then(|w| w.get((0, at.offset))) {
                 Some(bytes) => decode_group(&bytes, at.offset, at.envelope_len, &at.group),
@@ -1778,7 +1810,7 @@ impl Reader {
                 upto += 1;
             }
             let mut bytes = vec![0u8; (end - start) as usize];
-            if io::read_exact_at(&worker.file, &mut bytes, start).is_err() {
+            if read_exact_at(&*worker.file, &mut bytes, start).is_err() {
                 break;
             }
             for (offset, len) in &own[next..upto] {

@@ -3,7 +3,6 @@
 //! groups read back.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use rayon::prelude::*;
@@ -11,7 +10,7 @@ use rayon::prelude::*;
 use super::codec;
 use super::error::{Error, Result};
 use super::format::*;
-use super::io;
+use super::source::{Source, read_exact_at};
 
 /// A group compressed, ready to be written behind its envelope.
 pub struct Packed {
@@ -112,9 +111,14 @@ impl Packer {
 
 /// Read the group whose envelope starts at `offset` of `file`, decoded and
 /// checked against its envelope.
-pub fn read_group(file: &File, offset: u64, envelope_len: u64, group: &Group) -> Result<Vec<u8>> {
+pub fn read_group(
+    file: &dyn Source,
+    offset: u64,
+    envelope_len: u64,
+    group: &Group,
+) -> Result<Vec<u8>> {
     let mut bytes = vec![0; (envelope_len + group.stored_len) as usize];
-    io::read_exact_at(file, &mut bytes, offset)?;
+    read_exact_at(file, &mut bytes, offset)?;
     decode_group(&bytes, offset, envelope_len, group)
 }
 
