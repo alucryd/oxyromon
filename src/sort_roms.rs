@@ -849,20 +849,33 @@ async fn sort_system(
         // (#471).
         commit_transaction(transaction).await;
 
+        // The stored system completion excludes ignored games, and declining
+        // the prompt below or a failing move returns early: refresh it with
+        // the planning changes now, so committed sort states never leave the
+        // system wrongly complete or incomplete (#478).
+        if changes > 0 {
+            compute_system_completion(connection, progress_bar, system).await?;
+        }
+
         // prompt user for confirmation
         if answer_yes || confirm(true)? {
             for romfile_move in romfile_moves {
                 // a short transaction per move, committed the moment the move
                 // succeeds: a failure further down the list can no longer roll
                 // back the stored path of a file that has already moved (#471).
-                let mut transaction = begin_transaction(connection).await;
-                let common_romfile = romfile_move.0.as_common(&mut transaction).await?;
+                // The path resolves outside the transaction, and the record
+                // takes the write lock as it begins, so no commit from another
+                // connection can stale the snapshot its write reads: a moved
+                // file's new path is stored, or the run says so (#478).
+                let common_romfile = romfile_move.0.as_common(connection).await?;
                 // the directory it leaves, taken before the move: a file still
                 // in the global ROM directory only resolves there until then
                 let directory = common_romfile.path.parent().unwrap().to_path_buf();
-                common_romfile
+                let moved_romfile = common_romfile
                     .rename(progress_bar, &romfile_move.1, true)
-                    .await?
+                    .await?;
+                let mut transaction = begin_immediate_transaction(connection).await;
+                moved_romfile
                     .update(&mut transaction, progress_bar, romfile_move.0.id)
                     .await?;
                 commit_transaction(transaction).await;
@@ -880,14 +893,12 @@ async fn sort_system(
     } else {
         commit_transaction(transaction).await;
         print_skip(progress_bar, "Already sorted, nothing to do");
+        if changes > 0 {
+            compute_system_completion(connection, progress_bar, system).await?;
+        }
     }
 
     sync_clone_stubs(connection, progress_bar, system, true).await?;
-
-    // update games and systems completion
-    if changes > 0 {
-        compute_system_completion(connection, progress_bar, system).await?;
-    }
 
     Ok(())
 }
