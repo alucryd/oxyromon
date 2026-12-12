@@ -2084,7 +2084,9 @@ async fn finish_conversion<T: Check + GetRomfile>(
         .await?;
     }
     if rename_to_source {
-        let source = sources.first().unwrap();
+        let source = sources
+            .first()
+            .context("Renaming to the source needs a source")?;
         source.delete(progress_bar, false).await?;
         target
             .romfile()
