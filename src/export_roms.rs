@@ -1962,13 +1962,14 @@ async fn to_psv(
             // an ORE of any other dump is no VCI to export: told by the name
             // it keeps, before unpacking it
             let path = common.path.clone();
-            let kept = tokio::task::spawn_blocking(move || -> Result<bool> {
-                Ok(ore_rs::Reader::inspect(&path)?
-                    .file_name()
-                    .is_some_and(|name| has_extension(Path::new(name), VCI_EXTENSION)))
+            let kept = run_blocking(progress_bar, 0, move |_| {
+                ore_rs::Reader::inspect(&path).map(|reader| {
+                    reader
+                        .file_name()
+                        .is_some_and(|name| has_extension(Path::new(name), VCI_EXTENSION))
+                })
             })
-            .await
-            .context("ORE reader task failed")??;
+            .await?;
             if !kept {
                 continue;
             }
