@@ -258,6 +258,13 @@ test_cases! {
         romfiles: &["Test Game (USA, Europe) (ISO).7z"],
         ..DEFAULT
     },
+    iso_chd_to_zip_iso: ConvertCase {
+        roms: &["Test Game (USA, Europe) (ISO).chd"],
+        args: &["--format", "ZIP"],
+        rom_names: &["Test Game (USA, Europe) (ISO).iso"],
+        romfiles: &["Test Game (USA, Europe) (ISO).zip"],
+        ..DEFAULT
+    },
     iso_chd_to_zso: ConvertCase {
         roms: &["Test Game (USA, Europe) (ISO).chd"],
         args: &["--format", "ZSO"],
