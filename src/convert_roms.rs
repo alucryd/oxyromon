@@ -3523,7 +3523,9 @@ async fn to_ore(
             romfile.id,
             check.then_some((header, roms.as_slice())),
             diff.then_some((roms.as_slice(), old_romfiles.as_slice())),
-            &[&chd_romfile.romfile],
+            // the CHD goes last, once the cue sheets are gone: a failure before
+            // that rolls back to a CHD that is still on disk
+            &[],
             false,
         )
         .await?
@@ -3542,6 +3544,7 @@ async fn to_ore(
                 .delete(progress_bar, false)
                 .await?;
         }
+        chd_romfile.romfile.delete(progress_bar, false).await?;
 
         commit_transaction(transaction).await;
     }
