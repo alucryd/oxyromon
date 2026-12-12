@@ -41,6 +41,11 @@ pub const GAME_SUBFOLDERS_KEY: &str = "GAME_SUBFOLDERS";
 pub const GROUP_SUBSYSTEMS_KEY: &str = "GROUP_SUBSYSTEMS";
 pub const ONE_REGIONS_SUBFOLDERS_KEY: &str = "REGIONS_ONE_SUBFOLDERS";
 pub const ALL_REGIONS_SUBFOLDERS_KEY: &str = "REGIONS_ALL_SUBFOLDERS";
+pub const ORE_STORE_KEY: &str = "ORE_STORE";
+pub const ORE_STORE_BATCH_KEY: &str = "ORE_STORE_BATCH";
+pub const ORE_STORE_PARITY_KEY: &str = "ORE_STORE_PARITY";
+pub const ORE_PROFILE_KEY: &str = "ORE_PROFILE";
+pub const ORE_COMPRESSION_ALGORITHM_KEY: &str = "ORE_COMPRESSION_ALGORITHM";
 
 pub const GAME_SUBFOLDERS_CHOICES: [&str; 3] = ["never", "multiple", "always"];
 pub const PREFER_REGIONS_CHOICES: [&str; 3] = ["none", "broad", "narrow"];
@@ -49,6 +54,9 @@ pub const PREFER_FORMAT_CHOICES: [&str; 11] = [
     "ORIGINAL", "7Z", "CHD", "CSO", "JB", "NSZ", "ORE", "RVZ", "WUX", "ZIP", "ZSO",
 ];
 pub const SUBFOLDER_SCHEMES_CHOICES: [&str; 2] = ["none", "alpha"];
+pub const ORE_STORE_BATCH_CHOICES: [&str; 2] = ["run", "game"];
+pub const ORE_COMPRESSION_ALGORITHM_CHOICES: [&str; 3] = ["auto", "zstd", "lzma2"];
+pub const ORE_PROFILE_CHOICES: [&str; 2] = ["stream", "archive"];
 
 /// Height of one row, in pixels. The games list is virtualized, so this has to
 /// match the CSS (`--row-height` in `styles.css`) exactly.

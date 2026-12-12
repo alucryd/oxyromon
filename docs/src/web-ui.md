@@ -13,6 +13,8 @@ A system's own figures are in its info dialog, opened from its row's menu.
 Weighing [ORE](ore.md) files means reading their headers and their store's index, so the first time the server weighs the library after it starts can take a while on a large one.
 It then keeps what it read until an ORE or its store changes, and later refreshes are quick.
 
+A system's settings include its [ORE store](ore.md#stores)'s: whether it is on, its batch and its parity, and ORE's profile and compression algorithm.
+
 In the settings, a free-form list such as discarded flags or categories is edited as tags: type a value and press Enter to add it, or remove a tag with its ×.
 A value may contain commas: only Enter ends it.
 

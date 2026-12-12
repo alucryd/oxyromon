@@ -414,6 +414,57 @@ pub async fn set_subfolder_scheme(
     .map(|_: serde::de::IgnoredAny| ())
 }
 
+pub async fn set_ore_compression_algorithm(
+    value: &str,
+    system_id: Option<i64>,
+) -> Result<(), String> {
+    let mutation = r#"mutation SetOreCompressionAlgorithm($value: String!, $systemId: Int) {
+        setOreCompressionAlgorithm(value: $value, systemId: $systemId)
+    }"#;
+    graphql(
+        mutation,
+        json!({ "value": value, "systemId": system_id_var(system_id) }),
+    )
+    .await
+    .map(|_: serde::de::IgnoredAny| ())
+}
+
+pub async fn set_ore_profile(value: &str, system_id: Option<i64>) -> Result<(), String> {
+    let mutation = r#"mutation SetOreProfile($value: String!, $systemId: Int) {
+        setOreProfile(value: $value, systemId: $systemId)
+    }"#;
+    graphql(
+        mutation,
+        json!({ "value": value, "systemId": system_id_var(system_id) }),
+    )
+    .await
+    .map(|_: serde::de::IgnoredAny| ())
+}
+
+pub async fn set_ore_store_batch(value: &str, system_id: Option<i64>) -> Result<(), String> {
+    let mutation = r#"mutation SetOreStoreBatch($value: String!, $systemId: Int) {
+        setOreStoreBatch(value: $value, systemId: $systemId)
+    }"#;
+    graphql(
+        mutation,
+        json!({ "value": value, "systemId": system_id_var(system_id) }),
+    )
+    .await
+    .map(|_: serde::de::IgnoredAny| ())
+}
+
+pub async fn set_ore_store_parity(value: u32, system_id: Option<i64>) -> Result<(), String> {
+    let mutation = r#"mutation SetOreStoreParity($value: Int!, $systemId: Int) {
+        setOreStoreParity(value: $value, systemId: $systemId)
+    }"#;
+    graphql(
+        mutation,
+        json!({ "value": value, "systemId": system_id_var(system_id) }),
+    )
+    .await
+    .map(|_: serde::de::IgnoredAny| ())
+}
+
 pub async fn set_directory(key: &str, value: &str, system_id: Option<i64>) -> Result<(), String> {
     let mutation = r#"mutation SetDirectory($key: String!, $value: String!, $systemId: Int) {
         setDirectory(key: $key, value: $value, systemId: $systemId)
