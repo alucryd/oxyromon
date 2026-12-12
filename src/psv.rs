@@ -100,13 +100,20 @@ impl AsPsv for CommonRomfile {
 /// A card's title ID, the folder its game lies in, `app/<title ID>`, which
 /// its file system names without any key. None when the card holds no game.
 pub fn title_id(path: &Path) -> psv_rs::Result<Option<String>> {
-    Ok(psv_rs::files(path)?.into_iter().find_map(|file| {
-        let mut components = file.path.split('/');
-        match (components.next(), components.next(), components.next()) {
-            (Some("app"), Some(title_id), Some(_)) => Some(title_id.to_string()),
-            _ => None,
-        }
-    }))
+    Ok(psv_rs::files(path)?
+        .iter()
+        .find_map(|file| app_title_id(&file.path)))
+}
+
+/// The title ID of a file under `app/<title ID>/`, which a card of several
+/// partitions puts under its partition's device, such as `gro0/`.
+fn app_title_id(path: &str) -> Option<String> {
+    let components: Vec<&str> = path.split('/').collect();
+    let app = components.iter().take(2).position(|c| *c == "app")?;
+    match components.get(app + 1..)? {
+        [title_id, _, ..] => Some(title_id.to_string()),
+        _ => None,
+    }
 }
 
 /// The region a title ID's prefix stands for, as No-Intro names it: Sony's

@@ -1959,11 +1959,18 @@ async fn to_psv(
             .await?;
         let tmp_directory = create_tmp_directory(connection).await?;
         let vci = if has_extension(&common.path, ORE_EXTENSION) {
+            // an ORE of any other dump is no VCI to export: told by the name
+            // it keeps, before unpacking it
+            let kept = ore_rs::Reader::inspect(&common.path)?
+                .file_name()
+                .is_some_and(|name| has_extension(Path::new(name), VCI_EXTENSION));
+            if !kept {
+                continue;
+            }
             let dump = common
                 .as_ore()?
                 .to_rom(progress_bar, &tmp_directory.path(), &rom.name)
                 .await?;
-            // an ORE of any other dump is no VCI to export
             if !has_extension(&dump.path, VCI_EXTENSION) {
                 continue;
             }

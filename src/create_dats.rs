@@ -728,19 +728,29 @@ fn switch_games_xml(
 /// it, a BlackFin dump whole. Its serial is its title ID, which also gives
 /// it a region tag when its name has none.
 async fn vita_game_xml(progress_bar: &ProgressBar, path: &Path, name: String) -> Result<GameXml> {
-    let owned_path = path.to_path_buf();
-    let (image, title_id) = run_blocking(progress_bar, 0, move |_| {
-        let image = psv_rs::Image::open(&owned_path)?;
-        let title_id = psv::title_id(&owned_path)?;
-        Ok::<_, psv_rs::Error>((image, title_id))
+    // the card's header, its file system and its hash, all read off the
+    // async workers
+    let (owned_path, bar, img_name) = (
+        path.to_path_buf(),
+        progress_bar.clone(),
+        format!("{name}.{IMG_EXTENSION}"),
+    );
+    let (title_id, rom) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let read = || format!("Failed to read \"{}\"", owned_path.display());
+        let image = psv_rs::Image::open(&owned_path).with_context(read)?;
+        let title_id = psv::title_id(&owned_path).with_context(read)?;
+        let rom_name = match image.header {
+            Some(_) => img_name,
+            None => owned_path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+        };
+        Ok((title_id, rom_xml(&bar, &owned_path, rom_name)?))
     })
     .await
-    .with_context(|| format!("Failed to read \"{}\"", path.display()))?;
-    let rom_name = match image.header {
-        Some(_) => format!("{name}.{IMG_EXTENSION}"),
-        None => path.file_name().unwrap().to_string_lossy().into_owned(),
-    };
-    let rom = rom_xml(progress_bar, path, rom_name)?;
+    .context("PS Vita reader task failed")??;
     let region = title_id.as_deref().and_then(psv::title_id_region);
     let name = match region {
         Some(region) if region_suffix(&name).is_empty() => format!("{name} ({region})"),

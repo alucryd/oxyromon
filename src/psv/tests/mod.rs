@@ -7,6 +7,7 @@ use md5::{Digest, Md5};
 use sha1::Sha1;
 use std::path::{Path, PathBuf};
 
+mod test_app_title_id;
 mod test_blackfin;
 mod test_blackfin_to_ore;
 mod test_custom_extension;
