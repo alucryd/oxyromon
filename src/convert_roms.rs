@@ -4374,14 +4374,10 @@ async fn to_original(
         }
 
         delete_romfile_by_id(&mut transaction, romfile.id).await;
-        archive_romfiles
-            .first()
-            .unwrap()
-            .romfile
-            .delete(progress_bar, false)
-            .await?;
 
-        commit_transaction(transaction).await;
+        Leftovers::of(&[&archive_romfiles.first().unwrap().romfile])
+            .commit_then_delete(transaction, progress_bar)
+            .await?;
     }
 
     // convert CHDs

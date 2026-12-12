@@ -908,7 +908,7 @@ async fn import_nus<P: AsRef<Path>>(
     // each file's row committed the moment it lands: one transaction for them
     // all would roll the rows of files already moved back if a later one failed
     for (file_path, rom) in files {
-        let mut transaction = begin_transaction(connection).await;
+        let mut transaction = begin_immediate_transaction(connection).await;
         let romfile = CommonRomfile::from_path(&file_path)?;
         let new_path = romfile
             .get_sorted_path(&mut transaction, &system, &game, &rom, &None, &None)
