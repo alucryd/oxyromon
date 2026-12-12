@@ -9,6 +9,12 @@ No-Intro lists game cards in two DATs, and oxyROMon imports a dump against eithe
 
 A dump with a header is never archived to `7Z` or `ZIP`, as it is no image alone.
 
+### Exporting a VCI dump to PSV
+
+A VCI dump, loose or in its [ORE](#ore), exports to a PSVgameSD dump with [`export-roms -f PSV`](commands/export-roms.md), for a console running PSVgameSD.
+It is the dump PSVgameSD itself writes of the same card, byte for byte: the PSV header is made from the VCI header's 64 card keys, and the image and what follows it are copied as they are.
+The export only goes one way, as the PSV header keeps hashes of those keys, never the keys: keep the VCI dump, and export it to PSV when you need it.
+
 ### Creating a DAT
 
 A card's image holds bytes unique to that card, so a dump of your own card never matches No-Intro's DATs, and No-Intro has no DAT of VCI dumps at all.

@@ -283,3 +283,15 @@ pub fn psv(img: &[u8], magic: &[u8; 4]) -> Vec<u8> {
     dump.extend_from_slice(img);
     dump
 }
+
+/// The card behind a VCI header as its dumper fills it: version 1, the size
+/// of what follows, then the card's 64 keys, here made up.
+pub fn vci(img: &[u8]) -> Vec<u8> {
+    let mut dump = vec![0u8; SECTOR];
+    dump[..4].copy_from_slice(b"VCI\0");
+    dump[4..8].copy_from_slice(&1u32.to_le_bytes());
+    dump[8..12].copy_from_slice(&(img.len() as u32).to_le_bytes());
+    dump[0x10..0x50].copy_from_slice(&bytes(9, 64));
+    dump.extend_from_slice(img);
+    dump
+}

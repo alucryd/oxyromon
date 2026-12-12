@@ -42,8 +42,8 @@ use std::str::FromStr;
 use tempfile::TempDir;
 
 const ALL_FORMATS: &[&str] = &[
-    "ORIGINAL", "7Z", "CHD", "CSO", "GDI", "ISO", "NSZ", "NUS", "ORE", "RVZ", "WBFS", "WUA", "WUX",
-    "ZIP", "ZSO",
+    "ORIGINAL", "7Z", "CHD", "CSO", "GDI", "ISO", "NSZ", "NUS", "ORE", "PSV", "RVZ", "WBFS", "WUA",
+    "WUX", "ZIP", "ZSO",
 ];
 const ARCADE_FORMATS: &[&str] = &["ORIGINAL", "ZIP"];
 const STRIP_HEADER_FORMATS: &[&str] = &["ORIGINAL", "7Z", "ZIP"];
@@ -162,6 +162,7 @@ pub async fn main(
             | "NUS"
             | "ORE"
             | "ORIGINAL"
+            | "PSV"
             | "RVZ"
             | "WBFS"
             | "WUA"
@@ -355,6 +356,16 @@ pub async fn main(
             }
             "ORE" => {
                 to_ore(
+                    connection,
+                    progress_bar,
+                    &destination_directory,
+                    roms_by_game_id,
+                    romfiles_by_id,
+                )
+                .await?
+            }
+            "PSV" => {
+                to_psv(
                     connection,
                     progress_bar,
                     &destination_directory,
@@ -1920,6 +1931,60 @@ async fn to_ore(
             .as_ore()?;
         let destination = destination_directory.join(ore.romfile.path.file_name().unwrap());
         export_ore(progress_bar, &ore, &destination).await?;
+    }
+
+    Ok(())
+}
+
+/// Export PS Vita VCI dumps, loose or in their ORE, as PSVgameSD dumps: one
+/// way, a PSV header keeping only hashes of a VCI header's keys.
+async fn to_psv(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    destination_directory: &Path,
+    roms_by_game_id: IndexMap<i64, Vec<Rom>>,
+    romfiles_by_id: HashMap<i64, Romfile>,
+) -> Result<()> {
+    let (vcis, others) =
+        partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[VCI_EXTENSION]);
+    let (ores, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ORE_EXTENSION]);
+    drop(others);
+
+    for roms in vcis.values().chain(ores.values()) {
+        let rom = roms.first().unwrap();
+        let common = romfiles_by_id
+            .get(&rom.romfile_id.unwrap())
+            .unwrap()
+            .as_common(connection)
+            .await?;
+        let tmp_directory = create_tmp_directory(connection).await?;
+        let vci = if has_extension(&common.path, ORE_EXTENSION) {
+            let dump = common
+                .as_ore()?
+                .to_rom(progress_bar, &tmp_directory.path(), &rom.name)
+                .await?;
+            // an ORE of any other dump is no VCI to export
+            if !has_extension(&dump.path, VCI_EXTENSION) {
+                continue;
+            }
+            dump.path
+        } else {
+            common.path
+        };
+        let destination =
+            destination_directory.join(Path::new(&rom.name).with_extension(PSV_EXTENSION));
+        print_action(
+            progress_bar,
+            &format!("Exporting \"{}\"", destination.display()),
+        );
+        let size = vci.metadata()?.len();
+        let output = destination.clone();
+        run_blocking(progress_bar, size, move |progress| {
+            psv_rs::vci_to_psv(&vci, &output, progress)
+        })
+        .await
+        .with_context(|| format!("Failed to export \"{}\"", destination.display()))?;
+        stop_action(progress_bar);
     }
 
     Ok(())

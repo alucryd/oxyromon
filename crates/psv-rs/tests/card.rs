@@ -298,3 +298,54 @@ fn only_a_psv_or_vci_header_comes_off() {
     ));
     assert!(!output.exists());
 }
+
+#[test]
+fn a_vci_dump_becomes_the_psv_dump_of_its_card() {
+    use sha1::Sha1;
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let card = vita::card();
+    let vci = vita::vci(&card.img);
+    let input = write(dir.path(), "card.vci", &vci);
+    let output = dir.path().join("card.psv");
+    let mut read = 0;
+    psv_rs::vci_to_psv(&input, &output, &mut |n| read += n).unwrap();
+    assert_eq!(read, vci.len() as u64);
+
+    let psv = std::fs::read(&output).unwrap();
+    assert_eq!(Image::open(&output).unwrap().kind, Kind::Psv);
+    assert_eq!(&psv[512..], &card.img[..], "the data is copied as it is");
+    // the header, as PSVgameSD writes it, from the keys of the VCI's
+    let keys = &vci[0x10..0x50];
+    let mut header = vec![0u8; 512];
+    header[..4].copy_from_slice(b"PSV\0");
+    header[4] = 1;
+    header[0x0c..0x2c].copy_from_slice(&Sha256::digest(keys));
+    header[0x2c..0x40].copy_from_slice(&Sha1::digest(&keys[..32]));
+    header[0x40..0x60].copy_from_slice(&Sha256::digest(&card.img));
+    header[0x60..0x68].copy_from_slice(&(card.img.len() as u64).to_le_bytes());
+    header[0x68] = 1;
+    assert_eq!(&psv[..512], &header[..]);
+}
+
+#[test]
+fn only_a_whole_vci_dump_becomes_a_psv_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let card = vita::card();
+    let output = dir.path().join("out.psv");
+    let psv = write(dir.path(), "card.psv", &vita::psv(&card.img, b"PSV\0"));
+    assert!(matches!(
+        psv_rs::vci_to_psv(&psv, &output, &mut |_| {}),
+        Err(Error::Unsupported(_))
+    ));
+    // a VCI header giving another size than what follows it
+    let mut vci = vita::vci(&card.img);
+    vci.extend([0u8; 512]);
+    let longer = write(dir.path(), "longer.vci", &vci);
+    assert!(matches!(
+        psv_rs::vci_to_psv(&longer, &output, &mut |_| {}),
+        Err(Error::Corrupt(_))
+    ));
+    assert!(!output.exists());
+}
