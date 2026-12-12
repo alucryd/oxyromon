@@ -653,9 +653,6 @@ async fn sort_system(
         }
     }
 
-    let system_directory = get_system_directory(connection, system).await?;
-    let rom_directory = get_rom_directory(connection).await;
-
     let mut transaction = begin_transaction(connection).await;
 
     let mut changes = 0;
@@ -790,6 +787,7 @@ async fn sort_system(
 
         // prompt user for confirmation
         if answer_yes || confirm(true)? {
+            let kept_directories = get_kept_directories(&mut transaction).await?;
             for romfile_move in romfile_moves {
                 let common_romfile = romfile_move.0.as_common(&mut transaction).await?;
                 // the directory it leaves, taken before the move: a file still
@@ -800,13 +798,10 @@ async fn sort_system(
                     .await?
                     .update(&mut transaction, progress_bar, romfile_move.0.id)
                     .await?;
-                remove_empty_directories(
-                    progress_bar,
-                    directory,
-                    &system_directory,
-                    &rom_directory,
-                )
-                .await?;
+                // Rolling back the database here would leave it pointing at the old path.
+                if let Err(err) = remove_empty_directories(&directory, &kept_directories).await {
+                    print_warning(progress_bar, &format!("{:#}", err));
+                }
             }
             commit_transaction(transaction).await;
         } else {
@@ -825,26 +820,6 @@ async fn sort_system(
         compute_system_completion(connection, progress_bar, system).await?;
     }
 
-    Ok(())
-}
-
-/// Deletes `directory` and its parents while they are empty, up to the system
-/// directory, or the global ROM directory for a file moved out of it.
-async fn remove_empty_directories(
-    progress_bar: &ProgressBar,
-    mut directory: PathBuf,
-    system_directory: &Path,
-    rom_directory: &Path,
-) -> Result<()> {
-    while directory != system_directory
-        && directory != rom_directory
-        && directory
-            .read_dir()
-            .is_ok_and(|mut entries| entries.next().is_none())
-    {
-        remove_directory(progress_bar, &directory, true).await?;
-        directory = directory.parent().unwrap().to_path_buf();
-    }
     Ok(())
 }
 
@@ -952,8 +927,8 @@ pub(crate) async fn sync_clone_stubs(
         }
     }
 
-    let system_directory = get_system_directory(connection, system).await?;
-    let rom_directory = get_rom_directory(connection).await;
+    // Looking up every system's directories is only needed for obsolete stubs.
+    let mut kept_directories = None;
     let mut existing: BTreeSet<PathBuf> = BTreeSet::new();
     for romfile in find_romfiles_owned_by_system_id(connection, system.id).await {
         if romfile.romfile_type != RomfileType::Stub as i64 {
@@ -965,18 +940,18 @@ pub(crate) async fn sync_clone_stubs(
             existing.insert(path);
             continue;
         }
+        let kept_directories = match &kept_directories {
+            Some(kept) => kept,
+            None => kept_directories.insert(get_kept_directories(connection).await?),
+        };
         if path.is_file() {
             remove_file(progress_bar, &path, false).await?;
         }
         delete_romfile_by_id(connection, romfile.id).await;
-        if let Some(directory) = path.parent() {
-            remove_empty_directories(
-                progress_bar,
-                directory.to_path_buf(),
-                &system_directory,
-                &rom_directory,
-            )
-            .await?;
+        if let Some(directory) = path.parent()
+            && let Err(err) = remove_empty_directories(directory, kept_directories).await
+        {
+            print_warning(progress_bar, &format!("{:#}", err));
         }
     }
     for path in wanted.difference(&existing) {

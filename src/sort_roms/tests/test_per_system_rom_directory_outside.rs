@@ -20,4 +20,11 @@ async fn test() {
     let romfile = env.single_romfile().await;
     assert_eq!(romfile.path, "Test System/1G1R/Test Game (USA, Europe).rom");
     assert!(system_rom_directory.join(&romfile.path).is_file());
+
+    // Sorting back to the system root prunes the empty 1G1R subfolder.
+    env.run(&["sort-roms", "-a", "-y"]).await.unwrap();
+    let romfile = env.single_romfile().await;
+    assert_eq!(romfile.path, "Test System/Test Game (USA, Europe).rom");
+    assert!(system_rom_directory.join(&romfile.path).is_file());
+    assert!(!system_rom_directory.join("Test System/1G1R").exists());
 }

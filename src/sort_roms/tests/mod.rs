@@ -5,6 +5,12 @@ pub use super::*;
 mod matrix;
 mod test_all_regions_from_db;
 mod test_all_regions_from_matches;
+mod test_cleanup_after_system_rename;
+mod test_cleanup_clone_stubs;
+#[cfg(unix)]
+mod test_cleanup_read_only_parent;
+#[cfg(unix)]
+mod test_cleanup_symlink;
 mod test_legacy_row_keeps_global_directory;
 mod test_merged;
 mod test_merged_clone_stubs;

@@ -308,8 +308,8 @@ pub async fn get_trash_path(
     Ok(trash_path)
 }
 
-/// The directories never removed when a purge or an import empties them: the ROM
-/// directory, every system directory and every trash directory.
+/// The directories kept even when empty: the ROM directory, every system
+/// directory and every trash directory.
 pub async fn get_kept_directories(connection: &mut SqliteConnection) -> Result<HashSet<PathBuf>> {
     let mut kept_directories = HashSet::from([
         get_rom_directory(connection).await,
@@ -322,9 +322,9 @@ pub async fn get_kept_directories(connection: &mut SqliteConnection) -> Result<H
     Ok(kept_directories)
 }
 
-/// Deletes the directories a purge or an import left empty, walking up from
-/// `directory` like sort-roms does after a move, until a kept or non-empty
-/// directory. Directories that no longer exist are walked past.
+/// Deletes empty directories below a kept directory, walking up from
+/// `directory` until a kept or non-empty directory. Directories that no
+/// longer exist are walked past.
 pub async fn remove_empty_directories(
     directory: &Path,
     kept_directories: &HashSet<PathBuf>,
