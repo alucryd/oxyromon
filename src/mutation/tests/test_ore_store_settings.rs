@@ -17,6 +17,8 @@ async fn test() {
         let query = query.to_owned();
         async move { schema.execute(query).await.errors.is_empty() }
     };
+    assert!(ok("mutation { setOreStoreParity(value: 0) }").await);
+    assert!(ok("mutation { setOreStoreParity(value: 16) }").await);
     assert!(ok("mutation { setOreStoreParity(value: 8) }").await);
     assert!(!ok("mutation { setOreStoreParity(value: 17) }").await);
     assert!(ok(r#"mutation { setOreStoreBatch(value: "game") }"#).await);

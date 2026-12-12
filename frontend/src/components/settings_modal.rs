@@ -273,7 +273,9 @@ pub fn SettingsModal(
         });
     };
     let change_ore_store_parity = move |ev: web_sys::Event| {
-        let Some(value) = control_number(&ev, "valueAsNumber").filter(|v| v.is_finite()) else {
+        let Some(value) = control_number(&ev, "valueAsNumber")
+            .filter(|v| v.is_finite() && *v >= 0.0 && v.fract() == 0.0)
+        else {
             return;
         };
         let sid = system_id.get_untracked();

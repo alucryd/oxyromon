@@ -734,7 +734,20 @@ impl QueryRoot {
         let pool = ctx.data_unchecked::<SqlitePool>();
         let mut conn = pool.acquire().await?;
         let global = find_settings(&mut conn, None).await;
-        let overrides = find_settings(&mut conn, Some(system_id)).await;
+        let mut overrides = find_settings(&mut conn, Some(system_id)).await;
+        // the store settings shown are the ones the store follows
+        let store_id =
+            crate::ore::settings_system_id(&mut conn, "ORE_STORE", Some(system_id)).await?;
+        if store_id != Some(system_id) {
+            let is_store = |s: &Setting| crate::ore::STORE_SETTINGS.contains(&s.key.as_str());
+            overrides.retain(|s| !is_store(s));
+            overrides.extend(
+                find_settings(&mut conn, store_id)
+                    .await
+                    .into_iter()
+                    .filter(is_store),
+            );
+        }
         let mut merged: HashMap<String, Setting> =
             global.into_iter().map(|s| (s.key.clone(), s)).collect();
         for setting in overrides {
