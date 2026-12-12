@@ -58,13 +58,14 @@ A 3DS card compresses less with Zstandard than with 7z's LZMA2, and a store more
 
 ### A whole library
 
-A test library of verified dumps in December 2026, nearly all of it OREs, a store a system: 1.93 TB of original images in 893 GB, parity included, counted as each store weighs once compacted.
+A test library of verified dumps in December 2026, nearly all of it OREs, a store a system: 2.52 TB of original images in 1.27 TB, parity included, counted as each store weighs once compacted.
 The last column is what each store saves against the same OREs standalone: what regional versions, revisions and a game's discs sharing their data are worth.
 How much there is to share is in the two columns before it: the releases a title, regions and revisions counted, a title being a release's name without its tags, and the share of OREs that are a disc of a game of several.
 
 | System           |  OREs | Releases a title | Discs of multi-disc games | Original | Stored   | Of the original | Store against standalone |
 | ---------------- | ----: | ---------------: | ------------------------: | -------: | -------: | --------------: | -----------------------: |
 | Wii U            |    45 |             1.67 |                        0% | 646.2 GB | 148.1 GB |             23% |                    −7.8% |
+| Switch           |   100 |             1.89 |                        0% | 589.0 GB | 373.5 GB |             63% |                    −9.2% |
 | PlayStation 3    |   933 |             1.12 |                        0% | 440.8 GB | 330.0 GB |             75% |                   −12.7% |
 | PlayStation 2    |    50 |             1.02 |                       16% | 189.3 GB | 115.9 GB |             61% |                   −10.6% |
 | Wii              |    36 |             1.03 |                        0% | 188.3 GB |  81.1 GB |             43% |                   −10.8% |
@@ -90,6 +91,7 @@ How much there is to share is in the two columns before it: the releases a title
 
 A store saves the most where a title comes in several releases, as the cartridge systems do, or a game on several discs, as the Dreamcast's and the PlayStation's: a library of one release a title, all on one disc, sees less of it, as the Xbox's, the Mega CD's and the Neo Geo CD's here.
 Sister versions released under different names count as two titles here, though they share nearly everything, which is much of the 3DS's figure.
+A Switch game's updates share the most with it, 27% less in a store than standalone, where its regional versions take 7% less.
 A Wii U disc's original is its 25 GB WUD, mostly unused, which flatters its figure; much of a PS3 disc is already compressed, which sinks its.
 
 Reading is cheap: a GameCube disc decodes faster from a `stream` ORE than from its RVZ.

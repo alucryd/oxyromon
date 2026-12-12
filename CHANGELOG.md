@@ -24,6 +24,7 @@
 - Compressing to ORE moves its progress bar steadily rather than in bursts, and finishes sooner: each group compresses in the background while the next is read (#298)
 - ROMs in ZIP archives, Zstandard included, are hashed in memory in a single pass rather than extracted to temporary files, when importing them, checking them without a header, and telling apart same-named ROMs of a merged set in `check-roms`, `export-roms` and `rebuild-roms` (#436)
 - DAT imports keep Redump's serials and version for each game, and `import-irds` matches an IRD to its game by serial, then version, rather than by title alone, so releases sharing a title no longer need picking by hand
+- The ORE and Switch documentation give the Switch's ORE numbers, measured on a test library of 100 games and updates
 - The ORE documentation says what ORE is for, how much it saves per system, measured and across a whole library, and which libretro cores play it
 - The documentation has pages for GameCube and Wii, the 3DS, and the PlayStation, PS2 and PSP
 - The documentation has a Nintendo Switch page: creating DATs from XCI and NSP dumps, the split into games, updates and DLC, and importing and sorting them
