@@ -58,4 +58,9 @@ async fn test() {
         );
     }
     assert!(blocker.is_dir());
+
+    // and the game is no longer wanted: its completion counts what came in,
+    // though the import as a whole failed
+    let games = find_games_by_system_id(&mut env.connection, system.id).await;
+    assert_eq!(games[0].completion, 1);
 }

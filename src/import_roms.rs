@@ -907,22 +907,32 @@ async fn import_nus<P: AsRef<Path>>(
     commit_transaction(transaction).await;
     // each file's row committed the moment it lands: one transaction for them
     // all would roll the rows of files already moved back if a later one failed
-    for (file_path, rom) in files {
-        let mut transaction = begin_immediate_transaction(connection).await;
-        let romfile = CommonRomfile::from_path(&file_path)?;
-        let new_path = romfile
-            .get_sorted_path(&mut transaction, &system, &game, &rom, &None, &None)
+    let moved: Result<()> = async {
+        for (file_path, rom) in files {
+            let mut transaction = begin_immediate_transaction(connection).await;
+            let romfile = CommonRomfile::from_path(&file_path)?;
+            let new_path = romfile
+                .get_sorted_path(&mut transaction, &system, &game, &rom, &None, &None)
+                .await?;
+            romfile.rename(progress_bar, &new_path, false).await?;
+            create_or_update_romfile(
+                &mut transaction,
+                progress_bar,
+                &new_path,
+                &[&rom],
+                Some(system.id),
+            )
             .await?;
-        romfile.rename(progress_bar, &new_path, false).await?;
-        create_or_update_romfile(
-            &mut transaction,
-            progress_bar,
-            &new_path,
-            &[&rom],
-            Some(system.id),
-        )
-        .await?;
-        commit_transaction(transaction).await;
+            commit_transaction(transaction).await;
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(error) = moved {
+        // the files moved before the failure are in: their game's completion
+        // with them, which the caller only computes for an import that succeeds
+        compute_system_completion(connection, progress_bar, &system).await?;
+        return Err(error);
     }
     if path.as_ref().read_dir()?.next().is_none() {
         remove_directory(progress_bar, &path, false).await?;
