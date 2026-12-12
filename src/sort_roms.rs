@@ -850,11 +850,13 @@ async fn sort_system(
         commit_transaction(transaction).await;
 
         // The stored system completion excludes ignored games, and declining
-        // the prompt below or a failing move returns early: refresh it with
-        // the planning changes now, so committed sort states never leave the
-        // system wrongly complete or incomplete (#478).
+        // the prompt below or a failing move returns early: recompute it from
+        // the committed sort states now, so planning changes never leave the
+        // system wrongly complete or incomplete (#478). The system row alone:
+        // the full completion also creates missing empty files, which must
+        // wait for the user's answer.
         if changes > 0 {
-            compute_system_completion(connection, progress_bar, system).await?;
+            update_system_completion(connection, system.id).await;
         }
 
         // prompt user for confirmation
@@ -893,12 +895,15 @@ async fn sort_system(
     } else {
         commit_transaction(transaction).await;
         print_skip(progress_bar, "Already sorted, nothing to do");
-        if changes > 0 {
-            compute_system_completion(connection, progress_bar, system).await?;
-        }
     }
 
     sync_clone_stubs(connection, progress_bar, system, true).await?;
+
+    // update games and systems completion: after the prompt, since this also
+    // creates missing empty files, which a declined sort must not leave behind
+    if changes > 0 {
+        compute_system_completion(connection, progress_bar, system).await?;
+    }
 
     Ok(())
 }
