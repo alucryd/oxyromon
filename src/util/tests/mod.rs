@@ -3,6 +3,7 @@
 pub use super::*;
 
 mod test_compute_alpha_subfolder;
+mod test_http_read_timeout;
 #[cfg(unix)]
 mod test_non_utf8_filename;
 mod test_safe_relative_name;

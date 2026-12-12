@@ -7,6 +7,7 @@ use super::mcp::WRITE_LOCK;
 use super::mutation::Mutation;
 use super::progress::*;
 use super::query::{GameLoader, QueryRoot, RomfileLoader, StoreIndexLoader, SystemLoader};
+use super::util::http_client;
 use anyhow::{Result, bail};
 use async_graphql::dataloader::DataLoader;
 use async_graphql::{EmptySubscription, Schema};
@@ -27,7 +28,6 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::sqlite::SqlitePool;
 use std::convert::Infallible;
-use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
@@ -790,19 +790,15 @@ async fn import_rom_source(
         }
         RomSource::Url(url) => {
             // The server fetches this on the user's behalf, so it must not be
-            // used to reach past the web: http(s) only, a connect timeout so a
-            // dead host cannot hang the import, and a size cap so a hostile
-            // or misconfigured host cannot fill the disk.
+            // used to reach past the web. Limit the size too, so a hostile or
+            // misconfigured host cannot fill the disk.
             if !url.starts_with("http://") && !url.starts_with("https://") {
                 bail!("Only http:// and https:// URLs can be imported");
             }
             let directory = tempfile::TempDir::new()?;
             let path = directory.path().join(url_filename(&url));
-            let client = reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(30))
-                .build()?;
             // Streamed for the same reason uploads are: the response is a ROM.
-            let mut response = client.get(&url).send().await?.error_for_status()?;
+            let mut response = http_client()?.get(&url).send().await?.error_for_status()?;
             let mut file = tokio::fs::File::create(&path).await?;
             let mut written = 0u64;
             while let Some(chunk) = response.chunk().await? {
