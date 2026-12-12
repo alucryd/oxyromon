@@ -648,9 +648,13 @@ pub fn cartridge_platform(system: &System) -> Option<&'static str> {
         "Sega - Master System - Mark III" => "sms",
         "Sega - Mega Drive - Genesis" => "md",
         "Sega - SG-1000" | "Sega - SG-1000 - SC-3000" => "sg1000",
-        // A game card's dump, which ore-rs tells by what it holds
+        // A game card's dump, which ore-rs tells by what it holds; a DAT of
+        // VCI dumps, which No-Intro has none of, lists their images as the
+        // PSVgameSD one does
         "Sony - PlayStation Vita"
-            if system.name.contains("(BlackFinPSV)") || system.name.contains("(PSVgameSD)") =>
+            if ["(BlackFinPSV)", "(PSVgameSD)", "(VCI)"]
+                .iter()
+                .any(|tag| system.name.contains(tag)) =>
         {
             "vita"
         }

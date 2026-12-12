@@ -15,6 +15,7 @@ use anyhow::{Context, Result, bail};
 use indicatif::ProgressBar;
 use sqlx::SqliteConnection;
 use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 use tokio::task::spawn_blocking;
 
 /// A dump holding a card's image behind a PSV or VCI header.
@@ -93,6 +94,30 @@ impl AsPsv for CommonRomfile {
             bail!("\"{}\" has no PSV or VCI header", self);
         }
         Ok(PsvRomfile { romfile: self })
+    }
+}
+
+/// A card's title ID, the folder its game lies in, `app/<title ID>`, which
+/// its file system names without any key. None when the card holds no game.
+pub fn title_id(path: &Path) -> psv_rs::Result<Option<String>> {
+    Ok(psv_rs::files(path)?.into_iter().find_map(|file| {
+        let mut components = file.path.split('/');
+        match (components.next(), components.next(), components.next()) {
+            (Some("app"), Some(title_id), Some(_)) => Some(title_id.to_string()),
+            _ => None,
+        }
+    }))
+}
+
+/// The region a title ID's prefix stands for, as No-Intro names it: Sony's
+/// own titles and others' each have one per region.
+pub fn title_id_region(title_id: &str) -> Option<&'static str> {
+    match title_id.get(..4)? {
+        "PCSA" | "PCSE" => Some("USA"),
+        "PCSB" | "PCSF" => Some("Europe"),
+        "PCSC" | "PCSG" => Some("Japan"),
+        "PCSD" | "PCSH" => Some("Asia"),
+        _ => None,
     }
 }
 

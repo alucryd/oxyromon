@@ -9,11 +9,22 @@ No-Intro lists game cards in two DATs, and oxyROMon imports a dump against eithe
 
 A dump with a header is never archived to `7Z` or `ZIP`, as it is no image alone.
 
+### Creating a DAT
+
+A card's image holds bytes unique to that card, so a dump of your own card never matches No-Intro's DATs, and No-Intro has no DAT of VCI dumps at all.
+[`create-dats`](commands/create-dats.md) makes one from your dumps, `.psv` and `.vci` files, which `import-roms` then matches:
+
+- A dump with a PSV or VCI header is listed as the image it holds, an `.img`, as the PSVgameSD DAT lists it, header and anything past the image left out, as `import-roms` hashes it.
+- A BlackFin dump is listed whole, as the BlackFinPSV DAT lists it.
+- Each game's serial is its card's title ID, such as `PCSF00214`, read from the card's file system without any key. A file name without a region tag takes the one the title ID's prefix stands for: `PCSA` and `PCSE` for `USA`, `PCSB` and `PCSF` for `Europe`, `PCSC` and `PCSG` for `Japan`, `PCSD` and `PCSH` for `Asia`.
+
+The game is otherwise named after its file, as the card's title is encrypted. Name the directory of VCI dumps `Sony - PlayStation Vita (VCI)`, which becomes the DAT's name: [ORE](#ore) tells a game card's DAT by it.
+
 The cards' files, and taking a header off or putting it back, are in [psv-rs](https://github.com/alucryd/oxyromon/tree/develop/crates/psv-rs) and its `psvrs` command-line tool.
 
 ## ORE
 
-A game card's dump converts to and from [ORE](ore.md) for the BlackFinPSV and PSVgameSD DATs, whatever its shape, header included, and comes back as it was imported.
+A game card's dump converts to and from [ORE](ore.md) for the BlackFinPSV and PSVgameSD DATs, and a DAT of VCI dumps named `Sony - PlayStation Vita (VCI)`, whatever its shape, header included, and comes back as it was imported.
 Its files are cut apart, so that a [store](ore.md#stores) keeps once what two dumps of a card share, and what its other copies hold alike.
 They stay encrypted, as the card holds them, so they do not compress: a test library's card took 66.9% of its image, what zstd takes it to, its zeros and the rest of its image gone.
 A dump with a header is never archived to `7Z` or `ZIP` from its ORE either.

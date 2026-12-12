@@ -1,13 +1,14 @@
 use super::common::{CommonRomfile, FromPath, to_hex};
 use super::crc32::Crc32;
 use super::mimetype::{
-    ISO_EXTENSION, NSP_EXTENSION, NSZ_EXTENSION, NUP_EXTENSION, WUA_EXTENSION, WUX_EXTENSION,
-    XCI_EXTENSION,
+    IMG_EXTENSION, ISO_EXTENSION, NSP_EXTENSION, NSZ_EXTENSION, NUP_EXTENSION, PSV_EXTENSION,
+    VCI_EXTENSION, WUA_EXTENSION, WUX_EXTENSION, XCI_EXTENSION,
 };
 use super::model::*;
 use super::nsz::{AsNsz, ToNsp, load_keys};
 use super::nup;
 use super::progress::*;
+use super::psv;
 use super::util::*;
 use super::wux::has_extension;
 use anyhow::{Context, Result};
@@ -27,7 +28,7 @@ use shiratsu_naming::naming::nointro::{NoIntroName, NoIntroToken};
 use sqlx::sqlite::SqliteConnection;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::path::PathBuf;
 use std::str;
@@ -186,7 +187,8 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
     // are its files, as No-Intro lists them. A Switch NSP, NSZ or XCI is named
     // after the title it holds once they are all read, an NSZ listed as its
     // NSP, an XCI after the game on its card. A NUP is one game, named after
-    // the game it bundles with its updates and DLC.
+    // the game it bundles with its updates and DLC. A PS Vita card's PSV or
+    // VCI dump with a header is listed as the image it holds, an IMG.
     let mut games_xml: Vec<GameXml> = vec![];
     let mut switch_games: Vec<(String, RomXml, Option<Title>)> = vec![];
     // loaded on the first NSP, None once they failed to
@@ -327,6 +329,10 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
                     false => rom_xml(progress_bar, path, file_name)?,
                 };
                 switch_games.push((game_name, rom, title));
+                continue;
+            }
+            if is(PSV_EXTENSION) || is(VCI_EXTENSION) {
+                games_xml.push(vita_game_xml(progress_bar, path, game_name).await?);
                 continue;
             }
             let rom = match wua {
@@ -717,6 +723,34 @@ fn switch_games_xml(
     lists
 }
 
+/// A PS Vita card's dump as one game named `name`: a dump with a PSV or VCI
+/// header as the image it holds, an IMG as No-Intro's PSVgameSD DAT lists
+/// it, a BlackFin dump whole. Its serial is its title ID, which also gives
+/// it a region tag when its name has none.
+async fn vita_game_xml(progress_bar: &ProgressBar, path: &Path, name: String) -> Result<GameXml> {
+    let owned_path = path.to_path_buf();
+    let (image, title_id) = run_blocking(progress_bar, 0, move |_| {
+        let image = psv_rs::Image::open(&owned_path)?;
+        let title_id = psv::title_id(&owned_path)?;
+        Ok::<_, psv_rs::Error>((image, title_id))
+    })
+    .await
+    .with_context(|| format!("Failed to read \"{}\"", path.display()))?;
+    let rom_name = match image.header {
+        Some(_) => format!("{name}.{IMG_EXTENSION}"),
+        None => path.file_name().unwrap().to_string_lossy().into_owned(),
+    };
+    let rom = rom_xml(progress_bar, path, rom_name)?;
+    let region = title_id.as_deref().and_then(psv::title_id_region);
+    let name = match region {
+        Some(region) if region_suffix(&name).is_empty() => format!("{name} ({region})"),
+        _ => name,
+    };
+    let mut game = game_xml(name, vec![rom]);
+    game.serials = title_id.into_iter().collect();
+    Ok(game)
+}
+
 /// A lossless WUA's disc as a ROM named `name`, from what the WUA keeps.
 fn disc_rom_xml(name: String, info: &wux_rs::DiscInfo) -> RomXml {
     RomXml {
@@ -731,8 +765,16 @@ fn disc_rom_xml(name: String, info: &wux_rs::DiscInfo) -> RomXml {
 }
 
 /// `path` as a ROM named `name`, hashed in one pass; a WUX as the WUD it holds,
-/// decompressed as it is read.
+/// decompressed as it is read, and a PS Vita card's dump with a PSV or VCI
+/// header as the image behind it, as `import-roms` hashes it.
 fn rom_xml(progress_bar: &ProgressBar, path: &Path, name: String) -> Result<RomXml> {
+    let vita_image = match has_extension(path, PSV_EXTENSION) || has_extension(path, VCI_EXTENSION)
+    {
+        true => psv_rs::Image::open(path)
+            .ok()
+            .filter(|image| image.header.is_some()),
+        false => None,
+    };
     let (mut reader, length): (Box<dyn Read>, u64) = match has_extension(path, WUX_EXTENSION) {
         true => {
             let image = wux_rs::Image::open(path)
@@ -740,6 +782,12 @@ fn rom_xml(progress_bar: &ProgressBar, path: &Path, name: String) -> Result<RomX
             // the loop reads the disc, decompressed, not the file on disk
             let length = image.size();
             (Box::new(image), length)
+        }
+        false if let Some(image) = vita_image => {
+            let mut file = open_file_sync(&path)?;
+            file.seek(SeekFrom::Start(image.offset))
+                .with_context(|| format!("Failed to read \"{}\"", path.display()))?;
+            (Box::new(file.take(image.card.size)), image.card.size)
         }
         false => {
             let file = open_file_sync(&path)?;
