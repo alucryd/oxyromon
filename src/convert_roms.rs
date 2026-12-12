@@ -726,40 +726,23 @@ async fn to_archive(
                     )
                     .await?;
 
-                if check
-                    && archive_romfile
-                        .check(
-                            &mut transaction,
-                            progress_bar,
-                            header,
-                            &[bin_roms.first().unwrap()],
-                        )
-                        .await
-                        .is_err()
+                let diff_roms = roms.iter().collect::<Vec<&Rom>>();
+                let old_romfiles = [&chd_romfile.romfile];
+                if !finish_conversion(
+                    &mut transaction,
+                    progress_bar,
+                    &archive_romfile,
+                    romfile.id,
+                    check.then(|| (header, std::slice::from_ref(bin_roms.first().unwrap()))),
+                    diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
+                    &[&chd_romfile.romfile],
+                    false,
+                )
+                .await?
                 {
-                    print_error(progress_bar, "Integrity check failed, reverting conversion");
-                    archive_romfile.romfile.delete(progress_bar, false).await?;
                     continue;
                 }
-
-                archive_romfile
-                    .romfile
-                    .update(&mut transaction, progress_bar, romfile.id)
-                    .await?;
                 update_romfile_parent(&mut transaction, romfile.id, None).await;
-
-                if diff {
-                    print_diff(
-                        &mut transaction,
-                        progress_bar,
-                        &roms.iter().collect::<Vec<&Rom>>(),
-                        &[&chd_romfile.romfile],
-                        &[&archive_romfile.romfile],
-                    )
-                    .await?;
-                }
-
-                chd_romfile.romfile.delete(progress_bar, false).await?;
             }
         }
 
@@ -789,34 +772,23 @@ async fn to_archive(
             )
             .await?;
 
-        if check
-            && archive_romfile
-                .check(&mut transaction, progress_bar, header, &[rom])
-                .await
-                .is_err()
+        let check_roms = [rom];
+        let diff_roms = roms.iter().collect::<Vec<&Rom>>();
+        let old_romfiles = [&cso_romfile.romfile];
+        if !finish_conversion(
+            &mut transaction,
+            progress_bar,
+            &archive_romfile,
+            romfile.id,
+            check.then_some((header, check_roms.as_slice())),
+            diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
+            &[&cso_romfile.romfile],
+            false,
+        )
+        .await?
         {
-            print_error(progress_bar, "Integrity check failed, reverting conversion");
-            archive_romfile.romfile.delete(progress_bar, false).await?;
             continue;
-        };
-
-        archive_romfile
-            .romfile
-            .update(&mut transaction, progress_bar, romfile.id)
-            .await?;
-
-        if diff {
-            print_diff(
-                &mut transaction,
-                progress_bar,
-                &roms.iter().collect::<Vec<&Rom>>(),
-                &[&cso_romfile.romfile],
-                &[&archive_romfile.romfile],
-            )
-            .await?;
         }
-
-        cso_romfile.romfile.delete(progress_bar, false).await?;
 
         commit_transaction(transaction).await;
     }
@@ -844,34 +816,23 @@ async fn to_archive(
             )
             .await?;
 
-        if check
-            && archive_romfile
-                .check(&mut transaction, progress_bar, header, &[rom])
-                .await
-                .is_err()
+        let check_roms = [rom];
+        let diff_roms = roms.iter().collect::<Vec<&Rom>>();
+        let old_romfiles = [&nsz_romfile.romfile];
+        if !finish_conversion(
+            &mut transaction,
+            progress_bar,
+            &archive_romfile,
+            romfile.id,
+            check.then_some((header, check_roms.as_slice())),
+            diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
+            &[&nsz_romfile.romfile],
+            false,
+        )
+        .await?
         {
-            print_error(progress_bar, "Integrity check failed, reverting conversion");
-            archive_romfile.romfile.delete(progress_bar, false).await?;
             continue;
-        };
-
-        archive_romfile
-            .romfile
-            .update(&mut transaction, progress_bar, romfile.id)
-            .await?;
-
-        if diff {
-            print_diff(
-                &mut transaction,
-                progress_bar,
-                &roms.iter().collect::<Vec<&Rom>>(),
-                &[&nsz_romfile.romfile],
-                &[&archive_romfile.romfile],
-            )
-            .await?;
         }
-
-        nsz_romfile.romfile.delete(progress_bar, false).await?;
 
         commit_transaction(transaction).await;
     }
@@ -902,34 +863,23 @@ async fn to_archive(
         )
         .await?;
 
-        if check
-            && archive_romfile
-                .check(&mut transaction, progress_bar, header, &[rom])
-                .await
-                .is_err()
+        let check_roms = [rom];
+        let diff_roms = roms.iter().collect::<Vec<&Rom>>();
+        let old_romfiles = [&source];
+        if !finish_conversion(
+            &mut transaction,
+            progress_bar,
+            &archive_romfile,
+            romfile.id,
+            check.then_some((header, check_roms.as_slice())),
+            diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
+            &[&source],
+            false,
+        )
+        .await?
         {
-            print_error(progress_bar, "Integrity check failed, reverting conversion");
-            archive_romfile.romfile.delete(progress_bar, false).await?;
             continue;
-        };
-
-        archive_romfile
-            .romfile
-            .update(&mut transaction, progress_bar, romfile.id)
-            .await?;
-
-        if diff {
-            print_diff(
-                &mut transaction,
-                progress_bar,
-                &roms.iter().collect::<Vec<&Rom>>(),
-                &[&source],
-                &[&archive_romfile.romfile],
-            )
-            .await?;
         }
-
-        source.delete(progress_bar, false).await?;
 
         commit_transaction(transaction).await;
     }
@@ -1107,34 +1057,23 @@ async fn to_archive(
             )
             .await?;
 
-        if check
-            && archive_romfile
-                .check(&mut transaction, progress_bar, header, &[rom])
-                .await
-                .is_err()
+        let check_roms = [rom];
+        let diff_roms = roms.iter().collect::<Vec<&Rom>>();
+        let old_romfiles = [&rvz_romfile.romfile];
+        if !finish_conversion(
+            &mut transaction,
+            progress_bar,
+            &archive_romfile,
+            romfile.id,
+            check.then_some((header, check_roms.as_slice())),
+            diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
+            &[&rvz_romfile.romfile],
+            false,
+        )
+        .await?
         {
-            print_error(progress_bar, "Integrity check failed, reverting conversion");
-            archive_romfile.romfile.delete(progress_bar, false).await?;
             continue;
-        };
-
-        archive_romfile
-            .romfile
-            .update(&mut transaction, progress_bar, romfile.id)
-            .await?;
-
-        if diff {
-            print_diff(
-                &mut transaction,
-                progress_bar,
-                &roms.iter().collect::<Vec<&Rom>>(),
-                &[&rvz_romfile.romfile],
-                &[&archive_romfile.romfile],
-            )
-            .await?;
         }
-
-        rvz_romfile.romfile.delete(progress_bar, false).await?;
 
         commit_transaction(transaction).await;
     }
@@ -1162,34 +1101,23 @@ async fn to_archive(
             )
             .await?;
 
-        if check
-            && archive_romfile
-                .check(&mut transaction, progress_bar, header, &[rom])
-                .await
-                .is_err()
+        let check_roms = [rom];
+        let diff_roms = roms.iter().collect::<Vec<&Rom>>();
+        let old_romfiles = [&zso_romfile.romfile];
+        if !finish_conversion(
+            &mut transaction,
+            progress_bar,
+            &archive_romfile,
+            romfile.id,
+            check.then_some((header, check_roms.as_slice())),
+            diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
+            &[&zso_romfile.romfile],
+            false,
+        )
+        .await?
         {
-            print_error(progress_bar, "Integrity check failed, reverting conversion");
-            archive_romfile.romfile.delete(progress_bar, false).await?;
             continue;
-        };
-
-        archive_romfile
-            .romfile
-            .update(&mut transaction, progress_bar, romfile.id)
-            .await?;
-
-        if diff {
-            print_diff(
-                &mut transaction,
-                progress_bar,
-                &roms.iter().collect::<Vec<&Rom>>(),
-                &[&zso_romfile.romfile],
-                &[&archive_romfile.romfile],
-            )
-            .await?;
         }
-
-        zso_romfile.romfile.delete(progress_bar, false).await?;
 
         commit_transaction(transaction).await;
     }
@@ -1327,34 +1255,23 @@ async fn to_archive(
                 )
                 .await?;
 
-            if check
-                && archive_romfile
-                    .check(&mut transaction, progress_bar, header, &[rom])
-                    .await
-                    .is_err()
+            let check_roms = [rom];
+            let diff_roms = roms.iter().collect::<Vec<&Rom>>();
+            let old_romfiles = [&common_romfile];
+            if !finish_conversion(
+                &mut transaction,
+                progress_bar,
+                &archive_romfile,
+                romfile.id,
+                check.then_some((header, check_roms.as_slice())),
+                diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
+                &[&common_romfile],
+                false,
+            )
+            .await?
             {
-                print_error(progress_bar, "Integrity check failed, reverting conversion");
-                archive_romfile.romfile.delete(progress_bar, false).await?;
                 continue;
-            };
-
-            archive_romfile
-                .romfile
-                .update(&mut transaction, progress_bar, romfile.id)
-                .await?;
-
-            if diff {
-                print_diff(
-                    &mut transaction,
-                    progress_bar,
-                    &roms.iter().collect::<Vec<&Rom>>(),
-                    &[&common_romfile],
-                    &[&archive_romfile.romfile],
-                )
-                .await?;
             }
-
-            common_romfile.delete(progress_bar, false).await?;
         } else {
             let game = games_by_id.get(&game_id).unwrap();
             roms.retain(|rom| {
@@ -1633,42 +1550,30 @@ async fn to_chd(
                     continue;
                 }
             };
-            if check
-                && chd_romfile
-                    .check(&mut transaction, progress_bar, header, &[rom])
-                    .await
-                    .is_err()
+            let source = romfile.as_common(&mut transaction).await?;
+            let check_roms = [rom];
+            let diff_roms = roms.iter().collect::<Vec<&Rom>>();
+            let old_romfiles = [&source];
+            if !finish_conversion(
+                &mut transaction,
+                progress_bar,
+                &chd_romfile,
+                romfile.id,
+                check.then_some((header, check_roms.as_slice())),
+                diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
+                &[&source],
+                false,
+            )
+            .await?
             {
-                print_error(progress_bar, "Integrity check failed, reverting conversion");
-                chd_romfile.romfile.delete(progress_bar, false).await?;
                 continue;
-            };
-            if diff {
-                let common_romfile = romfile.as_common(&mut transaction).await?;
-                print_diff(
-                    &mut transaction,
-                    progress_bar,
-                    &roms.iter().collect::<Vec<&Rom>>(),
-                    &[&common_romfile],
-                    &[&chd_romfile.romfile],
-                )
-                .await?;
             }
-            chd_romfile
-                .romfile
-                .update(&mut transaction, progress_bar, romfile.id)
-                .await?;
             update_romfile_parent(
                 &mut transaction,
                 romfile.id,
                 parent_chd_romfile.as_ref().map(|romfile| romfile.id),
             )
             .await;
-            romfile
-                .as_common(&mut transaction)
-                .await?
-                .delete(progress_bar, false)
-                .await?;
         } else {
             let (mut cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
                 .iter()
@@ -1967,42 +1872,29 @@ async fn to_chd(
                     continue;
                 }
             };
-            if check
-                && chd_romfile
-                    .check(&mut transaction, progress_bar, header, &[rom])
-                    .await
-                    .is_err()
+            let source = romfile.as_common(&mut transaction).await?;
+            let check_roms = [rom];
+            let old_romfiles = [&source];
+            if !finish_conversion(
+                &mut transaction,
+                progress_bar,
+                &chd_romfile,
+                romfile.id,
+                check.then_some((header, check_roms.as_slice())),
+                diff.then_some((check_roms.as_slice(), old_romfiles.as_slice())),
+                &[&source],
+                false,
+            )
+            .await?
             {
-                print_error(progress_bar, "Integrity check failed, reverting conversion");
-                chd_romfile.romfile.delete(progress_bar, false).await?;
                 continue;
-            };
-            if diff {
-                let common_romfile = romfile.as_common(&mut transaction).await?;
-                print_diff(
-                    &mut transaction,
-                    progress_bar,
-                    &[rom],
-                    &[&common_romfile],
-                    &[&chd_romfile.romfile],
-                )
-                .await?;
             }
-            chd_romfile
-                .romfile
-                .update(&mut transaction, progress_bar, romfile.id)
-                .await?;
             update_romfile_parent(
                 &mut transaction,
                 romfile.id,
                 parent_chd_romfile.as_ref().map(|romfile| romfile.id),
             )
             .await;
-            romfile
-                .as_common(&mut transaction)
-                .await?
-                .delete(progress_bar, false)
-                .await?;
         }
 
         commit_transaction(transaction).await;
@@ -2096,45 +1988,29 @@ async fn to_chd(
                 }
             };
 
-            if check
-                && new_chd_romfile
-                    .check(
-                        &mut transaction,
-                        progress_bar,
-                        header,
-                        &[roms.first().unwrap()],
-                    )
-                    .await
-                    .is_err()
+            let check_roms = [roms.first().unwrap()];
+            let diff_roms = roms.iter().collect::<Vec<&Rom>>();
+            let old_romfiles = [&chd_romfile.romfile];
+            if !finish_conversion(
+                &mut transaction,
+                progress_bar,
+                &new_chd_romfile,
+                romfile.id,
+                check.then_some((header, check_roms.as_slice())),
+                diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
+                &[&chd_romfile.romfile],
+                true,
+            )
+            .await?
             {
-                print_error(progress_bar, "Integrity check failed, reverting conversion");
-                new_chd_romfile.romfile.delete(progress_bar, false).await?;
                 continue;
-            } else {
-                if diff {
-                    print_diff(
-                        &mut transaction,
-                        progress_bar,
-                        &roms.iter().collect::<Vec<&Rom>>(),
-                        &[&chd_romfile.romfile],
-                        &[&new_chd_romfile.romfile],
-                    )
-                    .await?;
-                }
-                chd_romfile.romfile.delete(progress_bar, false).await?;
-                new_chd_romfile
-                    .romfile
-                    .rename(progress_bar, &chd_romfile.romfile.path, false)
-                    .await?
-                    .update(&mut transaction, progress_bar, romfile.id)
-                    .await?;
-                update_romfile_parent(
-                    &mut transaction,
-                    romfile.id,
-                    parent_chd_romfile.as_ref().map(|romfile| romfile.id),
-                )
-                .await;
-            };
+            }
+            update_romfile_parent(
+                &mut transaction,
+                romfile.id,
+                parent_chd_romfile.as_ref().map(|romfile| romfile.id),
+            )
+            .await;
 
             commit_transaction(transaction).await;
         }
@@ -2170,10 +2046,69 @@ async fn parent_as_common(
     })
 }
 
-/// Checks and persists a conversion: on check failure the converted file is
-/// deleted and false is returned, leaving the transaction to roll back.
-/// Otherwise prints the diff, updates the database row, and deletes the source.
-/// When rename_to_source is set the converted file also takes the source's path.
+/// The tail every conversion shares: verifies the new file when `check` is
+/// set, points `romfile_id`'s row at it, prints the diff against the old
+/// files when `diff` is set, and only then deletes `sources`. On check
+/// failure the new file is deleted and false is returned, leaving the
+/// transaction to the caller's rollback. When `rename_to_source` is set the
+/// new file takes the first source's path before the row is updated.
+#[allow(clippy::too_many_arguments)]
+async fn finish_conversion<T: Check + GetRomfile>(
+    transaction: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    target: &T,
+    romfile_id: i64,
+    check: Option<(&Option<Header>, &[&Rom])>,
+    diff: Option<(&[&Rom], &[&CommonRomfile])>,
+    sources: &[&CommonRomfile],
+    rename_to_source: bool,
+) -> Result<bool> {
+    if let Some((header, roms)) = check
+        && target
+            .check(transaction, progress_bar, header, roms)
+            .await
+            .is_err()
+    {
+        print_error(progress_bar, "Integrity check failed, reverting conversion");
+        target.romfile().delete(progress_bar, false).await?;
+        return Ok(false);
+    }
+    if let Some((roms, old_romfiles)) = diff {
+        print_diff(
+            transaction,
+            progress_bar,
+            roms,
+            old_romfiles,
+            &[target.romfile()],
+        )
+        .await?;
+    }
+    if rename_to_source {
+        let source = sources.first().unwrap();
+        source.delete(progress_bar, false).await?;
+        target
+            .romfile()
+            .rename(progress_bar, &source.path, false)
+            .await?
+            .update(transaction, progress_bar, romfile_id)
+            .await?;
+        return Ok(true);
+    }
+    target
+        .romfile()
+        .update(transaction, progress_bar, romfile_id)
+        .await?;
+    for source in sources {
+        source.delete(progress_bar, false).await?;
+    }
+    Ok(true)
+}
+
+/// Checks and persists a single-source conversion through `finish_conversion`:
+/// on check failure the converted file is deleted and false is returned,
+/// leaving the transaction to roll back. Otherwise prints the diff, updates
+/// the database row, and deletes the source. When rename_to_source is set the
+/// converted file also takes the source's path.
 #[allow(clippy::too_many_arguments)]
 async fn check_and_persist<T: Check + GetRomfile>(
     transaction: &mut SqliteConnection,
@@ -2187,42 +2122,18 @@ async fn check_and_persist<T: Check + GetRomfile>(
     diff: bool,
     rename_to_source: bool,
 ) -> Result<bool> {
-    if check
-        && target
-            .check(transaction, progress_bar, header, roms)
-            .await
-            .is_err()
-    {
-        print_error(progress_bar, "Integrity check failed, reverting conversion");
-        target.romfile().delete(progress_bar, false).await?;
-        return Ok(false);
-    }
-    if diff {
-        print_diff(
-            transaction,
-            progress_bar,
-            roms,
-            &[source_romfile],
-            &[target.romfile()],
-        )
-        .await?;
-    }
-    if rename_to_source {
-        source_romfile.delete(progress_bar, false).await?;
-        target
-            .romfile()
-            .rename(progress_bar, &source_romfile.path, false)
-            .await?
-            .update(transaction, progress_bar, romfile_id)
-            .await?;
-    } else {
-        target
-            .romfile()
-            .update(transaction, progress_bar, romfile_id)
-            .await?;
-        source_romfile.delete(progress_bar, false).await?;
-    }
-    Ok(true)
+    let old_romfiles = [source_romfile];
+    finish_conversion(
+        transaction,
+        progress_bar,
+        target,
+        romfile_id,
+        check.then_some((header, roms)),
+        diff.then_some((roms, old_romfiles.as_slice())),
+        &[source_romfile],
+        rename_to_source,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3602,30 +3513,21 @@ async fn to_ore(
             }
         };
         let roms: Vec<&Rom> = roms.iter().collect();
-        if check
-            && ore_romfile
-                .check(&mut transaction, progress_bar, header, &roms)
-                .await
-                .is_err()
+        let old_romfiles = [&chd_romfile.romfile];
+        if !finish_conversion(
+            &mut transaction,
+            progress_bar,
+            &ore_romfile,
+            romfile.id,
+            check.then_some((header, roms.as_slice())),
+            diff.then_some((roms.as_slice(), old_romfiles.as_slice())),
+            &[&chd_romfile.romfile],
+            false,
+        )
+        .await?
         {
-            print_error(progress_bar, "Integrity check failed, reverting conversion");
-            ore_romfile.romfile.delete(progress_bar, false).await?;
             continue;
         }
-        if diff {
-            print_diff(
-                &mut transaction,
-                progress_bar,
-                &roms,
-                &[&chd_romfile.romfile],
-                &[&ore_romfile.romfile],
-            )
-            .await?;
-        }
-        ore_romfile
-            .romfile
-            .update(&mut transaction, progress_bar, romfile.id)
-            .await?;
         update_romfile_parent(&mut transaction, romfile.id, None).await;
         // the cue sheet is in the ORE now
         for cue_rom in cue_roms {
@@ -3638,7 +3540,6 @@ async fn to_ore(
                 .delete(progress_bar, false)
                 .await?;
         }
-        chd_romfile.romfile.delete(progress_bar, false).await?;
 
         commit_transaction(transaction).await;
     }
@@ -4456,98 +4357,46 @@ async fn to_original(
                 delete_romfile_by_id(&mut transaction, romfile.id).await;
                 chd_romfile.romfile.delete(progress_bar, false).await?;
             }
-            ChdType::Dvd => {
-                let iso_romfile = chd_romfile
-                    .to_iso(progress_bar, &chd_romfile.romfile.path.parent().unwrap())
-                    .await?;
-
-                if check
-                    && iso_romfile
-                        .romfile
-                        .check(
-                            &mut transaction,
-                            progress_bar,
-                            header,
-                            &roms.iter().collect::<Vec<&Rom>>(),
-                        )
-                        .await
-                        .is_err()
-                {
-                    print_error(progress_bar, "Integrity check failed, reverting conversion");
-                    iso_romfile.romfile.delete(progress_bar, false).await?;
-                    continue;
+            ChdType::Dvd | ChdType::Hd | ChdType::Ld => {
+                let extracted = match chd_romfile.chd_type {
+                    ChdType::Dvd => {
+                        chd_romfile
+                            .to_iso(progress_bar, &chd_romfile.romfile.path.parent().unwrap())
+                            .await?
+                            .romfile
+                    }
+                    ChdType::Hd => {
+                        chd_romfile
+                            .to_rdsk(progress_bar, &chd_romfile.romfile.path.parent().unwrap())
+                            .await?
+                            .romfile
+                    }
+                    ChdType::Ld => {
+                        chd_romfile
+                            .to_riff(progress_bar, &chd_romfile.romfile.path.parent().unwrap())
+                            .await?
+                            .romfile
+                    }
+                    ChdType::Cd => unreachable!(),
                 };
-
-                iso_romfile
-                    .romfile
-                    .update(&mut transaction, progress_bar, romfile.id)
-                    .await?;
+                let check_roms = roms.iter().collect::<Vec<&Rom>>();
+                if !finish_conversion(
+                    &mut transaction,
+                    progress_bar,
+                    &extracted,
+                    romfile.id,
+                    check.then_some((header, check_roms.as_slice())),
+                    None,
+                    &[&chd_romfile.romfile],
+                    false,
+                )
+                .await?
+                {
+                    continue;
+                }
                 if romfile.parent_id.is_some() {
                     update_romfile_parent(&mut transaction, romfile.id, None).await;
                 }
-                chd_romfile.romfile.delete(progress_bar, false).await?;
-            }
-            ChdType::Hd => {
-                let rdsk_romfile = chd_romfile
-                    .to_rdsk(progress_bar, &chd_romfile.romfile.path.parent().unwrap())
-                    .await?;
-
-                if check
-                    && rdsk_romfile
-                        .romfile
-                        .check(
-                            &mut transaction,
-                            progress_bar,
-                            header,
-                            &roms.iter().collect::<Vec<&Rom>>(),
-                        )
-                        .await
-                        .is_err()
-                {
-                    print_error(progress_bar, "Integrity check failed, reverting conversion");
-                    rdsk_romfile.romfile.delete(progress_bar, false).await?;
-                    continue;
-                };
-
-                rdsk_romfile
-                    .romfile
-                    .update(&mut transaction, progress_bar, romfile.id)
-                    .await?;
-                if romfile.parent_id.is_some() {
-                    update_romfile_parent(&mut transaction, romfile.id, None).await;
-                }
-                chd_romfile.romfile.delete(progress_bar, false).await?;
-            }
-            ChdType::Ld => {
-                let riff_romfile = chd_romfile
-                    .to_riff(progress_bar, &chd_romfile.romfile.path.parent().unwrap())
-                    .await?;
-
-                if check
-                    && riff_romfile
-                        .romfile
-                        .check(
-                            &mut transaction,
-                            progress_bar,
-                            header,
-                            &roms.iter().collect::<Vec<&Rom>>(),
-                        )
-                        .await
-                        .is_err()
-                {
-                    print_error(progress_bar, "Integrity check failed, reverting conversion");
-                    riff_romfile.romfile.delete(progress_bar, false).await?;
-                    continue;
-                };
-
-                riff_romfile
-                    .romfile
-                    .update(&mut transaction, progress_bar, romfile.id)
-                    .await?;
-                if romfile.parent_id.is_some() {
-                    update_romfile_parent(&mut transaction, romfile.id, None).await;
-                }
-                chd_romfile.romfile.delete(progress_bar, false).await?;
             }
         }
 
