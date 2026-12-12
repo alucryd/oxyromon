@@ -843,9 +843,19 @@ async fn sort_system(
             );
         }
 
+        // The sort states written while planning are committed here, before any
+        // file moves: they are derived, and committing now frees the write lock
+        // before the moves, which may cross filesystems and take a long time
+        // (#471).
+        commit_transaction(transaction).await;
+
         // prompt user for confirmation
         if answer_yes || confirm(true)? {
             for romfile_move in romfile_moves {
+                // a short transaction per move, committed the moment the move
+                // succeeds: a failure further down the list can no longer roll
+                // back the stored path of a file that has already moved (#471).
+                let mut transaction = begin_transaction(connection).await;
                 let common_romfile = romfile_move.0.as_common(&mut transaction).await?;
                 // the directory it leaves, taken before the move: a file still
                 // in the global ROM directory only resolves there until then
@@ -855,6 +865,7 @@ async fn sort_system(
                     .await?
                     .update(&mut transaction, progress_bar, romfile_move.0.id)
                     .await?;
+                commit_transaction(transaction).await;
                 remove_empty_directories(
                     progress_bar,
                     directory,
@@ -863,9 +874,7 @@ async fn sort_system(
                 )
                 .await?;
             }
-            commit_transaction(transaction).await;
         } else {
-            rollback_transaction(transaction).await;
             return Ok(());
         }
     } else {

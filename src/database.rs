@@ -128,13 +128,6 @@ pub async fn commit_transaction(transaction: Transaction<'_, Sqlite>) {
         .expect("Failed to commit transaction");
 }
 
-pub async fn rollback_transaction(transaction: Transaction<'_, Sqlite>) {
-    transaction
-        .rollback()
-        .await
-        .expect("Failed to rollback transaction");
-}
-
 pub async fn optimize_database(pool: SqlitePool) {
     pool.execute(
         "
