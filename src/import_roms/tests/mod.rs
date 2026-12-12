@@ -44,6 +44,7 @@ mod test_nus_dsi_multi_version_missing;
 mod test_nus_dsi_multi_version_zip;
 mod test_nus_dsi_multi_version_zip_per_system_rom_directory;
 mod test_nus_missing_h3;
+mod test_nus_move_failure_keeps_committed_moves;
 mod test_nus_multi_version;
 mod test_nus_multi_version_missing;
 mod test_nus_multi_version_missing_ticket;
