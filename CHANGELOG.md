@@ -39,6 +39,7 @@
 - `convert-roms` integrity-checks every converted file by default and reverts the conversion when the check fails, so a lossless original is never deleted on a bad output; `--check` is replaced by `--no-check` to skip it, and MCP's `convert_roms` and the `convertRoms` mutation take `noCheck` (#398)
 - The check after `convert-roms` compares a ROM in a ZIP archive with every hash its DAT lists, CRC32, MD5 and SHA1, rather than one, so a ROM whose CRC32 matches but whose MD5 or SHA1 does not now fails it, and its conversion to ZIP is reverted; a ROM of a system whose DAT declares a header is still extracted and checked by one hash (#436)
 - `sort-roms` and `purge-roms` commit each move and each delete the moment it lands, in a transaction of its own, so a full disk, a permission error or an interruption partway through no longer rolls the database back over the files it has already moved or deleted; `sort-roms` releases the write lock before its confirmation prompt and the moves, and declining the prompt now keeps the sorting states it had planned and the completion they bring (#471)
+- `convert-roms` commits a conversion before it deletes the files it replaced, so a failed deletion or an interruption leaves a stray file behind rather than a row pointing at a deleted one; a recompressed file, or an ORE taking the name of the file it replaces, replaces it in one rename. `import-roms` commits each file of a Wii U title the moment it is moved, as `sort-roms` does (#471)
 
 ## Fixes
 

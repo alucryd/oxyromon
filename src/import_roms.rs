@@ -895,7 +895,7 @@ async fn import_nus<P: AsRef<Path>>(
         commit_transaction(transaction).await;
         return Ok(None);
     };
-    for (file_path, rom) in match_title_files(
+    let files = match_title_files(
         &mut transaction,
         progress_bar,
         path.as_ref(),
@@ -903,8 +903,12 @@ async fn import_nus<P: AsRef<Path>>(
         &hash_algorithm,
         &tmd,
     )
-    .await?
-    {
+    .await?;
+    commit_transaction(transaction).await;
+    // each file's row committed the moment it lands: one transaction for them
+    // all would roll the rows of files already moved back if a later one failed
+    for (file_path, rom) in files {
+        let mut transaction = begin_transaction(connection).await;
         let romfile = CommonRomfile::from_path(&file_path)?;
         let new_path = romfile
             .get_sorted_path(&mut transaction, &system, &game, &rom, &None, &None)
@@ -918,12 +922,11 @@ async fn import_nus<P: AsRef<Path>>(
             Some(system.id),
         )
         .await?;
+        commit_transaction(transaction).await;
     }
     if path.as_ref().read_dir()?.next().is_none() {
         remove_directory(progress_bar, &path, false).await?;
     }
-
-    commit_transaction(transaction).await;
 
     Ok(Some([system.id, game.id]))
 }
