@@ -692,11 +692,29 @@ async fn to_archive(
                     .await?;
                 chd_romfile.romfile.delete(progress_bar, false).await?;
             }
-            ChdType::Dvd => {
-                let archive_romfile = chd_romfile
-                    .to_iso(progress_bar, &tmp_directory.path())
-                    .await?
-                    .romfile
+            ChdType::Dvd | ChdType::Hd | ChdType::Ld => {
+                let extracted = match chd_romfile.chd_type {
+                    ChdType::Dvd => {
+                        chd_romfile
+                            .to_iso(progress_bar, &tmp_directory.path())
+                            .await?
+                            .romfile
+                    }
+                    ChdType::Hd => {
+                        chd_romfile
+                            .to_rdsk(progress_bar, &tmp_directory.path())
+                            .await?
+                            .romfile
+                    }
+                    ChdType::Ld => {
+                        chd_romfile
+                            .to_riff(progress_bar, &tmp_directory.path())
+                            .await?
+                            .romfile
+                    }
+                    ChdType::Cd => unreachable!(),
+                };
+                let archive_romfile = extracted
                     .to_archive(
                         progress_bar,
                         &tmp_directory.path(),
@@ -722,109 +740,7 @@ async fn to_archive(
                     print_error(progress_bar, "Integrity check failed, reverting conversion");
                     archive_romfile.romfile.delete(progress_bar, false).await?;
                     continue;
-                };
-
-                archive_romfile
-                    .romfile
-                    .update(&mut transaction, progress_bar, romfile.id)
-                    .await?;
-                update_romfile_parent(&mut transaction, romfile.id, None).await;
-
-                if diff {
-                    print_diff(
-                        &mut transaction,
-                        progress_bar,
-                        &roms.iter().collect::<Vec<&Rom>>(),
-                        &[&chd_romfile.romfile],
-                        &[&archive_romfile.romfile],
-                    )
-                    .await?;
                 }
-
-                chd_romfile.romfile.delete(progress_bar, false).await?;
-            }
-            ChdType::Hd => {
-                let archive_romfile = chd_romfile
-                    .to_rdsk(progress_bar, &tmp_directory.path())
-                    .await?
-                    .romfile
-                    .to_archive(
-                        progress_bar,
-                        &tmp_directory.path(),
-                        &chd_romfile.romfile.path.parent().unwrap(),
-                        &game.name,
-                        &archive_type,
-                        compression,
-                        solid,
-                    )
-                    .await?;
-
-                if check
-                    && archive_romfile
-                        .check(
-                            &mut transaction,
-                            progress_bar,
-                            header,
-                            &[bin_roms.first().unwrap()],
-                        )
-                        .await
-                        .is_err()
-                {
-                    print_error(progress_bar, "Integrity check failed, reverting conversion");
-                    archive_romfile.romfile.delete(progress_bar, false).await?;
-                    continue;
-                };
-
-                archive_romfile
-                    .romfile
-                    .update(&mut transaction, progress_bar, romfile.id)
-                    .await?;
-                update_romfile_parent(&mut transaction, romfile.id, None).await;
-
-                if diff {
-                    print_diff(
-                        &mut transaction,
-                        progress_bar,
-                        &roms.iter().collect::<Vec<&Rom>>(),
-                        &[&chd_romfile.romfile],
-                        &[&archive_romfile.romfile],
-                    )
-                    .await?;
-                }
-
-                chd_romfile.romfile.delete(progress_bar, false).await?;
-            }
-            ChdType::Ld => {
-                let archive_romfile = chd_romfile
-                    .to_riff(progress_bar, &tmp_directory.path())
-                    .await?
-                    .romfile
-                    .to_archive(
-                        progress_bar,
-                        &tmp_directory.path(),
-                        &chd_romfile.romfile.path.parent().unwrap(),
-                        &game.name,
-                        &archive_type,
-                        compression,
-                        solid,
-                    )
-                    .await?;
-
-                if check
-                    && archive_romfile
-                        .check(
-                            &mut transaction,
-                            progress_bar,
-                            header,
-                            &[bin_roms.first().unwrap()],
-                        )
-                        .await
-                        .is_err()
-                {
-                    print_error(progress_bar, "Integrity check failed, reverting conversion");
-                    archive_romfile.romfile.delete(progress_bar, false).await?;
-                    continue;
-                };
 
                 archive_romfile
                     .romfile
