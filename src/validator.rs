@@ -1,4 +1,5 @@
 use super::config::{GameSubfolders, PreferredRegion, PreferredVersion, SubfolderScheme};
+use super::ore::{OreCompressionAlgorithm, OreProfile, OreStoreBatch};
 use anyhow::Result;
 use async_graphql::{CustomValidator, InputValueError};
 use std::marker::PhantomData;
@@ -30,6 +31,9 @@ pub type GameSubfoldersValidator = VariantValidator<GameSubfolders>;
 pub type PreferRegionValidator = VariantValidator<PreferredRegion>;
 pub type PreferVersionValidator = VariantValidator<PreferredVersion>;
 pub type SubfolderSchemeValidator = VariantValidator<SubfolderScheme>;
+pub type OreCompressionAlgorithmValidator = VariantValidator<OreCompressionAlgorithm>;
+pub type OreProfileValidator = VariantValidator<OreProfile>;
+pub type OreStoreBatchValidator = VariantValidator<OreStoreBatch>;
 
 /// Validates a `PREFER_FORMAT` value against the convert formats.
 pub struct PreferFormatValidator;

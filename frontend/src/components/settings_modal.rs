@@ -11,7 +11,8 @@ use wasm_bindgen::JsValue;
 
 use crate::api::{
     add_to_list, get_raw_settings, remove_from_list, report_error, set_bool, set_directory,
-    set_game_subfolders, set_prefer_format, set_prefer_regions, set_prefer_versions,
+    set_game_subfolders, set_ore_compression_algorithm, set_ore_profile, set_ore_store_batch,
+    set_ore_store_parity, set_prefer_format, set_prefer_regions, set_prefer_versions,
     set_subfolder_scheme, unset_prefer_format,
 };
 use crate::model::Setting;
@@ -19,12 +20,15 @@ use crate::state::{
     ALL_REGIONS_KEY, ALL_REGIONS_SUBFOLDERS_KEY, AppState, DISCARD_CATEGORIES_KEY,
     DISCARD_FLAGS_KEY, DISCARD_RELEASES_KEY, ELECTION_ORDER_KEY, GAME_SUBFOLDERS_CHOICES,
     GAME_SUBFOLDERS_KEY, GROUP_SUBSYSTEMS_KEY, INFER_CLONES_KEY, LANGUAGES_ALL_KEY,
-    LANGUAGES_ONE_KEY, ONE_REGIONS_KEY, ONE_REGIONS_SUBFOLDERS_KEY, PREFER_FLAGS_KEY,
-    PREFER_FORMAT_CHOICES, PREFER_FORMAT_KEY, PREFER_PARENTS_KEY, PREFER_REGIONS_CHOICES,
-    PREFER_REGIONS_KEY, PREFER_VERSIONS_CHOICES, PREFER_VERSIONS_KEY, ROM_DIRECTORY_KEY,
-    STRICT_ONE_REGIONS_KEY, SUBFOLDER_SCHEMES_CHOICES, TMP_DIRECTORY_KEY, split_list,
+    LANGUAGES_ONE_KEY, ONE_REGIONS_KEY, ONE_REGIONS_SUBFOLDERS_KEY,
+    ORE_COMPRESSION_ALGORITHM_CHOICES, ORE_COMPRESSION_ALGORITHM_KEY, ORE_PROFILE_CHOICES,
+    ORE_PROFILE_KEY, ORE_STORE_BATCH_CHOICES, ORE_STORE_BATCH_KEY, ORE_STORE_KEY,
+    ORE_STORE_PARITY_KEY, PREFER_FLAGS_KEY, PREFER_FORMAT_CHOICES, PREFER_FORMAT_KEY,
+    PREFER_PARENTS_KEY, PREFER_REGIONS_CHOICES, PREFER_REGIONS_KEY, PREFER_VERSIONS_CHOICES,
+    PREFER_VERSIONS_KEY, ROM_DIRECTORY_KEY, STRICT_ONE_REGIONS_KEY, SUBFOLDER_SCHEMES_CHOICES,
+    TMP_DIRECTORY_KEY, split_list,
 };
-use crate::ui::{Modal, control_checked, control_value};
+use crate::ui::{Modal, control_checked, control_number, control_value};
 
 /// All the local, editable copies of the settings shown in the modal.
 #[derive(Clone, Copy)]
@@ -50,6 +54,11 @@ struct Local {
     all_regions_subfolders: RwSignal<String>,
     rom_directory: RwSignal<String>,
     tmp_directory: RwSignal<String>,
+    ore_store: RwSignal<bool>,
+    ore_store_batch: RwSignal<String>,
+    ore_store_parity: RwSignal<String>,
+    ore_profile: RwSignal<String>,
+    ore_compression_algorithm: RwSignal<String>,
 }
 
 impl Local {
@@ -76,6 +85,11 @@ impl Local {
             all_regions_subfolders: RwSignal::new("none".to_string()),
             rom_directory: RwSignal::new(String::new()),
             tmp_directory: RwSignal::new(String::new()),
+            ore_store: RwSignal::new(false),
+            ore_store_batch: RwSignal::new("run".to_string()),
+            ore_store_parity: RwSignal::new("16".to_string()),
+            ore_profile: RwSignal::new("stream".to_string()),
+            ore_compression_algorithm: RwSignal::new("auto".to_string()),
         }
     }
 
@@ -121,6 +135,15 @@ impl Local {
             .set(find(ROM_DIRECTORY_KEY).unwrap_or_default());
         self.tmp_directory
             .set(find(TMP_DIRECTORY_KEY).unwrap_or_default());
+        self.ore_store.set(is_true(ORE_STORE_KEY));
+        self.ore_store_batch
+            .set(find(ORE_STORE_BATCH_KEY).unwrap_or_else(|| "run".to_string()));
+        self.ore_store_parity
+            .set(find(ORE_STORE_PARITY_KEY).unwrap_or_else(|| "16".to_string()));
+        self.ore_profile
+            .set(find(ORE_PROFILE_KEY).unwrap_or_else(|| "stream".to_string()));
+        self.ore_compression_algorithm
+            .set(find(ORE_COMPRESSION_ALGORITHM_KEY).unwrap_or_else(|| "auto".to_string()));
     }
 }
 
@@ -217,6 +240,47 @@ pub fn SettingsModal(
         let sid = system_id.get_untracked();
         spawn_local(async move {
             if let Err(e) = set_subfolder_scheme(key, &value, sid).await {
+                report_error(state.notifier, "Updating settings", &e);
+            }
+            reload.run(());
+        });
+    };
+    let choose_ore_store_batch = move |value: String| {
+        let sid = system_id.get_untracked();
+        spawn_local(async move {
+            if let Err(e) = set_ore_store_batch(&value, sid).await {
+                report_error(state.notifier, "Updating settings", &e);
+            }
+            reload.run(());
+        });
+    };
+    let choose_ore_compression_algorithm = move |value: String| {
+        let sid = system_id.get_untracked();
+        spawn_local(async move {
+            if let Err(e) = set_ore_compression_algorithm(&value, sid).await {
+                report_error(state.notifier, "Updating settings", &e);
+            }
+            reload.run(());
+        });
+    };
+    let choose_ore_profile = move |value: String| {
+        let sid = system_id.get_untracked();
+        spawn_local(async move {
+            if let Err(e) = set_ore_profile(&value, sid).await {
+                report_error(state.notifier, "Updating settings", &e);
+            }
+            reload.run(());
+        });
+    };
+    let change_ore_store_parity = move |ev: web_sys::Event| {
+        let Some(value) = control_number(&ev, "valueAsNumber")
+            .filter(|v| v.is_finite() && *v >= 0.0 && v.fract() == 0.0)
+        else {
+            return;
+        };
+        let sid = system_id.get_untracked();
+        spawn_local(async move {
+            if let Err(e) = set_ore_store_parity(value as u32, sid).await {
                 report_error(state.notifier, "Updating settings", &e);
             }
             reload.run(());
@@ -406,6 +470,45 @@ pub fn SettingsModal(
                             items=local.discard_categories
                             system_id=system_id
                             reload=reload
+                        />
+                    </SettingsSection>
+
+                    <SettingsSection title="ORE">
+                        <ToggleField
+                            label="ORE Store"
+                            hint="Keep the system's OREs' chunks in one store, each game a thin ORE; with grouped subsystems, the base system's settings apply"
+                            value=local.ore_store
+                            on_toggle=Callback::new(move |v| toggle(ORE_STORE_KEY, v))
+                        />
+                        <SelectField
+                            label="Store Batch"
+                            hint="Commit a conversion's OREs to the store all at once (run) or each game alone (game)"
+                            value=local.ore_store_batch
+                            choices=&ORE_STORE_BATCH_CHOICES
+                            on_select=Callback::new(choose_ore_store_batch)
+                        />
+                        <wa-input
+                            type="number"
+                            label="Store Parity"
+                            hint="Parity shards per 239 data shards, 0 to 16: 16 adds 6.7% and repairs up to 16 damaged blocks in a row; existing segments follow at the next compaction"
+                            min="0"
+                            max="16"
+                            prop:value=move || local.ore_store_parity.get()
+                            on:change=change_ore_store_parity
+                        ></wa-input>
+                        <SelectField
+                            label="ORE Profile"
+                            hint="Group size: stream, 1 MiB, quicker to read, or archive, 4 MiB, smaller"
+                            value=local.ore_profile
+                            choices=&ORE_PROFILE_CHOICES
+                            on_select=Callback::new(choose_ore_profile)
+                        />
+                        <SelectField
+                            label="ORE Compression"
+                            hint="Codec: auto, LZMA2 for cartridges and Zstandard for discs and 3DS cards; zstd, quicker to read; or lzma2, smaller"
+                            value=local.ore_compression_algorithm
+                            choices=&ORE_COMPRESSION_ALGORITHM_CHOICES
+                            on_select=Callback::new(choose_ore_compression_algorithm)
                         />
                     </SettingsSection>
                 </div>

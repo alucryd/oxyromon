@@ -74,6 +74,31 @@ pub async fn store_settings_system_id(
     Ok(system.id)
 }
 
+/// The settings `store_settings_system_id` reads from the base system.
+pub const STORE_SETTINGS: [&str; 4] = [
+    "ORE_STORE",
+    "ORE_STORE_PARITY",
+    "ORE_STORE_BATCH",
+    "ORE_PROFILE",
+];
+
+/// The ID `key` is read from for `system_id`: the base system's for a
+/// store setting, as [`store_settings_system_id`] says, so that the web UI
+/// writes and shows what the store follows; `system_id` otherwise.
+pub async fn settings_system_id(
+    connection: &mut SqliteConnection,
+    key: &str,
+    system_id: Option<i64>,
+) -> Result<Option<i64>> {
+    if let Some(id) = system_id
+        && STORE_SETTINGS.contains(&key)
+        && let Some(system) = crate::database::find_system_by_id_opt(connection, id).await
+    {
+        return Ok(Some(store_settings_system_id(connection, &system).await?));
+    }
+    Ok(system_id)
+}
+
 /// The system's `ORE_STORE_PARITY`.
 pub async fn store_parity(connection: &mut SqliteConnection, system_id: i64) -> u8 {
     get_integer(connection, "ORE_STORE_PARITY", Some(system_id))

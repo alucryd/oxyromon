@@ -1,12 +1,15 @@
 use super::check_roms;
 use super::compact_roms;
-use super::config::{add_to_list, remove_from_list, set_bool, set_directory, set_string};
+use super::config::{
+    add_to_list, remove_from_list, set_bool, set_directory, set_integer, set_string,
+};
 use super::convert_roms;
 use super::database::*;
 use super::download_dats::download_redump_systems;
 use super::generate_playlists;
 use super::import_metadata;
 use super::mcp::WRITE_LOCK;
+use super::ore::{ORE_STORE_PARITY_RANGE, settings_system_id};
 use super::progress::*;
 use super::purge_games;
 use super::purge_irds;
@@ -144,6 +147,7 @@ impl Mutation {
         log::debug!("mutation::set_bool({}, {})", key, value);
         let pool = ctx.data_unchecked::<SqlitePool>();
         let mut connection = acquire_connection(pool).await?;
+        let system_id = settings_system_id(&mut connection, &key, system_id).await?;
         set_bool(&mut connection, &key, value, system_id).await;
         Ok(true)
     }
@@ -231,6 +235,74 @@ impl Mutation {
         let pool = ctx.data_unchecked::<SqlitePool>();
         let mut connection = acquire_connection(pool).await?;
         set_string(&mut connection, &key, &value, system_id).await;
+        Ok(true)
+    }
+
+    async fn set_ore_compression_algorithm(
+        &self,
+        ctx: &Context<'_>,
+        #[graphql(validator(custom = "OreCompressionAlgorithmValidator::new()"))] value: String,
+        system_id: Option<i64>,
+    ) -> Result<bool> {
+        log::debug!("mutation::set_ore_compression_algorithm({})", value);
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let mut connection = acquire_connection(pool).await?;
+        set_string(
+            &mut connection,
+            "ORE_COMPRESSION_ALGORITHM",
+            &value,
+            system_id,
+        )
+        .await;
+        Ok(true)
+    }
+
+    async fn set_ore_profile(
+        &self,
+        ctx: &Context<'_>,
+        #[graphql(validator(custom = "OreProfileValidator::new()"))] value: String,
+        system_id: Option<i64>,
+    ) -> Result<bool> {
+        log::debug!("mutation::set_ore_profile({})", value);
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let mut connection = acquire_connection(pool).await?;
+        let system_id = settings_system_id(&mut connection, "ORE_PROFILE", system_id).await?;
+        set_string(&mut connection, "ORE_PROFILE", &value, system_id).await;
+        Ok(true)
+    }
+
+    async fn set_ore_store_batch(
+        &self,
+        ctx: &Context<'_>,
+        #[graphql(validator(custom = "OreStoreBatchValidator::new()"))] value: String,
+        system_id: Option<i64>,
+    ) -> Result<bool> {
+        log::debug!("mutation::set_ore_store_batch({})", value);
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let mut connection = acquire_connection(pool).await?;
+        let system_id = settings_system_id(&mut connection, "ORE_STORE_BATCH", system_id).await?;
+        set_string(&mut connection, "ORE_STORE_BATCH", &value, system_id).await;
+        Ok(true)
+    }
+
+    async fn set_ore_store_parity(
+        &self,
+        ctx: &Context<'_>,
+        value: usize,
+        system_id: Option<i64>,
+    ) -> Result<bool> {
+        log::debug!("mutation::set_ore_store_parity({})", value);
+        let [min, max] = ORE_STORE_PARITY_RANGE;
+        if !(min..=max).contains(&value) {
+            return Err(async_graphql::Error::new(format!(
+                "Valid range: {:?}",
+                ORE_STORE_PARITY_RANGE
+            )));
+        }
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let mut connection = acquire_connection(pool).await?;
+        let system_id = settings_system_id(&mut connection, "ORE_STORE_PARITY", system_id).await?;
+        set_integer(&mut connection, "ORE_STORE_PARITY", value, system_id).await;
         Ok(true)
     }
 
