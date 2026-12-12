@@ -171,26 +171,28 @@ async fn purge_romfiles(
 
         if answer_yes || confirm(true)? {
             let kept_directories = get_kept_directories(connection).await?;
-            let mut transaction = begin_transaction(connection).await;
             let mut stores = HashSet::new();
 
             for romfile in &romfiles {
-                let common_romfile = romfile.as_common(&mut transaction).await?;
+                let common_romfile = romfile.as_common(connection).await?;
                 if common_romfile.path.is_file() {
                     let path = common_romfile.path.clone();
                     if let Some(store) = store_of_ore(&path) {
                         stores.insert(store);
                     }
+                    // Delete the file first, then commit its row's deletion in
+                    // its own short transaction: a later failure can no longer
+                    // roll a deleted row back to a file already gone (#471).
                     common_romfile.delete(progress_bar, false).await?;
+                    let mut transaction = begin_transaction(connection).await;
                     delete_romfile_by_id(&mut transaction, romfile.id).await;
+                    commit_transaction(transaction).await;
                     if let Some(directory) = path.parent() {
                         remove_empty_directories(directory, &kept_directories).await?;
                     }
                     count += 1;
                 }
             }
-
-            commit_transaction(transaction).await;
 
             if count > 0 {
                 print_success(

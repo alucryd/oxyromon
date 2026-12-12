@@ -100,7 +100,10 @@ lists go stale within days and installs then 404.
 - **Pass `&mut SqliteConnection`**, not the pool. All queries are standalone
   `pub async fn`s in `database.rs` using the checked `sqlx::query!` /
   `query_as!` macros; transactions use `begin_transaction`,
-  `commit_transaction` and `rollback_transaction`.
+  `begin_immediate_transaction` and `commit_transaction`. A transaction that
+  writes after something slow — a file move — begins immediate: in WAL mode a
+  deferred transaction whose read snapshot a concurrent commit went past
+  cannot upgrade to a write, and the busy timeout cannot wait that out.
 - **Server-only code** is gated with `#[cfg(feature = "server")]`, MCP code
   with `#[cfg(feature = "mcp")]`. `server` implies `mcp`.
 - **Lazy statics** use `std::sync::LazyLock`; parallel filtering uses `rayon`.

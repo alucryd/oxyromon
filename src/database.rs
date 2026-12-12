@@ -121,18 +121,25 @@ pub async fn begin_transaction(connection: &mut SqliteConnection) -> Transaction
         .expect("Failed to begin transaction")
 }
 
+/// Begins a transaction that holds the write lock from the start. A deferred
+/// transaction whose read snapshot a concurrent commit went past cannot
+/// upgrade to a write, and WAL cannot wait that out, so use this where a
+/// write must not fail on a commit racing between the read and the write it
+/// follows — as when storing the path of a file that has already moved.
+pub async fn begin_immediate_transaction(
+    connection: &mut SqliteConnection,
+) -> Transaction<'_, Sqlite> {
+    connection
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .expect("Failed to begin immediate transaction")
+}
+
 pub async fn commit_transaction(transaction: Transaction<'_, Sqlite>) {
     transaction
         .commit()
         .await
         .expect("Failed to commit transaction");
-}
-
-pub async fn rollback_transaction(transaction: Transaction<'_, Sqlite>) {
-    transaction
-        .rollback()
-        .await
-        .expect("Failed to rollback transaction");
 }
 
 pub async fn optimize_database(pool: SqlitePool) {
