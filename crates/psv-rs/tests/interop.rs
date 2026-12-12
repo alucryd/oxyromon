@@ -90,3 +90,42 @@ fn extraction_matches_petra() {
         assert!(our_bytes == their_bytes, "{our_path} differs");
     }
 }
+
+/// Agreement with PSVgameSD itself: a card's VCI dump exports to the PSV dump
+/// PSVgameSD wrote of the same card, byte for byte. Dumps hold the card's
+/// keys, so none ships: skipped unless `$PSV_VCI` and `$PSV_PSV` name a pair.
+#[test]
+fn a_vci_dump_exports_to_psvgamesds_own_dump() {
+    let (Some(vci), Some(psv)) = (std::env::var_os("PSV_VCI"), std::env::var_os("PSV_PSV")) else {
+        eprintln!("skipped: set PSV_VCI and PSV_PSV to two dumps of one card");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("out.psv");
+    psv_rs::vci_to_psv(Path::new(&vci), &output, &mut |_| {}).unwrap();
+    let (mut ours, mut theirs) = (
+        std::fs::File::open(&output).unwrap(),
+        std::fs::File::open(&psv).unwrap(),
+    );
+    assert_eq!(
+        ours.metadata().unwrap().len(),
+        theirs.metadata().unwrap().len()
+    );
+    // compared a chunk at a time: a card runs to gigabytes
+    let (mut a, mut b) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+    let mut at = 0u64;
+    loop {
+        use std::io::Read;
+        let n = ours.read(&mut a).unwrap();
+        if n == 0 {
+            break;
+        }
+        theirs.read_exact(&mut b[..n]).unwrap();
+        assert!(
+            a[..n] == b[..n],
+            "differs within bytes {at}..{}",
+            at + n as u64
+        );
+        at += n as u64;
+    }
+}

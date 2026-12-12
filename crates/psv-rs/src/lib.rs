@@ -317,6 +317,87 @@ pub fn to_img(input: &Path, output: &Path, progress: &mut dyn FnMut(u64)) -> Res
     }
 }
 
+/// Write a VCI dump as the PSVgameSD dump of the same card to `output`.
+///
+/// A PSV header holds hashes of the 64 card keys a VCI header holds: SHA-256
+/// of them as its two keys, SHA-1 of their first half as its signature, and
+/// SHA-256 of all it holds past its header. The keys do not survive: a PSV
+/// dump makes no VCI one.
+///
+/// Written as `<output>.part`, moved into place once complete. `progress` is
+/// called with the dump's bytes read; the calls add up to its size.
+pub fn vci_to_psv(input: &Path, output: &Path, progress: &mut dyn FnMut(u64)) -> Result<()> {
+    use sha1::Sha1;
+    use sha2::{Digest, Sha256};
+
+    let image = Image::open(input)?;
+    let (Kind::Vci, Some(vci)) = (image.kind, image.header) else {
+        return Err(Error::Unsupported(format!(
+            "a {:?} dump is no VCI dump",
+            image.kind
+        )));
+    };
+    // the card's whole size, all the dump holds past its header: the image and
+    // what follows it, which a PSV header gives and hashes alike
+    let device = u32::from_le_bytes(vci[0x08..0x0c].try_into().unwrap()) as u64;
+    if device != image.size - image.offset {
+        return Err(Error::Corrupt(format!(
+            "a VCI header of a {device}-byte card before {} bytes",
+            image.size - image.offset
+        )));
+    }
+    let keys = &vci[0x10..0x50];
+    let mut header = [0u8; HEADER];
+    header[..4].copy_from_slice(PSV_MAGIC);
+    header[0x04..0x08].copy_from_slice(&1u32.to_le_bytes());
+    header[0x0c..0x2c].copy_from_slice(&Sha256::digest(keys));
+    header[0x2c..0x40].copy_from_slice(&Sha1::digest(&keys[..32]));
+    header[0x60..0x68].copy_from_slice(&device.to_le_bytes());
+    // the image starts one sector in
+    header[0x68..0x70].copy_from_slice(&1u64.to_le_bytes());
+
+    let mut reader = BufReader::new(fs::File::open(input)?);
+    let part = part(output);
+    let result = (|| -> Result<()> {
+        let mut file = fs::File::create(&part)?;
+        let mut writer = BufWriter::new(&mut file);
+        writer.write_all(&header)?;
+        progress(image.offset);
+        // the data is hashed as it is copied, its hash written once known
+        let mut hasher = Sha256::new();
+        let mut hashing = HashWriter(&mut writer, &mut hasher);
+        copy(&mut reader, image.offset, device, &mut hashing, progress)?;
+        writer.flush()?;
+        drop(writer);
+        header[0x40..0x60].copy_from_slice(&hasher.finalize());
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(&header)?;
+        Ok(())
+    })();
+    match result {
+        Ok(()) => Ok(fs::rename(&part, output)?),
+        Err(e) => {
+            let _ = fs::remove_file(&part);
+            Err(e)
+        }
+    }
+}
+
+/// A writer that hashes what it writes.
+struct HashWriter<'a, W: Write>(&'a mut W, &'a mut sha2::Sha256);
+
+impl<W: Write> Write for HashWriter<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.0.write(buf)?;
+        sha2::Digest::update(self.1, &buf[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
 /// Write the PSV or VCI dump `stripped` came from, its image `input`, to
 /// `output`.
 ///

@@ -13,6 +13,7 @@ pub const DAT_EXTENSION: &str = "dat";
 pub const GDI_EXTENSION: &str = "gdi";
 pub const IPS_EXTENSION: &str = "ips";
 pub const IRD_EXTENSION: &str = "ird";
+pub const IMG_EXTENSION: &str = "img";
 pub const ISO_EXTENSION: &str = "iso";
 pub const M3U_EXTENSION: &str = "m3u";
 pub const NSP_EXTENSION: &str = "nsp";
