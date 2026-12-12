@@ -2,11 +2,11 @@ use super::*;
 
 #[tokio::test]
 async fn test() {
-    // given a VCI dump, imported
+    // given a VCI dump, bytes past its image as a dumper writes them, imported
     let mut env = TestEnv::new().await;
     let card = vita::card();
     setup(&mut env, "Sony - PlayStation Vita (VCI)", "img", &card.img).await;
-    let dump_bytes = vita::vci(&card.img);
+    let dump_bytes = vita::vci(&card.img, 4096);
     let dump = stage(&env, "dump.vci", &dump_bytes);
     let path = import_check_and_sort(&mut env, &dump, &dump_bytes).await;
     let expected = env.tmp_directory.join("expected.psv");

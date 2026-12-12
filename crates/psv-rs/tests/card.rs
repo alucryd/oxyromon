@@ -306,7 +306,9 @@ fn a_vci_dump_becomes_the_psv_dump_of_its_card() {
 
     let dir = tempfile::tempdir().unwrap();
     let card = vita::card();
-    let vci = vita::vci(&card.img);
+    // past its image, as a dumper writes the card's whole size
+    let vci = vita::vci(&card.img, 4096);
+    let data = &vci[512..];
     let input = write(dir.path(), "card.vci", &vci);
     let output = dir.path().join("card.psv");
     let mut read = 0;
@@ -315,7 +317,11 @@ fn a_vci_dump_becomes_the_psv_dump_of_its_card() {
 
     let psv = std::fs::read(&output).unwrap();
     assert_eq!(Image::open(&output).unwrap().kind, Kind::Psv);
-    assert_eq!(&psv[512..], &card.img[..], "the data is copied as it is");
+    assert_eq!(
+        &psv[512..],
+        data,
+        "the data is copied as it is, tail included"
+    );
     // the header, as PSVgameSD writes it, from the keys of the VCI's
     let keys = &vci[0x10..0x50];
     let mut header = vec![0u8; 512];
@@ -323,8 +329,8 @@ fn a_vci_dump_becomes_the_psv_dump_of_its_card() {
     header[4] = 1;
     header[0x0c..0x2c].copy_from_slice(&Sha256::digest(keys));
     header[0x2c..0x40].copy_from_slice(&Sha1::digest(&keys[..32]));
-    header[0x40..0x60].copy_from_slice(&Sha256::digest(&card.img));
-    header[0x60..0x68].copy_from_slice(&(card.img.len() as u64).to_le_bytes());
+    header[0x40..0x60].copy_from_slice(&Sha256::digest(data));
+    header[0x60..0x68].copy_from_slice(&(data.len() as u64).to_le_bytes());
     header[0x68] = 1;
     assert_eq!(&psv[..512], &header[..]);
 }
@@ -340,7 +346,7 @@ fn only_a_whole_vci_dump_becomes_a_psv_one() {
         Err(Error::Unsupported(_))
     ));
     // a VCI header giving another size than what follows it
-    let mut vci = vita::vci(&card.img);
+    let mut vci = vita::vci(&card.img, 0);
     vci.extend([0u8; 512]);
     let longer = write(dir.path(), "longer.vci", &vci);
     assert!(matches!(

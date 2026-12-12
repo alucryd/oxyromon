@@ -337,6 +337,8 @@ pub fn vci_to_psv(input: &Path, output: &Path, progress: &mut dyn FnMut(u64)) ->
             image.kind
         )));
     };
+    // the card's whole size, all the dump holds past its header: the image and
+    // what follows it, which a PSV header gives and hashes alike
     let device = u32::from_le_bytes(vci[0x08..0x0c].try_into().unwrap()) as u64;
     if device != image.size - image.offset {
         return Err(Error::Corrupt(format!(
