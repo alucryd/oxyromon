@@ -8,7 +8,7 @@ use super::mcp::WRITE_LOCK;
 use super::mutation::Mutation;
 use super::progress::*;
 use super::query::{GameLoader, QueryRoot, RomfileLoader, StoreIndexLoader, SystemLoader};
-use super::util::create_tmp_directory;
+use super::util::{create_tmp_directory, create_tmp_directory_in};
 use anyhow::{Result, bail};
 use async_graphql::dataloader::DataLoader;
 use async_graphql::{EmptySubscription, Schema};
@@ -732,7 +732,7 @@ async fn stream_field_to_directory(
     filename: &str,
     parent: &std::path::Path,
 ) -> Result<tempfile::TempDir> {
-    let directory = tempfile::TempDir::new_in(parent)?;
+    let directory = create_tmp_directory_in(parent).await?;
     let mut file = tokio::fs::File::create(directory.path().join(filename)).await?;
     while let Some(chunk) = field.chunk().await? {
         file.write_all(&chunk).await?;
