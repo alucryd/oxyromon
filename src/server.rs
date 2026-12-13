@@ -846,7 +846,16 @@ async fn download_romfile(Path(id): Path<i64>, State(state): State<AppState>) ->
         Err(e) => return unavailable(e),
     };
 
-    let romfile = find_romfile_by_id(&mut connection, id).await;
+    // a stale page can still link to a romfile a purge has since removed
+    let romfile = match find_romfile_by_id_opt(&mut connection, id).await {
+        Some(romfile) => romfile,
+        None => {
+            return Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .body(Body::empty())
+                .unwrap();
+        }
+    };
     let file_path = resolve_romfile_path(&mut connection, romfile.system_id, &romfile.path).await;
 
     let file = match tokio::fs::File::open(&file_path).await {

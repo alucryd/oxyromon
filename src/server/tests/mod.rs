@@ -21,6 +21,7 @@ pub fn build_multipart(filename: &str, data: &[u8]) -> (Vec<u8>, String) {
 }
 
 mod test_download_per_system_rom_directory;
+mod test_download_unknown_romfile;
 mod test_event_listeners;
 mod test_import_rom_source;
 mod test_info_fields;
