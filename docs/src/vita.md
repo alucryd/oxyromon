@@ -22,9 +22,10 @@ A card's image holds bytes unique to that card, so a dump of your own card never
 
 - A dump with a PSV or VCI header is listed as the image it holds, an `.img`, as the PSVgameSD DAT lists it, header and anything past the image left out, as `import-roms` hashes it.
 - A BlackFin dump is listed whole, as the BlackFinPSV DAT lists it.
-- Each game's serial is its card's title ID, such as `PCSF00214`, read from the card's file system without any key. A file name without a region tag takes the one the title ID's prefix stands for: `PCSA` and `PCSE` for `USA`, `PCSB` and `PCSF` for `Europe`, `PCSC` and `PCSG` for `Japan`, `PCSD` and `PCSH` for `Asia`.
+- Each game is named after its title, from its `param.sfo`, which the card leaves unencrypted, so no key is needed: on one line, trademark signs left out, such as `LittleBigPlanet PlayStation Vita`. A card whose title cannot be read is named after its file. Each dump's ROM keeps its file's name.
+- Each game's serial is its card's title ID, such as `PCSF00214`, read from the card's file system. The game takes its file name's region tag, else the one the title ID's prefix stands for: `PCSA` and `PCSE` for `USA`, `PCSB` and `PCSF` for `Europe`, `PCSC` and `PCSG` for `Japan`, `PCSD` and `PCSH` for `Asia`. Other tags of the file name are left out.
 
-The game is otherwise named after its file, as the card's title is encrypted. Name the directory of VCI dumps `Sony - PlayStation Vita (VCI)`, which becomes the DAT's name: [ORE](#ore) tells a game card's DAT by it.
+Two dumps of one card are one game twice: the second is named after its file, with a warning. Name the directory of VCI dumps `Sony - PlayStation Vita (VCI)`, which becomes the DAT's name: [ORE](#ore) tells a game card's DAT by it.
 
 The cards' files, and taking a header off or putting it back, are in [psv-rs](https://github.com/alucryd/oxyromon/tree/develop/crates/psv-rs) and its `psvrs` command-line tool.
 
@@ -32,7 +33,13 @@ The cards' files, and taking a header off or putting it back, are in [psv-rs](ht
 
 A game card's dump converts to and from [ORE](ore.md) for the BlackFinPSV and PSVgameSD DATs, and a DAT of VCI dumps named `Sony - PlayStation Vita (VCI)`, whatever its shape, header included, and comes back as it was imported.
 Its files are cut apart, so that a [store](ore.md#stores) keeps once what two dumps of a card share, and what its other copies hold alike.
-They stay encrypted, as the card holds them, so they do not compress: a test library's card took 66.9% of its image, what zstd takes it to, its zeros and the rest of its image gone.
+
+With the [PS Vita keys](keys.md#ps-vita) imported, a PSVgameSD or VCI dump's game files go in decrypted: the header holds the card's secret, which with the card's license gives the game's key.
+Each file is then a plain file inside the ORE, the game's key and the file's own carried with it, so the ORE still reads and exports as the original dump with no key at all.
+The game's data is mostly audio, archives and images compressed already, so decrypting gains little: a test library's VCI dump took 71.0% of its size, where it took 77.0% encrypted.
+`param.sfo` and `clearsign`, which the card leaves plain, and what lies outside the game's PFS, its databases, its package files, the system update and the license, stay as they are, as does every file of a BlackFin dump, which has no header to give the card's secret.
+
+Without the keys, the files stay encrypted, as the card holds them, so they do not compress: a test library's card took 66.9% of its image, what zstd takes it to, its zeros and the rest of its image gone.
 A dump with a header is never archived to `7Z` or `ZIP` from its ORE either.
 
 ## PlayStation Network

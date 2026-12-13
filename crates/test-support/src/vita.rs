@@ -220,15 +220,82 @@ pub fn card() -> Card {
         volume.write(&[cluster], &entries, cluster == 5);
     }
 
-    // the boot sector and the FAT
+    Card {
+        img: image(volume, CLUSTERS),
+        files,
+    }
+}
+
+/// A card whose game partition holds `files` alone, each by its path, in
+/// clusters of its own, contiguous, every directory a cluster: for a test
+/// needing files of its own, such as a game's PFS.
+pub fn game_card(files: &[(String, Vec<u8>)]) -> Card {
+    // every directory by its path, the root's empty: its cluster, entries
+    let mut directories: Vec<(String, u32, Vec<Vec<u8>>)> = vec![(String::new(), 2, vec![])];
+    let mut data = vec![];
+    let mut next = 3u32;
+    for (path, bytes) in files {
+        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+        let mut parent = String::new();
+        for part in dir.split('/').filter(|part| !part.is_empty()) {
+            let here = match parent.is_empty() {
+                true => part.to_string(),
+                false => format!("{parent}/{part}"),
+            };
+            if !directories.iter().any(|(path, ..)| *path == here) {
+                let entry = entry_set(part, true, true, CLUSTER as u64, next, CLUSTER as u64);
+                let listing = directories.iter_mut().find(|(path, ..)| *path == parent);
+                listing.unwrap().2.push(entry);
+                directories.push((here.clone(), next, vec![]));
+                next += 1;
+            }
+            parent = here;
+        }
+        let count = bytes.len().div_ceil(CLUSTER) as u32;
+        let first = if count == 0 { 0 } else { next };
+        let size = bytes.len() as u64;
+        let entry = entry_set(name, false, true, size, first, size);
+        let listing = directories.iter_mut().find(|(path, ..)| *path == parent);
+        listing.unwrap().2.push(entry);
+        if count > 0 {
+            data.push((first, bytes));
+        }
+        next += count;
+    }
+    let count = next as usize - 2;
+    let mut volume = Volume {
+        bytes: vec![0; HEAP_SECTOR * SECTOR + count * CLUSTER],
+        fat: vec![0; count + 2],
+    };
+    volume.fat[0] = 0xFFFF_FFF8;
+    volume.fat[1] = 0xFFFF_FFFF;
+    for (first, bytes) in data {
+        let span: Vec<u32> = (first..first + bytes.len().div_ceil(CLUSTER) as u32).collect();
+        volume.write(&span, bytes, true);
+    }
+    // the root follows its FAT entry, the others are flagged contiguous
+    for (path, cluster, entries) in &directories {
+        volume.write(&[*cluster], &entries.concat(), !path.is_empty());
+    }
+    Card {
+        img: image(volume, count),
+        files: files.to_vec(),
+    }
+}
+
+/// The volume's boot sector and FAT written, and the image around it: its
+/// header, the bytes unique to the card, the partitions.
+fn image(mut volume: Volume, clusters: usize) -> Vec<u8> {
+    let volume_size = volume.bytes.len();
+    let image_size = PARTITION + volume_size + MEDIA;
     let boot = &mut volume.bytes[..SECTOR];
     boot[..3].copy_from_slice(&[0xEB, 0x76, 0x90]);
     boot[3..11].copy_from_slice(b"EXFAT   ");
-    boot[0x48..0x50].copy_from_slice(&((VOLUME / SECTOR) as u64).to_le_bytes());
+    boot[0x48..0x50].copy_from_slice(&((volume_size / SECTOR) as u64).to_le_bytes());
     boot[0x50..0x54].copy_from_slice(&(FAT_SECTOR as u32).to_le_bytes());
     boot[0x54..0x58].copy_from_slice(&1u32.to_le_bytes());
     boot[0x58..0x5C].copy_from_slice(&(HEAP_SECTOR as u32).to_le_bytes());
-    boot[0x5C..0x60].copy_from_slice(&(CLUSTERS as u32).to_le_bytes());
+    boot[0x5C..0x60].copy_from_slice(&(clusters as u32).to_le_bytes());
     boot[0x60..0x64].copy_from_slice(&2u32.to_le_bytes());
     boot[0x68..0x6A].copy_from_slice(&0x0100u16.to_le_bytes());
     boot[0x6C] = 9;
@@ -243,10 +310,10 @@ pub fn card() -> Card {
     volume.bytes[FAT_SECTOR * SECTOR..FAT_SECTOR * SECTOR + fat.len()].copy_from_slice(&fat);
 
     // the image: its header, the bytes unique to the card, the partitions
-    let mut img = vec![0u8; IMAGE];
+    let mut img = vec![0u8; image_size];
     img[..32].copy_from_slice(MAGIC);
     img[0x20..0x24].copy_from_slice(&3u32.to_le_bytes());
-    img[0x24..0x28].copy_from_slice(&((IMAGE / SECTOR) as u32).to_le_bytes());
+    img[0x24..0x28].copy_from_slice(&((image_size / SECTOR) as u32).to_le_bytes());
     let mut entry = |i: usize, offset: usize, size: usize, code: u8, file_system: u8| {
         let at = 0x50 + i * 0x11;
         img[at..at + 4].copy_from_slice(&((offset / SECTOR) as u32).to_le_bytes());
@@ -255,14 +322,13 @@ pub fn card() -> Card {
         img[at + 9] = file_system;
         img[at + 10] = 1;
     };
-    entry(0, PARTITION, VOLUME, 0x09, 0x07);
-    entry(1, PARTITION + VOLUME, MEDIA, 0x0D, 0xDA);
+    entry(0, PARTITION, volume_size, 0x09, 0x07);
+    entry(1, PARTITION + volume_size, MEDIA, 0x0D, 0xDA);
     img[0x1FE..0x200].copy_from_slice(&[0x55, 0xAA]);
     img[UNIQUE.0..UNIQUE.0 + UNIQUE.1].copy_from_slice(&bytes(6, UNIQUE.1));
-    img[PARTITION..PARTITION + VOLUME].copy_from_slice(&volume.bytes);
-    img[PARTITION + VOLUME] = 0x01;
-
-    Card { img, files }
+    img[PARTITION..PARTITION + volume_size].copy_from_slice(&volume.bytes);
+    img[PARTITION + volume_size] = 0x01;
+    img
 }
 
 /// The card as a BlackFin dumper writes it: the whole card, its chip's
@@ -296,4 +362,41 @@ pub fn vci(img: &[u8], tail: usize) -> Vec<u8> {
     dump.extend_from_slice(img);
     dump.extend(vec![0u8; tail]);
     dump
+}
+
+/// A `param.sfo` as a card's game has it, a PSF of UTF-8 entries, `TITLE`
+/// among them when `title` is given.
+pub fn param_sfo(title: Option<&str>) -> Vec<u8> {
+    let mut entries = vec![
+        ("APP_VER", "01.00"),
+        ("CATEGORY", "gd"),
+        ("TITLE_ID", TITLE_ID),
+    ];
+    entries.extend(title.map(|title| ("TITLE", title)));
+    let (mut keys, mut values, mut table) = (vec![], vec![], vec![]);
+    for (key, value) in entries {
+        let value = [value.as_bytes(), &[0]].concat();
+        let room = value.len().next_multiple_of(4);
+        table.extend((keys.len() as u16).to_le_bytes());
+        table.extend(0x0204u16.to_le_bytes());
+        table.extend((value.len() as u32).to_le_bytes());
+        table.extend((room as u32).to_le_bytes());
+        table.extend((values.len() as u32).to_le_bytes());
+        keys.extend(key.as_bytes());
+        keys.push(0);
+        values.extend(&value);
+        values.resize(values.len() + room - value.len(), 0);
+    }
+    keys.resize(keys.len().next_multiple_of(4), 0);
+    let count = table.len() / 16;
+    let key_table = 0x14 + table.len();
+    let mut sfo = b"\0PSF".to_vec();
+    sfo.extend(0x0101u32.to_le_bytes());
+    sfo.extend((key_table as u32).to_le_bytes());
+    sfo.extend(((key_table + keys.len()) as u32).to_le_bytes());
+    sfo.extend((count as u32).to_le_bytes());
+    sfo.extend(table);
+    sfo.extend(keys);
+    sfo.extend(values);
+    sfo
 }
