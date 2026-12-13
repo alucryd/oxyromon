@@ -66,6 +66,9 @@ fn read_file(iso: &mut Iso, start: u64, file: &exfat::File) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// The most bytes a card's license or PFS database is read in.
+const MAX_DB: u64 = 64 << 20;
+
 /// Each decrypted file's mask, by where the file starts in the dump.
 type Masks = HashMap<u64, [u8; 16]>;
 
@@ -102,6 +105,13 @@ fn decryption(
     else {
         return Ok(None);
     };
+    // a license or database this large is no game's, and is not read whole
+    if [rif, files_db, unicv_db]
+        .iter()
+        .any(|file| file.size > MAX_DB)
+    {
+        return Ok(None);
+    }
     let key = data_key(keys, &secret, &read_file(iso, *rif_start, rif)?)?;
     let files_db = read_file(iso, *start, files_db)?;
     let unicv_db = read_file(iso, *unicv_start, unicv_db)?;

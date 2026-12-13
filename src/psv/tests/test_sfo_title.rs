@@ -16,4 +16,8 @@ fn test() {
     let last = 0x14 + 3 * 16;
     bad[last + 12..last + 16].copy_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(sfo_title(&bad), None);
+    // a count far past what the bytes hold reads only what they hold
+    let mut huge = vita::param_sfo(None);
+    huge[0x10..0x14].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(sfo_title(&huge), None);
 }

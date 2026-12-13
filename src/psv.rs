@@ -144,7 +144,9 @@ fn sfo_title(bytes: &[u8]) -> Option<String> {
         u32_at(0x0C)? as usize,
         u32_at(0x10)?,
     );
-    (0..count as usize).find_map(|i| {
+    // no more entries than the bytes hold, whatever the header says
+    let count = (count as usize).min(bytes.len().saturating_sub(0x14) / 16);
+    (0..count).find_map(|i| {
         let entry = 0x14 + i * 16;
         let key = bytes.get(keys.checked_add(u16_at(entry)? as usize)?..)?;
         let key = &key[..key.iter().position(|&b| b == 0)?];

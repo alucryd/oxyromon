@@ -409,6 +409,9 @@ pub struct Reader {
     wii: Option<(usize, u64, Vec<u8>)>,
     /// The Wii U span last encrypted: its area, where it starts, its bytes.
     wiiu: Option<(usize, u64, Vec<u8>)>,
+    /// The PS Vita sectors last encrypted: their area, where they start,
+    /// their bytes.
+    vita: Option<(usize, u64, Vec<u8>)>,
     /// Whether a PS3 disc's regions read as they are stored, decrypted,
     /// rather than encrypted back: [`Reader::set_decrypted`].
     decrypted: bool,
@@ -958,6 +961,7 @@ impl Reader {
             store: None,
             wii: None,
             wiiu: None,
+            vita: None,
             decrypted: false,
         })
     }
@@ -989,6 +993,7 @@ impl Reader {
             store: self.store.as_ref().map(StoreReader::shared),
             wii: None,
             wiiu: None,
+            vita: None,
             decrypted: self.decrypted,
         })
     }
@@ -1569,13 +1574,18 @@ impl Reader {
                 area.mask.expect("a PS Vita file has its mask"),
             )
         };
-        let lo = within / vita_pfs::SECTOR * vita_pfs::SECTOR;
-        let hi = (within + buf.len() as u64)
-            .next_multiple_of(vita_pfs::SECTOR)
-            .min(len);
-        let mut sectors = vec![0; (hi - lo) as usize];
-        self.read_stored(area, lo, &mut sectors)?;
-        vita_pfs::encrypt(&key, &mask, lo / vita_pfs::SECTOR, &mut sectors);
+        let to = within + buf.len() as u64;
+        if !matches!(&self.vita, Some((a, lo, bytes))
+            if *a == area && *lo <= within && lo + bytes.len() as u64 >= to)
+        {
+            let lo = within / vita_pfs::SECTOR * vita_pfs::SECTOR;
+            let hi = to.next_multiple_of(vita_pfs::SECTOR).min(len);
+            let mut sectors = vec![0; (hi - lo) as usize];
+            self.read_stored(area, lo, &mut sectors)?;
+            vita_pfs::encrypt(&key, &mask, lo / vita_pfs::SECTOR, &mut sectors);
+            self.vita = Some((area, lo, sectors));
+        }
+        let (_, lo, sectors) = self.vita.as_ref().unwrap();
         let from = (within - lo) as usize;
         buf.copy_from_slice(&sectors[from..from + buf.len()]);
         Ok(())

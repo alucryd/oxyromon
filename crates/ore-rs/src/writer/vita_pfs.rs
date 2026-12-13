@@ -369,6 +369,54 @@ mod tests {
         assert_eq!(cart_secret(&[0; 512]), None);
     }
 
+    /// Known answers from an implementation apart from this one, checked
+    /// on a real card (every table's ICV matched, every PNG's end found),
+    /// run on dummy keys and inputs.
+    #[test]
+    fn the_pfs_crypto_matches_known_answers() {
+        let text = format!(
+            "vita_bind_key = {}\nvita_contract_key0 = {}\nvita_pfs_hmac_key0 = {}\n\
+             vita_pfs_hmac_key1 = {}\nvita_pfs_iv0 = {}\n",
+            "01".repeat(16),
+            "02".repeat(16),
+            "03".repeat(20),
+            "04".repeat(20),
+            "05".repeat(16),
+        );
+        let keys = VitaKeys::parse(&text).unwrap();
+        let rif: Vec<u8> = (0..0xC0).collect();
+        let key = data_key(&keys, &[6; 32], &rif).unwrap();
+        assert_eq!(hex::encode(key), "4414e4309267ab37308613513a3a34b6");
+        let mask = file_mask(&keys, &[7; 20]);
+        assert_eq!(hex::encode(mask), "c2dd3ac1a7f3daee2ea72624d16785d1");
+        let icv_key = icv_key(&keys, &key, 0x12345678, 3);
+        assert_eq!(
+            hex::encode(icv_key),
+            "d7404a717b34a5ecbb9775782f1f5c7c75d30a68"
+        );
+        // two whole sectors, then one ending in a partial block
+        let mut file: Vec<u8> = (0..2 * SECTOR as usize + 37)
+            .map(|i| (i % 251) as u8)
+            .collect();
+        crate::vita_pfs::encrypt(&key, &mask, 0, &mut file);
+        assert_eq!(
+            hex::encode(hmac::<Sha1>(&icv_key, &[&file[..SECTOR as usize]])),
+            "6c953c505175e44df4dce5566043a19ce56a0ca2"
+        );
+        assert_eq!(
+            hex::encode(Sha1::digest(&file)),
+            "895e2c1cbe0bdffba09dd09d2b5a10dfcb41194f"
+        );
+        assert_eq!(
+            hex::encode(&file[file.len() - 21..]),
+            "2dfbf7402c20fbc9f71fde5620dddfbdadd551ac6b"
+        );
+        // a file shorter than a block, keyed by its IV alone
+        let mut short = [0, 1, 2, 3, 4];
+        crate::vita_pfs::encrypt(&key, &mask, 0, &mut short);
+        assert_eq!(hex::encode(short), "a0d7bb40a0");
+    }
+
     #[test]
     fn a_table_cut_short_is_corrupt() {
         let text: String = NAMES
