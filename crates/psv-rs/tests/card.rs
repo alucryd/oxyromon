@@ -355,3 +355,75 @@ fn only_a_whole_vci_dump_becomes_a_psv_one() {
     ));
     assert!(!output.exists());
 }
+
+/// A card's license: counting bytes, its flags with 0x400 set, SKU 1.
+fn rif() -> Vec<u8> {
+    let mut rif: Vec<u8> = (0..0x200).map(|i| i as u8).collect();
+    rif[6..8].copy_from_slice(&0x0C01u16.to_be_bytes());
+    rif[0xFC..0x100].copy_from_slice(&1u32.to_be_bytes());
+    rif
+}
+
+#[test]
+fn a_card_exports_to_nonpdrm_from_either_header() {
+    use sha2::Digest;
+    let dir = tempfile::tempdir().unwrap();
+    let game = [
+        ("eboot.bin", vec![0x45; 5000]),
+        ("sce_sys/param.sfo", vita::param_sfo(Some("Test Game"))),
+    ];
+    let mut files: Vec<(String, Vec<u8>)> = game
+        .iter()
+        .map(|(path, bytes)| (format!("app/PCSE00001/{path}"), bytes.clone()))
+        .collect();
+    files.push(("license/app/PCSE00001/0123.rif".into(), rif()));
+    files.push(("gc/param.sfo".into(), vita::param_sfo(None)));
+    let card = vita::game_card(&files);
+    // the card's 64 keys, as a VCI header holds them, and a PSV header
+    // their SHA-256
+    let keys = [0x0A; 64];
+    let mut vci = vec![0; 512];
+    vci[..4].copy_from_slice(b"VCI\0");
+    vci[0x10..0x50].copy_from_slice(&keys);
+    let mut psv = vec![0; 512];
+    psv[..4].copy_from_slice(b"PSV\0");
+    psv[0x0C..0x2C].copy_from_slice(&sha2::Sha256::digest(keys));
+    for (name, header) in [("vci.vci", vci), ("psv.psv", psv)] {
+        let input = write(dir.path(), name, &[header, card.img.clone()].concat());
+        let output = dir.path().join(format!("{name}.app"));
+        let mut read = 0;
+        let title_id = psv_rs::to_nonpdrm(&input, &output, &[1; 16], &mut |n| read += n).unwrap();
+        assert_eq!(title_id, "PCSE00001");
+        assert_eq!(read, card.img.len() as u64 + 512, "{name}");
+        let tree = tree(&output);
+        let (work, app): (Vec<_>, Vec<_>) = tree
+            .into_iter()
+            .partition(|(path, _)| path == "sce_sys/package/work.bin");
+        let expected: Vec<_> = game
+            .iter()
+            .map(|(p, b)| (p.to_string(), b.clone()))
+            .collect();
+        assert_eq!(app, sorted(expected), "{name}");
+        // known answer, from Vita3K's derivation written apart from this one
+        assert_eq!(
+            sha1::Sha1::digest(&work[0].1)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>(),
+            "2c914279be9b1f8429a844ae7812f5d5de824fd3",
+            "{name}"
+        );
+        assert_eq!(
+            work[0].1[0x50..0x60],
+            *b"\x18\xed\x4a\x46\xcd\x04\x78\x97\xf6\xc5\x2d\x2a\xb1\x0a\x5f\x93"
+        );
+    }
+    // an image alone holds no card keys
+    let input = write(dir.path(), "img.img", &card.img);
+    let output = dir.path().join("img.app");
+    assert!(matches!(
+        psv_rs::to_nonpdrm(&input, &output, &[1; 16], &mut |_| {}),
+        Err(Error::Unsupported(_))
+    ));
+    assert!(!output.exists());
+}
