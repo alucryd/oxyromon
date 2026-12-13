@@ -2,22 +2,46 @@
 //! file's `use super::*;` pointing at the subcommand's namespace.
 pub use super::*;
 
-pub fn build_multipart(filename: &str, data: &[u8]) -> (Vec<u8>, String) {
+// (field name, optional filename, bytes). A None filename makes a text field.
+pub fn multipart(fields: &[(&str, Option<&str>, &[u8])]) -> (Vec<u8>, String) {
     let boundary = "boundary_oxyromon_test";
     let mut body = Vec::new();
-    body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
-    body.extend_from_slice(
-        format!(
-            "Content-Disposition: form-data; name=\"file\"; filename=\"{}\"\r\n",
-            filename
-        )
-        .as_bytes(),
-    );
-    body.extend_from_slice(b"Content-Type: application/octet-stream\r\n\r\n");
-    body.extend_from_slice(data);
-    body.extend_from_slice(b"\r\n");
-    body.extend_from_slice(format!("--{}--\r\n", boundary).as_bytes());
-    (body, format!("multipart/form-data; boundary={}", boundary))
+    for (name, filename, data) in fields {
+        body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
+        match filename {
+            Some(f) => body.extend_from_slice(
+                format!(
+                    "Content-Disposition: form-data; name=\"{name}\"; filename=\"{f}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+                )
+                .as_bytes(),
+            ),
+            None => body.extend_from_slice(
+                format!("Content-Disposition: form-data; name=\"{name}\"\r\n\r\n").as_bytes(),
+            ),
+        }
+        body.extend_from_slice(data);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    (body, format!("multipart/form-data; boundary={boundary}"))
+}
+
+pub async fn post(
+    client: &reqwest::Client,
+    port: u16,
+    path: &str,
+    body: Vec<u8>,
+    content_type: String,
+) -> u16 {
+    client
+        .post(format!("http://127.0.0.1:{port}{path}"))
+        .header("Content-Type", content_type)
+        .body(body)
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
 }
 
 mod test_download_per_system_rom_directory;
