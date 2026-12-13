@@ -10,6 +10,8 @@ use std::path::Path;
 
 use aes::Aes128;
 use aes::cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
+use hmac::digest::block_api::BlockSizeUser;
+use hmac::{Mac, SimpleHmac};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
@@ -78,25 +80,13 @@ impl VitaKeys {
     }
 }
 
-/// HMAC of `parts` under `key`, over SHA-1 or SHA-256, both of 64-byte
-/// blocks.
-fn hmac<D: Digest>(key: &[u8], parts: &[&[u8]]) -> Vec<u8> {
-    let mut block = [0; 64];
-    if key.len() > 64 {
-        let digest = D::digest(key);
-        block[..digest.len()].copy_from_slice(&digest);
-    } else {
-        block[..key.len()].copy_from_slice(key);
-    }
-    let mut inner = D::new();
-    inner.update(block.map(|byte| byte ^ 0x36));
+/// HMAC of `parts` under `key`, over SHA-1 or SHA-256.
+fn hmac<D: Digest + BlockSizeUser>(key: &[u8], parts: &[&[u8]]) -> Vec<u8> {
+    let mut mac = SimpleHmac::<D>::new_from_slice(key).expect("HMAC takes keys of any size");
     for part in parts {
-        inner.update(part);
+        Mac::update(&mut mac, part);
     }
-    let mut outer = D::new();
-    outer.update(block.map(|byte| byte ^ 0x5C));
-    outer.update(inner.finalize());
-    outer.finalize().to_vec()
+    mac.finalize().into_bytes().to_vec()
 }
 
 /// The secret a card's CMD56 handshake keys make, from a PSV or VCI
@@ -221,7 +211,9 @@ impl Pfs {
             if version < 2 || sector as u64 != SECTOR {
                 return Ok(None);
             }
-            let seed = &table[0x34..0x48];
+            let seed = table
+                .get(0x34..0x48)
+                .ok_or_else(|| Error::Corrupt("a unicv.db table without its seed".into()))?;
             let icv = table
                 .get(page + 16..page + 36)
                 .ok_or_else(|| Error::Corrupt("a unicv.db table without its hashes".into()))?;
@@ -375,6 +367,36 @@ mod tests {
         psv[0x0C..0x2C].copy_from_slice(&secret);
         assert_eq!(cart_secret(&psv), Some(secret));
         assert_eq!(cart_secret(&[0; 512]), None);
+    }
+
+    #[test]
+    fn a_table_cut_short_is_corrupt() {
+        let text: String = NAMES
+            .iter()
+            .map(|name| {
+                format!(
+                    "{name} = {}\n",
+                    "ab".repeat(if name.contains("hmac") { 20 } else { 16 })
+                )
+            })
+            .collect();
+        let keys = VitaKeys::parse(&text).unwrap();
+        let mut files_db = vec![0; 0x20];
+        files_db[..8].copy_from_slice(b"SCENGPFS");
+        files_db[0x0C] = 1;
+        // a header page, then a table's fields but not its seed
+        let mut unicv_db = vec![0; 0x60 + 0x1C];
+        unicv_db[..8].copy_from_slice(b"SCEIRODB");
+        unicv_db[0x0C] = 0x60;
+        let table = &mut unicv_db[0x60..];
+        table[..8].copy_from_slice(b"SCEIFTBL");
+        table[8] = 2;
+        table[0x14] = 1;
+        table[0x18..0x1C].copy_from_slice(&(SECTOR as u32).to_le_bytes());
+        assert!(matches!(
+            Pfs::open(&keys, [0; 16], &files_db, &unicv_db),
+            Err(Error::Corrupt(_))
+        ));
     }
 
     /// `len` bytes of noise.

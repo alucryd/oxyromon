@@ -37,32 +37,34 @@ fn xor_tail(key: &Key, block: [u8; 16], tail: &mut [u8]) {
 /// Encrypt `buf` in place: a file's sectors from its sector `first`, the
 /// last shorter only at the file's end.
 pub fn encrypt(key: &Key, mask: &[u8; 16], first: u64, buf: &mut [u8]) {
-    for (i, sector) in buf.chunks_mut(SECTOR as usize).enumerate() {
-        let iv = iv(mask, first + i as u64);
-        let whole = sector.len() / 16 * 16;
-        let (blocks, tail) = sector.split_at_mut(whole);
-        cbc_encrypt(key, &iv, blocks);
-        let before = match whole {
-            0 => iv,
-            _ => blocks[whole - 16..].try_into().unwrap(),
-        };
-        xor_tail(key, before, tail);
-    }
+    crypt(key, mask, first, buf, true);
 }
 
 /// Decrypt `buf` in place, as [`encrypt`] encrypts it.
 #[cfg_attr(not(feature = "write"), allow(dead_code))]
 pub fn decrypt(key: &Key, mask: &[u8; 16], first: u64, buf: &mut [u8]) {
+    crypt(key, mask, first, buf, false);
+}
+
+/// Each sector of `buf` encrypted or decrypted: its tail is keyed by the
+/// last ciphertext block, so CBC runs before it encrypting, after it
+/// decrypting.
+fn crypt(key: &Key, mask: &[u8; 16], first: u64, buf: &mut [u8], encrypting: bool) {
     for (i, sector) in buf.chunks_mut(SECTOR as usize).enumerate() {
         let iv = iv(mask, first + i as u64);
         let whole = sector.len() / 16 * 16;
         let (blocks, tail) = sector.split_at_mut(whole);
+        if encrypting {
+            cbc_encrypt(key, &iv, blocks);
+        }
         let before = match whole {
             0 => iv,
             _ => blocks[whole - 16..].try_into().unwrap(),
         };
         xor_tail(key, before, tail);
-        cbc_decrypt(key, &iv, blocks);
+        if !encrypting {
+            cbc_decrypt(key, &iv, blocks);
+        }
     }
 }
 

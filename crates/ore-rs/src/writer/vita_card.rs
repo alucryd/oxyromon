@@ -212,7 +212,11 @@ pub(super) fn encode(
     let mut first = vec![0; offset as usize];
     iso.read_at(0, &mut first)?;
     let (key, masks) = match &options.vita_keys {
-        Some(keys) => decryption(&mut iso, keys, &first, &files)?.unwrap_or_default(),
+        Some(keys) => match decryption(&mut iso, keys, &first, &files) {
+            // PFS databases that don't parse are as good as none: stored as-is
+            Err(Error::Corrupt(_)) => Default::default(),
+            result => result?.unwrap_or_default(),
+        },
         None => Default::default(),
     };
     let first_partition = header
