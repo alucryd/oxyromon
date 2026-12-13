@@ -243,10 +243,18 @@ pub async fn create_directory<P: AsRef<Path>>(
     Ok(())
 }
 
+/// A fresh temporary directory under an already-resolved parent.
+///
+/// The server's upload paths resolve `TMP_DIRECTORY` before streaming a body
+/// they may have to reject, and release the connection long before the bytes
+/// land, so they cannot borrow it again per file. They share this helper with
+/// `create_tmp_directory`, keeping every temporary directory on one path.
+pub async fn create_tmp_directory_in(parent: &Path) -> Result<TempDir> {
+    TempDir::new_in(parent).context("Failed to create temp directory")
+}
+
 pub async fn create_tmp_directory(connection: &mut SqliteConnection) -> Result<TempDir> {
-    let tmp_directory = TempDir::new_in(get_tmp_directory(connection).await)
-        .context("Failed to create temp directory")?;
-    Ok(tmp_directory)
+    create_tmp_directory_in(&get_tmp_directory(connection).await).await
 }
 
 pub async fn remove_directory<P: AsRef<Path>>(

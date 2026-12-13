@@ -23,10 +23,10 @@ The settings are described where they matter:
 
 ## Directories
 
-| Setting         | Description                                           | Default                     |
-| --------------- | ----------------------------------------------------- | --------------------------- |
-| `ROM_DIRECTORY` | Your ROM library                                      | `~/Emulation`               |
-| `TMP_DIRECTORY` | Scratch space for conversions, at least 8 GB for DVDs | The system's temp directory |
+| Setting         | Description                                                       | Default                     |
+| --------------- | ----------------------------------------------------------------- | --------------------------- |
+| `ROM_DIRECTORY` | Your ROM library                                                  | `~/Emulation`               |
+| `TMP_DIRECTORY` | Scratch space for conversions and uploads, at least 8 GB for DVDs | The system's temp directory |
 
 ROM file paths are stored relative to their system's `ROM_DIRECTORY`.
 Changing it moves no files: oxyROMon looks for them under the new directory, and still finds those left in the global one until `sort-roms` moves them.

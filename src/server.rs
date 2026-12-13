@@ -1,4 +1,5 @@
 use super::common::resolve_romfile_path;
+use super::config::get_tmp_directory;
 use super::database::*;
 use super::import_dats::{ImportDatResult, process_dat_upload};
 use super::import_irds;
@@ -7,6 +8,7 @@ use super::mcp::WRITE_LOCK;
 use super::mutation::Mutation;
 use super::progress::*;
 use super::query::{GameLoader, QueryRoot, RomfileLoader, StoreIndexLoader, SystemLoader};
+use super::util::{create_tmp_directory, create_tmp_directory_in};
 use anyhow::{Result, bail};
 use async_graphql::dataloader::DataLoader;
 use async_graphql::{EmptySubscription, Schema};
@@ -27,6 +29,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::sqlite::SqlitePool;
 use std::convert::Infallible;
+use std::path::PathBuf;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
@@ -270,6 +273,10 @@ pub async fn main(pool: SqlitePool, matches: &ArgMatches) -> Result<()> {
 /// reach anything the server can. That is fine for the loopback default; think
 /// twice before exposing this beyond it.
 async fn upload_rom(State(state): State<AppState>, mut multipart: Multipart) -> Response<Body> {
+    let tmp_directory = match upload_directory(&state).await {
+        Ok(directory) => directory,
+        Err(response) => return response,
+    };
     let mut upload = None;
     let mut url = None;
     let mut system = None;
@@ -294,7 +301,7 @@ async fn upload_rom(State(state): State<AppState>, mut multipart: Multipart) -> 
                 // holding one in memory only to write it out afterwards is one
                 // copy of a disc image too many.
                 let filename = safe_filename(file_name.as_deref().unwrap_or_default());
-                match stream_field_to_directory(field, &filename).await {
+                match stream_field_to_directory(field, &filename, &tmp_directory).await {
                     Ok(directory) => upload = Some((filename, directory)),
                     Err(e) => {
                         log::error!("upload_rom: failed to store the upload: {:#}", e);
@@ -405,6 +412,10 @@ async fn upload_rom(State(state): State<AppState>, mut multipart: Multipart) -> 
 /// Takes multipart with a `file` field and a `rom` field (the id of the target
 /// ROM). Returns as soon as the work is queued; progress arrives over SSE.
 async fn upload_patch(State(state): State<AppState>, mut multipart: Multipart) -> Response<Body> {
+    let tmp_directory = match upload_directory(&state).await {
+        Ok(directory) => directory,
+        Err(response) => return response,
+    };
     let mut upload = None;
     let mut rom_id = None;
 
@@ -426,7 +437,7 @@ async fn upload_patch(State(state): State<AppState>, mut multipart: Multipart) -
                 // Straight to disk, a chunk at a time, for the same reason as
                 // `upload_rom` — although patches are small, the path is shared.
                 let filename = safe_filename(file_name.as_deref().unwrap_or_default());
-                match stream_field_to_directory(field, &filename).await {
+                match stream_field_to_directory(field, &filename, &tmp_directory).await {
                     Ok(directory) => upload = Some((filename, directory)),
                     Err(e) => {
                         log::error!("upload_patch: failed to store the upload: {:#}", e);
@@ -552,6 +563,10 @@ fn bad_request(message: String) -> Response<Body> {
 
 /// Import an uploaded PlayStation 3 IRD against a given system.
 async fn upload_ird(State(state): State<AppState>, mut multipart: Multipart) -> Response<Body> {
+    let tmp_directory = match upload_directory(&state).await {
+        Ok(directory) => directory,
+        Err(response) => return response,
+    };
     let mut upload = None;
     let mut system_id = None;
 
@@ -571,7 +586,7 @@ async fn upload_ird(State(state): State<AppState>, mut multipart: Multipart) -> 
         match field_name.as_deref() {
             Some("file") => {
                 let filename = safe_filename(file_name.as_deref().unwrap_or_default());
-                match stream_field_to_directory(field, &filename).await {
+                match stream_field_to_directory(field, &filename, &tmp_directory).await {
                     Ok(directory) => upload = Some((filename, directory)),
                     Err(e) => {
                         log::error!("upload_ird: failed to store the upload: {:#}", e);
@@ -698,12 +713,26 @@ impl RomSource {
     }
 }
 
-/// Write a multipart field to a fresh temporary directory under the given name.
+/// The configured `TMP_DIRECTORY`, resolved before an upload is streamed.
+/// A ROM belongs on the drive the user set aside for temporary work, not
+/// in the system directory, which is RAM on many machines. The connection
+/// is borrowed for the lookup and released long before the upload lands.
+async fn upload_directory(state: &AppState) -> std::result::Result<PathBuf, Response<Body>> {
+    let mut connection = match state.pool.acquire().await {
+        Ok(connection) => connection,
+        Err(e) => return Err(unavailable(e)),
+    };
+    Ok(get_tmp_directory(&mut connection).await)
+}
+
+/// Write a multipart field to a fresh temporary directory under `parent`,
+/// with the file under the given name.
 async fn stream_field_to_directory(
     mut field: axum::extract::multipart::Field<'_>,
     filename: &str,
+    parent: &std::path::Path,
 ) -> Result<tempfile::TempDir> {
-    let directory = tempfile::TempDir::new()?;
+    let directory = create_tmp_directory_in(parent).await?;
     let mut file = tokio::fs::File::create(directory.path().join(filename)).await?;
     while let Some(chunk) = field.chunk().await? {
         file.write_all(&chunk).await?;
@@ -796,7 +825,7 @@ async fn import_rom_source(
             if !url.starts_with("http://") && !url.starts_with("https://") {
                 bail!("Only http:// and https:// URLs can be imported");
             }
-            let directory = tempfile::TempDir::new()?;
+            let directory = create_tmp_directory(connection).await?;
             let path = directory.path().join(url_filename(&url));
             let client = reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(30))
@@ -971,22 +1000,6 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
 
         let _write_guard = WRITE_LOCK.lock().await;
 
-        let tmp_dir = match tempfile::TempDir::new() {
-            Ok(d) => d,
-            Err(e) => {
-                sse_send(
-                    &sse_tx,
-                    "import_dat_error",
-                    json!({
-                        "filename": filename,
-                        "error": e.to_string(),
-                        "message": format!("Failed to create temp directory: {}", e),
-                    }),
-                );
-                return;
-            }
-        };
-
         let mut connection = match pool.acquire().await {
             Ok(connection) => connection,
             Err(e) => {
@@ -997,6 +1010,22 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
                         "filename": filename,
                         "error": e.to_string(),
                         "message": format!("Failed to acquire a database connection: {}", e),
+                    }),
+                );
+                return;
+            }
+        };
+
+        let tmp_dir = match create_tmp_directory(&mut connection).await {
+            Ok(d) => d,
+            Err(e) => {
+                sse_send(
+                    &sse_tx,
+                    "import_dat_error",
+                    json!({
+                        "filename": filename,
+                        "error": e.to_string(),
+                        "message": format!("{e:#}"),
                     }),
                 );
                 return;

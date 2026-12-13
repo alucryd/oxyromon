@@ -26,7 +26,7 @@ async fn test_upload_dat() -> Result<()> {
 
         let client = reqwest::Client::new();
 
-        let (body, content_type) = build_multipart("Test System (20200721).dat", &dat);
+        let (body, content_type) = multipart(&[("file", Some("Test System (20200721).dat"), &dat)]);
 
         let resp = client
             .post("http://127.0.0.1:8001/dats")
@@ -39,21 +39,25 @@ async fn test_upload_dat() -> Result<()> {
         // then
         assert_eq!(resp.status().as_u16(), 202);
 
-        // allow time for the background import task to complete
-        sleep(Duration::from_millis(500)).await;
-
-        let string = client
-            .post("http://127.0.0.1:8001/graphql")
-            .body(r#"{"query":"{ systems { name }, systemCount }"}"#)
-            .header("Content-Type", "application/json")
-            .send()
-            .await
-            .unwrap()
-            .text()
-            .await
-            .unwrap();
-
-        let v: Value = serde_json::from_str(&string).unwrap();
+        // poll for the background import within a deadline: under the
+        // load of the whole suite, a fixed sleep can lose the race.
+        let mut v: Value = Value::Null;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        while tokio::time::Instant::now() < deadline {
+            if let Ok(response) = client
+                .post("http://127.0.0.1:8001/graphql")
+                .body(r#"{"query":"{ systems { name }, systemCount }"}"#)
+                .header("Content-Type", "application/json")
+                .send()
+                .await
+            {
+                v = serde_json::from_str(&response.text().await.unwrap()).unwrap();
+                if v["data"]["systemCount"] == json!(1) {
+                    break;
+                }
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
         assert_eq!(v["data"]["systemCount"], json!(1));
         assert_eq!(v["data"]["systems"][0]["name"], json!("Test System"));
     };
@@ -86,7 +90,7 @@ async fn test_upload_dat_zip() -> Result<()> {
 
         let client = reqwest::Client::new();
 
-        let (body, content_type) = build_multipart("Test System (20200721).zip", &zip);
+        let (body, content_type) = multipart(&[("file", Some("Test System (20200721).zip"), &zip)]);
 
         let resp = client
             .post("http://127.0.0.1:8002/dats")
@@ -99,21 +103,25 @@ async fn test_upload_dat_zip() -> Result<()> {
         // then
         assert_eq!(resp.status().as_u16(), 202);
 
-        // allow time for the background import task to complete
-        sleep(Duration::from_millis(500)).await;
-
-        let string = client
-            .post("http://127.0.0.1:8002/graphql")
-            .body(r#"{"query":"{ systems { name }, systemCount }"}"#)
-            .header("Content-Type", "application/json")
-            .send()
-            .await
-            .unwrap()
-            .text()
-            .await
-            .unwrap();
-
-        let v: Value = serde_json::from_str(&string).unwrap();
+        // poll for the background import within a deadline: under the
+        // load of the whole suite, a fixed sleep can lose the race.
+        let mut v: Value = Value::Null;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        while tokio::time::Instant::now() < deadline {
+            if let Ok(response) = client
+                .post("http://127.0.0.1:8002/graphql")
+                .body(r#"{"query":"{ systems { name }, systemCount }"}"#)
+                .header("Content-Type", "application/json")
+                .send()
+                .await
+            {
+                v = serde_json::from_str(&response.text().await.unwrap()).unwrap();
+                if v["data"]["systemCount"] == json!(1) {
+                    break;
+                }
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
         assert_eq!(v["data"]["systemCount"], json!(1));
         assert_eq!(v["data"]["systems"][0]["name"], json!("Test System"));
     };
@@ -148,7 +156,7 @@ async fn test_upload_dat_already_imported() -> Result<()> {
 
         let client = reqwest::Client::new();
 
-        let (body, content_type) = build_multipart("Test System (20200721).dat", &dat);
+        let (body, content_type) = multipart(&[("file", Some("Test System (20200721).dat"), &dat)]);
 
         let resp = client
             .post("http://127.0.0.1:8003/dats")
