@@ -37,6 +37,7 @@ mod test_order_prefer_versions_old_revision_vs_revision;
 mod test_order_prefer_versions_old_revision_vs_revision_swapped;
 mod test_order_prefer_versions_old_revision_vs_vanilla;
 mod test_order_prefer_versions_old_vanilla_vs_revision;
+mod test_other_system_ungroupable_name;
 mod test_per_system_rom_directory_inside;
 mod test_per_system_rom_directory_outside;
 mod test_search_term_title;

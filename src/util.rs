@@ -213,33 +213,17 @@ pub async fn get_system_directory(
     connection: &mut SqliteConnection,
     system: &System,
 ) -> Result<PathBuf> {
-    let system_name = match &system.custom_name {
-        Some(custom_name) => {
-            if get_bool(connection, "GROUP_SUBSYSTEMS", Some(system.id)).await {
-                SYSTEM_NAME_REGEX
-                    .captures(custom_name)
-                    .unwrap()
-                    .get(2)
-                    .unwrap()
-                    .as_str()
-                    .to_owned()
-            } else {
-                custom_name.to_owned()
-            }
-        }
-        None => {
-            if get_bool(connection, "GROUP_SUBSYSTEMS", Some(system.id)).await {
-                SYSTEM_NAME_REGEX
-                    .captures(&system.name)
-                    .unwrap()
-                    .get(2)
-                    .unwrap()
-                    .as_str()
-                    .to_owned()
-            } else {
-                system.name.trim().to_owned()
-            }
-        }
+    let (name, ungrouped_name) = match &system.custom_name {
+        Some(custom_name) => (custom_name.as_str(), custom_name.as_str()),
+        None => (system.name.as_str(), system.name.trim()),
+    };
+    let system_name = if get_bool(connection, "GROUP_SUBSYSTEMS", Some(system.id)).await {
+        // a name the pattern cannot split, such as "Foo(Bar)", stays ungrouped
+        SYSTEM_NAME_REGEX
+            .captures(name)
+            .map_or(ungrouped_name, |captures| captures.get(2).unwrap().as_str())
+    } else {
+        ungrouped_name
     };
     let system_directory = get_system_rom_directory(connection, Some(system.id))
         .await
