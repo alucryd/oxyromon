@@ -51,13 +51,16 @@ async fn test() {
     panic_job_reports_error("test", "boom", |_| Box::pin(async move { panic!("boom") })).await;
 }
 
-/// A plain `panic!` literal and sqlx's `.expect`, the original panic source of
-/// #474, carry a `&str` payload; a formatted `panic!` carries a `String`. The
-/// reason extractor downcasts both, so both get their own test.
+/// The literal above, like sqlx's `.expect("literal")`, carries a `&'static
+/// str`; the `String` arm needs an owned payload, which `panic_any` is the
+/// only reliable way to produce. A formatted `panic!` does not: rustc folds
+/// `panic!("boom {}", 1)` into a static `&str` payload at every opt-level,
+/// verified by probing the caught payload's downcasts, so the test would
+/// pass vacuously through the `&str` arm.
 #[tokio::test]
 async fn test_string_payload() {
     panic_job_reports_error("test", "boom 1", |_| {
-        Box::pin(async move { panic!("boom {}", 1) })
+        Box::pin(async move { std::panic::panic_any(String::from("boom 1")) })
     })
     .await;
 }
