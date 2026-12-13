@@ -17,12 +17,27 @@ use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::Duration;
 use tempfile::TempDir;
 use tokio::fs;
 use tokio::fs::File;
 
 static SYSTEM_NAME_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(Non-Redump - |Unofficial - )?([^()]+)( \(.*\))?$").unwrap());
+
+fn build_http_client(read_timeout: Duration) -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(30))
+        // Large ROMs can take hours. Only time out a read that stops making progress.
+        .read_timeout(read_timeout)
+        .build()
+}
+
+pub fn http_client() -> Result<&'static reqwest::Client> {
+    static CLIENT: LazyLock<reqwest::Result<reqwest::Client>> =
+        LazyLock::new(|| build_http_client(Duration::from_secs(60)));
+    CLIENT.as_ref().context("Failed to build HTTP client")
+}
 
 pub async fn get_canonicalized_path<P: AsRef<Path>>(path: &P) -> Result<PathBuf> {
     let canonicalized_path = path.as_ref().canonicalize().with_context(|| {

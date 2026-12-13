@@ -300,7 +300,9 @@ async fn update_nointro_dats(
     all: bool,
 ) -> Result<()> {
     let profile_url = format!("{}{}", base_url, NOINTRO_PROFILE_URL);
-    let response = reqwest::get(&profile_url)
+    let response = http_client()?
+        .get(&profile_url)
+        .send()
         .await
         .and_then(|response| response.error_for_status())
         .with_context(|| format!("Failed to download \"{profile_url}\""))?
@@ -503,7 +505,9 @@ async fn fetch_redump_dat(
         bail!("Unknown Redump system \"{}\"", system_name);
     };
     let zip_url = format!("{}/datfile/{}", base_url, code);
-    let response = reqwest::get(&zip_url)
+    let response = http_client()?
+        .get(&zip_url)
+        .send()
         .await
         .and_then(|response| response.error_for_status())
         .with_context(|| format!("Failed to download \"{zip_url}\""))?

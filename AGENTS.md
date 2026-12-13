@@ -146,7 +146,9 @@ global `MultiProgress`.
 - `tests/mcp_stdio.rs` drives the real binary over JSON-RPC; `tests/crates.rs`
   checks the format crates' shared CLI shell and the embedded crates'
   copies.
-- HTTP tests use `wiremock`.
+- HTTP tests use `wiremock`, except a test that needs a streamed or stalled
+  body, which wiremock cannot serve: it uses a `std::net::TcpListener` bound
+  to `127.0.0.1:0`.
 
 ## Format Crates
 

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tempfile::TempDir;
 use tokio::sync::broadcast::error::TryRecvError;
 use tokio::task::JoinHandle;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Duration, sleep, timeout};
 use watcher::{WatchTimings, watch_database};
 
 const FAST: WatchTimings = WatchTimings {
