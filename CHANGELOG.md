@@ -68,6 +68,7 @@
 - Fixed `create-dats` showing its checksum progress bar with no total or ETA: it now counts up to the file's size, or the decompressed disc's for a WUX (#452)
 - Fixed `import-roms` and `check-roms` showing only a spinner while hashing a plain file: it now shows a progress bar with its rate and ETA (#454)
 - Fixed the server streaming uploads, URL-import downloads and zipped DAT extractions into the system temp directory whatever `TMP_DIRECTORY` said: those writes now go to the configured directory, so a PS3 disc no longer fills RAM where `/tmp` is tmpfs, and a `TMP_DIRECTORY` that cannot be used, a plain file or a folder whose drive was unmounted, now fails the writes and keeps the setting instead of falling back to the system directory (#472)
+- Fixed web UI actions dying in silence when their job panicked, leaving the page spinning until reload and, in release builds, taking the whole server with them: the panic is now caught and reported over SSE as the action's error carrying its message, and the release profile no longer aborts so the catch works in the shipped binary (#474)
 
 # 0.26.0
 
