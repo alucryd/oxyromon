@@ -4,6 +4,8 @@ pub use super::*;
 
 mod test_compute_alpha_subfolder;
 mod test_http_read_timeout;
+mod test_http_read_timeout_body_stall;
+mod test_http_read_timeout_steady_chunks;
 #[cfg(unix)]
 mod test_non_utf8_filename;
 mod test_safe_relative_name;
