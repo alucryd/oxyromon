@@ -425,6 +425,7 @@ pub async fn import_dat(
                 &datfile_xml.games
             },
             system_id,
+            false,
         )
         .await,
     );
@@ -483,8 +484,9 @@ pub async fn import_dat(
 
 /// Imports a supplement DAT's games into an existing system as custom games: the system's name,
 /// version and header are left alone, the DAT's version decides nothing, and no game is deleted
-/// — a supplement lists what to add, not what the system holds. A game whose name is already an
-/// official game of the system is refused.
+/// but a custom game it renames, one of another name with the same ROM set — a supplement lists
+/// what to add, not what the system holds. A game whose name is already an official game of the
+/// system is refused.
 pub async fn import_dat_into(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -507,8 +509,13 @@ pub async fn import_dat_into(
     progress_bar.set_style(get_count_progress_style());
     progress_bar.set_length(game_count as u64);
 
-    let mut orphan_romfile_ids: Vec<i64> = vec![];
-    let mut deleted_roms: Vec<Rom> = vec![];
+    // a custom game this one renames, its ROM set the same
+    print_subheader(progress_bar, "Deleting renamed games");
+    let mut deleted_roms = delete_old_games(&mut transaction, games_xml, system.id, true).await;
+    let mut orphan_romfile_ids: Vec<i64> = deleted_roms
+        .iter()
+        .filter_map(|rom| rom.romfile_id)
+        .collect();
     print_subheader(progress_bar, "Processing games");
     orphan_romfile_ids.append(
         &mut create_or_update_games(
@@ -1074,10 +1081,14 @@ async fn create_or_update_roms(
 /// listed. One goes only when the update introduces, under a name the system doesn't have, a
 /// game with the same ROM set: the official game takes the custom one's place, and its files are
 /// re-matched as the orphans of an update always are.
+/// Deletes the system's games the DAT no longer lists, and its custom games of another name
+/// whose ROM set a game the DAT brings in has. A supplement deletes only the latter: it lists
+/// what to add, and a game it renames is the same ROMs under its new name.
 async fn delete_old_games(
     connection: &mut SqliteConnection,
     games_xml: &[GameXml],
     system_id: i64,
+    supplement: bool,
 ) -> Vec<Rom> {
     let mut deleted_roms: Vec<Rom> = vec![];
     let games: Vec<Game> = find_games_by_system_id(connection, system_id).await;
@@ -1111,6 +1122,9 @@ async fn delete_old_games(
         .iter()
         .filter(|game| !game_names_xml.contains(&&game.name))
     {
+        if supplement && !game.custom {
+            continue;
+        }
         let mut roms = find_roms_by_game_id_no_parents(connection, game.id).await;
         if game.custom {
             let signature = game_signature(
