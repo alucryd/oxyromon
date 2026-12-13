@@ -19,10 +19,12 @@ use super::server::{SseMessage, sse_send};
 use super::sort_roms;
 use super::validator::*;
 use async_graphql::{Context, Object, Result};
+use futures::FutureExt;
 use futures::future::BoxFuture;
 use serde_json::json;
 use sqlx::SqliteConnection;
 use sqlx::SqlitePool;
+use std::panic::AssertUnwindSafe;
 use tokio::sync::broadcast;
 
 /// Spawn a background task that runs a CLI subcommand's `main()` and reports the
@@ -65,7 +67,25 @@ fn spawn_cli_action(
                 return;
             }
         };
-        match run(&mut connection).await {
+        // The query helpers in database.rs panic on sqlx errors (a contended
+        // write lock is enough), which would kill this task before either
+        // terminal event is sent and leave the UI spinning until reload.
+        // Catch the panic and report it through the same `_error` path.
+        // `_write_guard` drops either way, so later jobs are not blocked.
+        // This requires unwinding: `catch_unwind` cannot catch anything in a
+        // `panic = "abort"` build, so the release profile must not abort.
+        let outcome = AssertUnwindSafe(run(&mut connection))
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|panic| {
+                let reason = panic
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| panic.downcast_ref::<&str>().copied())
+                    .unwrap_or("unknown panic");
+                anyhow::bail!("panicked: {reason}")
+            });
+        match outcome {
             Ok(()) => {
                 log::info!("{complete_message}");
                 sse_send(
