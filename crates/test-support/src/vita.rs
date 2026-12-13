@@ -363,3 +363,40 @@ pub fn vci(img: &[u8], tail: usize) -> Vec<u8> {
     dump.extend(vec![0u8; tail]);
     dump
 }
+
+/// A `param.sfo` as a card's game has it, a PSF of UTF-8 entries, `TITLE`
+/// among them when `title` is given.
+pub fn param_sfo(title: Option<&str>) -> Vec<u8> {
+    let mut entries = vec![
+        ("APP_VER", "01.00"),
+        ("CATEGORY", "gd"),
+        ("TITLE_ID", TITLE_ID),
+    ];
+    entries.extend(title.map(|title| ("TITLE", title)));
+    let (mut keys, mut values, mut table) = (vec![], vec![], vec![]);
+    for (key, value) in entries {
+        let value = [value.as_bytes(), &[0]].concat();
+        let room = value.len().next_multiple_of(4);
+        table.extend((keys.len() as u16).to_le_bytes());
+        table.extend(0x0204u16.to_le_bytes());
+        table.extend((value.len() as u32).to_le_bytes());
+        table.extend((room as u32).to_le_bytes());
+        table.extend((values.len() as u32).to_le_bytes());
+        keys.extend(key.as_bytes());
+        keys.push(0);
+        values.extend(&value);
+        values.resize(values.len() + room - value.len(), 0);
+    }
+    keys.resize(keys.len().next_multiple_of(4), 0);
+    let count = table.len() / 16;
+    let key_table = 0x14 + table.len();
+    let mut sfo = b"\0PSF".to_vec();
+    sfo.extend(0x0101u32.to_le_bytes());
+    sfo.extend((key_table as u32).to_le_bytes());
+    sfo.extend(((key_table + keys.len()) as u32).to_le_bytes());
+    sfo.extend((count as u32).to_le_bytes());
+    sfo.extend(table);
+    sfo.extend(keys);
+    sfo.extend(values);
+    sfo
+}

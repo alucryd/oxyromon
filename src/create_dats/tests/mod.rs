@@ -17,5 +17,6 @@ mod test_switch_several_titles;
 mod test_switch_xci;
 mod test_unique_names;
 mod test_vita;
+mod test_vita_title;
 mod test_wua;
 mod test_wux_and_nus;

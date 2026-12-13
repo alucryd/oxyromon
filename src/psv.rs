@@ -98,11 +98,66 @@ impl AsPsv for CommonRomfile {
 }
 
 /// A card's title ID, the folder its game lies in, `app/<title ID>`, which
-/// its file system names without any key. None when the card holds no game.
-pub fn title_id(path: &Path) -> psv_rs::Result<Option<String>> {
-    Ok(psv_rs::files(path)?
-        .iter()
-        .find_map(|file| app_title_id(&file.path)))
+/// its file system names without any key, and its game's title, from the
+/// `sce_sys/param.sfo` there, which the card's PFS leaves plain. None when
+/// the card holds no game, or no title is readable.
+pub fn title(path: &Path) -> psv_rs::Result<(Option<String>, Option<String>)> {
+    let files = psv_rs::files(path)?;
+    let Some(title_id) = files.iter().find_map(|file| app_title_id(&file.path)) else {
+        return Ok((None, None));
+    };
+    let param = files.iter().find(|file| {
+        file.path.ends_with("/sce_sys/param.sfo")
+            && app_title_id(&file.path).as_deref() == Some(title_id.as_str())
+    });
+    let title = match param {
+        // a few KiB at most: a bigger one is not a param.sfo
+        Some(file) if file.size <= 1 << 16 => {
+            let mut bytes = vec![0; file.size as usize];
+            let mut reader = std::fs::File::open(path)?;
+            let mut at = 0;
+            for &(offset, length) in &file.extents {
+                let length = (length as usize).min(bytes.len() - at);
+                reader.seek(SeekFrom::Start(offset))?;
+                reader.read_exact(&mut bytes[at..at + length])?;
+                at += length;
+            }
+            sfo_title(&bytes)
+        }
+        _ => None,
+    };
+    Ok((Some(title_id), title))
+}
+
+/// The `TITLE` of a PSF, a `param.sfo`: its header gives where its keys and
+/// its values lie and how many entries it has, each 16 bytes from 0x14, the
+/// key's offset (u16), the value's format (u16), length, room and offset
+/// (u32). None if it is no PSF, or has no title as UTF-8 text.
+fn sfo_title(bytes: &[u8]) -> Option<String> {
+    let u16_at = |at: usize| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?));
+    let u32_at = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    if !bytes.starts_with(b"\0PSF") {
+        return None;
+    }
+    let (keys, values, count) = (
+        u32_at(0x08)? as usize,
+        u32_at(0x0C)? as usize,
+        u32_at(0x10)?,
+    );
+    (0..count as usize).find_map(|i| {
+        let entry = 0x14 + i * 16;
+        let key = bytes.get(keys.checked_add(u16_at(entry)? as usize)?..)?;
+        let key = &key[..key.iter().position(|&b| b == 0)?];
+        // UTF-8, NUL-terminated
+        if key != b"TITLE" || u16_at(entry + 2)? != 0x0204 {
+            return None;
+        }
+        let start = values.checked_add(u32_at(entry + 12)? as usize)?;
+        let value = bytes.get(start..start.checked_add(u32_at(entry + 4)? as usize)?)?;
+        let value = &value[..value.iter().position(|&b| b == 0).unwrap_or(value.len())];
+        let title = std::str::from_utf8(value).ok()?.trim();
+        (!title.is_empty()).then(|| title.to_string())
+    })
 }
 
 /// The title ID of a file under `app/<title ID>/`, which a card of several

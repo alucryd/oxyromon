@@ -22,9 +22,10 @@ A card's image holds bytes unique to that card, so a dump of your own card never
 
 - A dump with a PSV or VCI header is listed as the image it holds, an `.img`, as the PSVgameSD DAT lists it, header and anything past the image left out, as `import-roms` hashes it.
 - A BlackFin dump is listed whole, as the BlackFinPSV DAT lists it.
-- Each game's serial is its card's title ID, such as `PCSF00214`, read from the card's file system without any key. A file name without a region tag takes the one the title ID's prefix stands for: `PCSA` and `PCSE` for `USA`, `PCSB` and `PCSF` for `Europe`, `PCSC` and `PCSG` for `Japan`, `PCSD` and `PCSH` for `Asia`.
+- Each game is named after its title, from its `param.sfo`, which the card leaves unencrypted, so no key is needed: on one line, trademark signs left out, such as `LittleBigPlanet PlayStation Vita`. A card whose title cannot be read is named after its file. Each dump's ROM keeps its file's name.
+- Each game's serial is its card's title ID, such as `PCSF00214`, read from the card's file system. The game takes its file name's region tag, else the one the title ID's prefix stands for: `PCSA` and `PCSE` for `USA`, `PCSB` and `PCSF` for `Europe`, `PCSC` and `PCSG` for `Japan`, `PCSD` and `PCSH` for `Asia`. Other tags of the file name are left out.
 
-The game is otherwise named after its file, as the card's title is encrypted. Name the directory of VCI dumps `Sony - PlayStation Vita (VCI)`, which becomes the DAT's name: [ORE](#ore) tells a game card's DAT by it.
+Two dumps of one card are one game twice: the second is named after its file, with a warning. Name the directory of VCI dumps `Sony - PlayStation Vita (VCI)`, which becomes the DAT's name: [ORE](#ore) tells a game card's DAT by it.
 
 The cards' files, and taking a header off or putting it back, are in [psv-rs](https://github.com/alucryd/oxyromon/tree/develop/crates/psv-rs) and its `psvrs` command-line tool.
 

@@ -631,6 +631,13 @@ pub fn switch_name(name: &str) -> String {
         .to_string()
 }
 
+/// A PS Vita game's title as a file name: on one line, without the trademark
+/// signs No-Intro leaves out, each a space, as `PlayStation®Vita` reads.
+pub fn vita_name(title: &str) -> String {
+    let title = title.replace(['\r', '\n', '™', '®', '©'], " ");
+    switch_name(&title.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 /// The Switch games, each named `<Name> [<title ID>]` after the title it
 /// holds, an update's with `(Update) (v<display version>)` and a DLC's with
 /// `(DLC)` and its base game's name: the base games and the files not read,
@@ -723,10 +730,11 @@ fn switch_games_xml(
     lists
 }
 
-/// A PS Vita card's dump as one game named `name`: a dump with a PSV or VCI
-/// header as the image it holds, an IMG as No-Intro's PSVgameSD DAT lists
-/// it, a BlackFin dump whole. Its serial is its title ID, which also gives
-/// it a region tag when its name has none.
+/// A PS Vita card's dump as one game: a dump with a PSV or VCI header as the
+/// image it holds, an IMG as No-Intro's PSVgameSD DAT lists it, a BlackFin
+/// dump whole. It is named after its game's title, with `name`'s region tag,
+/// else the one its title ID stands for, or after `name`, its file's, when
+/// its title is not readable. Its serial is its title ID.
 async fn vita_game_xml(progress_bar: &ProgressBar, path: &Path, name: String) -> Result<GameXml> {
     // the card's header, its file system and its hash, all read off the
     // async workers
@@ -735,10 +743,10 @@ async fn vita_game_xml(progress_bar: &ProgressBar, path: &Path, name: String) ->
         progress_bar.clone(),
         format!("{name}.{IMG_EXTENSION}"),
     );
-    let (title_id, rom) = tokio::task::spawn_blocking(move || -> Result<_> {
+    let ((title_id, title), rom) = tokio::task::spawn_blocking(move || -> Result<_> {
         let read = || format!("Failed to read \"{}\"", owned_path.display());
         let image = psv_rs::Image::open(&owned_path).with_context(read)?;
-        let title_id = psv::title_id(&owned_path).with_context(read)?;
+        let title = psv::title(&owned_path).with_context(read)?;
         let rom_name = match image.header {
             Some(_) => img_name,
             None => owned_path
@@ -747,13 +755,21 @@ async fn vita_game_xml(progress_bar: &ProgressBar, path: &Path, name: String) ->
                 .to_string_lossy()
                 .into_owned(),
         };
-        Ok((title_id, rom_xml(&bar, &owned_path, rom_name)?))
+        Ok((title, rom_xml(&bar, &owned_path, rom_name)?))
     })
     .await
     .context("PS Vita reader task failed")??;
-    let region = title_id.as_deref().and_then(psv::title_id_region);
-    let name = match region {
-        Some(region) if region_suffix(&name).is_empty() => format!("{name} ({region})"),
+    let region = match region_suffix(&name) {
+        region if region.is_empty() => title_id
+            .as_deref()
+            .and_then(psv::title_id_region)
+            .map(|region| format!(" ({region})"))
+            .unwrap_or_default(),
+        region => region,
+    };
+    let name = match title.as_deref().map(vita_name) {
+        Some(title) if !title.is_empty() => format!("{title}{region}"),
+        _ if region_suffix(&name).is_empty() => format!("{name}{region}"),
         _ => name,
     };
     let mut game = game_xml(name, vec![rom]);
