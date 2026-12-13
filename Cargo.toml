@@ -199,5 +199,6 @@ opt-level = 0
 lto = "thin"
 strip = true
 codegen-units = 1
-panic = "abort"
+# No `panic = "abort"`: spawn_cli_action catches panics from web UI jobs and
+# reports them as SSE errors, and catch_unwind is inert when panics abort.
 

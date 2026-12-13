@@ -4,4 +4,5 @@ pub use super::*;
 
 mod test_ore_store_settings;
 mod test_ore_store_settings_grouped;
+mod test_panic_catch;
 mod test_write_lock;
