@@ -8,6 +8,7 @@ use sha1::Sha1;
 use std::path::{Path, PathBuf};
 
 mod test_app_title_id;
+mod test_bind_key;
 mod test_blackfin;
 mod test_blackfin_to_ore;
 mod test_custom_extension;
@@ -17,6 +18,7 @@ mod test_psv_to_ore;
 mod test_sfo_title;
 mod test_title_id_region;
 mod test_vci;
+mod test_vci_to_nonpdrm;
 mod test_vci_to_ore;
 mod test_vci_to_psv;
 

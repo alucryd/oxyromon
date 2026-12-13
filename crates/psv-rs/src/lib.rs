@@ -28,6 +28,11 @@ pub use vita::card;
 pub use vita::exfat::File;
 
 use std::fs;
+
+use aes::Aes128;
+use aes::cipher::{Array, BlockCipherDecrypt, KeyInit};
+use hmac::{Hmac, Mac};
+use sha2::{Digest, Sha256};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -208,14 +213,36 @@ fn copy(
 /// called with the dump's bytes read, and with those it skips once done; the
 /// calls add up to its size.
 pub fn extract(input: &Path, output: &Path, progress: &mut dyn FnMut(u64)) -> Result<Vec<File>> {
+    let image = Image::open(input)?;
+    let files = files_of(&image, input)?;
+    let entries = files
+        .iter()
+        .map(|file| (file.path.as_str(), file))
+        .collect();
+    write_tree(input, &image, entries, &[], output, progress)?;
+    Ok(files)
+}
+
+/// Write `files`, each at its path under `output`, then `extra`'s, as
+/// [`extract`] does.
+fn write_tree(
+    input: &Path,
+    image: &Image,
+    files: Vec<(&str, &File)>,
+    extra: &[(String, Vec<u8>)],
+    output: &Path,
+    progress: &mut dyn FnMut(u64),
+) -> Result<()> {
     if output.exists() {
         return Err(Error::Io(std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
             format!("{} already exists", output.display()),
         )));
     }
-    let image = Image::open(input)?;
-    let files = files_of(&image, input)?;
+    // what the card names a file may only name one under the output
+    if let Some((path, _)) = files.iter().find(|(path, _)| !is_plain(path)) {
+        return Err(Error::Corrupt(format!("a file named {path:?}")));
+    }
     let part = part(output);
     if part.exists() {
         // a stale run's leftovers go, but never with the dump read from them
@@ -227,16 +254,19 @@ pub fn extract(input: &Path, output: &Path, progress: &mut dyn FnMut(u64)) -> Re
         }
         fs::remove_dir_all(&part)?;
     }
+    let create = |path: &str| -> Result<fs::File> {
+        let path = part.join(path);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        Ok(fs::File::create(path)?)
+    };
     let result = (|| -> Result<()> {
         fs::create_dir_all(&part)?;
         let mut reader = BufReader::new(fs::File::open(input)?);
         let mut read = 0u64;
-        for file in &files {
-            let path = part.join(&file.path);
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let mut writer = BufWriter::new(fs::File::create(&path)?);
+        for (path, file) in &files {
+            let mut writer = BufWriter::new(create(path)?);
             for &(offset, length) in &file.extents {
                 copy(&mut reader, offset, length, &mut writer, &mut |n| {
                     read += n;
@@ -250,19 +280,145 @@ pub fn extract(input: &Path, output: &Path, progress: &mut dyn FnMut(u64)) -> Re
             )?;
             writer.flush()?;
         }
+        for (path, bytes) in extra {
+            create(path)?.write_all(bytes)?;
+        }
         progress(image.size.saturating_sub(read));
         Ok(())
     })();
     match result {
-        Ok(()) => {
-            fs::rename(&part, output)?;
-            Ok(files)
-        }
+        Ok(()) => Ok(fs::rename(&part, output)?),
         Err(e) => {
             let _ = fs::remove_dir_all(&part);
             Err(e)
         }
     }
+}
+
+/// Whether `path`, `/`-separated, names a file under any folder it is
+/// joined to, on any platform: no root, drive, `..` or backslash.
+fn is_plain(path: &str) -> bool {
+    path.split('/')
+        .all(|part| !part.is_empty() && part != "." && part != ".." && !part.contains([':', '\\']))
+}
+
+/// The secret a card's CMD56 handshake keys make, from a PSV or VCI
+/// header: a VCI header holds the 64 key bytes, at 0x10, a PSV header their
+/// SHA-256 already, at 0x0C.
+fn cart_secret(header: &[u8; HEADER]) -> [u8; 32] {
+    if &header[..4] == VCI_MAGIC {
+        Sha256::digest(&header[0x10..0x50]).into()
+    } else {
+        header[0x0C..0x2C].try_into().unwrap()
+    }
+}
+
+/// The game's klicensee, from the card's license, `rif`: AES-128-CBC
+/// decrypted under a key and IV bound to the card's secret by `bind_key`.
+fn klicensee(cart_secret: &[u8; 32], rif: &[u8], bind_key: &[u8; 16]) -> [u8; 16] {
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(bind_key).unwrap();
+    Mac::update(&mut mac, cart_secret);
+    Mac::update(&mut mac, &rif[..0x70]);
+    let bound = mac.finalize().into_bytes();
+    // the first block of the CBC decryption, its IV the MAC's second half
+    let mut block = Array::from(<[u8; 16]>::try_from(&rif[0xA0..0xB0]).unwrap());
+    Aes128::new(bound[..16].try_into().unwrap()).decrypt_block(&mut block);
+    let mut key = [0; 16];
+    for (i, byte) in key.iter_mut().enumerate() {
+        *byte = block[i] ^ bound[16 + i];
+    }
+    key
+}
+
+/// The NoNpDrm license of the game the card's license, `rif`, is for, as
+/// Vita3K writes it installing a card: a fake account's, its flags, content
+/// ID and SKU kept, its key the game's klicensee. The 16-bit fields are
+/// big-endian, the account ID as NoNpDrm stores it.
+fn work_bin(rif: &[u8], klicensee: &[u8; 16]) -> Vec<u8> {
+    let mut license = vec![0; 0x200];
+    license[0..6].copy_from_slice(&[0, 1, 0, 1, 0, 1]);
+    let flags = u16::from_be_bytes([rif[6], rif[7]]) & !0x400;
+    license[6..8].copy_from_slice(&flags.to_be_bytes());
+    license[8..0x10].copy_from_slice(&0x0123_4567_89AB_CDEFu64.to_le_bytes());
+    license[0x10..0x40].copy_from_slice(&rif[0x10..0x40]);
+    license[0x50..0x60].copy_from_slice(klicensee);
+    license[0x98..0xA0].copy_from_slice(&rif[0x98..0xA0]);
+    let sku = u32::from_be_bytes(rif[0xFC..0x100].try_into().unwrap());
+    let sku: u32 = if sku == 1 || sku == 3 { 3 } else { 0 };
+    license[0xFC..0x100].copy_from_slice(&sku.to_be_bytes());
+    license
+}
+
+/// Export a PSV or VCI dump's game as a NoNpDrm folder, `output`: the
+/// card's `app/<title ID>/` folder as it is, still encrypted, with the
+/// license `sce_sys/package/work.bin` made from the card's own and
+/// `bind_key`. Returns the title ID.
+///
+/// Written as [`extract`] writes. A dump without a header has no card keys
+/// to make the license with, and is unsupported.
+pub fn to_nonpdrm(
+    input: &Path,
+    output: &Path,
+    bind_key: &[u8; 16],
+    progress: &mut dyn FnMut(u64),
+) -> Result<String> {
+    let image = Image::open(input)?;
+    let Some(header) = &image.header else {
+        return Err(Error::Unsupported(
+            "a dump without a PSV or VCI header holds no card keys".into(),
+        ));
+    };
+    let files = files_of(&image, input)?;
+    // a card of several partitions holds its game under gro0
+    let game = |file: &File| {
+        let path = file.path.strip_prefix("gro0/").unwrap_or(&file.path);
+        Some(path.strip_prefix("app/")?.split_once('/')?.0.to_string())
+    };
+    let title_id = files
+        .iter()
+        .find_map(game)
+        .ok_or_else(|| Error::Corrupt("a card without a game".into()))?;
+    if !title_id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(Error::Corrupt(format!("a game of title ID {title_id:?}")));
+    }
+    let app = format!("app/{title_id}/");
+    let license = format!("license/app/{title_id}/");
+    fn in_dir<'a>(file: &'a File, dir: &str) -> Option<&'a str> {
+        let path = file.path.strip_prefix("gro0/").unwrap_or(&file.path);
+        path.strip_prefix(dir)
+    }
+    let rif = files
+        .iter()
+        .find(|file| in_dir(file, &license).is_some_and(|name| name.ends_with(".rif")))
+        .ok_or_else(|| Error::Corrupt(format!("a card without {title_id}'s license")))?;
+    if rif.size < 0x200 || rif.valid < 0x200 {
+        return Err(Error::Corrupt("a PS Vita license under 512 bytes".into()));
+    }
+    // a license is 512 bytes: only those are read, however long it says it is
+    let mut reader = fs::File::open(input)?;
+    let mut bytes = Vec::with_capacity(0x200);
+    for &(offset, length) in &rif.extents {
+        let want = 0x200 - bytes.len() as u64;
+        if want == 0 {
+            break;
+        }
+        reader.seek(SeekFrom::Start(offset))?;
+        (&mut reader)
+            .take(length.min(want))
+            .read_to_end(&mut bytes)?;
+    }
+    let rif = bytes
+        .get(..0x200)
+        .ok_or_else(|| Error::Corrupt("a PS Vita license cut short".into()))?;
+    let key = klicensee(&cart_secret(header), rif, bind_key);
+    let entries = files
+        .iter()
+        .filter_map(|file| Some((in_dir(file, &app)?, file)))
+        .filter(|(path, _)| *path != "sce_sys/package/work.bin")
+        .collect();
+    let extra = [("sce_sys/package/work.bin".to_string(), work_bin(rif, &key))];
+    write_tree(input, &image, entries, &extra, output, progress)?;
+    Ok(title_id)
 }
 
 /// What [`to_img`] takes off a PSV or VCI dump, which [`from_img`] puts back.
@@ -438,6 +594,27 @@ pub fn from_img(
         Err(e) => {
             let _ = fs::remove_file(&part);
             Err(e)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_plain_paths_are_written() {
+        assert!(is_plain("sce_sys/param.sfo"));
+        for path in [
+            "",
+            "/etc/passwd",
+            "a/../../b",
+            "./a",
+            "C:payload",
+            "a\\b",
+            "a//b",
+        ] {
+            assert!(!is_plain(path), "{path}");
         }
     }
 }

@@ -15,6 +15,13 @@ A VCI dump, loose or in its [ORE](#ore), exports to a PSVgameSD dump with [`expo
 It is the dump PSVgameSD itself writes of the same card, byte for byte: the PSV header is made from the VCI header's 64 card keys, and the image and what follows it are copied as they are.
 The export only goes one way, as the PSV header keeps hashes of those keys, never the keys: keep the VCI dump, and export it to PSV when you need it.
 
+### Exporting to NoNpDrm
+
+A PSVgameSD or VCI dump, loose or in its [ORE](#ore), exports to a NoNpDrm folder with [`export-roms -f NONPDRM`](commands/export-roms.md), for a console running NoNpDrm or for Vita3K.
+The folder is named after the game's title ID and holds the game's folder from the card, `app/<title ID>/`, still encrypted, with a license, `sce_sys/package/work.bin`, made as Vita3K makes it when it installs a card: from the card's own license, the card keys in the dump's header and the `vita_bind_key` of the [PS Vita keys](keys.md#ps-vita), which must be imported first.
+Copy it to `ux0:app/` on a console and refresh the LiveArea with VitaShell, or install it in Vita3K.
+A BlackFin dump or an image alone holds no card keys, and is skipped with a warning.
+
 ### Creating a DAT
 
 A card's image holds bytes unique to that card, so a dump of your own card never matches No-Intro's DATs, and No-Intro has no DAT of VCI dumps at all.

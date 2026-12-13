@@ -367,7 +367,7 @@ pub fn load_ps3_keys(path: &Path) -> Result<Vec<[u8; 16]>> {
 
 /// The `name = HEX` lines of a Switch or 3DS keys file, as nsz-rs and Azahar
 /// read them; none when `path` is not text, or holds keys of another kind.
-fn read_named_keys(path: &Path) -> Result<Vec<(String, String)>> {
+pub fn read_named_keys(path: &Path) -> Result<Vec<(String, String)>> {
     let bytes =
         std::fs::read(path).with_context(|| format!("Failed to read \"{}\"", path.display()))?;
     let Ok(text) = std::str::from_utf8(&bytes) else {

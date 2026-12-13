@@ -2784,8 +2784,10 @@ dependencies = [
 name = "psv-rs"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "clap",
  "console",
+ "hmac",
  "indicatif",
  "sha1 0.11.0",
  "sha2 0.11.3",

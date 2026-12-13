@@ -12,6 +12,7 @@ A few operations need one, which [`import-keys`](commands/import-keys.md) stores
 | Name the NSPs, NSZs and XCIs of a DAT you create | Your Switch's `prod.keys` or `title.keys` |
 | Compress a PS3 ISO to ORE without an IRD        | Its Redump `.dkey`                        |
 | Compress a PS Vita card's files to ORE decrypted | The PS Vita keys below                   |
+| Export a PS Vita card to NoNpDrm                 | `vita_bind_key`, below                   |
 
 Every key file `import-keys` writes is readable by its owner only, and importing again after new dumps only adds or updates keys.
 
@@ -61,4 +62,4 @@ PS Vita keys come from a text file of `name = hex` lines, under the names oxyROM
 | `vita_pfs_iv0`       |    16 | the PFS's ICV IV (`iv0`)                                |
 
 They are merged by name into `vita_keys.txt`, in the same format, a newer value replacing an older one, and a key of the wrong size is refused, nothing written.
-With all five, a game card's files go in its [ORE](vita.md#ore) decrypted.
+With all five, a game card's files go in its [ORE](vita.md#ore) decrypted; `vita_bind_key` alone [exports it to NoNpDrm](vita.md#exporting-to-nonpdrm).
