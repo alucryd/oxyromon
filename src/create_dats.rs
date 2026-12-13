@@ -606,9 +606,11 @@ fn languages_tag(title: &Title) -> String {
         Language::Russian => "Ru",
         Language::Korean => "Ko",
         Language::TraditionalChinese | Language::SimplifiedChinese => "Zh",
+        Language::Polish => "Pl",
+        Language::Thai => "Th",
     };
     let codes: Vec<&str> = [
-        "En", "Ja", "Fr", "De", "Es", "It", "Nl", "Pt", "Ru", "Ko", "Zh",
+        "En", "Ja", "Fr", "De", "Es", "It", "Nl", "Pt", "Ru", "Ko", "Zh", "Pl", "Th",
     ]
     .into_iter()
     .filter(|&c| title.languages.iter().any(|language| code(language) == c))

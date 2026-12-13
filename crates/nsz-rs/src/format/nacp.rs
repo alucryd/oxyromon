@@ -1,6 +1,8 @@
 //! NACP (`control.nacp`): an application's names per language, the
 //! languages it supports, its age ratings and its display version.
 
+use std::io::Read;
+
 use crate::error::{Error, Result};
 
 /// The languages of a NACP's title entries, in their order there.
@@ -22,10 +24,13 @@ pub enum Language {
     TraditionalChinese,
     SimplifiedChinese,
     BrazilianPortuguese,
+    /// Firmware 21.0.0 on; only a compressed title block has its name.
+    Polish,
+    Thai,
 }
 
 impl Language {
-    pub const ALL: [Language; 16] = [
+    pub const ALL: [Language; 18] = [
         Language::AmericanEnglish,
         Language::BritishEnglish,
         Language::Japanese,
@@ -42,6 +47,8 @@ impl Language {
         Language::TraditionalChinese,
         Language::SimplifiedChinese,
         Language::BrazilianPortuguese,
+        Language::Polish,
+        Language::Thai,
     ];
 }
 
@@ -51,6 +58,10 @@ const SUPPORTED_LANGUAGES: usize = 0x302C;
 const RATING_AGE: usize = 0x3040;
 const DISPLAY_VERSION: usize = 0x3060;
 const DISPLAY_VERSION_SIZE: usize = 0x10;
+/// 1 when the title entries are Deflate-compressed: a little-endian u16
+/// length, then raw Deflate, of up to 32 entries.
+const TITLE_COMPRESSION: usize = 0x3215;
+const TITLES_SIZE: usize = 0x3000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nacp {
@@ -107,17 +118,40 @@ fn string(bytes: &[u8]) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+/// The title entries of a compressed title block.
+fn inflate_titles(block: &[u8]) -> Result<Vec<u8>> {
+    let size = u16::from_le_bytes([block[0], block[1]]) as usize;
+    let deflated = block
+        .get(2..2 + size)
+        .ok_or_else(|| Error::Corrupt("nacp titles beyond their block".into()))?;
+    let mut titles = vec![];
+    // 32 entries at most: anything longer is not a title block
+    flate2::read::DeflateDecoder::new(deflated)
+        .take((32 * TITLE_SIZE) as u64)
+        .read_to_end(&mut titles)
+        .map_err(|e| Error::Corrupt(format!("nacp titles: {e}")))?;
+    Ok(titles)
+}
+
 impl Nacp {
     pub fn parse(buf: &[u8]) -> Result<Nacp> {
         if buf.len() < DISPLAY_VERSION + DISPLAY_VERSION_SIZE {
             return Err(Error::Corrupt("nacp too short".into()));
         }
+        let inflated;
+        let titles = match buf[TITLE_COMPRESSION] {
+            1 => {
+                inflated = inflate_titles(&buf[..TITLES_SIZE])?;
+                &inflated[..]
+            }
+            _ => &buf[..TITLES_SIZE],
+        };
         let names = Language::ALL
             .iter()
             .enumerate()
             .filter_map(|(i, &language)| {
                 let at = i * TITLE_SIZE;
-                string(&buf[at..at + NAME_SIZE]).map(|name| (language, name))
+                string(titles.get(at..at + NAME_SIZE)?).map(|name| (language, name))
             })
             .collect();
         let flags = u32::from_le_bytes(
@@ -139,5 +173,48 @@ impl Nacp {
             ratings,
             display_version: string(&buf[DISPLAY_VERSION..DISPLAY_VERSION + DISPLAY_VERSION_SIZE]),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use super::*;
+
+    #[test]
+    fn compressed_titles_are_read() {
+        let mut titles = vec![0u8; 32 * TITLE_SIZE];
+        titles[..4].copy_from_slice(b"Game");
+        titles[2 * TITLE_SIZE..2 * TITLE_SIZE + 9].copy_from_slice("ゲーム".as_bytes());
+        titles[16 * TITLE_SIZE..16 * TITLE_SIZE + 4].copy_from_slice(b"Gra!");
+        let mut encoder =
+            flate2::write::DeflateEncoder::new(vec![], flate2::Compression::default());
+        encoder.write_all(&titles).unwrap();
+        let deflated = encoder.finish().unwrap();
+
+        let mut nacp = vec![0u8; 0x4000];
+        nacp[..2].copy_from_slice(&(deflated.len() as u16).to_le_bytes());
+        nacp[2..2 + deflated.len()].copy_from_slice(&deflated);
+        nacp[TITLE_COMPRESSION] = 1;
+        nacp[SUPPORTED_LANGUAGES..SUPPORTED_LANGUAGES + 4]
+            .copy_from_slice(&(1u32 | 1 << 16 | 1 << 17).to_le_bytes());
+        let parsed = Nacp::parse(&nacp).unwrap();
+        assert_eq!(
+            parsed.names,
+            vec![
+                (Language::AmericanEnglish, "Game".to_string()),
+                (Language::Japanese, "ゲーム".to_string()),
+                (Language::Polish, "Gra!".to_string()),
+            ]
+        );
+        assert_eq!(
+            parsed.languages,
+            vec![Language::AmericanEnglish, Language::Polish, Language::Thai]
+        );
+
+        // the same bytes read as plain titles are not a name
+        nacp[TITLE_COMPRESSION] = 0;
+        assert_ne!(Nacp::parse(&nacp).unwrap().names, parsed.names);
     }
 }
