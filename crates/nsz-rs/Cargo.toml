@@ -35,6 +35,7 @@ required-features = ["cli"]
 aes = "0.9"
 sha2 = "0.11"
 crc32fast.workspace = true
+flate2.workspace = true
 hex = "0.4"
 rayon.workspace = true
 thiserror.workspace = true

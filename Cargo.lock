@@ -2308,6 +2308,7 @@ dependencies = [
  "clap",
  "console",
  "crc32fast",
+ "flate2",
  "hex",
  "indicatif",
  "rayon",

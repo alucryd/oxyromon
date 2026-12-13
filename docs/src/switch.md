@@ -31,6 +31,7 @@ Each file becomes a game named `<Name> [<title ID>]`:
 - **The title ID** follows in brackets, and is also the game's serial. The title's version number is its version.
 - **A region tag** follows the title ID, since the title itself has none and sorting needs one: the file name's, such as `(USA, Europe)`, else the regions whose boards rated the game, as [Importing the dumps](#importing-the-dumps) explains.
 - **A language tag**, such as `(En,Ja,Fr)`, follows for a game supporting several languages, which the 1G1R language ranking reads.
+- **Recent updates**, which compress their names and may add Polish (`Pl`) and Thai (`Th`), are read the same way.
 - **An update** adds `(Update) (v<version>)`, its version as the game displays it, or its version number, and takes its game's name. **A DLC** adds `(DLC)`.
 - **An XCI** is named after the game on its card, even when the card also carries an update.
 
