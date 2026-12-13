@@ -185,14 +185,13 @@ pub fn bind_key(data_directory: &Path) -> Result<[u8; 16]> {
         .iter()
         .find(|(name, _)| name == "vita_bind_key")
         .context("The imported PS Vita keys lack vita_bind_key")?;
-    let bytes: Vec<u8> = (0..hex.len())
+    let bytes: Option<Vec<u8>> = (0..hex.len())
         .step_by(2)
-        .filter_map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
+        .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
         .collect();
     bytes
-        .try_into()
-        .ok()
-        .context("The imported vita_bind_key is not 16 bytes")
+        .and_then(|bytes| bytes.try_into().ok())
+        .context("The imported vita_bind_key is not 16 bytes of hex")
 }
 
 /// The region a title ID's prefix stands for, as No-Intro names it: Sony's

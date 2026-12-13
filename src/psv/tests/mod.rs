@@ -18,6 +18,7 @@ mod test_psv_to_ore;
 mod test_sfo_title;
 mod test_title_id_region;
 mod test_vci;
+mod test_vci_to_nonpdrm;
 mod test_vci_to_ore;
 mod test_vci_to_psv;
 

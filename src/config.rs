@@ -650,9 +650,21 @@ pub async fn set_string(
     upsert_setting(connection, key, Some(value.to_string()), system_id).await;
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test's own data directory, the environment being the whole
+    /// process's: for the thread the test runs on only.
+    pub static TEST_DATA_DIRECTORY: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Where oxyromon keeps its database and the keys it imports:
 /// `OXYROMON_DATA_DIRECTORY`, or the platform's data directory.
 pub fn get_data_directory() -> Result<PathBuf> {
+    #[cfg(test)]
+    if let Some(data_directory) = TEST_DATA_DIRECTORY.with_borrow(Clone::clone) {
+        return Ok(data_directory);
+    }
     match env::var("OXYROMON_DATA_DIRECTORY") {
         Ok(data_directory) => Ok(PathBuf::from(data_directory)),
         Err(_) => Ok(dirs::data_dir()

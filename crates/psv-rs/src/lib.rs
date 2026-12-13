@@ -215,7 +215,10 @@ fn copy(
 pub fn extract(input: &Path, output: &Path, progress: &mut dyn FnMut(u64)) -> Result<Vec<File>> {
     let image = Image::open(input)?;
     let files = files_of(&image, input)?;
-    let entries = files.iter().map(|file| (file.path.clone(), file)).collect();
+    let entries = files
+        .iter()
+        .map(|file| (file.path.as_str(), file))
+        .collect();
     write_tree(input, &image, entries, &[], output, progress)?;
     Ok(files)
 }
@@ -225,7 +228,7 @@ pub fn extract(input: &Path, output: &Path, progress: &mut dyn FnMut(u64)) -> Re
 fn write_tree(
     input: &Path,
     image: &Image,
-    files: Vec<(String, &File)>,
+    files: Vec<(&str, &File)>,
     extra: &[(String, Vec<u8>)],
     output: &Path,
     progress: &mut dyn FnMut(u64),
@@ -366,10 +369,10 @@ pub fn to_nonpdrm(
         .ok_or_else(|| Error::Corrupt("a card without a game".into()))?;
     let app = format!("app/{title_id}/");
     let license = format!("license/app/{title_id}/");
-    let in_dir = |file: &File, dir: &str| {
+    fn in_dir<'a>(file: &'a File, dir: &str) -> Option<&'a str> {
         let path = file.path.strip_prefix("gro0/").unwrap_or(&file.path);
-        path.strip_prefix(dir).map(str::to_string)
-    };
+        path.strip_prefix(dir)
+    }
     let rif = files
         .iter()
         .find(|file| in_dir(file, &license).is_some_and(|name| name.ends_with(".rif")))
@@ -388,7 +391,7 @@ pub fn to_nonpdrm(
     let entries = files
         .iter()
         .filter_map(|file| Some((in_dir(file, &app)?, file)))
-        .filter(|(path, _)| path != "sce_sys/package/work.bin")
+        .filter(|(path, _)| *path != "sce_sys/package/work.bin")
         .collect();
     let extra = [("sce_sys/package/work.bin".to_string(), work_bin(rif, &key))];
     write_tree(input, &image, entries, &extra, output, progress)?;

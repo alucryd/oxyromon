@@ -1954,7 +1954,7 @@ async fn vita_dumps(
     progress_bar: &ProgressBar,
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: &HashMap<i64, Romfile>,
-    extensions: &[&str],
+    extensions: &'static [&'static str],
 ) -> Result<Vec<(Rom, PathBuf, Option<TempDir>)>> {
     let (loose, others) =
         partition_games_by_extensions(roms_by_game_id, romfiles_by_id, extensions);
@@ -1976,12 +1976,11 @@ async fn vita_dumps(
         // an ORE of any other dump is none to export: told by the name it
         // keeps, before unpacking it
         let path = common.path.clone();
-        let wanted: Vec<String> = extensions.iter().map(|e| e.to_string()).collect();
         let kept = run_blocking(progress_bar, 0, move |_| {
             ore_rs::Reader::inspect(&path).map(|reader| {
-                reader
-                    .file_name()
-                    .is_some_and(|name| wanted.iter().any(|e| has_extension(Path::new(name), e)))
+                reader.file_name().is_some_and(|name| {
+                    extensions.iter().any(|e| has_extension(Path::new(name), e))
+                })
             })
         })
         .await?;
@@ -2047,7 +2046,6 @@ async fn to_nonpdrm(
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
 ) -> Result<()> {
-    let bind_key = super::psv::bind_key(&get_data_directory()?)?;
     let dumps = vita_dumps(
         connection,
         progress_bar,
@@ -2056,6 +2054,10 @@ async fn to_nonpdrm(
         &[PSV_EXTENSION, VCI_EXTENSION],
     )
     .await?;
+    if dumps.is_empty() {
+        return Ok(());
+    }
+    let bind_key = super::psv::bind_key(&get_data_directory()?)?;
     for (rom, dump, _tmp) in dumps {
         // a BlackFin dump, a .psv too, holds no card keys
         let path = dump.clone();
