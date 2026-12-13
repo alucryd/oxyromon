@@ -7,6 +7,9 @@ From there you can browse systems, games and ROM files, see each system's comple
   <img src="https://github.com/alucryd/oxyromon/raw/master/resources/web.png" alt="the web UI" width="100%">
 </p>
 
+When you import a ROM from a URL, the server uses the same [timeouts as DAT downloads](commands/download-dats.md).
+Large ROMs can take as long as needed while data keeps arriving.
+
 The UI loads nothing from the internet, so it works offline.
 
 The page keeps itself up to date: a change shows a few seconds after it is made, whether from the web UI, MCP or the command line, and a long job such as an import refreshes it at least every 30 seconds.
