@@ -1,5 +1,5 @@
 use super::*;
-use crate::config::set_directory;
+use crate::config::{get_setting, set_directory};
 use crate::database::find_roms;
 use crate::test_support::TestEnv;
 use async_graphql::Result;
@@ -288,5 +288,50 @@ async fn test_zipped_dat_extraction_honors_tmp_directory() -> Result<()> {
         error.contains("Failed to create temp directory"),
         "the extraction failed, but not over the temp directory: {error}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_uploads_fail_when_tmp_directory_is_gone() -> Result<()> {
+    // given
+    let mut env = TestEnv::with_dat("Test System (20200721).dat").await;
+
+    // TMP_DIRECTORY set to a directory that then disappears, as when its
+    // drive is unmounted. The unusable path used to send the upload to the
+    // system directory, RAM on many machines, and overwrite the setting
+    // with it. Now the setting stays: the upload fails at the path the
+    // user chose, and works again once the drive returns.
+    let gone = env.rom_directory.join("unmounted");
+    tokio::fs::create_dir(&gone).await.unwrap();
+    set_directory(&mut env.connection, "TMP_DIRECTORY", &gone, None).await;
+    tokio::fs::remove_dir(&gone).await.unwrap();
+
+    let rom_bytes = std::fs::read(env.fixture_source("Test Game (USA, Europe).rom")).unwrap();
+
+    let matches = subcommand().get_matches_from(["server", "--port", "8015"]);
+    let pool = env.pool.clone();
+    let server = async move {
+        main(pool, &matches).await.unwrap();
+    };
+
+    let client = async move {
+        sleep(Duration::from_millis(100)).await;
+        let client = reqwest::Client::new();
+
+        let (body, ct) = multipart(&[("file", Some("Test Game (USA, Europe).rom"), &rom_bytes)]);
+        assert_eq!(post(&client, 8015, "/roms", body, ct).await, 400);
+    };
+
+    select! {
+        _ = server => {}
+        _ = client => {}
+    }
+
+    // then: the failed lookup left the setting alone.
+    let setting = get_setting(&mut env.connection, "TMP_DIRECTORY", None)
+        .await
+        .expect("TMP_DIRECTORY was no longer set");
+    assert_eq!(setting.value.unwrap(), gone.display().to_string());
+
     Ok(())
 }

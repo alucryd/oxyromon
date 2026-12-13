@@ -701,8 +701,23 @@ pub async fn get_system_rom_directory(
 }
 
 pub async fn get_tmp_directory(connection: &mut SqliteConnection) -> PathBuf {
-    match get_directory(connection, "TMP_DIRECTORY", None).await {
-        Some(tmp_directory) => tmp_directory,
+    match get_setting(connection, "TMP_DIRECTORY", None).await {
+        Some(setting) => {
+            let setting = setting.value.unwrap();
+            match get_canonicalized_path(&setting).await {
+                Ok(tmp_directory) => tmp_directory,
+                // a configured directory that went out of use, its drive
+                // unmounted or the folder deleted, does not license sending
+                // a disc-sized upload into the system directory, which is
+                // RAM on many machines: keep the setting as the user left
+                // it, so the write fails at the path they chose, and
+                // succeeds again once the drive returns
+                Err(_) => {
+                    log::warn!("\"TMP_DIRECTORY\" set to \"{setting}\" cannot be used");
+                    PathBuf::from(setting)
+                }
+            }
+        }
         None => {
             let tmp_directory = match env::var("OXYROMON_TMP_DIRECTORY") {
                 Ok(tmp_directory) => PathBuf::from(tmp_directory),
