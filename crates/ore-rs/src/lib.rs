@@ -95,6 +95,8 @@ mod video;
 #[cfg(feature = "write")]
 #[path = "vita/lib.rs"]
 mod vita;
+// A PS Vita game's files' encryption, which the reader puts back
+mod vita_pfs;
 // The Wii U disc specifics, shared with wux-rs: `src/wiiu` is a copy of the
 // wiiu crate's source, GPL-3.0-or-later, which only writing needs
 #[allow(dead_code, unused_imports)]
@@ -131,7 +133,7 @@ pub use store::{StoreStats, store_stats};
 pub use wiiu_tree::TreeEntry;
 #[cfg(feature = "write")]
 pub use writer::{
-    CARTRIDGE_PLATFORMS, FLOPPY_PLATFORMS, Options, StoreBatch, SwitchKeys, attach,
+    CARTRIDGE_PLATFORMS, FLOPPY_PLATFORMS, Options, StoreBatch, SwitchKeys, VitaKeys, attach,
     cartridge_header_matches, compress, compress_to_store, default_codec, detach, is_psn_folder,
     is_title_folder, replace_cue,
 };

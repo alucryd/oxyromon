@@ -48,6 +48,7 @@ crc32c = "0.6"
 crc32fast = { workspace = true, optional = true }
 lzma-rust2 = { workspace = true, features = ["encoder"] }
 md-5 = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 reed-solomon-erasure = { version = "6", default-features = false }
 rusty_flac.workspace = true
 serde = { version = "1", features = ["derive"] }
@@ -69,4 +70,4 @@ default = ["cli", "write"]
 cli = ["write", "dep:clap", "dep:console", "dep:indicatif"]
 # Writing OREs and stores, and what is ported from Dolphin for it, under
 # GPL-2.0-or-later; without it, ore-rs reads, and is MIT OR Apache-2.0
-write = ["dep:crc32fast", "dep:hex", "dep:md-5"]
+write = ["dep:crc32fast", "dep:hex", "dep:md-5", "dep:sha2"]

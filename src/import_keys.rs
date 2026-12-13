@@ -11,6 +11,9 @@
 //!   the same format.
 //! - The PS3's disc keys, from Redump's `.dkey` files, one hex key a line,
 //!   as every key is tried against a disc: an ISO with no IRD needs one.
+//! - The PS Vita's, `vita_*` names in `name = HEX` lines, merged by name
+//!   into a file of the same format: what decrypting a game card's files
+//!   into an ORE takes.
 
 use super::common::to_hex;
 use super::config::*;
@@ -32,13 +35,15 @@ pub const SWITCH_KEYS_FILE: &str = "switch_keys.txt";
 pub const N3DS_KEYS_FILE: &str = "3ds_keys.txt";
 /// The PS3 disc keys in the data directory, one hex key per line.
 pub const PS3_KEYS_FILE: &str = "ps3_keys.txt";
+/// The PS Vita keys in the data directory, `name = HEX` lines.
+pub const VITA_KEYS_FILE: &str = "vita_keys.txt";
 
 pub fn subcommand() -> Command {
     Command::new("import-keys")
-        .about("Import Wii, Wii U, Switch, 3DS and PS3 keys into oxyromon")
+        .about("Import Wii, Wii U, Switch, 3DS, PS3 and PS Vita keys into oxyromon")
         .arg(
             Arg::new("KEYS")
-                .help("Set the key files to import, as Cemu's keys.txt, a Wii's or a Wii U's otp.bin, BootMii's keys.bin, or the Switch's prod.keys or title.keys, or Azahar's aes_keys.txt, or Redump's PS3 .dkey files")
+                .help("Set the key files to import, as Cemu's keys.txt, a Wii's or a Wii U's otp.bin, BootMii's keys.bin, or the Switch's prod.keys or title.keys, or Azahar's aes_keys.txt, or Redump's PS3 .dkey files, or PS Vita keys as vita_* = HEX lines")
                 .required(true)
                 .num_args(1..)
                 .index(1)
@@ -91,6 +96,12 @@ fn import_keys(
         ps3_keys.extend(load_ps3_keys(&ps3_destination)?);
     }
     let ps3_before = ps3_keys.len();
+    let vita_destination = data_directory.join(VITA_KEYS_FILE);
+    let mut vita_keys: IndexMap<String, String> = IndexMap::new();
+    if vita_destination.is_file() {
+        vita_keys.extend(read_named_keys(&vita_destination)?);
+    }
+    let vita_before = vita_keys.clone();
     for path in paths {
         print_action(progress_bar, &format!("Reading \"{}\"", path.display()));
         // a .dkey is one bare hex key, as a line of Cemu's keys.txt: only its
@@ -111,6 +122,21 @@ fn import_keys(
             continue;
         }
         let found = read_named_keys(path)?;
+        // oxyromon's own names for the PS Vita's keys
+        if found.iter().any(|(name, _)| name.starts_with("vita_")) {
+            if let Some((name, _)) = found.iter().find(|(name, value)| {
+                vita_key_size(name).is_some_and(|size| value.len() != size * 2)
+            }) {
+                bail!(
+                    "Failed to read \"{}\": {} is not a {}-byte key",
+                    path.display(),
+                    name,
+                    vita_key_size(name).unwrap()
+                );
+            }
+            vita_keys.extend(found);
+            continue;
+        }
         // Azahar's names, which no prod.keys has
         if found.iter().any(|(name, _)| is_3ds_name(name)) {
             if let Some((name, _)) = found
@@ -179,9 +205,14 @@ fn import_keys(
         .filter(|(name, value)| n3ds_before.get(*name) != Some(*value))
         .count();
 
+    let vita_added = vita_keys
+        .iter()
+        .filter(|(name, value)| vita_before.get(*name) != Some(*value))
+        .count();
+
     let added = keys.len() - before;
     let ps3_added = ps3_keys.len() - ps3_before;
-    if added == 0 && switch_added == 0 && n3ds_added == 0 && ps3_added == 0 {
+    if added == 0 && switch_added == 0 && n3ds_added == 0 && ps3_added == 0 && vita_added == 0 {
         print_skip(progress_bar, "No new keys");
         return Ok(());
     }
@@ -238,7 +269,55 @@ fn import_keys(
             ),
         );
     }
+    if vita_added > 0 {
+        write_lines(
+            vita_keys
+                .iter()
+                .map(|(name, value)| format!("{} = {}", name, value)),
+            &vita_destination,
+        )
+        .with_context(|| format!("Failed to write \"{}\"", vita_destination.display()))?;
+        print_success(
+            progress_bar,
+            &format!(
+                "Imported {} new PS Vita keys, {} in all",
+                vita_added,
+                vita_keys.len()
+            ),
+        );
+        let missing: Vec<&str> = VITA_KEYS
+            .iter()
+            .map(|(name, _)| *name)
+            .filter(|name| !vita_keys.contains_key(*name))
+            .collect();
+        if !missing.is_empty() {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "PS Vita game cards are stored encrypted until {} are imported too",
+                    missing.join(", ")
+                ),
+            );
+        }
+    }
     Ok(())
+}
+
+/// The PS Vita keys a game card's files are decrypted with, and their sizes.
+const VITA_KEYS: [(&str, usize); 5] = [
+    ("vita_bind_key", 16),
+    ("vita_contract_key0", 16),
+    ("vita_pfs_hmac_key0", 20),
+    ("vita_pfs_hmac_key1", 20),
+    ("vita_pfs_iv0", 16),
+];
+
+/// The size of the PS Vita key `name`, if it is one oxyromon uses.
+fn vita_key_size(name: &str) -> Option<usize> {
+    VITA_KEYS
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map(|(_, size)| *size)
 }
 
 /// A 16-byte key, as 32 hex digits.

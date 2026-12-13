@@ -194,18 +194,21 @@ const OPTIONS: [Options; 3] = [
         codec: Codec::Zstd,
         platform: None,
         switch_keys: None,
+        vita_keys: None,
     },
     Options {
         profile: Profile::Archive,
         codec: Codec::Zstd,
         platform: None,
         switch_keys: None,
+        vita_keys: None,
     },
     Options {
         profile: Profile::Archive,
         codec: Codec::Lzma2,
         platform: None,
         switch_keys: None,
+        vita_keys: None,
     },
 ];
 
@@ -303,6 +306,7 @@ fn a_cd_guesses_its_planes_ahead() {
         codec: Codec::Zstd,
         platform: None,
         switch_keys: None,
+        vita_keys: None,
     };
     ore_rs::compress(&cue, &ore, &options, &[], &mut |_| {}).unwrap();
     let stream: Vec<u8> = files(&cue)

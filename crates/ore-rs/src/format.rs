@@ -445,7 +445,8 @@ pub struct Sidecar {
 pub struct Area {
     /// The IV of a `ctr` area, 16 bytes, the one its package header
     /// carries: the counter at offset *o* of the stored stream is this plus
-    /// *o*/16, a 128-bit big-endian integer.
+    /// *o*/16, a 128-bit big-endian integer. A `vita-pfs` area's tweak
+    /// mask, 16 bytes, which each of its sectors' IVs is XORed with.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub iv: Option<Vec<u8>>,
     /// Bytes of disc it covers.
@@ -480,7 +481,8 @@ pub struct Area {
     /// compressed (see [`super::cdtrack`]).
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub sectors: Option<Vec<u8>>,
-    /// A Wii partition's title key, or a PS3 region's disc key.
+    /// A Wii partition's title key, a PS3 region's disc key, or a PS Vita
+    /// game's data key.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub title_key: Option<Vec<u8>>,
     /// A partition's hash blocks recomputing does not give back.
@@ -561,6 +563,10 @@ pub enum AreaKind {
     /// AES-128-CTR stream: the counter at offset *o* the area's `iv` plus
     /// *o*/16, and the key its `keyreq` names, never carried.
     Ctr,
+    /// A PS Vita game's file, stored decrypted: each 32 KiB sector
+    /// AES-128-CBC under its `title_key`, the game's data key, IV the
+    /// sector's offset in the file XORed with its `iv`, the file's mask.
+    VitaPfs,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -750,6 +756,7 @@ mod canonical {
                     AreaKind::Repeat,
                     AreaKind::Ps3,
                     AreaKind::Ctr,
+                    AreaKind::VitaPfs,
                 ]
                 .into_iter()
                 .map(area)

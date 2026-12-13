@@ -32,7 +32,13 @@ The cards' files, and taking a header off or putting it back, are in [psv-rs](ht
 
 A game card's dump converts to and from [ORE](ore.md) for the BlackFinPSV and PSVgameSD DATs, and a DAT of VCI dumps named `Sony - PlayStation Vita (VCI)`, whatever its shape, header included, and comes back as it was imported.
 Its files are cut apart, so that a [store](ore.md#stores) keeps once what two dumps of a card share, and what its other copies hold alike.
-They stay encrypted, as the card holds them, so they do not compress: a test library's card took 66.9% of its image, what zstd takes it to, its zeros and the rest of its image gone.
+
+With the [PS Vita keys](keys.md#ps-vita) imported, a PSVgameSD or VCI dump's game files go in decrypted: the header holds the card's secret, which with the card's license gives the game's key.
+Each file is then a plain file inside the ORE, the game's key and the file's own carried with it, so the ORE still reads and exports as the original dump with no key at all.
+The game's data is mostly audio, archives and images compressed already, so decrypting gains little: a test library's VCI dump took 71.0% of its size, where it took 77.0% encrypted.
+`param.sfo` and `clearsign`, which the card leaves plain, and what lies outside the game's PFS, its databases, its package files, the system update and the license, stay as they are, as does every file of a BlackFin dump, which has no header to give the card's secret.
+
+Without the keys, the files stay encrypted, as the card holds them, so they do not compress: a test library's card took 66.9% of its image, what zstd takes it to, its zeros and the rest of its image gone.
 A dump with a header is never archived to `7Z` or `ZIP` from its ORE either.
 
 ## PlayStation Network

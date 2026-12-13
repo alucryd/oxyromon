@@ -25,6 +25,7 @@ use super::ps3::disc::{Crypt, Region};
 use super::ps3::pkg;
 use super::source::{Source, StoreFiles, read_exact_at};
 use super::store::{Index, NOWHERE, StoreReader, find_store, hex};
+use super::vita_pfs;
 use super::wii::{
     self, BLOCK_DATA_SIZE, BLOCK_TOTAL_SIZE, BLOCKS_PER_GROUP, BlockData, GROUP_DATA_SIZE,
     GROUP_TOTAL_SIZE, HashBlock,
@@ -79,6 +80,8 @@ struct AreaIndex {
     /// A `ctr` region's outer layer: its IV and the key its request named,
     /// resolved from the constants of the format.
     ctr: Option<Arc<pkg::Crypt>>,
+    /// A `vita-pfs` file's tweak mask.
+    mask: Option<[u8; 16]>,
     exceptions: HashMap<u64, HashBlock>,
     /// A Wii U region's encryption.
     wiiu: Option<Arc<Layers>>,
@@ -758,6 +761,10 @@ impl Reader {
                 (AreaKind::Ctr, _, _, _) => {
                     return Err(corrupt("a ctr region without its IV and key"));
                 }
+                (AreaKind::VitaPfs, Some(iv), None, _) if iv.len() == 16 => None,
+                (AreaKind::VitaPfs, _, _, _) => {
+                    return Err(corrupt("a PS Vita file without its mask of 16 bytes"));
+                }
                 (_, None, None, _) => None,
                 _ => {
                     return Err(corrupt(
@@ -770,7 +777,8 @@ impl Reader {
                 | AreaKind::CdAudio
                 | AreaKind::Wiiu
                 | AreaKind::Ps3
-                | AreaKind::Ctr => area.len,
+                | AreaKind::Ctr
+                | AreaKind::VitaPfs => area.len,
                 AreaKind::Repeat => 0,
                 AreaKind::CdData => map.as_ref().unwrap().stored_len(),
                 AreaKind::WiiPartition => {
@@ -790,11 +798,11 @@ impl Reader {
                     | AreaKind::Ctr,
                     _,
                 ) => None,
-                (AreaKind::WiiPartition | AreaKind::Ps3, Some(key)) => Some(
+                (AreaKind::WiiPartition | AreaKind::Ps3 | AreaKind::VitaPfs, Some(key)) => Some(
                     Key::try_from(key.as_slice())
                         .map_err(|_| corrupt("a title key not of 16 bytes"))?,
                 ),
-                (AreaKind::WiiPartition | AreaKind::Ps3, None) => {
+                (AreaKind::WiiPartition | AreaKind::Ps3 | AreaKind::VitaPfs, None) => {
                     return Err(corrupt("a partition without its key"));
                 }
             };
@@ -869,6 +877,10 @@ impl Reader {
                 map,
                 key,
                 ctr,
+                mask: match area.kind {
+                    AreaKind::VitaPfs => area.iv.as_deref().map(|iv| iv.try_into().unwrap()),
+                    _ => None,
+                },
                 exceptions,
                 wiiu,
                 period,
@@ -984,7 +996,7 @@ impl Reader {
     /// Read a PS3 disc's encrypted regions as they are stored, decrypted
     /// with the disc key the ORE carries, rather than encrypted back: the
     /// disc as a decrypted ISO, which an emulator reads with no key and no
-    /// AES. A disc written without its key stores its regions as served and
+    /// AES. A PS Vita card's game files read decrypted alike. A disc written without its key stores its regions as served and
     /// reads encrypted, as does every other ORE. The identity
     /// hashes are the encrypted disc's, which this view no longer matches.
     pub fn set_decrypted(&mut self, decrypted: bool) {
@@ -1451,6 +1463,7 @@ impl Reader {
                 }
                 AreaKind::CdData => self.read_sectors(index, within, &mut buf[..length])?,
                 AreaKind::Ps3 => self.read_ps3(index, within, &mut buf[..length])?,
+                AreaKind::VitaPfs => self.read_vita_pfs(index, within, &mut buf[..length])?,
                 AreaKind::Ctr => {
                     // stored decrypted, encrypted back as it is read: the
                     // counter follows from the IV and the offset, so a read
@@ -1535,6 +1548,34 @@ impl Reader {
             }],
         )
         .encrypt(first, &mut sectors);
+        let from = (within - lo) as usize;
+        buf.copy_from_slice(&sectors[from..from + buf.len()]);
+        Ok(())
+    }
+
+    /// Read a PS Vita game's file at `within`: its whole sectors from the
+    /// stored stream, encrypted back with the game's data key, or as they
+    /// are stored when the reader reads decrypted.
+    fn read_vita_pfs(&mut self, area: usize, within: u64, buf: &mut [u8]) -> Result<()> {
+        if self.decrypted {
+            return self.read_stored(area, within, buf);
+        }
+        let (len, key, mask) = {
+            let area = &self.areas[area];
+            let key = area.key.expect("a PS Vita file has its key");
+            (
+                area.len,
+                key,
+                area.mask.expect("a PS Vita file has its mask"),
+            )
+        };
+        let lo = within / vita_pfs::SECTOR * vita_pfs::SECTOR;
+        let hi = (within + buf.len() as u64)
+            .next_multiple_of(vita_pfs::SECTOR)
+            .min(len);
+        let mut sectors = vec![0; (hi - lo) as usize];
+        self.read_stored(area, lo, &mut sectors)?;
+        vita_pfs::encrypt(&key, &mask, lo / vita_pfs::SECTOR, &mut sectors);
         let from = (within - lo) as usize;
         buf.copy_from_slice(&sectors[from..from + buf.len()]);
         Ok(())
@@ -1699,7 +1740,8 @@ impl Reader {
             | AreaKind::Wiiu
             | AreaKind::Repeat
             | AreaKind::Ps3
-            | AreaKind::Ctr => 0,
+            | AreaKind::Ctr
+            | AreaKind::VitaPfs => 0,
         }
     }
 
@@ -1974,9 +2016,12 @@ impl Reader {
             .partition_point(|&i| self.areas[i].start + self.areas[i].len <= end)];
         let within = end - self.areas[index].start;
         match self.areas[index].kind {
-            AreaKind::Raw | AreaKind::CdAudio | AreaKind::Wiiu | AreaKind::Ps3 | AreaKind::Ctr => {
-                self.guess_stored(index, within, &mut seen, &mut out)
-            }
+            AreaKind::Raw
+            | AreaKind::CdAudio
+            | AreaKind::Wiiu
+            | AreaKind::Ps3
+            | AreaKind::Ctr
+            | AreaKind::VitaPfs => self.guess_stored(index, within, &mut seen, &mut out),
             AreaKind::CdData => {
                 let map = self.areas[index]
                     .map

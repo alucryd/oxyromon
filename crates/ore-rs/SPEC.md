@@ -328,7 +328,7 @@ media = {
 area = {
   len:          uint,                     ; bytes of the logical stream it covers, > 0
   ? file:       text,                     ; the file it is, or part of, §10
-  kind:         "raw" / "wii-partition" / "cd-data" / "cd-audio" / "wiiu" / "repeat" / "ps3" / "ctr",
+  kind:         "raw" / "wii-partition" / "cd-data" / "cd-audio" / "wiiu" / "repeat" / "ps3" / "ctr" / "vita-pfs",
   ? wiiu:       { ? outer: layer, ? pieces: [ { len: uint, layer: layer, offset: uint } ] },
   ? codec:      codec name,               ; what its groups were meant for, informational
   ? frame:      uint,                     ; a CD track's first sector, frames from 00:00:00
@@ -336,8 +336,8 @@ area = {
   ? period:     uint,                     ; a repeat's, §8.7
   records:      uint,                     ; the index records it takes
   ? sectors:    bytes,                    ; a CD data track's sector map, §8.4
-  ? title_key:  bytes(16),                ; a Wii partition's, decrypted, a PS3 region's disc key, or a `ctr` region's key
-  ? iv:         bytes(16),                ; a `ctr` region's counter, §8.9
+  ? title_key:  bytes(16),                ; a Wii partition's, decrypted, a PS3 region's disc key, a `ctr` region's key, or a `vita-pfs` file's data key
+  ? iv:         bytes(16),                ; a `ctr` region's counter, §8.9, or a `vita-pfs` file's mask, §8.10
   ? keyreq:     text,                     ; a `ctr` region's key by name, not carried, §8.9
   ? exceptions: [ { block: uint, hashes: bytes(1024) } ],   ; a Wii partition's, §8.5
 }
@@ -356,7 +356,8 @@ provenance = { tool: text, params: { codec: codec name, group: uint, level: uint
 input, and with what. A reader MUST NOT depend on either but to parse them;
 ore-rs's steps are `wii-decrypt`, `wii-hashes`, `gc-wii-filler-prng`, `zero`,
 `fill`, `mincdc-dedup`, `cd-sectors`, `wiiu-decrypt`, `wiiu-repeat`,
-`ps3-decrypt`, `psn-decrypt`, `vita-files` and `switch-decrypt`, each
+`ps3-decrypt`, `psn-decrypt`, `vita-files`, `vita-decrypt` and
+`switch-decrypt`, each
 with the bytes it accounts for. `identity` is §10's.
 
 ## 8. Areas and how they read
@@ -379,13 +380,15 @@ and its bytes of logical stream are made from it as its kind says:
 | `repeat` | none | the logical stream `period` bytes before (§8.7) |
 | `ps3` | `len` bytes | the stored stream encrypted sector by sector (§8.8) |
 | `ctr` | `len` bytes | the stored stream encrypted as one AES-128-CTR stream (§8.9) |
+| `vita-pfs` | `len` bytes | the stored stream encrypted sector by sector as a PS Vita game's file (§8.10) |
 
 A reader MUST refuse an area missing what its kind needs: `cd-data` its
 `sectors` and `frame`, `cd-audio` its `frame`, `wii-partition` its
 `title_key`, `wiiu` its `wiiu`, `repeat` its `period`, `ps3` its
-`title_key`, `ctr` its `iv` and one of `keyreq` and `title_key` — and one
-carrying what its kind must not: a `ctr` area carrying both `keyreq` and
-`title_key`.
+`title_key`, `ctr` its `iv` and one of `keyreq` and `title_key`,
+`vita-pfs` its `iv` and `title_key` — and one carrying what its kind must
+not: a `ctr` area carrying both `keyreq` and `title_key`, a `vita-pfs`
+area carrying `keyreq`.
 
 ### 8.1 `raw`
 
@@ -542,6 +545,21 @@ the key, the `iv` and the offset alone, so a read may start at any byte.
 What a writer without the key stores instead is `raw`, and
 `provenance.decrypt_policy` says `stored-encrypted`.
 
+### 8.10 `vita-pfs`
+
+A PS Vita game's file, as a game card's PFS encrypts it, stored
+decrypted: the area is the whole file. Its logical bytes are its stored
+stream in sectors of 32,768 bytes, the last perhaps shorter, each
+AES-128-CBC under `title_key`, the game's data key, from its own IV:
+the sector's offset in the file, a 64-bit little-endian integer in the
+IV's first 8 bytes, its last 8 zero, XORed with `iv`, the file's mask.
+A sector's last bytes short of a 16-byte block are XORed with the
+encryption under `title_key` of the ciphertext block before them, or of
+the IV in a sector shorter than a block. Both keys are the title's own,
+derived by the writer from the card's license and the user's keys, and
+the object carries them. What a writer without the keys, or without the
+card's secret, stores instead is `raw`.
+
 ## 9. Generators
 
 A `GENERATED` record names its generator with a byte, then what it takes:
@@ -624,7 +642,7 @@ holding no directory, or that another file of the same output takes.
 | 33 | `cd-mixed` | a CD with audio tracks | `cd` | `cd-data`, `cd-audio` |
 | 48 | `gd-rom` | a GD-ROM: a CD's single-density area and its high-density area | `gd-rom` | `cd-data`, `cd-audio` |
 | 64 | `dvd-2048` | a disc image of 2,048-byte sectors, or a Wii U disc's of 32 KiB | `gamecube`, `wii`, `ps2`, `ps3`, `psp`, `wiiu`, `xbox`, `xbox360` | `raw`, `wii-partition`, `wiiu`, `repeat`, `ps3` |
-| 96 | `gamecard` | a game card's dump, as its DAT lists it: a PS Vita card whole, its image, or its image behind a PSV or VCI header; a Switch card's XCI | `vita`, `switch` | `raw`, `ctr` |
+| 96 | `gamecard` | a game card's dump, as its DAT lists it: a PS Vita card whole, its image, or its image behind a PSV or VCI header; a Switch card's XCI | `vita`, `switch` | `raw`, `ctr`, `vita-pfs` |
 | 97 | `cdn-title` | an eShop title as its CDN delivers it: a Wii U NUS folder, or a Switch NSP, its CDN files in one PFS0 | `wiiu`, `switch` | `raw`, `wiiu`, `ctr` |
 | 98 | `psn-package` | a PlayStation Network entry as its CDN delivers it: a PKG, its licence beside it when there is one | `ps3` | `raw`, `ctr` |
 

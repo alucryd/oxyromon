@@ -11,6 +11,7 @@ A few operations need one, which [`import-keys`](commands/import-keys.md) stores
 | Compress an NSP holding NCAs to NSZ             | Your Switch's `prod.keys` or `title.keys` |
 | Name the NSPs, NSZs and XCIs of a DAT you create | Your Switch's `prod.keys` or `title.keys` |
 | Compress a PS3 ISO to ORE without an IRD        | Its Redump `.dkey`                        |
+| Compress a PS Vita card's files to ORE decrypted | The PS Vita keys below                   |
 
 Every key file `import-keys` writes is readable by its owner only, and importing again after new dumps only adds or updates keys.
 
@@ -46,3 +47,18 @@ Nothing uses them yet: they are there for decrypting 3DS games to come.
 PS3 disc keys come from Redump's `.dkey` files, known by their extension, into `ps3_keys.txt`, one key per line, each kept once.
 A disc's IRD gives its key already; a `.dkey` is for an ISO with none, and each key is tried against the disc, so a file's name does not matter.
 See [PlayStation 3](ps3.md#disc-keys).
+
+## PS Vita
+
+PS Vita keys come from a text file of `name = hex` lines, under the names oxyROMon gives them, after those Vita3K and psvpfstools use:
+
+| Name                 | Bytes | What it is                                              |
+| -------------------- | ----: | ------------------------------------------------------- |
+| `vita_bind_key`      |    16 | binds a game card's license to the card (`BIND_KEY`)    |
+| `vita_contract_key0` |    16 | F00D's key for a title's game data (`contract_key0`)    |
+| `vita_pfs_hmac_key0` |    20 | the PFS's tweak key (`hmac_key0`)                       |
+| `vita_pfs_hmac_key1` |    20 | the PFS's ICV key (`hmac_key1`)                         |
+| `vita_pfs_iv0`       |    16 | the PFS's ICV IV (`iv0`)                                |
+
+They are merged by name into `vita_keys.txt`, in the same format, a newer value replacing an older one, and a key of the wrong size is refused, nothing written.
+With all five, a game card's files go in its [ORE](vita.md#ore) decrypted.

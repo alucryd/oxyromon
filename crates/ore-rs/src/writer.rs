@@ -47,6 +47,11 @@ pub struct Options {
     /// with, its sections stored decrypted and their keys carried; without
     /// them, the NCAs are stored as they are.
     pub switch_keys: Option<std::sync::Arc<SwitchKeys>>,
+    /// The PS Vita keys a game card's files are decrypted with, when its
+    /// dump has a PSV or VCI header: its game files stored decrypted, the
+    /// title's data key and each file's mask carried; without them, or
+    /// without the header, its files are stored as they are.
+    pub vita_keys: Option<std::sync::Arc<VitaKeys>>,
     /// The cartridge the input is the ROM of, one of [`CARTRIDGE_PLATFORMS`],
     /// or the floppy it is the image of, one of [`FLOPPY_PLATFORMS`],
     /// when the caller knows it, as a ROM manager does from its DAT: the ROM
@@ -901,9 +906,11 @@ mod ps3_disc;
 mod psn_package;
 mod switch_dump;
 mod vita_card;
+mod vita_pfs;
 mod wiiu_disc;
 pub use psn_package::is_psn_folder;
 pub use switch_dump::SwitchKeys;
+pub use vita_pfs::VitaKeys;
 pub use wiiu_disc::is_title_folder;
 
 fn encode(
@@ -1080,7 +1087,8 @@ fn encode(
                 | AreaKind::Wiiu
                 | AreaKind::Repeat
                 | AreaKind::Ps3
-                | AreaKind::Ctr => {
+                | AreaKind::Ctr
+                | AreaKind::VitaPfs => {
                     unreachable!("a disc image's plan has no CD track, Wii U nor PS3 region")
                 }
             }

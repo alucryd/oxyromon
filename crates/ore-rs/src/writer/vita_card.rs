@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! A PS Vita game card's dump written as an ORE, as its DAT lists it: the
 //! whole card as a BlackFin dumper writes it, its image alone, or its image
-//! behind a PSV or VCI header. Nothing is decrypted: the game's files stay
-//! as the card holds them. The dump is cut by the card's exFAT, an area
+//! behind a PSV or VCI header. The dump is cut by the card's exFAT, an area
 //! for each extent of each file and one for each stretch between them, so
 //! that a file's first chunk starts with the file, as it does in the
-//! game's other copies, its NoNpDrm folder's and its package's.
+//! game's other copies, its NoNpDrm folder's and its package's. With the
+//! PS Vita keys and a header holding the card's secret, the game's files
+//! are stored decrypted, each a `vita-pfs` area; otherwise they stay as the
+//! card holds them.
 
 use std::io::{BufReader, Read};
 
+use super::vita_pfs::{Pfs, cart_secret, data_key};
 use super::*;
 use crate::vita::{card, exfat};
+use crate::vita_pfs::{self, SECTOR};
 
 /// A PSV or VCI header's size.
 const HEADER: u64 = 512;
@@ -47,6 +51,82 @@ struct Cut {
     start: u64,
     len: u64,
     file: bool,
+}
+
+/// The bytes of `file`, of the exFAT starting at `start`: its extents, then
+/// zeros past its valid bytes.
+fn read_file(iso: &mut Iso, start: u64, file: &exfat::File) -> Result<Vec<u8>> {
+    let mut bytes = vec![0; file.size as usize];
+    let mut at = 0;
+    for &(offset, len) in &file.extents {
+        let len = (len as usize).min(bytes.len() - at);
+        iso.read_at(start + offset, &mut bytes[at..at + len])?;
+        at += len;
+    }
+    Ok(bytes)
+}
+
+/// Each decrypted file's mask, by where the file starts in the dump.
+type Masks = HashMap<u64, [u8; 16]>;
+
+/// The game's data key, and each of its files' masks by where the file
+/// starts in the dump, if `header`, the dump's first 512 bytes, holds the
+/// card's secret, the card holds a game's PFS and its license, and the
+/// keys decrypt them: `files` are each exFAT's, with where it starts. A
+/// file is decrypted whole: one taking more than an extent is not, nor one
+/// the PFS leaves plain or no table of it matches.
+fn decryption(
+    iso: &mut Iso,
+    keys: &VitaKeys,
+    header: &[u8],
+    files: &[(u64, exfat::File)],
+) -> Result<Option<(Key, Masks)>> {
+    let Some(secret) = cart_secret(header) else {
+        return Ok(None);
+    };
+    let find = |path: &dyn Fn(&str) -> bool| files.iter().find(|(_, file)| path(&file.path));
+    let Some((start, files_db)) = find(&|path| {
+        path.starts_with("app/")
+            && path.ends_with("/sce_pfs/files.db")
+            && path.matches('/').count() == 3
+    }) else {
+        return Ok(None);
+    };
+    let title = &files_db.path[..files_db.path.len() - "sce_pfs/files.db".len()];
+    let license = format!("license/{title}");
+    let Some((rif_start, rif)) = find(&|path| path.starts_with(&license) && path.ends_with(".rif"))
+    else {
+        return Ok(None);
+    };
+    let Some((unicv_start, unicv_db)) = find(&|path| path == format!("{title}sce_pfs/unicv.db"))
+    else {
+        return Ok(None);
+    };
+    let key = data_key(keys, &secret, &read_file(iso, *rif_start, rif)?)?;
+    let files_db = read_file(iso, *start, files_db)?;
+    let unicv_db = read_file(iso, *unicv_start, unicv_db)?;
+    let Some(pfs) = Pfs::open(keys, key, &files_db, &unicv_db)? else {
+        return Ok(None);
+    };
+    let mut masks = HashMap::new();
+    for (start, file) in files {
+        let Some(path) = file.path.strip_prefix(title) else {
+            continue;
+        };
+        if path.starts_with("sce_pfs/")
+            || file.size == 0
+            || file.valid != file.size
+            || file.extents.len() != 1
+        {
+            continue;
+        }
+        let mut first = vec![0; file.size.min(SECTOR) as usize];
+        iso.read_at(start + file.extents[0].0, &mut first)?;
+        if let Some(mask) = pfs.mask(path, file.size, &first) {
+            masks.insert(start + file.extents[0].0, mask);
+        }
+    }
+    Ok(Some((pfs.key(), masks)))
 }
 
 /// The dump of `size` bytes cut at `bounds`, sorted, and around `extents`,
@@ -119,14 +199,22 @@ pub(super) fn encode(
         )));
     }
     let mut extents = Vec::new();
+    let mut files = Vec::new();
     let mut reader = BufReader::new(File::open(input)?);
     for partition in header.exfat_partitions() {
         let start = offset + partition.offset;
         for file in exfat::files(&mut reader, start, partition.size).map_err(card_error)? {
             extents.extend(file.extents.iter().map(|&(at, len)| (start + at, len)));
+            files.push((start, file));
         }
     }
     extents.sort_unstable();
+    let mut first = vec![0; offset as usize];
+    iso.read_at(0, &mut first)?;
+    let (key, masks) = match &options.vita_keys {
+        Some(keys) => decryption(&mut iso, keys, &first, &files)?.unwrap_or_default(),
+        None => Default::default(),
+    };
     let first_partition = header
         .partitions
         .iter()
@@ -145,9 +233,12 @@ pub(super) fn encode(
         let mut image = (offset > 0).then(Hashes::default);
         let mut areas = Vec::new();
         let mut files = 0;
+        let mut decrypted = 0;
         let mut buf = vec![0; CARD_WINDOW as usize];
         for cut in &cuts {
             let records = encoder.records;
+            // a file only from its start: a cut of it is not decrypted
+            let mask = masks.get(&cut.start).filter(|_| cut.file);
             let mut segmenter = Segmenter::without_padding(cut.start);
             let mut at = 0;
             while at < cut.len {
@@ -163,6 +254,12 @@ pub(super) fn encode(
                         image.update(&buf[start..end]);
                     }
                 }
+                // a window is whole sectors but at the file's end: no
+                // check is needed, decrypting and encrypting back being
+                // one cipher's two ways
+                if let Some(mask) = mask {
+                    vita_pfs::decrypt(&key, mask, at / SECTOR, buf);
+                }
                 segmenter.feed(buf, at, None, &mut |run| encoder.push(run));
                 encoder.flush(false)?;
                 progress(length as u64);
@@ -172,18 +269,24 @@ pub(super) fn encode(
             if cut.file {
                 files += cut.len;
             }
+            if mask.is_some() {
+                decrypted += cut.len;
+            }
             areas.push(Area {
-                iv: None,
+                iv: mask.map(|mask| mask.to_vec()),
                 len: cut.len,
                 // the dump comes back under its name, a .psv, .vci or .img
                 file: Some(name.clone()),
-                kind: AreaKind::Raw,
+                kind: match mask {
+                    Some(_) => AreaKind::VitaPfs,
+                    None => AreaKind::Raw,
+                },
                 frame: None,
                 start: cut.start,
                 keyreq: None,
                 records: encoder.records - records,
                 sectors: None,
-                title_key: None,
+                title_key: mask.map(|_| key.to_vec()),
                 codec: None,
                 exceptions: Vec::new(),
                 wiiu: None,
@@ -215,6 +318,14 @@ pub(super) fn encode(
         if let Some(image) = image {
             identity.extend(views("image", image));
         }
+        let mut ledger = vec![step("vita-files", Some(files))];
+        let mut provenance = placeholder_provenance(options.codec);
+        if decrypted > 0 {
+            ledger.push(step("vita-decrypt", Some(decrypted)));
+            provenance.decrypt_policy = Some(DecryptPolicy::StoredDecrypted);
+        }
+        ledger.push(step("zero", Some(encoder.zeros)));
+        ledger.push(step("mincdc-dedup", Some(encoder.deduped)));
         let meta = Meta {
             media: Media {
                 cue: None,
@@ -226,13 +337,9 @@ pub(super) fn encode(
                 platform: "vita".into(),
             },
             store: None,
-            ledger: vec![
-                step("vita-files", Some(files)),
-                step("zero", Some(encoder.zeros)),
-                step("mincdc-dedup", Some(encoder.deduped)),
-            ],
+            ledger,
             identity,
-            provenance: placeholder_provenance(options.codec),
+            provenance,
         };
         Ok(Stats {
             input_size: size,

@@ -106,6 +106,12 @@ fn cli() -> Command {
                 .help("Switch keys: a prod.keys, and the title.keys beside it if there is one")
                 .value_parser(value_parser!(PathBuf)),
         )
+        .arg(
+            Arg::new("vita-keys")
+                .long("vita-keys")
+                .help("PS Vita keys, as name = hex lines, to store a game card's files decrypted")
+                .value_parser(value_parser!(PathBuf)),
+        )
 }
 
 fn main() -> ExitCode {
@@ -227,6 +233,10 @@ fn convert(
             keys.load_title_keys(&title_keys).map_err(failed)?;
         }
         options.switch_keys = Some(std::sync::Arc::new(keys));
+    }
+    if let Some(path) = matches.get_one::<PathBuf>("vita-keys") {
+        let keys = ore_rs::VitaKeys::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        options.vita_keys = Some(std::sync::Arc::new(keys));
     }
     // A folder's name may hold a dot, which is not an extension
     let output = match title {
@@ -373,6 +383,7 @@ fn options(matches: &ArgMatches, input: &Path) -> Options {
         },
         platform,
         switch_keys: None,
+        vita_keys: None,
     }
 }
 

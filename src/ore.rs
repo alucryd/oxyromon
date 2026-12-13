@@ -662,6 +662,33 @@ pub fn cartridge_platform(system: &System) -> Option<&'static str> {
     })
 }
 
+/// The PS Vita keys a game card's files are decrypted with, imported by
+/// import-keys, or `None`, told why, without them all: its files then go in
+/// encrypted.
+fn load_vita_keys(progress_bar: &ProgressBar) -> Option<Arc<ore_rs::VitaKeys>> {
+    let path = match get_data_directory() {
+        Ok(directory) => directory.join(super::import_keys::VITA_KEYS_FILE),
+        Err(_) => return None,
+    };
+    if !path.is_file() {
+        print_warning(
+            progress_bar,
+            "No PS Vita keys imported, its files go in encrypted",
+        );
+        return None;
+    }
+    match ore_rs::VitaKeys::load(&path) {
+        Ok(keys) => Some(Arc::new(keys)),
+        Err(error) => {
+            print_warning(
+                progress_bar,
+                &format!("Failed to read the PS Vita keys, its files go in encrypted: {error}"),
+            );
+            None
+        }
+    }
+}
+
 /// Compress `source`, an ISO, a ROM or a cue sheet, into `destination_directory`,
 /// `size` the input bytes the progress bar counts; into `sink`'s store when
 /// there is one, the ORE landing once the sink is committed.
@@ -731,6 +758,14 @@ async fn compress(
                     None
                 }
             },
+            false => None,
+        },
+        // a BlackFin dump has no header, and so no card secret: its files
+        // stay encrypted, keys or not
+        vita_keys: match super::wux::has_extension(source, PSV_EXTENSION)
+            || super::wux::has_extension(source, VCI_EXTENSION)
+        {
+            true => load_vita_keys(progress_bar),
             false => None,
         },
     };

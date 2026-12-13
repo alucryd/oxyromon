@@ -863,6 +863,7 @@ mod write {
             codec: Codec::Lzma2,
             platform: Some("nes"),
             switch_keys: None,
+            vita_keys: None,
         };
         v.compress(&input, "rom-lzma2.ore", &nes, &[]);
         v.ok(
