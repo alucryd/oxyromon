@@ -10,7 +10,7 @@ async fn test() {
     let dump_bytes = vita::vci(&card.img, 4096);
     let dump = stage(&env, "dump.vci", &dump_bytes);
     import_check_and_sort(&mut env, &dump, &dump_bytes).await;
-    with_bind_key(&env);
+    data_directory(&env, true);
     let exported = env.tmp_directory.join("exported");
     std::fs::create_dir(&exported).unwrap();
     let app = exported.join(TITLE_ID);
@@ -36,7 +36,8 @@ async fn test() {
 
 #[tokio::test]
 async fn a_blackfin_dump_is_skipped() {
-    // given a BlackFin dump, which holds no card keys, imported
+    // given a BlackFin dump, which holds no card keys, imported, and no
+    // keys imported
     let mut env = TestEnv::new().await;
     let dump_bytes = vita::blackfin(&game_card().img);
     setup(
@@ -48,7 +49,26 @@ async fn a_blackfin_dump_is_skipped() {
     .await;
     let dump = stage(&env, "dump.psv", &dump_bytes);
     import_check_and_sort(&mut env, &dump, &dump_bytes).await;
-    with_bind_key(&env);
+    data_directory(&env, false);
+    let exported = env.tmp_directory.join("exported");
+    std::fs::create_dir(&exported).unwrap();
+
+    // when it is exported to NoNpDrm
+    export(&mut env, &exported).await;
+
+    // then nothing is written, and the export does not fail
+    assert_eq!(std::fs::read_dir(&exported).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn an_image_alone_is_skipped() {
+    // given a card's image alone, imported, and no keys imported
+    let mut env = TestEnv::new().await;
+    let img = game_card().img;
+    setup(&mut env, "Sony - PlayStation Vita (PSVgameSD)", "img", &img).await;
+    let dump = stage(&env, "dump.img", &img);
+    import_check_and_sort(&mut env, &dump, &img).await;
+    data_directory(&env, false);
     let exported = env.tmp_directory.join("exported");
     std::fs::create_dir(&exported).unwrap();
 
@@ -77,15 +97,18 @@ fn game_card() -> vita::Card {
     ])
 }
 
-/// A made-up bind key imported into a data directory of the test's own.
-fn with_bind_key(env: &TestEnv) {
+/// A data directory of the test's own, a made-up bind key imported into
+/// it if `key`.
+fn data_directory(env: &TestEnv, key: bool) {
     let data_directory = env.tmp_directory.join("data");
     std::fs::create_dir(&data_directory).unwrap();
-    std::fs::write(
-        data_directory.join(crate::import_keys::VITA_KEYS_FILE),
-        format!("vita_bind_key = {}\n", "0A".repeat(16)),
-    )
-    .unwrap();
+    if key {
+        std::fs::write(
+            data_directory.join(crate::import_keys::VITA_KEYS_FILE),
+            format!("vita_bind_key = {}\n", "0A".repeat(16)),
+        )
+        .unwrap();
+    }
     crate::config::TEST_DATA_DIRECTORY.set(Some(data_directory));
 }
 

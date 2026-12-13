@@ -239,6 +239,10 @@ fn write_tree(
             format!("{} already exists", output.display()),
         )));
     }
+    // what the card names a file may only name one under the output
+    if let Some((path, _)) = files.iter().find(|(path, _)| !is_plain(path)) {
+        return Err(Error::Corrupt(format!("a file named {path:?}")));
+    }
     let part = part(output);
     if part.exists() {
         // a stale run's leftovers go, but never with the dump read from them
@@ -289,6 +293,13 @@ fn write_tree(
             Err(e)
         }
     }
+}
+
+/// Whether `path`, `/`-separated, names a file under any folder it is
+/// joined to, on any platform: no root, drive, `..` or backslash.
+fn is_plain(path: &str) -> bool {
+    path.split('/')
+        .all(|part| !part.is_empty() && part != "." && part != ".." && !part.contains([':', '\\']))
 }
 
 /// The secret a card's CMD56 handshake keys make, from a PSV or VCI
@@ -367,6 +378,9 @@ pub fn to_nonpdrm(
         .iter()
         .find_map(game)
         .ok_or_else(|| Error::Corrupt("a card without a game".into()))?;
+    if !title_id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(Error::Corrupt(format!("a game of title ID {title_id:?}")));
+    }
     let app = format!("app/{title_id}/");
     let license = format!("license/app/{title_id}/");
     fn in_dir<'a>(file: &'a File, dir: &str) -> Option<&'a str> {
@@ -380,13 +394,22 @@ pub fn to_nonpdrm(
     if rif.size < 0x200 || rif.valid < 0x200 {
         return Err(Error::Corrupt("a PS Vita license under 512 bytes".into()));
     }
+    // a license is 512 bytes: only those are read, however long it says it is
     let mut reader = fs::File::open(input)?;
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(0x200);
     for &(offset, length) in &rif.extents {
+        let want = 0x200 - bytes.len() as u64;
+        if want == 0 {
+            break;
+        }
         reader.seek(SeekFrom::Start(offset))?;
-        (&mut reader).take(length).read_to_end(&mut bytes)?;
+        (&mut reader)
+            .take(length.min(want))
+            .read_to_end(&mut bytes)?;
     }
-    let rif = &bytes[..0x200];
+    let rif = bytes
+        .get(..0x200)
+        .ok_or_else(|| Error::Corrupt("a PS Vita license cut short".into()))?;
     let key = klicensee(&cart_secret(header), rif, bind_key);
     let entries = files
         .iter()
@@ -571,6 +594,27 @@ pub fn from_img(
         Err(e) => {
             let _ = fs::remove_file(&part);
             Err(e)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_plain_paths_are_written() {
+        assert!(is_plain("sce_sys/param.sfo"));
+        for path in [
+            "",
+            "/etc/passwd",
+            "a/../../b",
+            "./a",
+            "C:payload",
+            "a\\b",
+            "a//b",
+        ] {
+            assert!(!is_plain(path), "{path}");
         }
     }
 }

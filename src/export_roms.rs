@@ -1948,14 +1948,15 @@ async fn to_ore(
 }
 
 /// The dumps of `extensions` among the games, loose or in their ORE, each
-/// with the temporary directory an ORE is unpacked in.
+/// with the name of the file it is or the ORE keeps: an ORE of any other
+/// dump is none to export, told by that name before it is unpacked.
 async fn vita_dumps(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: &HashMap<i64, Romfile>,
     extensions: &'static [&'static str],
-) -> Result<Vec<(Rom, PathBuf, Option<TempDir>)>> {
+) -> Result<Vec<(Rom, CommonRomfile, PathBuf)>> {
     let (loose, others) =
         partition_games_by_extensions(roms_by_game_id, romfiles_by_id, extensions);
     let (ores, others) = partition_games_by_extensions(others, romfiles_by_id, &[ORE_EXTENSION]);
@@ -1970,33 +1971,44 @@ async fn vita_dumps(
             .as_common(connection)
             .await?;
         if !has_extension(&common.path, ORE_EXTENSION) {
-            dumps.push((rom, common.path, None));
+            let name = common.path.clone();
+            dumps.push((rom, common, name));
             continue;
         }
-        // an ORE of any other dump is none to export: told by the name it
-        // keeps, before unpacking it
         let path = common.path.clone();
         let kept = run_blocking(progress_bar, 0, move |_| {
-            ore_rs::Reader::inspect(&path).map(|reader| {
-                reader.file_name().is_some_and(|name| {
-                    extensions.iter().any(|e| has_extension(Path::new(name), e))
-                })
-            })
+            ore_rs::Reader::inspect(&path).map(|reader| reader.file_name().map(PathBuf::from))
         })
         .await?;
-        if !kept {
-            continue;
-        }
-        let tmp_directory = create_tmp_directory(connection).await?;
-        let dump = common
-            .as_ore()?
-            .to_rom(progress_bar, &tmp_directory.path(), &rom.name)
-            .await?;
-        if extensions.iter().any(|e| has_extension(&dump.path, e)) {
-            dumps.push((rom, dump.path, Some(tmp_directory)));
+        if let Some(name) = kept.filter(|name| extensions.iter().any(|e| has_extension(name, e))) {
+            dumps.push((rom, common, name));
         }
     }
     Ok(dumps)
+}
+
+/// `common`, one of [`vita_dumps`], as a dump on disk: itself, or the dump
+/// its ORE holds unpacked into a temporary directory, which goes when
+/// dropped. None if the ORE holds a dump of none of `extensions`.
+async fn vita_dump(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    rom: &Rom,
+    common: CommonRomfile,
+    extensions: &[&str],
+) -> Result<Option<(PathBuf, Option<TempDir>)>> {
+    if !has_extension(&common.path, ORE_EXTENSION) {
+        return Ok(Some((common.path, None)));
+    }
+    let tmp_directory = create_tmp_directory(connection).await?;
+    let dump = common
+        .as_ore()?
+        .to_rom(progress_bar, &tmp_directory.path(), &rom.name)
+        .await?;
+    Ok(extensions
+        .iter()
+        .any(|e| has_extension(&dump.path, e))
+        .then_some((dump.path, Some(tmp_directory))))
 }
 
 /// Export PS Vita VCI dumps, loose or in their ORE, as PSVgameSD dumps: one
@@ -2008,15 +2020,22 @@ async fn to_psv(
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
 ) -> Result<()> {
+    const EXTENSIONS: &[&str] = &[VCI_EXTENSION];
     let dumps = vita_dumps(
         connection,
         progress_bar,
         roms_by_game_id,
         &romfiles_by_id,
-        &[VCI_EXTENSION],
+        EXTENSIONS,
     )
     .await?;
-    for (rom, vci, _tmp) in dumps {
+    for (rom, common, _) in dumps {
+        // one card unpacked at a time
+        let Some((vci, _tmp)) =
+            vita_dump(connection, progress_bar, &rom, common, EXTENSIONS).await?
+        else {
+            continue;
+        };
         let destination =
             destination_directory.join(Path::new(&rom.name).with_extension(PSV_EXTENSION));
         print_action(
@@ -2038,7 +2057,8 @@ async fn to_psv(
 
 /// Export PS Vita PSV and VCI dumps, loose or in their ORE, as NoNpDrm
 /// folders named after their title ID: the game's folder as the card holds
-/// it, with a license made from the card's and the imported bind key.
+/// it, with a license made from the card's and the imported bind key. A
+/// BlackFin dump or an image alone holds no card keys, and is skipped.
 async fn to_nonpdrm(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -2046,34 +2066,57 @@ async fn to_nonpdrm(
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
 ) -> Result<()> {
+    const EXTENSIONS: &[&str] = &[IMG_EXTENSION, PSV_EXTENSION, VCI_EXTENSION];
     let dumps = vita_dumps(
         connection,
         progress_bar,
         roms_by_game_id,
         &romfiles_by_id,
-        &[PSV_EXTENSION, VCI_EXTENSION],
+        EXTENSIONS,
     )
     .await?;
-    if dumps.is_empty() {
-        return Ok(());
-    }
-    let bind_key = super::psv::bind_key(&get_data_directory()?)?;
-    for (rom, dump, _tmp) in dumps {
+    let no_keys = |rom: &Rom| {
+        print_warning(
+            progress_bar,
+            &format!("\"{}\" holds no card keys or no game", rom.name),
+        )
+    };
+    // read once a card needs it
+    let mut bind_key = None;
+    for (rom, common, name) in dumps {
+        if has_extension(&name, IMG_EXTENSION) {
+            no_keys(&rom);
+            continue;
+        }
+        // one card unpacked at a time
+        let Some((dump, _tmp)) =
+            vita_dump(connection, progress_bar, &rom, common, EXTENSIONS).await?
+        else {
+            continue;
+        };
         // a BlackFin dump, a .psv too, holds no card keys
         let path = dump.clone();
-        let title_id = tokio::task::spawn_blocking(move || -> psv_rs::Result<Option<String>> {
-            match psv_rs::Image::open(&path)?.header {
-                Some(_) => Ok(super::psv::title(&path)?.0),
-                None => Ok(None),
-            }
-        })
-        .await??;
-        let Some(title_id) = title_id else {
-            print_warning(
-                progress_bar,
-                &format!("\"{}\" holds no card keys or no game", rom.name),
-            );
+        let title_id = run_blocking(
+            progress_bar,
+            0,
+            move |_| -> psv_rs::Result<Option<String>> {
+                match psv_rs::Image::open(&path)?.header {
+                    Some(_) => Ok(super::psv::title(&path)?.0),
+                    None => Ok(None),
+                }
+            },
+        )
+        .await?;
+        // a title ID names the folder: nothing else may
+        let Some(title_id) =
+            title_id.filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()))
+        else {
+            no_keys(&rom);
             continue;
+        };
+        let bind_key = match bind_key {
+            Some(key) => key,
+            None => *bind_key.insert(super::psv::bind_key(&get_data_directory()?)?),
         };
         let destination = destination_directory.join(&title_id);
         print_action(
