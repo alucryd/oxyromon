@@ -126,10 +126,7 @@ async fn serve_asset(Path(path): Path<String>) -> Response<Body> {
             .header(header::CONTENT_TYPE, file.metadata.mimetype())
             .body(Body::from(file.data.to_vec()))
             .unwrap(),
-        None => Response::builder()
-            .status(StatusCode::NOT_FOUND)
-            .body(Body::from(vec![]))
-            .unwrap(),
+        None => not_found(),
     }
 }
 
@@ -550,6 +547,13 @@ fn bad_request(message: String) -> Response<Body> {
         .unwrap()
 }
 
+fn not_found() -> Response<Body> {
+    Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .body(Body::empty())
+        .unwrap()
+}
+
 /// Import an uploaded PlayStation 3 IRD against a given system.
 async fn upload_ird(State(state): State<AppState>, mut multipart: Multipart) -> Response<Body> {
     let mut upload = None;
@@ -849,23 +853,13 @@ async fn download_romfile(Path(id): Path<i64>, State(state): State<AppState>) ->
     // a stale page can still link to a romfile a purge has since removed
     let romfile = match find_romfile_by_id_opt(&mut connection, id).await {
         Some(romfile) => romfile,
-        None => {
-            return Response::builder()
-                .status(StatusCode::NOT_FOUND)
-                .body(Body::empty())
-                .unwrap();
-        }
+        None => return not_found(),
     };
     let file_path = resolve_romfile_path(&mut connection, romfile.system_id, &romfile.path).await;
 
     let file = match tokio::fs::File::open(&file_path).await {
         Ok(f) => f,
-        Err(_) => {
-            return Response::builder()
-                .status(StatusCode::NOT_FOUND)
-                .body(Body::empty())
-                .unwrap();
-        }
+        Err(_) => return not_found(),
     };
 
     let filename = file_path
