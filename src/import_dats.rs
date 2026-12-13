@@ -1484,10 +1484,10 @@ pub async fn process_dat_upload(
         .is_some_and(|ext| ext.eq_ignore_ascii_case(ZIP_EXTENSION));
 
     if is_zip {
-        let tmp_dir = match tempfile::TempDir::new() {
+        let tmp_dir = match create_tmp_directory(connection).await {
             Ok(d) => d,
             Err(e) => {
-                results.push(Err(anyhow!(e).context("Failed to create temp directory")));
+                results.push(Err(e));
                 return results;
             }
         };
