@@ -228,33 +228,17 @@ pub async fn get_system_directory(
     connection: &mut SqliteConnection,
     system: &System,
 ) -> Result<PathBuf> {
-    let system_name = match &system.custom_name {
-        Some(custom_name) => {
-            if get_bool(connection, "GROUP_SUBSYSTEMS", Some(system.id)).await {
-                SYSTEM_NAME_REGEX
-                    .captures(custom_name)
-                    .unwrap()
-                    .get(2)
-                    .unwrap()
-                    .as_str()
-                    .to_owned()
-            } else {
-                custom_name.to_owned()
-            }
-        }
-        None => {
-            if get_bool(connection, "GROUP_SUBSYSTEMS", Some(system.id)).await {
-                SYSTEM_NAME_REGEX
-                    .captures(&system.name)
-                    .unwrap()
-                    .get(2)
-                    .unwrap()
-                    .as_str()
-                    .to_owned()
-            } else {
-                system.name.trim().to_owned()
-            }
-        }
+    let (name, ungrouped_name) = match &system.custom_name {
+        Some(custom_name) => (custom_name.as_str(), custom_name.as_str()),
+        None => (system.name.as_str(), system.name.trim()),
+    };
+    let system_name = if get_bool(connection, "GROUP_SUBSYSTEMS", Some(system.id)).await {
+        // a name the pattern cannot split, such as "Foo(Bar)", stays ungrouped
+        SYSTEM_NAME_REGEX
+            .captures(name)
+            .map_or(ungrouped_name, |captures| captures.get(2).unwrap().as_str())
+    } else {
+        ungrouped_name
     };
     let system_directory = get_system_rom_directory(connection, Some(system.id))
         .await
@@ -323,8 +307,8 @@ pub async fn get_trash_path(
     Ok(trash_path)
 }
 
-/// The directories never removed when a purge or an import empties them: the ROM
-/// directory, every system directory and every trash directory.
+/// The directories kept even when empty: the ROM directory, every system
+/// directory and every trash directory.
 pub async fn get_kept_directories(connection: &mut SqliteConnection) -> Result<HashSet<PathBuf>> {
     let mut kept_directories = HashSet::from([
         get_rom_directory(connection).await,
@@ -337,9 +321,9 @@ pub async fn get_kept_directories(connection: &mut SqliteConnection) -> Result<H
     Ok(kept_directories)
 }
 
-/// Deletes the directories a purge or an import left empty, walking up from
-/// `directory` like sort-roms does after a move, until a kept or non-empty
-/// directory. Directories that no longer exist are walked past.
+/// Deletes empty directories below a kept directory, walking up from
+/// `directory` until a kept or non-empty directory. Directories that no
+/// longer exist are walked past.
 pub async fn remove_empty_directories(
     directory: &Path,
     kept_directories: &HashSet<PathBuf>,
