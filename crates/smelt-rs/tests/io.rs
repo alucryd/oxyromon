@@ -335,6 +335,8 @@ fn read_back_pausing(
     if backwards {
         starts.reverse();
     }
+    // a pause past the last read would silently never run
+    assert!(reads == usize::MAX || reads < starts.len());
     for (i, at) in starts.into_iter().enumerate() {
         if i == reads {
             pause();
