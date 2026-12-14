@@ -28,6 +28,8 @@ mod test_patch_bps_for_headerless_rom;
 mod test_patch_bps_to_original;
 mod test_patch_chain_to_zip;
 mod test_patch_chd_to_original;
+mod test_patch_failed_track_leaves_no_disc;
+mod test_patch_then_strip_header;
 mod test_patch_unsupported_format_bails;
 mod test_patch_wrong_source_skips_game;
 mod test_patch_xdelta_to_sevenzip;

@@ -249,13 +249,18 @@ pub async fn main(
         let (roms_by_game_id, games_by_id, romfiles_by_id) =
             load_rom_data(connection, games, false).await;
 
-        let patching = match patch {
-            true => Some(Patching {
-                patches: load_patches(connection, &roms_by_game_id).await?,
+        let patches = match patch {
+            true => load_patches(connection, &roms_by_game_id).await?,
+            false => HashMap::new(),
+        };
+        // without any patch, the export is the one it would be without --patch
+        let patching = match patches.is_empty() {
+            true => None,
+            false => Some(Patching {
+                patches,
                 header: system_header,
                 tmp_directory: create_tmp_directory(connection).await?,
             }),
-            false => None,
         };
 
         match format.as_str() {
@@ -599,7 +604,9 @@ async fn apply_patch(
 }
 
 /// Applies `rom`'s patches to `source` in turn, each to the previous one's
-/// output, as RetroArch does with `.ips`, `.ips1`, `.ips2`. Returns the
+/// output, as RetroArch does with `.ips`, `.ips1`, `.ips2`. Only the first
+/// patch sees the ROM as stored, so only it is retried without the header
+/// when it is a BPS made for the headerless ROM. Returns the
 /// patched file, in the patching tmp directory, or `None` when `rom` has no
 /// patches.
 async fn apply_patches(
@@ -708,7 +715,9 @@ async fn write_rom(
 
 /// Applies `rom`'s patches, if any, to the exported file `path` in place.
 /// False when one failed, which is reported, after removing `path`: no
-/// unpatched file is left under a patched ROM's name.
+/// unpatched file is left under a patched ROM's name. Every caller checks
+/// it, as whatever refers to `path` (a cue sheet, an archive, the export's
+/// collision check) must then go too.
 async fn patch_file(
     progress_bar: &ProgressBar,
     path: &Path,
@@ -3130,16 +3139,20 @@ async fn to_original(
                     rom,
                     roms.len(),
                 )?;
-                export_stripped_original(
+                let destination = destination_directory.join(&rom.name);
+                if !export_stripped_original(
                     progress_bar,
                     &extracted_path,
-                    &destination_directory.join(&rom.name),
+                    &destination,
                     header_spec,
                     patching,
                     rom,
                     &managed_paths,
                 )
-                .await?;
+                .await?
+                {
+                    exported.remove(&destination);
+                }
             }
         } else {
             ore_to_files(progress_bar, &ore, roms, destination_directory).await?;
@@ -3210,7 +3223,7 @@ async fn to_original(
             .await?;
             let target_path = destination_directory.join(&rom.name);
             if staged {
-                export_stripped_original(
+                if !export_stripped_original(
                     progress_bar,
                     &extracted.path,
                     &target_path,
@@ -3219,7 +3232,10 @@ async fn to_original(
                     rom,
                     &managed_paths,
                 )
-                .await?;
+                .await?
+                {
+                    exported.remove(&target_path);
+                }
                 extracted.delete(progress_bar, true).await?;
             } else {
                 extracted.rename(progress_bar, &target_path, true).await?;
@@ -3307,13 +3323,22 @@ async fn to_original(
                         false,
                     )
                     .await?;
-                patch_files(
+                if !patch_files(
                     progress_bar,
                     &cue_bin_romfile.bin_romfiles,
                     &bin_roms,
                     patching,
                 )
-                .await?;
+                .await?
+                {
+                    // a disc missing a track is no disc: none of it is left,
+                    // its sheet not copied over the tracks
+                    for bin_romfile in &cue_bin_romfile.bin_romfiles {
+                        std::fs::remove_file(&bin_romfile.path).ok();
+                    }
+                    exported.retain(|_, source| source != &romfile.path);
+                    continue;
+                }
                 cue_bin_romfile
                     .cue_romfile
                     .copy(progress_bar, &destination_directory, false)
@@ -3331,7 +3356,9 @@ async fn to_original(
                     .to_iso(progress_bar, destination_directory)
                     .await?
                     .romfile;
-                patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await?;
+                if !patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await? {
+                    exported.remove(&romfile.path);
+                }
             }
             ChdType::Hd => {
                 remember_exported(
@@ -3345,7 +3372,9 @@ async fn to_original(
                     .to_rdsk(progress_bar, destination_directory)
                     .await?
                     .romfile;
-                patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await?;
+                if !patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await? {
+                    exported.remove(&romfile.path);
+                }
             }
             ChdType::Ld => {
                 remember_exported(
@@ -3359,7 +3388,9 @@ async fn to_original(
                     .to_riff(progress_bar, destination_directory)
                     .await?
                     .romfile;
-                patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await?;
+                if !patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await? {
+                    exported.remove(&romfile.path);
+                }
             }
         }
     }
@@ -3385,7 +3416,9 @@ async fn to_original(
             .to_iso(progress_bar, destination_directory)
             .await?
             .romfile;
-        patch_file(progress_bar, &romfile.path, rom, patching).await?;
+        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+            exported.remove(&romfile.path);
+        }
     }
 
     // export NSZs
@@ -3408,7 +3441,9 @@ async fn to_original(
             .to_nsp(progress_bar, destination_directory)
             .await?
             .romfile;
-        patch_file(progress_bar, &romfile.path, rom, patching).await?;
+        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+            exported.remove(&romfile.path);
+        }
     }
 
     // export RVZs
@@ -3431,7 +3466,9 @@ async fn to_original(
             .to_iso(progress_bar, destination_directory)
             .await?
             .romfile;
-        patch_file(progress_bar, &romfile.path, rom, patching).await?;
+        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+            exported.remove(&romfile.path);
+        }
     }
 
     // export WUXs and WUAs, to the WUD named as the DAT names it
@@ -3449,7 +3486,9 @@ async fn to_original(
         let romfile = disc_to_wud(progress_bar, source, &destination_directory.join(&rom.name))
             .await?
             .romfile;
-        patch_file(progress_bar, &romfile.path, rom, patching).await?;
+        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+            exported.remove(&romfile.path);
+        }
     }
 
     // export ZSOs
@@ -3473,7 +3512,9 @@ async fn to_original(
             .to_iso(progress_bar, destination_directory)
             .await?
             .romfile;
-        patch_file(progress_bar, &romfile.path, rom, patching).await?;
+        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+            exported.remove(&romfile.path);
+        }
     }
 
     // export others
@@ -3500,7 +3541,7 @@ async fn to_original(
             // games of a like name would overwrite each other
             remember_exported(&mut exported, target_path.clone(), &romfile.path)?;
             if staged {
-                export_stripped_original(
+                if !export_stripped_original(
                     progress_bar,
                     &path,
                     &target_path,
@@ -3509,7 +3550,10 @@ async fn to_original(
                     &rom,
                     &managed_paths,
                 )
-                .await?;
+                .await?
+                {
+                    exported.remove(&target_path);
+                }
             } else {
                 copy_file(progress_bar, &path, &target_path, false).await?;
             }

@@ -9,7 +9,7 @@ async fn test() {
     let bps = env.fixture(BPS).await;
     import_patch(&mut env, rom_id, &bps).await;
     // stored as .ips1, the second in the chain
-    let ips = write_ips(&env.tmp_directory, "second.ips", 0xAA);
+    let ips = write_ips(&env.tmp_directory, "second.ips", 0, 0xAA);
     import_patch(&mut env, rom_id, &ips).await;
 
     let destination = export(&mut env, &system, "ZIP", "destination").await;

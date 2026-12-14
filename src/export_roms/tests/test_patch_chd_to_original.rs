@@ -8,7 +8,7 @@ async fn test() {
     env.import_roms(&[&chd]).await;
     let system = env.system().await;
     let rom_id = env.roms_with_romfiles(&system).await[0].id;
-    let ips = write_ips(&env.tmp_directory, "disc.ips", 0xAA);
+    let ips = write_ips(&env.tmp_directory, "disc.ips", 0, 0xAA);
     import_patch(&mut env, rom_id, &ips).await;
 
     let unpatched = env.tmp_directory.join("unpatched");

@@ -7,12 +7,12 @@ pub const BPS: &str = "Test Game (USA, Europe).bps";
 pub const XDELTA: &str = "Test Game (USA, Europe).xdelta";
 pub const PATCHED: &str = "Test Game (USA, Europe) (patched).rom";
 
-/// An IPS writing `byte` at offset 0: it records no source, so it applies to
+/// An IPS writing `byte` at `offset`: it records no source, so it applies to
 /// anything, here after another patch.
-pub fn write_ips(directory: &Path, name: &str, byte: u8) -> PathBuf {
+pub fn write_ips(directory: &Path, name: &str, offset: u8, byte: u8) -> PathBuf {
     let path = directory.join(name);
     let mut ips = b"PATCH".to_vec();
-    ips.extend_from_slice(&[0, 0, 0, 0, 1, byte]);
+    ips.extend_from_slice(&[0, 0, offset, 0, 1, byte]);
     ips.extend_from_slice(b"EOF");
     std::fs::write(&path, ips).unwrap();
     path
