@@ -3918,6 +3918,27 @@ pub async fn find_romfile_by_id(connection: &mut SqliteConnection, id: i64) -> R
     .unwrap_or_else(|_| panic!("Error while finding romfile with id {}", id))
 }
 
+/// The same lookup as `find_romfile_by_id`, but `None` instead of a panic when
+/// the row is missing, for validating ids that come from untrusted input.
+/// Query errors are returned rather than read as a missing row.
+#[cfg(feature = "server")]
+pub async fn find_romfile_by_id_opt(
+    connection: &mut SqliteConnection,
+    id: i64,
+) -> Result<Option<Romfile>, sqlx::Error> {
+    sqlx::query_as!(
+        Romfile,
+        "
+        SELECT *
+        FROM romfiles
+        WHERE id = ?
+        ",
+        id,
+    )
+    .fetch_optional(connection)
+    .await
+}
+
 pub async fn delete_romfile_by_id(connection: &mut SqliteConnection, id: i64) {
     sqlx::query!(
         "

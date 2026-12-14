@@ -129,10 +129,7 @@ async fn serve_asset(Path(path): Path<String>) -> Response<Body> {
             .header(header::CONTENT_TYPE, file.metadata.mimetype())
             .body(Body::from(file.data.to_vec()))
             .unwrap(),
-        None => Response::builder()
-            .status(StatusCode::NOT_FOUND)
-            .body(Body::from(vec![]))
-            .unwrap(),
+        None => not_found(),
     }
 }
 
@@ -561,6 +558,13 @@ fn bad_request(message: String) -> Response<Body> {
         .unwrap()
 }
 
+fn not_found() -> Response<Body> {
+    Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .body(Body::empty())
+        .unwrap()
+}
+
 /// Import an uploaded PlayStation 3 IRD against a given system.
 async fn upload_ird(State(state): State<AppState>, mut multipart: Multipart) -> Response<Body> {
     let tmp_directory = match upload_directory(&state).await {
@@ -875,17 +879,23 @@ async fn download_romfile(Path(id): Path<i64>, State(state): State<AppState>) ->
         Err(e) => return unavailable(e),
     };
 
-    let romfile = find_romfile_by_id(&mut connection, id).await;
+    // a stale page can still link to a romfile a purge has since removed
+    let romfile = match find_romfile_by_id_opt(&mut connection, id).await {
+        Ok(Some(romfile)) => romfile,
+        Ok(None) => return not_found(),
+        Err(e) => {
+            log::error!("failed to find romfile {id}: {e}");
+            return Response::builder()
+                .status(StatusCode::INTERNAL_SERVER_ERROR)
+                .body(Body::from(e.to_string()))
+                .unwrap();
+        }
+    };
     let file_path = resolve_romfile_path(&mut connection, romfile.system_id, &romfile.path).await;
 
     let file = match tokio::fs::File::open(&file_path).await {
         Ok(f) => f,
-        Err(_) => {
-            return Response::builder()
-                .status(StatusCode::NOT_FOUND)
-                .body(Body::empty())
-                .unwrap();
-        }
+        Err(_) => return not_found(),
     };
 
     let filename = file_path

@@ -58,6 +58,7 @@
 - Fixed the web UI flashing white on every load with the dark theme, which is now applied before the first paint
 - Fixed the web UI missing DAT and ROM imports made through MCP, and store compactions made through MCP or GraphQL: it now reports them and refreshes, as it does for its own actions
 - Fixed the web UI staying out of date once its event stream reconnects, as after the computer sleeps or the server restarts: it now refreshes what is on screen
+- Fixed the server dropping the connection when asked to download a ROM file it no longer tracks, as a page left open across a purge does: it now answers 404 Not Found (#473)
 - Fixed DAT and IRD imports accepting system, game, ROM and disc-file names that climb out of the directory they belong in: a crafted DAT could write outside the managed tree, and such names, including the `.. ` and `.. .` that Windows reads as `..`, now fail the import before anything is written; upgrading deletes the systems, games and ROMs an older version imported with such names, or with `\` that now reads as `/`
 - Fixed `sort-roms` moving the ORE of a Wii U update, DLC or eShop title, or of a PS3 JB folder, into a folder named after its game: it now stays at the system's root or in its 1G1R folder, as any ORE does
 - Fixed DAT ROM names whose folders a Windows tool separated with `\`, as No-Intro's NoNpDrm DAT does, being taken for one file name and their files stored flat with a `\` in their name: they read with `/`, ROMs already imported are renamed, and `sort-roms` moves their files into their folders
