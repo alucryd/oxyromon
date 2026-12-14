@@ -852,8 +852,15 @@ async fn download_romfile(Path(id): Path<i64>, State(state): State<AppState>) ->
 
     // a stale page can still link to a romfile a purge has since removed
     let romfile = match find_romfile_by_id_opt(&mut connection, id).await {
-        Some(romfile) => romfile,
-        None => return not_found(),
+        Ok(Some(romfile)) => romfile,
+        Ok(None) => return not_found(),
+        Err(e) => {
+            log::error!("failed to find romfile {id}: {e}");
+            return Response::builder()
+                .status(StatusCode::INTERNAL_SERVER_ERROR)
+                .body(Body::from(e.to_string()))
+                .unwrap();
+        }
     };
     let file_path = resolve_romfile_path(&mut connection, romfile.system_id, &romfile.path).await;
 
