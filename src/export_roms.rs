@@ -4,6 +4,7 @@ use super::archive::{
     parse_archive_entries, resolve_rom_entry_cached, type_of as archive_type_of,
 };
 use super::chd::{ChdType, ToChd, ToRdsk, ToRiff};
+use super::common::Patch;
 use super::common::*;
 use super::config::*;
 use super::crc32::Crc32;
@@ -23,6 +24,8 @@ use super::wux::{
     AsWua, AsWud, AsWux, ToNus, ToWua, ToWux, add_stored_ticket, disc_to_wud, has_extension,
     is_nus_title, is_tmd_name, to_plain_wua, write_missing_h3,
 };
+use super::xdelta::AsXdelta;
+use super::xps::AsXps;
 use super::xso::{AsXso, ToXso, XsoType};
 use anyhow::{Context, Result, bail};
 use clap::builder::PossibleValuesParser;
@@ -46,6 +49,8 @@ const ALL_FORMATS: &[&str] = &[
     "WBFS", "WUA", "WUX", "ZIP", "ZSO",
 ];
 const ARCADE_FORMATS: &[&str] = &["ORIGINAL", "ZIP"];
+/// The formats that hold a ROM as a plain file, which --strip-header and
+/// --patch can rewrite.
 const STRIP_HEADER_FORMATS: &[&str] = &["ORIGINAL", "7Z", "ZIP"];
 
 pub fn subcommand() -> Command {
@@ -110,6 +115,13 @@ pub fn subcommand() -> Command {
                 .required(false)
                 .action(ArgAction::SetTrue),
         )
+        .arg(
+            Arg::new("PATCH")
+                .long("patch")
+                .help("Apply imported patches to exported ROMs")
+                .required(false)
+                .action(ArgAction::SetTrue),
+        )
 }
 
 pub async fn main(
@@ -129,10 +141,11 @@ pub async fn main(
         None => prompt_for_systems(connection, None, false, false, false).await?,
     };
     let strip_header = matches.get_flag("STRIP_HEADER");
+    let patch = matches.get_flag("PATCH");
     let format = match matches.get_one::<String>("FORMAT") {
         Some(format) => format.as_str().to_owned(),
         None => {
-            let formats = if strip_header {
+            let formats = if strip_header || patch {
                 STRIP_HEADER_FORMATS
             } else {
                 ALL_FORMATS
@@ -146,6 +159,9 @@ pub async fn main(
 
     if strip_header && !STRIP_HEADER_FORMATS.contains(&format.as_str()) {
         bail!("--strip-header is only supported for ORIGINAL, ZIP and 7Z formats");
+    }
+    if patch && !STRIP_HEADER_FORMATS.contains(&format.as_str()) {
+        bail!("--patch is only supported for ORIGINAL, ZIP and 7Z formats");
     }
 
     let destination_directory =
@@ -193,25 +209,31 @@ pub async fn main(
             continue;
         }
 
-        let header_rules = if strip_header {
-            let Some(header) = find_header_by_system_id(connection, system.id)
+        // --patch reads the header too, to retry a BPS made for the headerless ROM
+        let header = match strip_header || patch {
+            true => find_header_by_system_id(connection, system.id)
                 .await
-                .filter(|header| header.size > 0)
-            else {
-                print_warning(
-                    progress_bar,
-                    &format!("System \"{}\" has no header defined, skipping", system.name),
-                );
-                continue;
-            };
-            let rules = find_rules_by_header_id(connection, header.id).await;
-            Some((header, rules))
-        } else {
-            None
+                .filter(|header| header.size > 0),
+            false => None,
         };
-        let header_spec = header_rules
+        if strip_header && header.is_none() {
+            print_warning(
+                progress_bar,
+                &format!("System \"{}\" has no header defined, skipping", system.name),
+            );
+            continue;
+        }
+        let header_rules = match header {
+            Some(header) => {
+                let rules = find_rules_by_header_id(connection, header.id).await;
+                Some((header, rules))
+            }
+            None => None,
+        };
+        let system_header = header_rules
             .as_ref()
             .map(|(header, rules)| (header, rules.as_slice()));
+        let header_spec = system_header.filter(|_| strip_header);
 
         let mut games = select_games(connection, matches, system.id).await?;
 
@@ -227,6 +249,15 @@ pub async fn main(
         let (roms_by_game_id, games_by_id, romfiles_by_id) =
             load_rom_data(connection, games, false).await;
 
+        let patching = match patch {
+            true => Some(Patching {
+                patches: load_patches(connection, &roms_by_game_id).await?,
+                header: system_header,
+                tmp_directory: create_tmp_directory(connection).await?,
+            }),
+            false => None,
+        };
+
         match format.as_str() {
             "ORIGINAL" => {
                 to_original(
@@ -238,6 +269,7 @@ pub async fn main(
                     roms_by_game_id,
                     romfiles_by_id,
                     header_spec,
+                    patching.as_ref(),
                 )
                 .await?
             }
@@ -262,6 +294,7 @@ pub async fn main(
                     &compression,
                     solid,
                     header_spec,
+                    patching.as_ref(),
                 )
                 .await?
             }
@@ -284,6 +317,7 @@ pub async fn main(
                     &compression,
                     false,
                     header_spec,
+                    patching.as_ref(),
                 )
                 .await?
             }
@@ -520,22 +554,223 @@ async fn ensure_not_managed_library_path(
     Ok(())
 }
 
+/// The patches `--patch` applies, by ROM id, each ROM's in import order.
+struct Patching<'a> {
+    patches: HashMap<i64, Vec<CommonRomfile>>,
+    /// The system's DAT header, for a BPS made for the headerless ROM.
+    header: Option<(&'a Header, &'a [Rule])>,
+    tmp_directory: TempDir,
+}
+
+async fn load_patches(
+    connection: &mut SqliteConnection,
+    roms_by_game_id: &IndexMap<i64, Vec<Rom>>,
+) -> Result<HashMap<i64, Vec<CommonRomfile>>> {
+    let mut patches_by_rom_id = HashMap::new();
+    for rom in roms_by_game_id.values().flatten() {
+        let mut patches = vec![];
+        for patch in find_patches_by_rom_id(connection, rom.id).await {
+            let romfile = find_romfile_by_id(connection, patch.romfile_id).await;
+            patches.push(romfile.as_common(connection).await?);
+        }
+        if !patches.is_empty() {
+            patches_by_rom_id.insert(rom.id, patches);
+        }
+    }
+    Ok(patches_by_rom_id)
+}
+
+async fn apply_patch(
+    progress_bar: &ProgressBar,
+    patch: &CommonRomfile,
+    source: &Path,
+    output: &Path,
+) -> Result<()> {
+    match patch.clone().as_xdelta() {
+        Ok(xdelta) => xdelta.patch(progress_bar, source, output).await,
+        Err(_) => {
+            patch
+                .clone()
+                .as_xps()?
+                .patch(progress_bar, source, output)
+                .await
+        }
+    }
+}
+
+/// Applies `rom`'s patches to `source` in turn, each to the previous one's
+/// output, as RetroArch does with `.ips`, `.ips1`, `.ips2`. Returns the
+/// patched file, in the patching tmp directory, or `None` when `rom` has no
+/// patches.
+async fn apply_patches(
+    progress_bar: &ProgressBar,
+    source: &Path,
+    rom: &Rom,
+    patching: &Patching<'_>,
+) -> Result<Option<PathBuf>> {
+    let Some(patches) = patching.patches.get(&rom.id) else {
+        return Ok(None);
+    };
+    let mut current = source.to_path_buf();
+    for (index, patch) in patches.iter().enumerate() {
+        let output = patching
+            .tmp_directory
+            .path()
+            .join(format!("{}.{}", rom.id, index));
+        if let Err(error) = apply_patch(progress_bar, patch, &current, &output).await {
+            // a BPS records its source's CRC: one made for the headerless ROM
+            // fails on the file as stored, and applies once the header is off
+            let wrong_source = matches!(
+                error.downcast_ref::<xps_rs::Error>(),
+                Some(xps_rs::Error::WrongSource(_))
+            );
+            let headerless = patching
+                .tmp_directory
+                .path()
+                .join(format!("{}.headerless", rom.id));
+            match patching.header {
+                Some(header) if index == 0 && wrong_source => {
+                    if !write_rom_file(
+                        progress_bar,
+                        &current,
+                        &headerless,
+                        Some(header),
+                        rom,
+                        false,
+                    )
+                    .await?
+                    {
+                        return Err(error);
+                    }
+                    apply_patch(progress_bar, patch, &headerless, &output).await?;
+                    std::fs::remove_file(&headerless).ok();
+                    print_warning(
+                        progress_bar,
+                        &format!(
+                            "\"{}\" applies to the headerless ROM, \"{}\" is exported without its header",
+                            patch.path.file_name().unwrap().to_string_lossy(),
+                            rom.name
+                        ),
+                    );
+                }
+                _ => return Err(error),
+            }
+        }
+        if index > 0 {
+            std::fs::remove_file(&current).ok();
+        }
+        current = output;
+    }
+    Ok(Some(current))
+}
+
+fn report_patch_failure(progress_bar: &ProgressBar, rom: &Rom, error: &anyhow::Error) {
+    print_error(
+        progress_bar,
+        &format!("Failed to patch \"{}\", skipping it: {:#}", rom.name, error),
+    );
+}
+
+/// Writes `rom` from `source` to `destination` through a `.part` file, with
+/// its patches applied when patching, then its header stripped when
+/// `header_spec` is given. Only an unpatched ROM is checked against the DAT.
+/// False when a patch failed, which is reported.
+async fn write_rom(
+    progress_bar: &ProgressBar,
+    source: &Path,
+    destination: &Path,
+    rom: &Rom,
+    header_spec: Option<(&Header, &[Rule])>,
+    patching: Option<&Patching<'_>>,
+) -> Result<bool> {
+    let patched = match patching {
+        Some(patching) => match apply_patches(progress_bar, source, rom, patching).await {
+            Ok(patched) => patched,
+            Err(error) => {
+                report_patch_failure(progress_bar, rom, &error);
+                return Ok(false);
+            }
+        },
+        None => None,
+    };
+    match patched {
+        Some(patched) => {
+            write_rom_file(progress_bar, &patched, destination, header_spec, rom, false).await?;
+            std::fs::remove_file(&patched).ok();
+        }
+        None => {
+            let verify = header_spec.is_some();
+            write_rom_file(progress_bar, source, destination, header_spec, rom, verify).await?;
+        }
+    }
+    Ok(true)
+}
+
+/// Applies `rom`'s patches, if any, to the exported file `path` in place.
+/// False when one failed, which is reported, after removing `path`: no
+/// unpatched file is left under a patched ROM's name.
+async fn patch_file(
+    progress_bar: &ProgressBar,
+    path: &Path,
+    rom: &Rom,
+    patching: Option<&Patching<'_>>,
+) -> Result<bool> {
+    let Some(patching) = patching else {
+        return Ok(true);
+    };
+    match apply_patches(progress_bar, path, rom, patching).await {
+        Ok(None) => Ok(true),
+        Ok(Some(patched)) => {
+            rename_file(progress_bar, &patched, &path, true).await?;
+            Ok(true)
+        }
+        Err(error) => {
+            report_patch_failure(progress_bar, rom, &error);
+            remove_file(progress_bar, &path, true).await?;
+            Ok(false)
+        }
+    }
+}
+
+/// [`patch_file`] over a disc's tracks, `files` in the order of `roms`.
+async fn patch_files(
+    progress_bar: &ProgressBar,
+    files: &[CommonRomfile],
+    roms: &[&Rom],
+    patching: Option<&Patching<'_>>,
+) -> Result<bool> {
+    for (file, rom) in files.iter().zip(roms) {
+        if !patch_file(progress_bar, &file.path, rom, patching).await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// False when a patch failed, which is reported.
 async fn export_stripped_original(
     progress_bar: &ProgressBar,
     source: &Path,
     destination: &Path,
-    header: &Header,
-    rules: &[Rule],
+    header_spec: Option<(&Header, &[Rule])>,
+    patching: Option<&Patching<'_>>,
     rom: &Rom,
     managed_paths: &HashSet<PathBuf>,
-) -> Result<()> {
+) -> Result<bool> {
     ensure_not_managed_library_path(destination, managed_paths).await?;
     print_action(
         progress_bar,
         &format!("Exporting to \"{}\"", destination.display()),
     );
-    write_stripped_rom(progress_bar, source, destination, header, rules, rom).await?;
-    Ok(())
+    write_rom(
+        progress_bar,
+        source,
+        destination,
+        rom,
+        header_spec,
+        patching,
+    )
+    .await
 }
 
 async fn finalize_staged_archive(
@@ -583,30 +818,34 @@ struct StripArchiveContext<'a> {
     staged_directory: &'a Path,
     archive_stage_directory: &'a Path,
     game_name: &'a str,
-    header: &'a Header,
-    rules: &'a [Rule],
+    header_spec: Option<(&'a Header, &'a [Rule])>,
+    patching: Option<&'a Patching<'a>>,
     archive_type: &'a archive::ArchiveType,
     compression: &'a ArchiveCompression,
     solid: bool,
 }
 
+/// False when a patch failed, which is reported.
 async fn strip_and_pack_rom(
     progress_bar: &ProgressBar,
     source_path: &Path,
     staged_relative_name: &Path,
     rom: &Rom,
     ctx: &StripArchiveContext<'_>,
-) -> Result<()> {
+) -> Result<bool> {
     let staged_path = ctx.staged_directory.join(staged_relative_name);
-    write_stripped_rom(
+    if !write_rom(
         progress_bar,
         source_path,
         &staged_path,
-        ctx.header,
-        ctx.rules,
         rom,
+        ctx.header_spec,
+        ctx.patching,
     )
-    .await?;
+    .await?
+    {
+        return Ok(false);
+    }
     let stripped = CommonRomfile::from_path(&staged_path)?;
     stripped
         .to_archive(
@@ -620,7 +859,7 @@ async fn strip_and_pack_rom(
         )
         .await?;
     stripped.delete(progress_bar, true).await?;
-    Ok(())
+    Ok(true)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -636,8 +875,11 @@ async fn to_archive(
     compression: &ArchiveCompression,
     solid: bool,
     header_spec: Option<(&Header, &[Rule])>,
+    patching: Option<&Patching<'_>>,
 ) -> Result<()> {
-    let managed_paths = if header_spec.is_some() {
+    // ROMs are staged one by one, and the archive packed only once all are
+    let staged = header_spec.is_some() || patching.is_some();
+    let managed_paths = if staged {
         collect_managed_romfile_paths(connection).await?
     } else {
         HashSet::new()
@@ -710,6 +952,16 @@ async fn to_archive(
                         true,
                     )
                     .await?;
+                if !patch_files(
+                    progress_bar,
+                    &cue_bin_romfile.bin_romfiles,
+                    &bin_roms,
+                    patching,
+                )
+                .await?
+                {
+                    continue;
+                }
                 cue_bin_romfile
                     .cue_romfile
                     .to_archive(
@@ -737,10 +989,14 @@ async fn to_archive(
                 }
             }
             ChdType::Dvd => {
-                chd_romfile
+                let romfile = chd_romfile
                     .to_iso(progress_bar, &tmp_directory.path())
                     .await?
-                    .romfile
+                    .romfile;
+                if !patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await? {
+                    continue;
+                }
+                romfile
                     .to_archive(
                         progress_bar,
                         &tmp_directory.path(),
@@ -753,10 +1009,14 @@ async fn to_archive(
                     .await?;
             }
             ChdType::Hd => {
-                chd_romfile
+                let romfile = chd_romfile
                     .to_rdsk(progress_bar, &tmp_directory.path())
                     .await?
-                    .romfile
+                    .romfile;
+                if !patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await? {
+                    continue;
+                }
+                romfile
                     .to_archive(
                         progress_bar,
                         &tmp_directory.path(),
@@ -769,10 +1029,14 @@ async fn to_archive(
                     .await?;
             }
             ChdType::Ld => {
-                chd_romfile
+                let romfile = chd_romfile
                     .to_riff(progress_bar, &tmp_directory.path())
                     .await?
-                    .romfile
+                    .romfile;
+                if !patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await? {
+                    continue;
+                }
+                romfile
                     .to_archive(
                         progress_bar,
                         &tmp_directory.path(),
@@ -793,14 +1057,18 @@ async fn to_archive(
         let rom = roms.first().unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        romfile
+        let romfile = romfile
             .as_common(connection)
             .await?
             .as_xso()
             .await?
             .to_iso(progress_bar, &tmp_directory.path())
             .await?
-            .romfile
+            .romfile;
+        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+            continue;
+        }
+        romfile
             .to_archive(
                 progress_bar,
                 &tmp_directory.path(),
@@ -819,13 +1087,17 @@ async fn to_archive(
         let rom = roms.first().unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        romfile
+        let romfile = romfile
             .as_common(connection)
             .await?
             .as_nsz()?
             .to_nsp(progress_bar, &tmp_directory.path())
             .await?
-            .romfile
+            .romfile;
+        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+            continue;
+        }
+        romfile
             .to_archive(
                 progress_bar,
                 &tmp_directory.path(),
@@ -845,9 +1117,13 @@ async fn to_archive(
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let source = romfile.as_common(connection).await?;
-        disc_to_wud(progress_bar, source, &tmp_directory.path().join(&rom.name))
+        let romfile = disc_to_wud(progress_bar, source, &tmp_directory.path().join(&rom.name))
             .await?
-            .romfile
+            .romfile;
+        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+            continue;
+        }
+        romfile
             .to_archive(
                 progress_bar,
                 &tmp_directory.path(),
@@ -866,13 +1142,17 @@ async fn to_archive(
         let rom = roms.first().unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        romfile
+        let romfile = romfile
             .as_common(connection)
             .await?
             .as_rvz()?
             .to_iso(progress_bar, &tmp_directory.path())
             .await?
-            .romfile
+            .romfile;
+        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+            continue;
+        }
+        romfile
             .to_archive(
                 progress_bar,
                 &tmp_directory.path(),
@@ -891,14 +1171,18 @@ async fn to_archive(
         let rom = roms.first().unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        romfile
+        let romfile = romfile
             .as_common(connection)
             .await?
             .as_xso()
             .await?
             .to_iso(progress_bar, &tmp_directory.path())
             .await?
-            .romfile
+            .romfile;
+        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+            continue;
+        }
+        romfile
             .to_archive(
                 progress_bar,
                 &tmp_directory.path(),
@@ -912,7 +1196,7 @@ async fn to_archive(
     }
 
     // export OREs, as the files they hold
-    if let Some((header, rules)) = header_spec {
+    if staged {
         let mut ores_by_game: IndexMap<i64, Vec<Vec<Rom>>> = IndexMap::new();
         for roms in ores.into_values() {
             if let Some(first) = roms.first() {
@@ -930,7 +1214,8 @@ async fn to_archive(
             ));
             ensure_not_managed_library_path(&destination_archive, &managed_paths).await?;
             let archive_stage = create_tmp_directory(connection).await?;
-            for roms in ore_roms_list {
+            let mut patched = true;
+            'ores: for roms in ore_roms_list {
                 let first_rom = roms.first().context("Missing ROM in ORE group")?;
                 let romfile_id = first_rom
                     .romfile_id
@@ -947,8 +1232,8 @@ async fn to_archive(
                     staged_directory: staged_roms.path(),
                     archive_stage_directory: archive_stage.path(),
                     game_name: &game.name,
-                    header,
-                    rules,
+                    header_spec,
+                    patching,
                     archive_type: &archive_type,
                     compression,
                     solid,
@@ -962,15 +1247,22 @@ async fn to_archive(
                         rom,
                         roms.len(),
                     )?;
-                    strip_and_pack_rom(
+                    if !strip_and_pack_rom(
                         progress_bar,
                         &extracted_path,
                         Path::new(&rom.name),
                         rom,
                         &strip_ctx,
                     )
-                    .await?;
+                    .await?
+                    {
+                        patched = false;
+                        break 'ores;
+                    }
                 }
+            }
+            if !patched {
+                continue;
             }
             finalize_staged_archive(
                 progress_bar,
@@ -1029,7 +1321,7 @@ async fn to_archive(
         let game = games_by_id
             .get(&game_id)
             .with_context(|| format!("Missing game with id {}", game_id))?;
-        let staged = if header_spec.is_some() {
+        let staged = if staged {
             let destination_archive = destination_directory.join(format!(
                 "{}.{}",
                 game.name,
@@ -1043,27 +1335,25 @@ async fn to_archive(
         } else {
             None
         };
-        let strip_ctx = match (header_spec, staged.as_ref()) {
-            (Some((header, rules)), Some((staged_roms, archive_stage))) => {
-                Some(StripArchiveContext {
-                    staged_directory: staged_roms.path(),
-                    archive_stage_directory: archive_stage.path(),
-                    game_name: &game.name,
-                    header,
-                    rules,
-                    archive_type: &archive_type,
-                    compression,
-                    solid,
-                })
-            }
-            _ => None,
-        };
+        let strip_ctx = staged
+            .as_ref()
+            .map(|(staged_roms, archive_stage)| StripArchiveContext {
+                staged_directory: staged_roms.path(),
+                archive_stage_directory: archive_stage.path(),
+                game_name: &game.name,
+                header_spec,
+                patching,
+                archive_type: &archive_type,
+                compression,
+                solid,
+            });
+        let mut patched = true;
         for rom in &roms {
             let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
             let common_romfile = romfile.as_common(connection).await?;
             let source_archive_type = archive_type_of(&common_romfile.path)?;
-            // skip archives that are the same type unless stripping headers
-            if header_spec.is_none() && source_archive_type == archive_type {
+            // skip archives that are the same type unless rewriting their ROMs
+            if strip_ctx.is_none() && source_archive_type == archive_type {
                 if copied_romfile_ids.insert(romfile.id) {
                     copy_file(
                         progress_bar,
@@ -1109,7 +1399,7 @@ async fn to_archive(
                 .to_common(progress_bar, &tmp_directory)
                 .await?;
             if let Some(strip_ctx) = strip_ctx.as_ref() {
-                strip_and_pack_rom(
+                patched = strip_and_pack_rom(
                     progress_bar,
                     &extracted.path,
                     Path::new(&rom.name),
@@ -1118,6 +1408,9 @@ async fn to_archive(
                 )
                 .await?;
                 extracted.delete(progress_bar, true).await?;
+                if !patched {
+                    break;
+                }
             } else {
                 let target_path = tmp_directory.path().join(&rom.name);
                 let extracted = if extracted.path != target_path {
@@ -1139,7 +1432,7 @@ async fn to_archive(
                 extracted.delete(progress_bar, true).await?;
             }
         }
-        if let Some((_, archive_stage)) = staged {
+        if let Some((_, archive_stage)) = staged.filter(|_| patched) {
             finalize_staged_archive(
                 progress_bar,
                 archive_stage,
@@ -1153,7 +1446,7 @@ async fn to_archive(
 
     // export others
     for (game_id, mut roms) in roms_by_game_id {
-        if let Some((header, rules)) = header_spec {
+        if staged {
             if roms.is_empty() {
                 continue;
             }
@@ -1172,12 +1465,13 @@ async fn to_archive(
                 staged_directory: staged_roms.path(),
                 archive_stage_directory: archive_stage.path(),
                 game_name: &game.name,
-                header,
-                rules,
+                header_spec,
+                patching,
                 archive_type: &archive_type,
                 compression,
                 solid,
             };
+            let mut patched = true;
             for rom in &roms {
                 let romfile_id = rom
                     .romfile_id
@@ -1189,7 +1483,7 @@ async fn to_archive(
                 let file_name = source_path.file_name().with_context(|| {
                     format!("Romfile \"{}\" has no file name", source_path.display())
                 })?;
-                strip_and_pack_rom(
+                patched = strip_and_pack_rom(
                     progress_bar,
                     &source_path,
                     Path::new(file_name),
@@ -1197,6 +1491,12 @@ async fn to_archive(
                     &strip_ctx,
                 )
                 .await?;
+                if !patched {
+                    break;
+                }
+            }
+            if !patched {
+                continue;
             }
             finalize_staged_archive(
                 progress_bar,
@@ -2760,12 +3060,15 @@ async fn to_original(
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
     header_spec: Option<(&Header, &[Rule])>,
+    patching: Option<&Patching<'_>>,
 ) -> Result<()> {
     // destinations written by this run, each with its source: games share one
     // flat directory unless they are arcade or NUS, so their ROMs of alike
     // name would overwrite each other
     let mut exported: HashMap<PathBuf, String> = HashMap::new();
-    let managed_paths = if header_spec.is_some() {
+    // ROMs are written one by one, rather than extracted or copied whole
+    let staged = header_spec.is_some() || patching.is_some();
+    let managed_paths = if staged {
         collect_managed_romfile_paths(connection).await?
     } else {
         HashSet::new()
@@ -2816,7 +3119,7 @@ async fn to_original(
                 &romfile.path,
             )?;
         }
-        if let Some((header, rules)) = header_spec {
+        if staged {
             let tmp_directory = create_tmp_directory(connection).await?;
             let extracted_files =
                 ore_to_files(progress_bar, &ore, roms, tmp_directory.path()).await?;
@@ -2831,8 +3134,8 @@ async fn to_original(
                     progress_bar,
                     &extracted_path,
                     &destination_directory.join(&rom.name),
-                    header,
-                    rules,
+                    header_spec,
+                    patching,
                     rom,
                     &managed_paths,
                 )
@@ -2906,13 +3209,13 @@ async fn to_original(
             .to_common(progress_bar, &tmp_directory)
             .await?;
             let target_path = destination_directory.join(&rom.name);
-            if let Some((header, rules)) = header_spec {
+            if staged {
                 export_stripped_original(
                     progress_bar,
                     &extracted.path,
                     &target_path,
-                    header,
-                    rules,
+                    header_spec,
+                    patching,
                     rom,
                     &managed_paths,
                 )
@@ -3004,6 +3307,13 @@ async fn to_original(
                         false,
                     )
                     .await?;
+                patch_files(
+                    progress_bar,
+                    &cue_bin_romfile.bin_romfiles,
+                    &bin_roms,
+                    patching,
+                )
+                .await?;
                 cue_bin_romfile
                     .cue_romfile
                     .copy(progress_bar, &destination_directory, false)
@@ -3017,9 +3327,11 @@ async fn to_original(
                         .with_extension(ISO_EXTENSION),
                     &romfile.path,
                 )?;
-                chd_romfile
+                let romfile = chd_romfile
                     .to_iso(progress_bar, destination_directory)
-                    .await?;
+                    .await?
+                    .romfile;
+                patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await?;
             }
             ChdType::Hd => {
                 remember_exported(
@@ -3029,9 +3341,11 @@ async fn to_original(
                         .with_extension(RDSK_EXTENSION),
                     &romfile.path,
                 )?;
-                chd_romfile
+                let romfile = chd_romfile
                     .to_rdsk(progress_bar, destination_directory)
-                    .await?;
+                    .await?
+                    .romfile;
+                patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await?;
             }
             ChdType::Ld => {
                 remember_exported(
@@ -3041,9 +3355,11 @@ async fn to_original(
                         .with_extension(RIFF_EXTENSION),
                     &romfile.path,
                 )?;
-                chd_romfile
+                let romfile = chd_romfile
                     .to_riff(progress_bar, destination_directory)
-                    .await?;
+                    .await?
+                    .romfile;
+                patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await?;
             }
         }
     }
@@ -3061,13 +3377,15 @@ async fn to_original(
                 .with_extension(ISO_EXTENSION),
             &romfile.path,
         )?;
-        romfile
+        let romfile = romfile
             .as_common(connection)
             .await?
             .as_xso()
             .await?
             .to_iso(progress_bar, destination_directory)
-            .await?;
+            .await?
+            .romfile;
+        patch_file(progress_bar, &romfile.path, rom, patching).await?;
     }
 
     // export NSZs
@@ -3083,12 +3401,14 @@ async fn to_original(
                 .with_extension(NSP_EXTENSION),
             &romfile.path,
         )?;
-        romfile
+        let romfile = romfile
             .as_common(connection)
             .await?
             .as_nsz()?
             .to_nsp(progress_bar, destination_directory)
-            .await?;
+            .await?
+            .romfile;
+        patch_file(progress_bar, &romfile.path, rom, patching).await?;
     }
 
     // export RVZs
@@ -3104,12 +3424,14 @@ async fn to_original(
                 .with_extension(ISO_EXTENSION),
             &romfile.path,
         )?;
-        romfile
+        let romfile = romfile
             .as_common(connection)
             .await?
             .as_rvz()?
             .to_iso(progress_bar, destination_directory)
-            .await?;
+            .await?
+            .romfile;
+        patch_file(progress_bar, &romfile.path, rom, patching).await?;
     }
 
     // export WUXs and WUAs, to the WUD named as the DAT names it
@@ -3124,7 +3446,10 @@ async fn to_original(
             &romfile.path,
         )?;
         let source = romfile.as_common(connection).await?;
-        disc_to_wud(progress_bar, source, &destination_directory.join(&rom.name)).await?;
+        let romfile = disc_to_wud(progress_bar, source, &destination_directory.join(&rom.name))
+            .await?
+            .romfile;
+        patch_file(progress_bar, &romfile.path, rom, patching).await?;
     }
 
     // export ZSOs
@@ -3140,13 +3465,15 @@ async fn to_original(
                 .with_extension(ISO_EXTENSION),
             &romfile.path,
         )?;
-        romfile
+        let romfile = romfile
             .as_common(connection)
             .await?
             .as_xso()
             .await?
             .to_iso(progress_bar, destination_directory)
-            .await?;
+            .await?
+            .romfile;
+        patch_file(progress_bar, &romfile.path, rom, patching).await?;
     }
 
     // export others
@@ -3172,13 +3499,13 @@ async fn to_original(
             // loose files are copied flat, under their library name: two
             // games of a like name would overwrite each other
             remember_exported(&mut exported, target_path.clone(), &romfile.path)?;
-            if let Some((header, rules)) = header_spec {
+            if staged {
                 export_stripped_original(
                     progress_bar,
                     &path,
                     &target_path,
-                    header,
-                    rules,
+                    header_spec,
+                    patching,
                     &rom,
                     &managed_paths,
                 )
@@ -3220,6 +3547,7 @@ fn verify_optional_hash(
 /// random sibling `.part` file, stripping a matching `header` whose `rules`
 /// all match and verifying size and every present checksum on `rom` before
 /// persisting into place.
+#[cfg(test)]
 async fn write_stripped_rom(
     progress_bar: &ProgressBar,
     source: &Path,
@@ -3228,14 +3556,37 @@ async fn write_stripped_rom(
     rules: &[Rule],
     rom: &Rom,
 ) -> Result<bool> {
-    if rom.crc.is_none() && rom.md5.is_none() && rom.sha1.is_none() {
+    write_rom_file(
+        progress_bar,
+        source,
+        destination,
+        Some((header, rules)),
+        rom,
+        true,
+    )
+    .await
+}
+
+/// [`write_stripped_rom`], the header optional, and the checks only when
+/// `verify` is given: a patched ROM no longer matches its DAT entry.
+async fn write_rom_file(
+    progress_bar: &ProgressBar,
+    source: &Path,
+    destination: &Path,
+    header: Option<(&Header, &[Rule])>,
+    rom: &Rom,
+    verify: bool,
+) -> Result<bool> {
+    if verify && rom.crc.is_none() && rom.md5.is_none() && rom.sha1.is_none() {
         bail!("Missing checksums for \"{}\"", rom.name);
     }
 
     let source_path = source.to_path_buf();
     let destination_path = destination.to_path_buf();
-    let raw_header_size = header.size;
-    let rules: Vec<Rule> = rules
+    let raw_header_size = header.map(|(header, _)| header.size);
+    let rules: Vec<Rule> = header
+        .map(|(_, rules)| rules)
+        .unwrap_or_default()
         .iter()
         .map(|rule| Rule {
             id: rule.id,
@@ -3246,9 +3597,9 @@ async fn write_stripped_rom(
         .collect();
     let rom_name = rom.name.clone();
     let rom_size = rom.size;
-    let expected_crc = rom.crc.clone();
-    let expected_md5 = rom.md5.clone();
-    let expected_sha1 = rom.sha1.clone();
+    let expected_crc = rom.crc.clone().filter(|_| verify);
+    let expected_md5 = rom.md5.clone().filter(|_| verify);
+    let expected_sha1 = rom.sha1.clone().filter(|_| verify);
     let bar = progress_bar.clone();
 
     let result = tokio::task::spawn_blocking(move || -> Result<bool> {
@@ -3258,10 +3609,13 @@ async fn write_stripped_rom(
                 destination_path.display()
             );
         }
-        let header_size = usize::try_from(raw_header_size)
-            .ok()
-            .filter(|&size| size > 0)
-            .with_context(|| format!("Invalid header size: {}", raw_header_size))?;
+        let header_size = match raw_header_size {
+            Some(raw_header_size) => usize::try_from(raw_header_size)
+                .ok()
+                .filter(|&size| size > 0)
+                .with_context(|| format!("Invalid header size: {}", raw_header_size))?,
+            None => 0,
+        };
 
         let mut source_file = open_file_sync(&source_path)?;
         let source_len = source_file
@@ -3275,6 +3629,7 @@ async fn write_stripped_rom(
             .read_to_end(&mut prefix)
             .with_context(|| format!("Failed to read header from \"{}\"", source_path.display()))?;
 
+        // a size of 0, no header, never matches
         let stripped = matches_header_rules(&prefix, header_size, &rules);
         if !stripped {
             source_file
@@ -3333,7 +3688,7 @@ async fn write_stripped_rom(
         }
         drop(source_file);
 
-        if rom_size > 0 && written_size != rom_size as u64 {
+        if verify && rom_size > 0 && written_size != rom_size as u64 {
             bail!(
                 "Size mismatch for \"{}\": expected {} bytes, got {} bytes",
                 rom_name,

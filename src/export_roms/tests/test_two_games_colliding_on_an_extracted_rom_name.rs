@@ -36,6 +36,7 @@ async fn test() {
         roms_by_game_id,
         romfiles_by_id,
         None,
+        None,
     )
     .await
     .unwrap_err();

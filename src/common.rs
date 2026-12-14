@@ -339,15 +339,10 @@ pub trait ToCueBin {
 }
 
 // === SPECIALIZED TRAITS ===
-// patch application is not wired up yet, kept for the planned feature
-#[allow(dead_code)]
 pub trait Patch {
-    async fn patch<P: AsRef<Path>>(
-        &self,
-        progress_bar: &ProgressBar,
-        romfile: &CommonRomfile,
-        destination_directory: &P,
-    ) -> Result<CommonRomfile>;
+    /// Applies the patch to `source`, writing `output`; paths rather than a
+    /// directory, so that patches can chain.
+    async fn patch(&self, progress_bar: &ProgressBar, source: &Path, output: &Path) -> Result<()>;
 }
 
 pub trait Playlist {

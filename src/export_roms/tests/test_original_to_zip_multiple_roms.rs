@@ -50,6 +50,7 @@ async fn test() {
         &ArchiveCompression::Default,
         false,
         None,
+        None,
     )
     .await
     .unwrap();

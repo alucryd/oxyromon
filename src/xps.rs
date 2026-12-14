@@ -11,28 +11,18 @@ pub struct XpsRomfile {
 }
 
 impl Patch for XpsRomfile {
-    async fn patch<P: AsRef<Path>>(
-        &self,
-        progress_bar: &ProgressBar,
-        romfile: &CommonRomfile,
-        destination_directory: &P,
-    ) -> Result<CommonRomfile> {
+    async fn patch(&self, progress_bar: &ProgressBar, source: &Path, output: &Path) -> Result<()> {
         print_action(
             progress_bar,
             &format!(
-                "Patching \"{}\"",
-                romfile.path.file_name().unwrap().to_string_lossy()
+                "Applying \"{}\"",
+                self.romfile.path.file_name().unwrap().to_string_lossy()
             ),
         );
-
-        let path = destination_directory
-            .as_ref()
-            .join(romfile.path.file_name().unwrap());
-
         let (source, patch, output) = (
-            romfile.path.clone(),
+            source.to_path_buf(),
             self.romfile.path.clone(),
-            path.clone(),
+            output.to_path_buf(),
         );
         let warning = run_blocking(progress_bar, patch.metadata()?.len(), move |progress| {
             xps_rs::apply(&source, &patch, &output, progress)
@@ -41,12 +31,10 @@ impl Patch for XpsRomfile {
         if let Some(warning) = warning {
             print_warning(progress_bar, &format!("Patched, but {warning}"));
         }
-
-        CommonRomfile::from_path(&path)
+        Ok(())
     }
 }
 
-#[allow(dead_code)]
 pub trait AsXps {
     fn as_xps(self) -> Result<XpsRomfile>;
 }
@@ -59,7 +47,11 @@ impl AsXps for CommonRomfile {
             .and_then(|extension| extension.to_str())
             .unwrap_or_default()
             .to_lowercase();
-        if !matches!(extension.as_str(), "bps" | "ips") {
+        // a ROM's later patches are numbered: .ips1, .ips2
+        if !matches!(
+            extension.trim_end_matches(|c: char| c.is_ascii_digit()),
+            "bps" | "ips"
+        ) {
             bail!("Not a valid xps");
         }
         Ok(XpsRomfile { romfile: self })
