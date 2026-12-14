@@ -23,8 +23,9 @@ impl Patch for XdeltaRomfile {
             self.romfile.path.clone(),
             output.to_path_buf(),
         );
+        let limit = patch_output_limit(&source)?;
         run_blocking(progress_bar, patch.metadata()?.len(), move |progress| {
-            xdelta_rs::decode(Some(&source), &patch, &output, progress)
+            xdelta_rs::decode_limited(Some(&source), &patch, &output, limit, progress)
         })
         .await?;
         Ok(())

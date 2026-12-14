@@ -24,8 +24,9 @@ impl Patch for XpsRomfile {
             self.romfile.path.clone(),
             output.to_path_buf(),
         );
+        let limit = patch_output_limit(&source)?;
         let warning = run_blocking(progress_bar, patch.metadata()?.len(), move |progress| {
-            xps_rs::apply(&source, &patch, &output, progress)
+            xps_rs::apply_limited(&source, &patch, &output, limit, progress)
         })
         .await?;
         if let Some(warning) = warning {

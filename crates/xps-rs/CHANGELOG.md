@@ -1,3 +1,9 @@
+# 0.1.1
+
+## Features
+
+- Added `apply_limited`, which refuses a patch that would write more than a given number of bytes, so a malicious one cannot fill the disk: a BPS's recorded output size is checked before anything is written, and an IPS cannot reach past its 24-bit offsets
+
 # 0.1.0
 
 ## Features

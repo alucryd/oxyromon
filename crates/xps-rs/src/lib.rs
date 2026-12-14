@@ -80,6 +80,20 @@ pub fn apply(
     output: &Path,
     progress: &mut dyn FnMut(u64),
 ) -> Result<Option<Warning>> {
+    apply_limited(source, patch, output, u64::MAX, progress)
+}
+
+/// [`apply`], refusing a patch that would write more than `limit` bytes, so
+/// that a malicious one cannot fill the disk. A BPS records the size it
+/// produces, checked before anything is written; an IPS cannot reach past
+/// its 24-bit offsets, a little over 16 MiB, or its source's size.
+pub fn apply_limited(
+    source: &Path,
+    patch: &Path,
+    output: &Path,
+    limit: u64,
+    progress: &mut dyn FnMut(u64),
+) -> Result<Option<Warning>> {
     let format = identify(patch)?;
     let patch_file = File::open(patch)?;
     let mut source = File::open(source)?;
@@ -97,6 +111,12 @@ pub fn apply(
         }
         Format::Bps => {
             let bps = bps::Bps::open(&patch_file, &source)?;
+            if bps.target_len() > limit {
+                return Err(Error::Unsupported(format!(
+                    "an output of {} bytes, past the {limit}-byte limit",
+                    bps.target_len()
+                )));
+            }
             let result = (|| bps.apply(&mut create(&part)?, progress).map(|()| None))();
             finish(&part, output, result)
         }

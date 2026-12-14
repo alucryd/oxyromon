@@ -338,6 +338,12 @@ pub trait ToCueBin {
     ) -> Result<CueBinRomfile>;
 }
 
+/// The most a patch may write for `source`: room for expansion hacks and disc
+/// translations, but not for a malicious patch to fill the disk.
+pub fn patch_output_limit(source: &Path) -> Result<u64> {
+    Ok(source.metadata()?.len().saturating_mul(4) + (256 << 20))
+}
+
 // === SPECIALIZED TRAITS ===
 pub trait Patch {
     /// Applies the patch to `source`, writing `output`; paths rather than a

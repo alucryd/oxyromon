@@ -1,3 +1,9 @@
+# 0.1.1
+
+## Features
+
+- Added `decode_limited`, which refuses a patch that would write more than a given number of bytes, so a malicious one cannot fill the disk: each window's recorded size counts against the limit before it is decompressed or written
+
 # 0.1.0
 
 ## Features

@@ -20,6 +20,7 @@ A disc held as a CHD, CSO, ZSO, RVZ, NSZ, WUX or ORE is patched once it is back 
 A BPS checks its source, and one made for the headerless ROM is applied to the ROM without its DAT-declared header, with a warning: the export does not put a header back, as a hack may change it.
 IPS records nothing to check its source against, so it applies to the ROM as stored.
 With `--strip-header` too, the header comes off after patching, which suits NES IPS hacks made for headered ROMs.
+A patch may write at most four times its ROM's size plus 256 MiB, room for expansion hacks and disc translations, so that a malicious one cannot fill the disk.
 When a patch fails, its ROM is not exported, nor is the rest of its game's archive, rather than exported unpatched under the same name, and the export carries on.
 
 ```text

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
-use xps_rs::{Error, Format, Warning, apply, identify};
+use xps_rs::{Error, Format, Warning, apply, apply_limited, identify};
 
 fn data(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -189,4 +189,36 @@ fn malformed_patches_fail_without_panicking() {
             let _ = apply(&data("source.bin"), &path, &output, &mut |_| {});
         }
     }
+}
+
+#[test]
+fn a_bps_past_the_limit_is_refused_before_writing() {
+    let directory = TempDir::new().unwrap();
+    let output = directory.path().join("out.bin");
+    let target = std::fs::read(data("target.bin")).unwrap();
+    let len = target.len() as u64;
+
+    let result = apply_limited(
+        &data("source.bin"),
+        &data("patch.bps"),
+        &output,
+        len - 1,
+        &mut |_| {},
+    );
+    assert!(
+        matches!(&result, Err(Error::Unsupported(m)) if m.contains("limit")),
+        "{result:?}"
+    );
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+
+    // exactly the limit is allowed
+    apply_limited(
+        &data("source.bin"),
+        &data("patch.bps"),
+        &output,
+        len,
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&output).unwrap(), target);
 }
