@@ -192,33 +192,56 @@ fn malformed_patches_fail_without_panicking() {
 }
 
 #[test]
-fn a_bps_past_the_limit_is_refused_before_writing() {
+fn a_patch_past_the_limit_is_refused_before_writing() {
     let directory = TempDir::new().unwrap();
     let output = directory.path().join("out.bin");
     let target = std::fs::read(data("target.bin")).unwrap();
     let len = target.len() as u64;
 
-    let result = apply_limited(
-        &data("source.bin"),
-        &data("patch.bps"),
-        &output,
-        len - 1,
-        &mut |_| {},
-    );
-    assert!(
-        matches!(&result, Err(Error::Unsupported(m)) if m.contains("limit")),
-        "{result:?}"
-    );
-    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    for patch in ["patch.ips", "patch.bps"] {
+        let result = apply_limited(
+            &data("source.bin"),
+            &data(patch),
+            &output,
+            len - 1,
+            &mut |_| {},
+        );
+        assert!(
+            matches!(&result, Err(Error::Unsupported(m)) if m.contains("limit")),
+            "{patch}: {result:?}"
+        );
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
 
-    // exactly the limit is allowed
-    apply_limited(
-        &data("source.bin"),
-        &data("patch.bps"),
-        &output,
-        len,
-        &mut |_| {},
-    )
-    .unwrap();
-    assert_eq!(std::fs::read(&output).unwrap(), target);
+        // exactly the limit is allowed
+        apply_limited(&data("source.bin"), &data(patch), &output, len, &mut |_| {}).unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), target, "{patch}");
+        std::fs::remove_file(&output).unwrap();
+    }
+}
+
+#[test]
+fn an_ips_counts_its_growth_and_truncation_against_the_limit() {
+    let directory = TempDir::new().unwrap();
+    let source = directory.path().join("source.bin");
+    std::fs::write(&source, [0u8; 100]).unwrap();
+    let patch = directory.path().join("patch.ips");
+    let output = directory.path().join("out.bin");
+    // one byte changed keeps the source's 100 bytes; a record past the end
+    // grows it to 200; a truncation cuts it to 10
+    for (records, truncate, len) in [
+        (&[(0u32, &[1u8][..])][..], None, 100u64),
+        (&[(199, &[1][..])][..], None, 200),
+        (&[(0, &[1][..])][..], Some(10), 10),
+    ] {
+        std::fs::write(&patch, ips(records, &[], truncate)).unwrap();
+        let result = apply_limited(&source, &patch, &output, len - 1, &mut |_| {});
+        assert!(
+            matches!(&result, Err(Error::Unsupported(m)) if m.contains("limit")),
+            "{len}: {result:?}"
+        );
+        assert!(!output.exists());
+        apply_limited(&source, &patch, &output, len, &mut |_| {}).unwrap();
+        assert_eq!(std::fs::metadata(&output).unwrap().len(), len);
+        std::fs::remove_file(&output).unwrap();
+    }
 }
