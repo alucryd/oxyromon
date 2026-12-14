@@ -31,15 +31,16 @@ async fn test() {
         xps_rs::Format::Bps
     );
 
-    let dest = env.tmp_directory.join("out");
-    fs::create_dir(&dest).await.unwrap();
-    let result = patch.patch(&env.progress_bar, &base, &dest).await.unwrap();
+    let output = env.tmp_directory.join("patched.rom");
+    patch
+        .patch(&env.progress_bar, &base.path, &output)
+        .await
+        .unwrap();
 
     let expected = fs::read(env.fixture_source("Test Game (USA, Europe) (patched).rom"))
         .await
         .unwrap();
-    assert_eq!(fs::read(&result.path).await.unwrap(), expected);
-    assert!(result.path.starts_with(&dest));
+    assert_eq!(fs::read(&output).await.unwrap(), expected);
 
     // an IPS patch is recognised as one
     let ips_path = env.tmp_directory.join("patch.ips");

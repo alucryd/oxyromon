@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
-use xdelta_rs::{Error, Header, decode, read_header};
+use xdelta_rs::{Error, Header, decode, decode_limited, read_header};
 
 fn data(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -121,4 +121,37 @@ fn malformed_patches_fail_without_panicking() {
     let path = directory.path().join("magic.xdelta");
     std::fs::write(&path, b"PK\x03\x04").unwrap();
     assert!(matches!(read_header(&path), Err(Error::BadMagic { .. })));
+}
+
+#[test]
+fn a_patch_past_the_limit_is_refused_and_leaves_nothing() {
+    let target = std::fs::read(data("target.bin")).unwrap();
+    let len = target.len() as u64;
+    // across windows: the limit counts them all
+    for patch in ["plain.xdelta", "lzma.xdelta"] {
+        let directory = TempDir::new().unwrap();
+        let output = directory.path().join("out.bin");
+        let result = decode_limited(
+            Some(&data("source.bin")),
+            &data(patch),
+            &output,
+            len - 1,
+            &mut |_| {},
+        );
+        assert!(
+            matches!(&result, Err(Error::Unsupported(m)) if m.contains("limit")),
+            "{patch}: {result:?}"
+        );
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+
+        decode_limited(
+            Some(&data("source.bin")),
+            &data(patch),
+            &output,
+            len,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), target, "{patch}");
+    }
 }

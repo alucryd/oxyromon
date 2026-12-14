@@ -338,16 +338,17 @@ pub trait ToCueBin {
     ) -> Result<CueBinRomfile>;
 }
 
+/// The most a patch may write for `source`: room for expansion hacks and disc
+/// translations, but not for a malicious patch to fill the disk.
+pub fn patch_output_limit(source: &Path) -> Result<u64> {
+    Ok(source.metadata()?.len().saturating_mul(4) + (256 << 20))
+}
+
 // === SPECIALIZED TRAITS ===
-// patch application is not wired up yet, kept for the planned feature
-#[allow(dead_code)]
 pub trait Patch {
-    async fn patch<P: AsRef<Path>>(
-        &self,
-        progress_bar: &ProgressBar,
-        romfile: &CommonRomfile,
-        destination_directory: &P,
-    ) -> Result<CommonRomfile>;
+    /// Applies the patch to `source`, writing `output`; paths rather than a
+    /// directory, so that patches can chain.
+    async fn patch(&self, progress_bar: &ProgressBar, source: &Path, output: &Path) -> Result<()>;
 }
 
 pub trait Playlist {

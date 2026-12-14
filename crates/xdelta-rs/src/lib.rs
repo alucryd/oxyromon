@@ -66,6 +66,19 @@ pub fn decode(
     output: &Path,
     progress: &mut dyn FnMut(u64),
 ) -> Result<()> {
+    decode_limited(source, patch, output, u64::MAX, progress)
+}
+
+/// [`decode`], refusing a patch that would write more than `limit` bytes, so
+/// that a malicious one cannot fill the disk: each window records its size,
+/// checked before it is decompressed or written.
+pub fn decode_limited(
+    source: Option<&Path>,
+    patch: &Path,
+    output: &Path,
+    limit: u64,
+    progress: &mut dyn FnMut(u64),
+) -> Result<()> {
     let mut reader = Counting {
         inner: BufReader::new(File::open(patch)?),
         count: 0,
@@ -80,7 +93,14 @@ pub fn decode(
         let mut target = Vec::new();
         let mut reported = 0;
         let mut number = 0;
+        let mut written: u64 = 0;
         while let Some(mut window) = vcdiff::read_window(&mut reader, secondary.is_some())? {
+            written += window.target_len as u64;
+            if written > limit {
+                return Err(Error::Unsupported(format!(
+                    "an output past the {limit}-byte limit"
+                )));
+            }
             if let Some(secondary) = &mut secondary {
                 secondary.decompress(&mut window)?;
             }

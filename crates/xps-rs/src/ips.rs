@@ -20,6 +20,18 @@ pub struct Parsed<'a> {
     truncate: Option<u64>,
 }
 
+impl Parsed<'_> {
+    /// How long the output of a source of `source_len` bytes is: Flips clamps
+    /// the source's length between what the records need and the truncation,
+    /// when there is one.
+    pub fn output_len(&self, source_len: u64) -> u64 {
+        let minimum = self
+            .truncate
+            .map_or(self.end, |truncate| self.end.min(truncate));
+        source_len.clamp(minimum, self.truncate.unwrap_or(u64::MAX))
+    }
+}
+
 fn broken() -> Error {
     Error::Corrupt("the IPS patch is broken".into())
 }
@@ -89,12 +101,7 @@ pub fn parse(patch: &[u8]) -> Result<Parsed<'_>> {
 pub fn apply(parsed: Parsed, source: &mut File, output: &mut File) -> Result<Option<Warning>> {
     let source_len = source.metadata()?.len();
 
-    // Flips clamps the source's length between what the records need and the
-    // truncation, when there is one.
-    let minimum = parsed
-        .truncate
-        .map_or(parsed.end, |truncate| parsed.end.min(truncate));
-    let len = source_len.clamp(minimum, parsed.truncate.unwrap_or(u64::MAX));
+    let len = parsed.output_len(source_len);
     let mut warning = if parsed
         .truncate
         .is_some_and(|truncate| parsed.end > truncate)

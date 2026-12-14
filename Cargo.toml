@@ -112,8 +112,8 @@ psv-rs = { path = "crates/psv-rs", version = "0.1.0", default-features = false }
 rvz-rs = { path = "crates/rvz-rs", version = "0.1.1", default-features = false }
 wbfs-rs = { path = "crates/wbfs-rs", version = "0.1.1", default-features = false }
 wux-rs = { path = "crates/wux-rs", version = "0.1.2", default-features = false }
-xdelta-rs = { path = "crates/xdelta-rs", version = "0.1.0", default-features = false }
-xps-rs = { path = "crates/xps-rs", version = "0.1.0", default-features = false }
+xdelta-rs = { path = "crates/xdelta-rs", version = "0.1.1", default-features = false }
+xps-rs = { path = "crates/xps-rs", version = "0.1.1", default-features = false }
 num-derive = "0.5.1"
 num-traits = "0.2.19"
 percent-encoding = { version = "2.3.2", optional = true }

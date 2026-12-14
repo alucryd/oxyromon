@@ -1,3 +1,13 @@
+# 0.1.1
+
+## Features
+
+- Added `decode_limited`, which refuses a patch that would write more than a given number of bytes, so a malicious one cannot fill the disk: each window's recorded size counts against the limit before it is decompressed or written
+
+## Fixes
+
+- An LZMA-compressed section's buffer grows as the stream fills it, rather than being allocated whole from the size the patch declares, so a few bytes of patch can no longer make the decoder allocate hundreds of MiB it never fills
+
 # 0.1.0
 
 ## Features

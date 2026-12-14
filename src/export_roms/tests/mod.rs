@@ -3,6 +3,7 @@
 pub use super::*;
 
 mod matrix;
+mod patch_support;
 mod strip_header_support;
 mod test_amiga_disks_ore_to_original;
 mod test_game_exact;
@@ -23,6 +24,17 @@ mod test_ore_with_ore_update_to_wua;
 mod test_original_to_zip_multiple_roms;
 mod test_original_to_zip_with_correct_name;
 mod test_original_to_zip_with_incorrect_name;
+mod test_patch_bps_for_headerless_rom;
+mod test_patch_bps_to_original;
+mod test_patch_chain_to_zip;
+mod test_patch_chd_to_original;
+mod test_patch_failed_chain_leaves_no_tmp_files;
+mod test_patch_failed_track_leaves_no_disc;
+mod test_patch_file_refuses_library_file;
+mod test_patch_then_strip_header;
+mod test_patch_unsupported_format_bails;
+mod test_patch_wrong_source_skips_game;
+mod test_patch_xdelta_to_sevenzip;
 mod test_resolve_ore_extracted_path_mismatch_bails;
 mod test_resolve_ore_extracted_path_single_file_fallback;
 mod test_sevenzip_multiple_tracks_cue_bin_to_chd;

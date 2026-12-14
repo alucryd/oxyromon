@@ -135,6 +135,11 @@ impl<'a> Bps<'a> {
         })
     }
 
+    /// The size of what the patch produces, as it records it.
+    pub fn target_len(&self) -> u64 {
+        self.target_len
+    }
+
     pub fn apply(mut self, output: &mut File, progress: &mut dyn FnMut(u64)) -> Result<()> {
         let mut target = Target::new(output);
         let mut buf = vec![0; CHUNK];
