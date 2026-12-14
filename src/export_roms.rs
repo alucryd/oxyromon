@@ -618,12 +618,13 @@ async fn apply_patches(
     let Some(patches) = patching.patches.get(&rom.id) else {
         return Ok(None);
     };
+    // removed with all it holds however the chain ends, a disc image's
+    // intermediate copies included
+    let scratch = TempDir::new_in(patching.tmp_directory.path())
+        .context("Failed to create a patching directory")?;
     let mut current = source.to_path_buf();
     for (index, patch) in patches.iter().enumerate() {
-        let output = patching
-            .tmp_directory
-            .path()
-            .join(format!("{}.{}", rom.id, index));
+        let output = scratch.path().join(index.to_string());
         if let Err(error) = apply_patch(progress_bar, patch, &current, &output).await {
             // a BPS records its source's CRC: one made for the headerless ROM
             // fails on the file as stored, and applies once the header is off
@@ -631,10 +632,7 @@ async fn apply_patches(
                 error.downcast_ref::<xps_rs::Error>(),
                 Some(xps_rs::Error::WrongSource(_))
             );
-            let headerless = patching
-                .tmp_directory
-                .path()
-                .join(format!("{}.headerless", rom.id));
+            let headerless = scratch.path().join("headerless");
             match patching.header {
                 Some(header) if index == 0 && wrong_source => {
                     if !write_rom_file(
@@ -668,7 +666,10 @@ async fn apply_patches(
         }
         current = output;
     }
-    Ok(Some(current))
+    let patched = patching.tmp_directory.path().join(rom.id.to_string());
+    std::fs::rename(&current, &patched)
+        .with_context(|| format!("Failed to move \"{}\"", current.display()))?;
+    Ok(Some(patched))
 }
 
 fn report_patch_failure(progress_bar: &ProgressBar, rom: &Rom, error: &anyhow::Error) {
@@ -723,10 +724,16 @@ async fn patch_file(
     path: &Path,
     rom: &Rom,
     patching: Option<&Patching<'_>>,
+    managed_paths: &HashSet<PathBuf>,
 ) -> Result<bool> {
     let Some(patching) = patching else {
         return Ok(true);
     };
+    // a disc converted onto a library file of the same name: patching it
+    // would change, or on failure delete, the library's copy
+    if patching.patches.contains_key(&rom.id) {
+        ensure_not_managed_library_path(path, managed_paths).await?;
+    }
     match apply_patches(progress_bar, path, rom, patching).await {
         Ok(None) => Ok(true),
         Ok(Some(patched)) => {
@@ -747,9 +754,10 @@ async fn patch_files(
     files: &[CommonRomfile],
     roms: &[&Rom],
     patching: Option<&Patching<'_>>,
+    managed_paths: &HashSet<PathBuf>,
 ) -> Result<bool> {
     for (file, rom) in files.iter().zip(roms) {
-        if !patch_file(progress_bar, &file.path, rom, patching).await? {
+        if !patch_file(progress_bar, &file.path, rom, patching, managed_paths).await? {
             return Ok(false);
         }
     }
@@ -966,6 +974,7 @@ async fn to_archive(
                     &cue_bin_romfile.bin_romfiles,
                     &bin_roms,
                     patching,
+                    &managed_paths,
                 )
                 .await?
                 {
@@ -1002,7 +1011,15 @@ async fn to_archive(
                     .to_iso(progress_bar, &tmp_directory.path())
                     .await?
                     .romfile;
-                if !patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await? {
+                if !patch_file(
+                    progress_bar,
+                    &romfile.path,
+                    bin_roms[0],
+                    patching,
+                    &managed_paths,
+                )
+                .await?
+                {
                     continue;
                 }
                 romfile
@@ -1022,7 +1039,15 @@ async fn to_archive(
                     .to_rdsk(progress_bar, &tmp_directory.path())
                     .await?
                     .romfile;
-                if !patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await? {
+                if !patch_file(
+                    progress_bar,
+                    &romfile.path,
+                    bin_roms[0],
+                    patching,
+                    &managed_paths,
+                )
+                .await?
+                {
                     continue;
                 }
                 romfile
@@ -1042,7 +1067,15 @@ async fn to_archive(
                     .to_riff(progress_bar, &tmp_directory.path())
                     .await?
                     .romfile;
-                if !patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await? {
+                if !patch_file(
+                    progress_bar,
+                    &romfile.path,
+                    bin_roms[0],
+                    patching,
+                    &managed_paths,
+                )
+                .await?
+                {
                     continue;
                 }
                 romfile
@@ -1074,7 +1107,7 @@ async fn to_archive(
             .to_iso(progress_bar, &tmp_directory.path())
             .await?
             .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
             continue;
         }
         romfile
@@ -1103,7 +1136,7 @@ async fn to_archive(
             .to_nsp(progress_bar, &tmp_directory.path())
             .await?
             .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
             continue;
         }
         romfile
@@ -1129,7 +1162,7 @@ async fn to_archive(
         let romfile = disc_to_wud(progress_bar, source, &tmp_directory.path().join(&rom.name))
             .await?
             .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
             continue;
         }
         romfile
@@ -1158,7 +1191,7 @@ async fn to_archive(
             .to_iso(progress_bar, &tmp_directory.path())
             .await?
             .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
             continue;
         }
         romfile
@@ -1188,7 +1221,7 @@ async fn to_archive(
             .to_iso(progress_bar, &tmp_directory.path())
             .await?
             .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
             continue;
         }
         romfile
@@ -3328,6 +3361,7 @@ async fn to_original(
                     &cue_bin_romfile.bin_romfiles,
                     &bin_roms,
                     patching,
+                    &managed_paths,
                 )
                 .await?
                 {
@@ -3356,7 +3390,15 @@ async fn to_original(
                     .to_iso(progress_bar, destination_directory)
                     .await?
                     .romfile;
-                if !patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await? {
+                if !patch_file(
+                    progress_bar,
+                    &romfile.path,
+                    bin_roms[0],
+                    patching,
+                    &managed_paths,
+                )
+                .await?
+                {
                     exported.remove(&romfile.path);
                 }
             }
@@ -3372,7 +3414,15 @@ async fn to_original(
                     .to_rdsk(progress_bar, destination_directory)
                     .await?
                     .romfile;
-                if !patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await? {
+                if !patch_file(
+                    progress_bar,
+                    &romfile.path,
+                    bin_roms[0],
+                    patching,
+                    &managed_paths,
+                )
+                .await?
+                {
                     exported.remove(&romfile.path);
                 }
             }
@@ -3388,7 +3438,15 @@ async fn to_original(
                     .to_riff(progress_bar, destination_directory)
                     .await?
                     .romfile;
-                if !patch_file(progress_bar, &romfile.path, bin_roms[0], patching).await? {
+                if !patch_file(
+                    progress_bar,
+                    &romfile.path,
+                    bin_roms[0],
+                    patching,
+                    &managed_paths,
+                )
+                .await?
+                {
                     exported.remove(&romfile.path);
                 }
             }
@@ -3416,7 +3474,7 @@ async fn to_original(
             .to_iso(progress_bar, destination_directory)
             .await?
             .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
             exported.remove(&romfile.path);
         }
     }
@@ -3441,7 +3499,7 @@ async fn to_original(
             .to_nsp(progress_bar, destination_directory)
             .await?
             .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
             exported.remove(&romfile.path);
         }
     }
@@ -3466,7 +3524,7 @@ async fn to_original(
             .to_iso(progress_bar, destination_directory)
             .await?
             .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
             exported.remove(&romfile.path);
         }
     }
@@ -3486,7 +3544,7 @@ async fn to_original(
         let romfile = disc_to_wud(progress_bar, source, &destination_directory.join(&rom.name))
             .await?
             .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
             exported.remove(&romfile.path);
         }
     }
@@ -3512,7 +3570,7 @@ async fn to_original(
             .to_iso(progress_bar, destination_directory)
             .await?
             .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching).await? {
+        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
             exported.remove(&romfile.path);
         }
     }
