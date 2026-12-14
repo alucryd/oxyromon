@@ -61,6 +61,17 @@ impl Probe {
         }
     }
 
+    /// Wait for a worker's first read, up to 5 s: on a busy machine its
+    /// thread may run only once the caller has read everything itself.
+    fn wait_background(&self) {
+        for _ in 0..500 {
+            if self.background.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// Whether the ORE and every store file it opened closed, once each.
     fn all_closed(&self) -> bool {
         self.closed() == self.opened.load(Ordering::SeqCst) + 1
@@ -308,12 +319,28 @@ fn an_ore_reads_through_a_vfs_as_by_path_and_closes_it_once() {
 /// Read `rom` back through `ingot` 64 KiB at a time, from the start or,
 /// against a precache reading from the start, from the end.
 fn read_back(ingot: *mut Ingot, rom: &[u8], backwards: bool) {
+    read_back_pausing(ingot, rom, backwards, usize::MAX, || {});
+}
+
+/// [`read_back`], calling `pause` once after the first `reads` reads.
+fn read_back_pausing(
+    ingot: *mut Ingot,
+    rom: &[u8],
+    backwards: bool,
+    reads: usize,
+    mut pause: impl FnMut(),
+) {
     let mut back = vec![0u8; rom.len()];
     let mut starts: Vec<usize> = (0..rom.len()).step_by(64 << 10).collect();
     if backwards {
         starts.reverse();
     }
-    for at in starts {
+    // a pause past the last read would silently never run
+    assert!(reads == usize::MAX || reads < starts.len());
+    for (i, at) in starts.into_iter().enumerate() {
+        if i == reads {
+            pause();
+        }
         let len = (64 << 10).min(rom.len() - at);
         assert_eq!(
             unsafe { smelt_read(ingot, at as u64, back[at..].as_mut_ptr(), len) },
@@ -332,7 +359,9 @@ fn a_read_ahead_worker_reads_through_the_vfs_one_call_at_a_time() {
     let (rom, ore) = ore_of(dir.path(), MULTI_GROUP);
     let (ingot, probe) = open_slow(ore, Fault::None, true, ptr::null());
     let ingot = ingot.unwrap();
-    read_back(ingot, &rom, false);
+    // The fourth read, the third in a row, engages the worker; the caller
+    // goes on once it has read, so that the two read on together
+    read_back_pausing(ingot, &rom, false, 4, || probe.wait_background());
     unsafe { smelt_close(ingot) };
     probe.wait_closed();
     assert!(
@@ -358,12 +387,7 @@ fn a_precache_reads_through_the_vfs_one_call_at_a_time() {
     // The precache reads from the start while the caller reads from the
     // end: without the lock, their calls would meet
     read_back(ingot, &rom, true);
-    for _ in 0..500 {
-        if probe.background.load(Ordering::SeqCst) > 0 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    probe.wait_background();
     unsafe { smelt_close(ingot) };
     probe.wait_closed();
     assert!(
@@ -525,12 +549,7 @@ fn a_thin_ores_precache_reads_its_store_one_call_at_a_time() {
     let (ingot, probe) = open_in(ore, true, Some(store), &opts);
     let ingot = ingot.unwrap();
     read_back(ingot, &rom, true);
-    for _ in 0..500 {
-        if probe.background.load(Ordering::SeqCst) > 0 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    probe.wait_background();
     unsafe { smelt_close(ingot) };
     probe.wait_closed();
     assert!(
