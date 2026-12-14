@@ -1080,10 +1080,9 @@ async fn create_or_update_roms(
 /// user added them to fill a gap in the DAT, and an update must not delete what the DAT never
 /// listed. One goes only when the update introduces, under a name the system doesn't have, a
 /// game with the same ROM set: the official game takes the custom one's place, and its files are
-/// re-matched as the orphans of an update always are.
-/// Deletes the system's games the DAT no longer lists, and its custom games of another name
-/// whose ROM set a game the DAT brings in has. A supplement deletes only the latter: it lists
-/// what to add, and a game it renames is the same ROMs under its new name.
+/// re-matched as the orphans of an update always are. A supplement deletes only those renamed
+/// custom games, never an official one: it lists what to add, and a game it renames is the same
+/// ROMs under its new name.
 async fn delete_old_games(
     connection: &mut SqliteConnection,
     games_xml: &[GameXml],
