@@ -56,9 +56,15 @@ impl Secondary {
             return Err(corrupt("a compressed section of an impossible size"));
         }
         let stream = self.streams[kind].get_or_insert_with(|| XzStream::new(false));
-        let mut output = vec![0; size as usize];
+        // grown as the stream fills it, never allocated whole up front: a
+        // few bytes of patch may declare hundreds of MiB it cannot produce
+        let size = size as usize;
+        let mut output = vec![0; size.min(4096)];
         let mut produced = 0;
-        while produced < output.len() {
+        while produced < size {
+            if produced == output.len() {
+                output.resize(size.min(output.len() * 2), 0);
+            }
             let result = stream
                 .process(input, &mut output[produced..], Action::Run)
                 .map_err(|error| corrupt(format!("lzma: {error}")))?;
