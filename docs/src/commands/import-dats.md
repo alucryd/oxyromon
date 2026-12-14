@@ -17,7 +17,8 @@ The system's name, version and header are left alone, and official DAT updates k
 One goes only when an update starts listing a game with the same ROM set: the official game then takes the custom one's place, and its files are matched to it.
 An update that lists a custom game under its own name makes it an official game.
 A custom game cannot take the name of a game the official DAT has.
-A supplement that lists one of your custom games under a new name, same ROMs by hash and size whatever their names, renames it: the old game goes and its files are matched to the new one, ready for `sort-roms` to rename.
+A supplement that lists one of your custom games under a new name, same ROMs by hash and size whatever their names, renames it: the old game goes, its files are matched to the new one, ready for `sort-roms` to rename, and its patches follow.
+An import that would skip the new game, a parent it names missing say, is refused, and the old game stays.
 
 MAME, HBMAME and FBNeo DATs are covered in [Arcade](../arcade.md#importing-dats).
 

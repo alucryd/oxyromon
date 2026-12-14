@@ -86,7 +86,9 @@ oxyromon import-roms "New/Nintendo - Switch"
 
 A DAT for a system you have not imported yet, your first DLC say, imports without `--into`.
 
-To rename games, after a fix to how `create-dats` names them, create the DATs again from the dumps and import them with `--into`: a game with the same files under a new name replaces the old one, and `sort-roms` renames the files.
+To rename games, after a fix to how `create-dats` names them, create the DATs again from the dumps and import them as you first did.
+Games you added with `--into` take the new DAT with `--into`: a game with the same files under a new name replaces the old one, and `sort-roms` renames the files.
+Games of the first import are the system's own, which `--into` never replaces: import their new DAT without `--into`, as an update, and it must list all of them, as a game it leaves out is deleted.
 
 ## Formats
 

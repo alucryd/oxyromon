@@ -23,7 +23,7 @@
 
 ## Improvements
 
-- `import-dats --into` renames a custom game: a game of the supplement with the same ROM set as one of the system's custom games, by hash and size whatever the game's and ROMs' names, takes its place, and its files are matched to it
+- `import-dats --into` renames a custom game: a game of the supplement with the same ROM set as one of the system's custom games, by hash and size whatever the game's and ROMs' names, takes its place, its files are matched to it and its patches follow, and an import that would skip the new game, a parent it names missing say, is refused
 - The web and desktop UIs' settings edit ORE's: `ORE_STORE`, `ORE_STORE_BATCH`, `ORE_STORE_PARITY`, `ORE_PROFILE` and `ORE_COMPRESSION_ALGORITHM`, through new `setOreStoreBatch`, `setOreStoreParity`, `setOreProfile` and `setOreCompressionAlgorithm` GraphQL mutations
 - Archive work reports what it costs: creating a ZIP or 7z, extracting an entry, hashing one or a whole archive in memory, renaming, deleting and copying entries all count bytes on a bar sized from the input or the archive's directory, where the helpers ran under a spinner or no bar at all (#461)
 - Moving OREs into a store reports its commits: each batch's sealing and parity get a bar of the bytes the batch has yet to write, as `convert-roms` already did, and a store recount shows a count bar of the OREs it walks, where the sync sat at 100% and the recount on a zero-length bar (#461)

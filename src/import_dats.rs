@@ -412,33 +412,24 @@ pub async fn import_dat(
         progress_bar.set_length(datfile_xml.games.len() as u64);
     }
 
-    let mut orphan_romfile_ids: Vec<i64> = vec![];
-    // a cue sheet names the ROMs it goes with, which a rename deletes
-    let mut deleted_roms: Vec<Rom> = vec![];
+    let games_xml = if !datfile_xml.machines.is_empty() {
+        &datfile_xml.machines
+    } else {
+        &datfile_xml.games
+    };
     print_subheader(progress_bar, "Deleting old games");
-    deleted_roms.append(
-        &mut delete_old_games(
-            &mut transaction,
-            if !datfile_xml.machines.is_empty() {
-                &datfile_xml.machines
-            } else {
-                &datfile_xml.games
-            },
-            system_id,
-            false,
-        )
-        .await,
-    );
-    orphan_romfile_ids.extend(deleted_roms.iter().filter_map(|rom| rom.romfile_id));
+    // a cue sheet names the ROMs it goes with, which a rename deletes
+    let (mut deleted_roms, replacements) =
+        delete_old_games(&mut transaction, games_xml, system_id, false).await;
+    let mut orphan_romfile_ids: Vec<i64> = deleted_roms
+        .iter()
+        .filter_map(|rom| rom.romfile_id)
+        .collect();
     print_subheader(progress_bar, "Processing games");
     orphan_romfile_ids.append(
         &mut create_or_update_games(
             &mut transaction,
-            if !datfile_xml.machines.is_empty() {
-                &datfile_xml.machines
-            } else {
-                &datfile_xml.games
-            },
+            games_xml,
             system_id,
             arcade,
             progress_bar,
@@ -447,6 +438,7 @@ pub async fn import_dat(
         )
         .await?,
     );
+    finish_replacements(&mut transaction, system_id, &replacements).await?;
 
     progress_bar.set_style(get_none_progress_style());
     progress_bar.reset();
@@ -511,7 +503,8 @@ pub async fn import_dat_into(
 
     // a custom game this one renames, its ROM set the same
     print_subheader(progress_bar, "Deleting renamed games");
-    let mut deleted_roms = delete_old_games(&mut transaction, games_xml, system.id, true).await;
+    let (mut deleted_roms, replacements) =
+        delete_old_games(&mut transaction, games_xml, system.id, true).await;
     let mut orphan_romfile_ids: Vec<i64> = deleted_roms
         .iter()
         .filter_map(|rom| rom.romfile_id)
@@ -529,6 +522,7 @@ pub async fn import_dat_into(
         )
         .await?,
     );
+    finish_replacements(&mut transaction, system.id, &replacements).await?;
 
     progress_bar.set_style(get_none_progress_style());
     progress_bar.reset();
@@ -1082,23 +1076,25 @@ async fn create_or_update_roms(
 /// game with the same ROM set: the official game takes the custom one's place, and its files are
 /// re-matched as the orphans of an update always are. A supplement deletes only those renamed
 /// custom games, never an official one: it lists what to add, and a game it renames is the same
-/// ROMs under its new name.
-async fn delete_old_games(
+/// ROMs under its new name. Each custom game deleted so comes back as a `Replacement`, for
+/// `finish_replacements` once the DAT's games are in.
+async fn delete_old_games<'a>(
     connection: &mut SqliteConnection,
-    games_xml: &[GameXml],
+    games_xml: &'a [GameXml],
     system_id: i64,
     supplement: bool,
-) -> Vec<Rom> {
+) -> (Vec<Rom>, Vec<Replacement<'a>>) {
     let mut deleted_roms: Vec<Rom> = vec![];
+    let mut replacements: Vec<Replacement> = vec![];
     let games: Vec<Game> = find_games_by_system_id(connection, system_id).await;
     let game_names_xml: HashSet<&String> =
         games_xml.iter().map(|game_xml| &game_xml.name).collect();
     let game_names: HashSet<&String> = games.iter().map(|game| &game.name).collect();
-    let introduced: Vec<Vec<(u8, String, i64)>> = games_xml
+    let introduced: Vec<(Vec<RomSignature>, &GameXml)> = games_xml
         .iter()
         .filter(|game_xml| !game_names.contains(&game_xml.name))
         .filter_map(|game_xml| {
-            game_signature(
+            let signature = game_signature(
                 game_xml
                     .roms
                     .iter()
@@ -1114,7 +1110,8 @@ async fn delete_old_games(
                         )
                     })
                     .collect(),
-            )
+            );
+            signature.map(|signature| (signature, game_xml))
         })
         .collect();
     for game in games
@@ -1138,16 +1135,103 @@ async fn delete_old_games(
                     })
                     .collect(),
             );
-            if signature.is_none_or(|signature| !introduced.contains(&signature)) {
+            let Some((_, game_xml)) = introduced
+                .iter()
+                .find(|(introduced, _)| signature.as_ref() == Some(introduced))
+            else {
                 continue;
+            };
+            // deleting the ROMs deletes their patches, which the replacement takes back
+            let mut patches = vec![];
+            for rom in &roms {
+                let signature = rom_signature(
+                    rom.sha1.as_ref(),
+                    rom.md5.as_ref(),
+                    rom.crc.as_ref(),
+                    rom.size,
+                );
+                for patch in find_patches_by_rom_id(connection, rom.id).await {
+                    patches.push((signature.clone(), patch));
+                }
             }
+            replacements.push(Replacement {
+                old_name: game.name.clone(),
+                game_xml,
+                patches,
+            });
         }
         deleted_roms.append(&mut roms);
         detach_custom_children(connection, game.id).await;
         delete_game_by_name_and_system_id(connection, &game.name, system_id).await;
     }
-    deleted_roms
+    (deleted_roms, replacements)
 }
+
+/// A custom game deleted for a game the DAT introduces with the same ROM set, and the patches
+/// its ROMs had, each with its ROM's signature.
+struct Replacement<'a> {
+    old_name: String,
+    game_xml: &'a GameXml,
+    patches: Vec<(Option<RomSignature>, super::model::Patch)>,
+}
+
+/// Refuses the import when a game that replaces a custom one was skipped, a parent it names
+/// missing say: the custom game is gone, and its files would go to the trash with nothing to
+/// match. Otherwise gives the replacement's ROMs the patches the custom game's had.
+async fn finish_replacements(
+    connection: &mut SqliteConnection,
+    system_id: i64,
+    replacements: &[Replacement<'_>],
+) -> Result<()> {
+    for replacement in replacements {
+        let game = find_game_by_name_and_bios_and_system_id(
+            connection,
+            &replacement.game_xml.name,
+            replacement.game_xml.isbios,
+            system_id,
+        )
+        .await
+        .with_context(|| {
+            format!(
+                "Game \"{}\" replaces custom game \"{}\" but was skipped, check your DAT file",
+                replacement.game_xml.name, replacement.old_name
+            )
+        })?;
+        let roms = find_roms_by_game_id_no_parents(connection, game.id).await;
+        for (signature, patch) in &replacement.patches {
+            let Some(rom) = roms.iter().find(|rom| {
+                &rom_signature(
+                    rom.sha1.as_ref(),
+                    rom.md5.as_ref(),
+                    rom.crc.as_ref(),
+                    rom.size,
+                ) == signature
+            }) else {
+                continue;
+            };
+            // two custom games of one ROM set may both have brought it
+            if find_patches_by_rom_id(connection, rom.id)
+                .await
+                .iter()
+                .any(|existing| existing.name == patch.name)
+            {
+                continue;
+            }
+            create_patch(
+                connection,
+                &patch.name,
+                patch.index,
+                rom.id,
+                patch.romfile_id,
+            )
+            .await;
+        }
+    }
+    Ok(())
+}
+
+/// A ROM's kind of hash, the hash and the size.
+type RomSignature = (u8, String, i64);
 
 /// A ROM's strongest hash and its size: SHA1 when it has one, MD5 else, CRC else. The kind of
 /// hash is part of the signature: two games that give a different kind for the same ROM merely
@@ -1157,7 +1241,7 @@ fn rom_signature(
     md5: Option<&String>,
     crc: Option<&String>,
     size: i64,
-) -> Option<(u8, String, i64)> {
+) -> Option<RomSignature> {
     let (kind, hash) = match (sha1, md5, crc) {
         (Some(sha1), _, _) => (0, sha1),
         (None, Some(md5), _) => (1, md5),
@@ -1170,13 +1254,11 @@ fn rom_signature(
 /// A game's ROM set: its ROM signatures in order, so two games' sets compare whatever order
 /// they came in. None when a ROM has no hash at all, or when there is no ROM: such a game is no
 /// other game's double, whatever else they share.
-fn game_signature(
-    mut signatures: Vec<Option<(u8, String, i64)>>,
-) -> Option<Vec<(u8, String, i64)>> {
+fn game_signature(mut signatures: Vec<Option<RomSignature>>) -> Option<Vec<RomSignature>> {
     if signatures.is_empty() || signatures.iter().any(Option::is_none) {
         return None;
     }
-    let mut signatures: Vec<(u8, String, i64)> = signatures.drain(..).flatten().collect();
+    let mut signatures: Vec<RomSignature> = signatures.drain(..).flatten().collect();
     signatures.sort();
     Some(signatures)
 }
