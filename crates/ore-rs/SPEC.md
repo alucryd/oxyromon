@@ -328,12 +328,12 @@ media = {
 area = {
   len:          uint,                     ; bytes of the logical stream it covers, > 0
   ? file:       text,                     ; the file it is, or part of, §10
-  kind:         "raw" / "wii-partition" / "cd-data" / "cd-audio" / "wiiu" / "repeat" / "ps3" / "ctr" / "vita-pfs",
+  kind:         "raw" / "wii-partition" / "cd-data" / "cd-audio" / "wiiu" / "repeat" / "ps3" / "ctr" / "vita-pfs" / "sha256-blocks",
   ? wiiu:       { ? outer: layer, ? pieces: [ { len: uint, layer: layer, offset: uint } ] },
   ? codec:      codec name,               ; what its groups were meant for, informational
   ? frame:      uint,                     ; a CD track's first sector, frames from 00:00:00
   start:        uint,                     ; where it starts in the logical stream
-  ? period:     uint,                     ; a repeat's, §8.7
+  ? period:     uint,                     ; a repeat's, §8.7, or a `sha256-blocks` area's, §8.11
   records:      uint,                     ; the index records it takes
   ? sectors:    bytes,                    ; a CD data track's sector map, §8.4
   ? title_key:  bytes(16),                ; a Wii partition's, decrypted, a PS3 region's disc key, a `ctr` region's key, or a `vita-pfs` file's data key
@@ -356,8 +356,8 @@ provenance = { tool: text, params: { codec: codec name, group: uint, level: uint
 input, and with what. A reader MUST NOT depend on either but to parse them;
 ore-rs's steps are `wii-decrypt`, `wii-hashes`, `gc-wii-filler-prng`, `zero`,
 `fill`, `mincdc-dedup`, `cd-sectors`, `wiiu-decrypt`, `wiiu-repeat`,
-`ps3-decrypt`, `psn-decrypt`, `vita-files`, `vita-decrypt` and
-`switch-decrypt`, each
+`ps3-decrypt`, `psn-decrypt`, `vita-files`, `vita-decrypt`,
+`switch-decrypt` and `ctr-hashes`, each
 with the bytes it accounts for. `identity` is §10's.
 
 ## 8. Areas and how they read
@@ -381,12 +381,13 @@ and its bytes of logical stream are made from it as its kind says:
 | `ps3` | `len` bytes | the stored stream encrypted sector by sector (§8.8) |
 | `ctr` | `len` bytes | the stored stream encrypted as one AES-128-CTR stream (§8.9) |
 | `vita-pfs` | `len` bytes | the stored stream encrypted sector by sector as a PS Vita game's file (§8.10) |
+| `sha256-blocks` | none | the SHA-256 of 4 KiB blocks of the logical stream before it (§8.11) |
 
 A reader MUST refuse an area missing what its kind needs: `cd-data` its
 `sectors` and `frame`, `cd-audio` its `frame`, `wii-partition` its
 `title_key`, `wiiu` its `wiiu`, `repeat` its `period`, `ps3` its
 `title_key`, `ctr` its `iv` and one of `keyreq` and `title_key`,
-`vita-pfs` its `iv` and `title_key` — and one carrying what its kind must
+`vita-pfs` its `iv` and `title_key`, `sha256-blocks` its `period` — and one carrying what its kind must
 not: a `ctr` area carrying both `keyreq` and `title_key`, a `vita-pfs`
 area carrying `keyreq`.
 
@@ -560,6 +561,20 @@ derived by the writer from the card's license and the user's keys, and
 the object carries them. What a writer without the keys, or without the
 card's secret, stores instead is `raw`.
 
+### 8.11 `sha256-blocks`
+
+Hashes a reader recomputes rather than reads: a 3DS card's RomFS keeps,
+after its files, its level 2, the SHA-256 of each 4 KiB block of its
+level 3. A `sha256-blocks` area's logical bytes are, 32 for each block in
+order, the SHA-256 of each 4,096-byte block of the logical stream from
+`period` bytes before the area: bytes `32i` to `32i + 31` of the area are
+the SHA-256 of the logical stream's bytes `start − period + 4096i` to
+`start − period + 4096i + 4095`, read from what comes before, perhaps from
+another `sha256-blocks` area or a `repeat`. `len` MUST be a multiple of
+32, `period` at most `start` and at least `len / 32 × 4096`, so that every
+block ends before the area, and the area takes no records. A writer whose
+input's hashes are not those stores them as `raw`.
+
 ## 9. Generators
 
 A `GENERATED` record names its generator with a byte, then what it takes:
@@ -637,7 +652,7 @@ holding no directory, or that another file of the same output takes.
 | Id | Class | What | `platform` | Areas |
 | --- | --- | --- | --- | --- |
 | 16 | `rom-flat` | a file taken whole, as a DAT hashes it: a floppy's image, or a game's several | §11.1 | `raw` |
-| 17 | `rom-cartridge` | a cartridge's ROM, as its dump holds it, or a game's several | §11.1 | `raw` |
+| 17 | `rom-cartridge` | a cartridge's ROM, as its dump holds it, or a game's several | §11.1 | `raw`, and a 3DS card's `sha256-blocks` |
 | 32 | `cd-2352` | a CD of data tracks, 2,352-byte sectors | `cd` | `cd-data` |
 | 33 | `cd-mixed` | a CD with audio tracks | `cd` | `cd-data`, `cd-audio` |
 | 48 | `gd-rom` | a GD-ROM: a CD's single-density area and its high-density area | `gd-rom` | `cd-data`, `cd-audio` |

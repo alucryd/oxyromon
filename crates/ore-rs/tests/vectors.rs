@@ -107,7 +107,7 @@ fn read(path: &Path, files: &[(String, u64, String)], out: &Path) -> ore_rs::Res
 
 /// What ore-rs refuses each hostile vector with, so each is refused for
 /// the reason the manifest names: other readers word theirs their own way.
-const REFUSALS: [(&str, &str); 20] = [
+const REFUSALS: [(&str, &str); 21] = [
     ("area-kind.ore", "unknown variant `rax`"),
     ("hostile/class.ore", "disagree on the media class"),
     (
@@ -135,6 +135,7 @@ const REFUSALS: [(&str, &str); 20] = [
         "size.ore",
         "metadata and header disagree on the disc's size",
     ),
+    ("sha256-blocks.ore", "hashes of blocks not before them"),
     ("store-record.ore", "record kind 9"),
     ("truncated.ore", "metadata lies past the end of the file"),
 ];
@@ -256,9 +257,9 @@ use test_support::gcwii;
 #[cfg(feature = "write")]
 use test_support::ps3;
 #[cfg(feature = "write")]
-use test_support::vita;
-#[cfg(feature = "write")]
 use test_support::wiiu;
+#[cfg(feature = "write")]
+use test_support::{ctr, vita};
 
 #[cfg(feature = "write")]
 mod write {
@@ -1065,6 +1066,22 @@ mod write {
             &image("Vector (Vita).psv", &card),
         );
 
+        // A 3DS card, cut by its file systems, its level 2 hashes recomputed
+        let card = ctr::card(
+            &[(".code", text(0x1800, 21))],
+            &[("a.bin", text(0x2345, 22)), ("b.bin", text(0x9000, 23))],
+        )
+        .img;
+        let input = tmp.join("Vector (3DS).3ds");
+        std::fs::write(&input, &card).unwrap();
+        v.compress(&input, "3ds.ore", &Options::default(), &[]);
+        v.ok(
+            "3ds.ore",
+            "class 17, a 3DS card's files, sha256-blocks",
+            &card,
+            &image("Vector (3DS).3ds", &card),
+        );
+
         // A store, its segments sealed, and two ROMs sharing their text
         let store = dir.join("store").join(ore_rs::STORE_DIR);
         ore_rs::create_store(&store, &StoreOptions::default()).unwrap();
@@ -1277,6 +1294,26 @@ mod write {
                 },
             )
         });
+        let card = std::fs::read(dir.join("3ds.ore")).unwrap();
+        let path = "hostile/sha256-blocks.ore";
+        let hostile = relaid(
+            &card,
+            |_| {},
+            |meta| {
+                // its period 0: the blocks it hashes reach into it
+                let at = meta.windows(7).position(|w| w == b"\x66period").unwrap() + 7;
+                let len = match meta[at] {
+                    0..=0x17 => 1,
+                    0x18 => 2,
+                    0x19 => 3,
+                    0x1A => 5,
+                    _ => 9,
+                };
+                meta.splice(at..at + len, [0]);
+            },
+        );
+        std::fs::write(dir.join(path), hostile).unwrap();
+        v.refuse(path, "sha256-blocks hashing blocks that reach into it");
 
         let mut manifest = v.lines.join("\n");
         manifest.push('\n');

@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 
 use rayon::prelude::*;
+use sha2::{Digest as _, Sha256};
 
 use super::cd::cue;
 use super::cd::sector::SECTOR;
@@ -117,6 +118,9 @@ pub const DEFAULT_READ_AHEAD: u32 = 4;
 /// wakes no worker. The answer for a frontend whose read callbacks cannot
 /// answer a second thread, a VFS one day.
 pub const READ_AHEAD_OFF: u32 = u32::MAX;
+
+/// The blocks a `sha256-blocks` read hashes at a time: 1 MiB of them.
+const SHA256_BATCH: u64 = 256;
 
 /// How far past the end of the last read a read may start and still be
 /// sequential: a drive's reads overlap, and a track skips a few bytes.
@@ -412,6 +416,9 @@ pub struct Reader {
     /// The PS Vita sectors last encrypted: their area, where they start,
     /// their bytes.
     vita: Option<(usize, u64, Vec<u8>)>,
+    /// Each `sha256-blocks` area's hashes as reads in order made them,
+    /// from its first block: its area, the hashes, the block begun.
+    hashed: Vec<(usize, Vec<u8>, Vec<u8>)>,
     /// Whether a PS3 disc's regions read as they are stored, decrypted,
     /// rather than encrypted back: [`Reader::set_decrypted`].
     decrypted: bool,
@@ -719,6 +726,20 @@ impl Reader {
                     period
                 }
                 (AreaKind::Repeat, _) => return Err(corrupt("a repeat of a bad period")),
+                // Hashes of whole blocks that all end before them
+                (AreaKind::Sha256Blocks, Some(period))
+                    if area.len.is_multiple_of(32)
+                        && period <= area.start
+                        && (area.len / 32)
+                            .checked_mul(SHA256_BLOCK)
+                            .is_some_and(|hashed| hashed <= period)
+                        && area.records == 0 =>
+                {
+                    period
+                }
+                (AreaKind::Sha256Blocks, _) => {
+                    return Err(corrupt("hashes of blocks not before them"));
+                }
                 _ => 0,
             };
             if area.kind == AreaKind::Ps3
@@ -782,7 +803,7 @@ impl Reader {
                 | AreaKind::Ps3
                 | AreaKind::Ctr
                 | AreaKind::VitaPfs => area.len,
-                AreaKind::Repeat => 0,
+                AreaKind::Repeat | AreaKind::Sha256Blocks => 0,
                 AreaKind::CdData => map.as_ref().unwrap().stored_len(),
                 AreaKind::WiiPartition => {
                     if !area.len.is_multiple_of(BLOCK_TOTAL_SIZE) {
@@ -798,7 +819,8 @@ impl Reader {
                     | AreaKind::CdAudio
                     | AreaKind::Wiiu
                     | AreaKind::Repeat
-                    | AreaKind::Ctr,
+                    | AreaKind::Ctr
+                    | AreaKind::Sha256Blocks,
                     _,
                 ) => None,
                 (AreaKind::WiiPartition | AreaKind::Ps3 | AreaKind::VitaPfs, Some(key)) => Some(
@@ -962,8 +984,10 @@ impl Reader {
             wii: None,
             wiiu: None,
             vita: None,
+            hashed: Vec::new(),
             decrypted: false,
-        })
+        }
+        .hashing())
     }
 
     /// Another reader of the same ORE, sharing its store's index and the
@@ -994,8 +1018,10 @@ impl Reader {
             wii: None,
             wiiu: None,
             vita: None,
+            hashed: Vec::new(),
             decrypted: self.decrypted,
-        })
+        }
+        .hashing())
     }
 
     /// Read a PS3 disc's encrypted regions as they are stored, decrypted
@@ -1446,6 +1472,7 @@ impl Reader {
         }
         let ahead = self.ahead.watch(offset, buf.len() as u64);
         self.read_from(offset, buf)?;
+        self.hash_ahead(offset, buf);
         if ahead {
             self.prefetch(offset + buf.len() as u64);
         }
@@ -1506,6 +1533,40 @@ impl Reader {
                     offset += length as u64;
                     continue;
                 }
+                AreaKind::Sha256Blocks => {
+                    // Made already by a read in order of the blocks
+                    let to = (within + length as u64) as usize;
+                    if let Some((_, hashes, _)) = self.hashed.iter().find(|(a, ..)| *a == index)
+                        && hashes.len() >= to
+                    {
+                        buf[..length].copy_from_slice(&hashes[within as usize..to]);
+                        buf = &mut buf[length..];
+                        offset += length as u64;
+                        continue;
+                    }
+                    // Each 32 bytes the hash of a block before the area,
+                    // read a batch at a time: never this area, `period`
+                    // covering its blocks, checked at open
+                    let source = area.start - area.period;
+                    let first = within / 32;
+                    let last = (within + length as u64).div_ceil(32);
+                    let mut hashes = Vec::with_capacity(((last - first) * 32) as usize);
+                    let mut blocks = vec![0; (SHA256_BATCH * SHA256_BLOCK) as usize];
+                    let mut block = first;
+                    while block < last {
+                        let count = (last - block).min(SHA256_BATCH);
+                        let blocks = &mut blocks[..(count * SHA256_BLOCK) as usize];
+                        self.read_from(source + block * SHA256_BLOCK, blocks)?;
+                        let batch: Vec<[u8; 32]> = blocks
+                            .par_chunks(SHA256_BLOCK as usize)
+                            .map(|block| Sha256::digest(block).into())
+                            .collect();
+                        hashes.extend(batch.iter().flatten());
+                        block += count;
+                    }
+                    let from = (within % 32) as usize;
+                    buf[..length].copy_from_slice(&hashes[from..from + length]);
+                }
                 AreaKind::WiiPartition => {
                     let group = within / GROUP_TOTAL_SIZE;
                     if !matches!(&self.wii, Some((a, g, _)) if *a == index && *g == group) {
@@ -1525,6 +1586,55 @@ impl Reader {
             offset += length as u64;
         }
         Ok(())
+    }
+
+    /// This reader, its `sha256-blocks` areas' hashes to make.
+    fn hashing(mut self) -> Self {
+        self.hashed = (0..self.areas.len())
+            .filter(|&i| self.areas[i].kind == AreaKind::Sha256Blocks)
+            .map(|i| (i, Vec::new(), Vec::new()))
+            .collect();
+        self
+    }
+
+    /// Hash the blocks of `buf`, read at `offset`, that carry on those a
+    /// `sha256-blocks` area hashed so far: a read in order of the blocks,
+    /// a decode's, then finds the area made, rather than reading them all
+    /// again.
+    fn hash_ahead(&mut self, offset: u64, buf: &[u8]) {
+        const BLOCK: usize = SHA256_BLOCK as usize;
+        let end = offset + buf.len() as u64;
+        for (index, hashes, partial) in &mut self.hashed {
+            let area = &self.areas[*index];
+            let left = (area.len - hashes.len() as u64) as usize / 32;
+            let next =
+                area.start - area.period + (hashes.len() / 32 * BLOCK + partial.len()) as u64;
+            if left == 0 || next < offset || next >= end {
+                continue;
+            }
+            let mut bytes = &buf[(next - offset) as usize..];
+            if !partial.is_empty() {
+                let n = bytes.len().min(BLOCK - partial.len());
+                partial.extend_from_slice(&bytes[..n]);
+                bytes = &bytes[n..];
+                if partial.len() < BLOCK {
+                    continue;
+                }
+                hashes.extend(Sha256::digest(&partial[..]));
+                partial.clear();
+            }
+            // what the block finished left to hash
+            let left = (area.len - hashes.len() as u64) as usize / 32;
+            let whole = (bytes.len() / BLOCK).min(left);
+            let batch: Vec<[u8; 32]> = bytes[..whole * BLOCK]
+                .par_chunks(BLOCK)
+                .map(|block| Sha256::digest(block).into())
+                .collect();
+            hashes.extend(batch.iter().flatten());
+            if whole < left {
+                partial.extend_from_slice(&bytes[whole * BLOCK..]);
+            }
+        }
     }
 
     /// Read a PS3 region at `within`: its whole sectors decrypted from the
@@ -1751,7 +1861,8 @@ impl Reader {
             | AreaKind::Repeat
             | AreaKind::Ps3
             | AreaKind::Ctr
-            | AreaKind::VitaPfs => 0,
+            | AreaKind::VitaPfs
+            | AreaKind::Sha256Blocks => 0,
         }
     }
 
@@ -2055,7 +2166,7 @@ impl Reader {
                 let group = within / GROUP_TOTAL_SIZE;
                 self.guess_stored(index, group * GROUP_DATA_SIZE, &mut seen, &mut out);
             }
-            AreaKind::Repeat => {}
+            AreaKind::Repeat | AreaKind::Sha256Blocks => {}
         }
         out
     }

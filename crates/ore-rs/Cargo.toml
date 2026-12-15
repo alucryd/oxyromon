@@ -49,7 +49,7 @@ crc32fast = { workspace = true, optional = true }
 hmac = { version = "0.13", optional = true }
 lzma-rust2 = { workspace = true, features = ["encoder"] }
 md-5 = { workspace = true, optional = true }
-sha2 = { workspace = true, optional = true }
+sha2.workspace = true
 reed-solomon-erasure = { version = "6", default-features = false }
 rusty_flac.workspace = true
 serde = { version = "1", features = ["derive"] }
@@ -61,7 +61,7 @@ indicatif = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The synthetic discs the tests run on
-test-support = { path = "../test-support", features = ["gcwii", "ps3", "switch", "vita", "wiiu"] }
+test-support = { path = "../test-support", features = ["ctr", "gcwii", "ps3", "switch", "vita", "wiiu"] }
 # The reference MinCDC the chunker is checked against
 mothcdc = { version = "0.7", default-features = false }
 tempfile.workspace = true
@@ -71,4 +71,4 @@ default = ["cli", "write"]
 cli = ["write", "dep:clap", "dep:console", "dep:indicatif"]
 # Writing OREs and stores, and what is ported from Dolphin for it, under
 # GPL-2.0-or-later; without it, ore-rs reads, and is MIT OR Apache-2.0
-write = ["dep:crc32fast", "dep:hex", "dep:hmac", "dep:md-5", "dep:sha2"]
+write = ["dep:crc32fast", "dep:hex", "dep:hmac", "dep:md-5"]

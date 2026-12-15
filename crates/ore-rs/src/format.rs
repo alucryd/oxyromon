@@ -472,7 +472,8 @@ pub struct Area {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyreq: Option<String>,
     /// A repeat's period: the disc as it is this many bytes before, a
-    /// whole number of Wii U sectors.
+    /// whole number of Wii U sectors. A `sha256-blocks` area's: where the
+    /// blocks it hashes start, this many bytes before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub period: Option<u64>,
     /// Index records it takes, in order after the previous area's.
@@ -567,7 +568,14 @@ pub enum AreaKind {
     /// AES-128-CBC under its `title_key`, the game's data key, IV the
     /// sector's offset in the file XORed with its `iv`, the file's mask.
     VitaPfs,
+    /// Hashes recomputed on read: the SHA-256 of each 4 KiB block of the
+    /// disc from `period` bytes before, 32 bytes a block, as a 3DS RomFS's
+    /// level 2 hashes its level 3.
+    Sha256Blocks,
 }
+
+/// The block a `sha256-blocks` area hashes each of.
+pub const SHA256_BLOCK: u64 = 0x1000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Exception {
@@ -757,6 +765,7 @@ mod canonical {
                     AreaKind::Ps3,
                     AreaKind::Ctr,
                     AreaKind::VitaPfs,
+                    AreaKind::Sha256Blocks,
                 ]
                 .into_iter()
                 .map(area)

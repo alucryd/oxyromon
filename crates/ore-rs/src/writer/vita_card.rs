@@ -47,9 +47,9 @@ pub(super) fn card_offset(input: &Path) -> Option<u64> {
 }
 
 /// An area as planned: where it starts, how long it is, whether a file's.
-struct Cut {
-    start: u64,
-    len: u64,
+pub(super) struct Cut {
+    pub(super) start: u64,
+    pub(super) len: u64,
     file: bool,
 }
 
@@ -142,7 +142,7 @@ fn decryption(
 /// The dump of `size` bytes cut at `bounds`, sorted, and around `extents`,
 /// the files' as `(offset, length)` sorted by offset: an extent another
 /// overlaps is cut to what it adds.
-fn cuts(size: u64, bounds: &[u64], extents: &[(u64, u64)]) -> Vec<Cut> {
+pub(super) fn cuts(size: u64, bounds: &[u64], extents: &[(u64, u64)]) -> Vec<Cut> {
     let mut cuts = Vec::new();
     let mut at = 0;
     // what lies between the files, cut at the bounds within it
