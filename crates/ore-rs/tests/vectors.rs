@@ -107,7 +107,7 @@ fn read(path: &Path, files: &[(String, u64, String)], out: &Path) -> ore_rs::Res
 
 /// What ore-rs refuses each hostile vector with, so each is refused for
 /// the reason the manifest names: other readers word theirs their own way.
-const REFUSALS: [(&str, &str); 22] = [
+const REFUSALS: [(&str, &str); 23] = [
     ("area-kind.ore", "unknown variant `rax`"),
     ("hostile/class.ore", "disagree on the media class"),
     (
@@ -137,6 +137,7 @@ const REFUSALS: [(&str, &str); 22] = [
     ),
     ("sha256-blocks.ore", "hashes of blocks not before them"),
     ("sha256-chain.ore", "hashes of hashes or of a repeat"),
+    ("sha256-overlap.ore", "blocks two hash areas hash"),
     ("store-record.ore", "record kind 9"),
     ("truncated.ore", "metadata lies past the end of the file"),
 ];
@@ -1373,6 +1374,21 @@ mod write {
         });
         std::fs::write(dir.join(path), chain).unwrap();
         v.refuse(path, "sha256-blocks hashing another sha256-blocks area");
+        let path = "hostile/sha256-overlap.ore";
+        // cut in two, both hashing the first block
+        let overlap = hostile(&|area| {
+            let (start, len, period) = (get(area, "start"), get(area, "len"), get(area, "period"));
+            vec![
+                set(area, "len", 32),
+                set(
+                    &set(&set(area, "start", start + 32), "len", len - 32),
+                    "period",
+                    period + 32,
+                ),
+            ]
+        });
+        std::fs::write(dir.join(path), overlap).unwrap();
+        v.refuse(path, "two sha256-blocks areas hashing the same block");
 
         let mut manifest = v.lines.join("\n");
         manifest.push('\n');

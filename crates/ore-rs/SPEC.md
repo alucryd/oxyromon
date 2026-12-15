@@ -573,8 +573,9 @@ the SHA-256 of the logical stream's bytes `start − period + 4096i` to
 be a multiple of 32, `period` at most `start` and at least
 `len / 32 × 4096`, so that every block ends before the area, and the area
 takes no records. The blocks MUST NOT overlap another `sha256-blocks` area
-or a `repeat`: a hash is of stored bytes, so that what one read costs is
-bounded, whatever the metadata says. A writer whose
+or a `repeat`, nor the blocks another `sha256-blocks` area hashes: a hash
+is of stored bytes, and a block makes one hash, so that what one read
+costs is bounded, whatever the metadata says. A writer whose
 input's hashes are not those stores them as `raw`.
 
 ## 9. Generators

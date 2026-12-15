@@ -83,3 +83,4 @@ vector	hostile/store-record.ore	refuse	-	-	a STORE record in a standalone ORE
 vector	hostile/area-kind.ore	refuse	-	-	an unknown area kind
 vector	hostile/sha256-blocks.ore	refuse	-	-	sha256-blocks hashing blocks that reach into it
 vector	hostile/sha256-chain.ore	refuse	-	-	sha256-blocks hashing another sha256-blocks area
+vector	hostile/sha256-overlap.ore	refuse	-	-	two sha256-blocks areas hashing the same block

@@ -439,8 +439,9 @@ pub struct Reader {
     /// The PS Vita sectors last encrypted: their area, where they start,
     /// their bytes.
     vita: Option<(usize, u64, Vec<u8>)>,
-    /// The `sha256-blocks` areas.
-    hash_areas: Vec<usize>,
+    /// The `sha256-blocks` areas, by the span of the blocks they hash,
+    /// sorted, none overlapping: its start and end, and the area.
+    hash_areas: Vec<(u64, u64, usize)>,
     /// Their blocks' hashes the reads made so far, shared with the clones,
     /// whichever read the blocks.
     hashed: Arc<Mutex<Hashed>>,
@@ -961,6 +962,19 @@ impl Reader {
                 return Err(corrupt("hashes of hashes or of a repeat"));
             }
         }
+        // Nor do two hash the same block: one read then makes one hash a
+        // block, and finds the areas it feeds by a search
+        let mut hash_areas: Vec<(u64, u64, usize)> = (0..areas.len())
+            .filter(|&i| areas[i].kind == AreaKind::Sha256Blocks)
+            .map(|i| {
+                let from = areas[i].start - areas[i].period;
+                (from, from + areas[i].len / 32 * SHA256_BLOCK, i)
+            })
+            .collect();
+        hash_areas.sort_unstable();
+        if hash_areas.windows(2).any(|pair| pair[1].0 < pair[0].1) {
+            return Err(corrupt("blocks two hash areas hash"));
+        }
 
         // Groups, then which chunk lies where
         let count = cursor.uvarint()?;
@@ -1011,9 +1025,6 @@ impl Reader {
         if position > header.index_offset {
             return Err(corrupt("groups overlap the index"));
         }
-        let hash_areas = (0..areas.len())
-            .filter(|&i| areas[i].kind == AreaKind::Sha256Blocks)
-            .collect();
         Ok(Self {
             file,
             file_size,
@@ -1643,11 +1654,13 @@ impl Reader {
     /// them, but for the blocks across their slices' edges.
     fn hash_ahead(&self, offset: u64, buf: &[u8]) {
         let end = offset + buf.len() as u64;
-        for &index in &self.hash_areas {
-            let area = &self.areas[index];
-            let source = area.start - area.period;
+        let from = self.hash_areas.partition_point(|&(_, to, _)| to <= offset);
+        for &(source, to, index) in &self.hash_areas[from..] {
+            if source >= end {
+                break;
+            }
             let first = offset.saturating_sub(source).div_ceil(SHA256_BLOCK);
-            let last = (end.saturating_sub(source) / SHA256_BLOCK).min(area.len / 32);
+            let last = (end.min(to) - source) / SHA256_BLOCK;
             if first >= last || {
                 let hashed = self.hashed.lock().unwrap();
                 (first..last).all(|block| kept(&hashed, index, block).is_some())
@@ -1663,13 +1676,14 @@ impl Reader {
     /// Keep the hashes of the blocks from `first` of the `sha256-blocks`
     /// area `index`.
     fn keep_hashes(&self, index: usize, first: u64, digests: &[[u8; 32]]) {
+        let blocks = self.areas[index].len / 32;
         let mut hashed = self.hashed.lock().unwrap();
         for (block, digest) in (first..).zip(digests) {
-            let (hashes, made) = hashed.entry((index, block / HASH_PAGE)).or_insert_with(|| {
-                (
-                    vec![0; HASH_PAGE as usize * 32],
-                    vec![false; HASH_PAGE as usize],
-                )
+            let page = block / HASH_PAGE;
+            let (hashes, made) = hashed.entry((index, page)).or_insert_with(|| {
+                // a page no larger than the area: a hash of one block, 32 bytes
+                let len = HASH_PAGE.min(blocks - page * HASH_PAGE) as usize;
+                (vec![0; len * 32], vec![false; len])
             });
             let at = (block % HASH_PAGE) as usize;
             hashes[at * 32..at * 32 + 32].copy_from_slice(digest);
@@ -2486,7 +2500,7 @@ mod tests {
             readers[i % 2].read_at(at as u64, &mut buf).unwrap();
         }
         // made but for the blocks across a slice's edge
-        let index = readers[0].hash_areas[0];
+        let index = readers[0].hash_areas[0].2;
         let blocks = len as u64 / 32;
         let unmade = |reader: &Reader| {
             let hashed = reader.hashed.lock().unwrap();
@@ -2512,5 +2526,17 @@ mod tests {
         fresh.read_at(level2 as u64, &mut hash).unwrap();
         assert_eq!(hash[..], card.img[level2..level2 + 32]);
         assert_eq!(fresh.hashed.lock().unwrap().len(), 1);
+        // and the last page as long as the blocks the area has left
+        let last = blocks - 1;
+        fresh
+            .read_at((level2 + len - 32) as u64, &mut hash)
+            .unwrap();
+        assert_eq!(hash[..], card.img[level2 + len - 32..level2 + len]);
+        let hashed = fresh.hashed.lock().unwrap();
+        let (page, _) = &hashed[&(index, last / HASH_PAGE)];
+        assert_eq!(
+            page.len() as u64,
+            (blocks - last / HASH_PAGE * HASH_PAGE) * 32
+        );
     }
 }
