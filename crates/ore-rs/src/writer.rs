@@ -490,6 +490,14 @@ impl<'a> Encoder<'a> {
         let index_offset = file.stream_position()?;
         file.write_all(&index)?;
         let meta_bytes = to_cbor(&meta);
+        // what a reader would refuse to open is not written
+        if meta_bytes.len() as u64 > META_MAX {
+            return Err(Error::Unsupported(format!(
+                "metadata of {} bytes, past the {} MiB a reader opens",
+                meta_bytes.len(),
+                META_MAX >> 20
+            )));
+        }
         let meta_offset = index_offset + index.len() as u64;
         file.write_all(&meta_bytes)?;
         let header = Header {
@@ -540,6 +548,12 @@ pub fn compress(
     let part = io::part(output);
     let result = encode(input, &part, options, keys, None, progress);
     io::finish(&part, output, result)
+}
+
+/// The areas a dump named `name` may be cut into, each a few dozen bytes of
+/// metadata and its name: half the metadata a reader opens, for them all.
+fn area_budget(name: &str) -> usize {
+    (META_MAX / 2) as usize / (64 + name.len())
 }
 
 /// The codec `input` is best written with when nothing says otherwise:
@@ -972,7 +986,10 @@ fn encode(
     // An Xbox disc's filler seed, when it has one to find
     let mut xbox = None;
     let (plans, platform) = match cartridge {
-        Some("3ds") => (ctr_card::plans(&mut iso, size)?, "3ds"),
+        Some("3ds") => (
+            ctr_card::plans(&mut iso, size, area_budget(&file_name(input)))?,
+            "3ds",
+        ),
         Some(platform) => (vec![raw(0, size)], platform),
         None => match Volume::new(&mut iso, keys)? {
             Some(mut volume) => {

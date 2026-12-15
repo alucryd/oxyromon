@@ -50,8 +50,8 @@ fn read(iso: &mut Iso, at: u64, len: u64) -> Result<Option<Vec<u8>>> {
 }
 
 /// The areas of the 3DS card `iso`, of `size` bytes, its NCSD header
-/// checked by the caller.
-pub(super) fn plans(iso: &mut Iso, size: u64) -> Result<Vec<Plan>> {
+/// checked by the caller, its files not cut apart past `max` areas.
+pub(super) fn plans(iso: &mut Iso, size: u64, max: usize) -> Result<Vec<Plan>> {
     let mut layout = Layout::default();
     let Some(header) = read(iso, 0, UNIT)? else {
         return Ok(vec![raw(0, size)]);
@@ -67,7 +67,7 @@ pub(super) fn plans(iso: &mut Iso, size: u64) -> Result<Vec<Plan>> {
     }
     layout.bounds.sort_unstable();
     layout.extents.sort_unstable();
-    Ok(cuts(size, &layout.bounds, &layout.extents)
+    Ok(cuts(size, &layout.bounds, &layout.extents, max)
         .into_iter()
         .map(|cut| {
             match layout
@@ -234,7 +234,7 @@ mod tests {
         let path = dir.path().join("card.3ds");
         std::fs::write(&path, &card.img).unwrap();
         let size = card.img.len() as u64;
-        let plans = plans(&mut Iso::open(&path).unwrap(), size).unwrap();
+        let plans = plans(&mut Iso::open(&path).unwrap(), size, usize::MAX).unwrap();
         // tiling the card
         let mut at = 0;
         for plan in &plans {
@@ -269,14 +269,14 @@ mod tests {
         let mut img = card.img.clone();
         img[card.level2.0 + 40] ^= 1;
         std::fs::write(&path, &img).unwrap();
-        let plans = super::plans(&mut Iso::open(&path).unwrap(), size).unwrap();
+        let plans = super::plans(&mut Iso::open(&path).unwrap(), size, usize::MAX).unwrap();
         assert!(plans.iter().all(|plan| plan.kind == AreaKind::Raw));
 
         // encrypted, NoCrypto clear: the partition one area, as it is
         let mut img = card.img.clone();
         img[ctr::PARTITION + 0x18F] = 0;
         std::fs::write(&path, &img).unwrap();
-        let plans = super::plans(&mut Iso::open(&path).unwrap(), size).unwrap();
+        let plans = super::plans(&mut Iso::open(&path).unwrap(), size, usize::MAX).unwrap();
         let end = ctr::PARTITION as u64 + le32(&img, 0x124) * UNIT;
         let cuts: Vec<_> = plans
             .iter()

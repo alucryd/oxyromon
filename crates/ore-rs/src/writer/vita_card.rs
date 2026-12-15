@@ -141,8 +141,17 @@ fn decryption(
 
 /// The dump of `size` bytes cut at `bounds`, sorted, and around `extents`,
 /// the files' as `(offset, length)` sorted by offset: an extent another
-/// overlaps is cut to what it adds.
-pub(super) fn cuts(size: u64, bounds: &[u64], extents: &[(u64, u64)]) -> Vec<Cut> {
+/// overlaps is cut to what it adds. More than `max` cuts, more than the
+/// metadata holds, and it is cut at its bounds alone.
+pub(super) fn cuts(size: u64, bounds: &[u64], extents: &[(u64, u64)], max: usize) -> Vec<Cut> {
+    let cuts = cut_at(size, bounds, extents);
+    match cuts.len() > max {
+        true => cut_at(size, bounds, &[]),
+        false => cuts,
+    }
+}
+
+fn cut_at(size: u64, bounds: &[u64], extents: &[(u64, u64)]) -> Vec<Cut> {
     let mut cuts = Vec::new();
     let mut at = 0;
     // what lies between the files, cut at the bounds within it
@@ -235,9 +244,13 @@ pub(super) fn encode(
         .map(|partition| offset + partition.offset)
         .min()
         .unwrap_or(image_end);
-    let cuts = cuts(size, &[offset, first_partition, image_end], &extents);
-
     let name = file_name(input);
+    let cuts = cuts(
+        size,
+        &[offset, first_partition, image_end],
+        &extents,
+        area_budget(&name),
+    );
 
     (|| {
         let mut encoder = Encoder::new(part, options, store)?;
@@ -368,10 +381,15 @@ mod tests {
 
     #[test]
     fn the_dump_is_cut_around_its_files_and_at_its_bounds() {
-        let cuts: Vec<(u64, u64, bool)> = cuts(100, &[10, 20, 90], &[(30, 10), (35, 10), (50, 5)])
-            .iter()
-            .map(|cut| (cut.start, cut.len, cut.file))
-            .collect();
+        let cuts: Vec<(u64, u64, bool)> = cuts(
+            100,
+            &[10, 20, 90],
+            &[(30, 10), (35, 10), (50, 5)],
+            usize::MAX,
+        )
+        .iter()
+        .map(|cut| (cut.start, cut.len, cut.file))
+        .collect();
         assert_eq!(
             cuts,
             [
@@ -389,10 +407,18 @@ mod tests {
         );
         // a bound at 0 or at the end cuts nothing
         assert_eq!(cuts_of(10, &[0, 10], &[]), [(0, 10, false)]);
+        // more cuts than the metadata holds: the files are not cut apart
+        assert_eq!(
+            super::cuts(100, &[50], &[(10, 5), (30, 5)], 4)
+                .iter()
+                .map(|cut| (cut.start, cut.len))
+                .collect::<Vec<_>>(),
+            [(0, 50), (50, 50)]
+        );
     }
 
     fn cuts_of(size: u64, bounds: &[u64], extents: &[(u64, u64)]) -> Vec<(u64, u64, bool)> {
-        cuts(size, bounds, extents)
+        cuts(size, bounds, extents, usize::MAX)
             .iter()
             .map(|cut| (cut.start, cut.len, cut.file))
             .collect()

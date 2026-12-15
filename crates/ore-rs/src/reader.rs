@@ -119,8 +119,19 @@ pub const DEFAULT_READ_AHEAD: u32 = 4;
 /// answer a second thread, a VFS one day.
 pub const READ_AHEAD_OFF: u32 = u32::MAX;
 
+/// A `sha256-blocks` area's hashes, 32 bytes a block, and which are made.
+type Hashed = (Vec<u8>, Vec<bool>);
+
 /// The blocks a `sha256-blocks` read hashes at a time: 1 MiB of them.
 const SHA256_BATCH: u64 = 256;
+
+/// The SHA-256 of each 4 KiB block of `blocks`, whole blocks.
+fn digests(blocks: &[u8]) -> Vec<[u8; 32]> {
+    blocks
+        .par_chunks(SHA256_BLOCK as usize)
+        .map(|block| Sha256::digest(block).into())
+        .collect()
+}
 
 /// How far past the end of the last read a read may start and still be
 /// sequential: a drive's reads overlap, and a track skips a few bytes.
@@ -416,9 +427,11 @@ pub struct Reader {
     /// The PS Vita sectors last encrypted: their area, where they start,
     /// their bytes.
     vita: Option<(usize, u64, Vec<u8>)>,
-    /// Each `sha256-blocks` area's hashes as reads in order made them,
-    /// from its first block: its area, the hashes, the block begun.
-    hashed: Vec<(usize, Vec<u8>, Vec<u8>)>,
+    /// The `sha256-blocks` areas.
+    hash_areas: Vec<usize>,
+    /// Their blocks' hashes the reads made so far, shared with the clones,
+    /// whichever read the blocks: by area, the hashes, and which are made.
+    hashed: Arc<Mutex<HashMap<usize, Hashed>>>,
     /// Whether a PS3 disc's regions read as they are stored, decrypted,
     /// rather than encrypted back: [`Reader::set_decrypted`].
     decrypted: bool,
@@ -986,6 +999,9 @@ impl Reader {
         if position > header.index_offset {
             return Err(corrupt("groups overlap the index"));
         }
+        let hash_areas = (0..areas.len())
+            .filter(|&i| areas[i].kind == AreaKind::Sha256Blocks)
+            .collect();
         Ok(Self {
             file,
             file_size,
@@ -1004,10 +1020,10 @@ impl Reader {
             wii: None,
             wiiu: None,
             vita: None,
-            hashed: Vec::new(),
+            hash_areas,
+            hashed: Arc::default(),
             decrypted: false,
-        }
-        .hashing())
+        })
     }
 
     /// Another reader of the same ORE, sharing its store's index and the
@@ -1038,10 +1054,10 @@ impl Reader {
             wii: None,
             wiiu: None,
             vita: None,
-            hashed: Vec::new(),
+            hash_areas: self.hash_areas.clone(),
+            hashed: Arc::clone(&self.hashed),
             decrypted: self.decrypted,
-        }
-        .hashing())
+        })
     }
 
     /// Read a PS3 disc's encrypted regions as they are stored, decrypted
@@ -1554,36 +1570,39 @@ impl Reader {
                     continue;
                 }
                 AreaKind::Sha256Blocks => {
-                    // Made already by a read in order of the blocks
-                    let to = (within + length as u64) as usize;
-                    if let Some((_, hashes, _)) = self.hashed.iter().find(|(a, ..)| *a == index)
-                        && hashes.len() >= to
-                    {
-                        buf[..length].copy_from_slice(&hashes[within as usize..to]);
-                        buf = &mut buf[length..];
-                        offset += length as u64;
-                        continue;
-                    }
-                    // Each 32 bytes the hash of a block before the area,
-                    // read a batch at a time: never this area, `period`
-                    // covering its blocks, checked at open
+                    // Each 32 bytes the hash of a block before the area:
+                    // made by a read of the block if one was, else read
+                    // and hashed now, a batch at a time, never from this
+                    // area nor another computed one, checked at open
                     let source = area.start - area.period;
                     let first = within / 32;
                     let last = (within + length as u64).div_ceil(32);
-                    let mut hashes = Vec::with_capacity(((last - first) * 32) as usize);
-                    let mut blocks =
-                        vec![0; ((last - first).min(SHA256_BATCH) * SHA256_BLOCK) as usize];
-                    let mut block = first;
-                    while block < last {
-                        let count = (last - block).min(SHA256_BATCH);
-                        let blocks = &mut blocks[..(count * SHA256_BLOCK) as usize];
-                        self.read_from(source + block * SHA256_BLOCK, blocks)?;
-                        let batch: Vec<[u8; 32]> = blocks
-                            .par_chunks(SHA256_BLOCK as usize)
-                            .map(|block| Sha256::digest(block).into())
-                            .collect();
-                        hashes.extend(batch.iter().flatten());
-                        block += count;
+                    let mut hashes = vec![0; ((last - first) * 32) as usize];
+                    let mut missing = Vec::new();
+                    match self.hashed.lock().unwrap().get(&index) {
+                        Some((made_hashes, made)) => {
+                            for block in first..last {
+                                let (at, to) = (block as usize * 32, (block - first) as usize * 32);
+                                match made[block as usize] {
+                                    true => hashes[to..to + 32]
+                                        .copy_from_slice(&made_hashes[at..at + 32]),
+                                    false => missing.push(block),
+                                }
+                            }
+                        }
+                        None => missing.extend(first..last),
+                    }
+                    for run in missing.chunk_by(|a, b| *b == a + 1) {
+                        for batch in run.chunks(SHA256_BATCH as usize) {
+                            let mut blocks = vec![0; batch.len() * SHA256_BLOCK as usize];
+                            self.read_from(source + batch[0] * SHA256_BLOCK, &mut blocks)?;
+                            let digests = digests(&blocks);
+                            for (block, digest) in batch.iter().zip(&digests) {
+                                let at = (block - first) as usize * 32;
+                                hashes[at..at + 32].copy_from_slice(digest);
+                            }
+                            self.keep_hashes(index, batch[0], &digests);
+                        }
                     }
                     let from = (within % 32) as usize;
                     buf[..length].copy_from_slice(&hashes[from..from + length]);
@@ -1609,52 +1628,47 @@ impl Reader {
         Ok(())
     }
 
-    /// This reader, its `sha256-blocks` areas' hashes to make.
-    fn hashing(mut self) -> Self {
-        self.hashed = (0..self.areas.len())
-            .filter(|&i| self.areas[i].kind == AreaKind::Sha256Blocks)
-            .map(|i| (i, Vec::new(), Vec::new()))
-            .collect();
-        self
-    }
-
-    /// Hash the blocks of `buf`, read at `offset`, that carry on those a
-    /// `sha256-blocks` area hashed so far: a read in order of the blocks,
-    /// a decode's, then finds the area made, rather than reading them all
-    /// again.
-    fn hash_ahead(&mut self, offset: u64, buf: &[u8]) {
-        const BLOCK: usize = SHA256_BLOCK as usize;
+    /// Hash the whole blocks of `buf`, read at `offset`, that a
+    /// `sha256-blocks` area hashes and no read made yet: a decode's readers,
+    /// each reading slices of the disc, then find the area made between
+    /// them, but for the blocks across their slices' edges.
+    fn hash_ahead(&self, offset: u64, buf: &[u8]) {
         let end = offset + buf.len() as u64;
-        for (index, hashes, partial) in &mut self.hashed {
-            let area = &self.areas[*index];
-            let left = (area.len - hashes.len() as u64) as usize / 32;
-            let next =
-                area.start - area.period + (hashes.len() / 32 * BLOCK + partial.len()) as u64;
-            if left == 0 || next < offset || next >= end {
+        for &index in &self.hash_areas {
+            let area = &self.areas[index];
+            let source = area.start - area.period;
+            let first = offset.saturating_sub(source).div_ceil(SHA256_BLOCK);
+            let last = (end.saturating_sub(source) / SHA256_BLOCK).min(area.len / 32);
+            if first >= last
+                || self
+                    .hashed
+                    .lock()
+                    .unwrap()
+                    .get(&index)
+                    .is_some_and(|(_, made)| {
+                        made[first as usize..last as usize].iter().all(|&made| made)
+                    })
+            {
                 continue;
             }
-            let mut bytes = &buf[(next - offset) as usize..];
-            if !partial.is_empty() {
-                let n = bytes.len().min(BLOCK - partial.len());
-                partial.extend_from_slice(&bytes[..n]);
-                bytes = &bytes[n..];
-                if partial.len() < BLOCK {
-                    continue;
-                }
-                hashes.extend(Sha256::digest(&partial[..]));
-                partial.clear();
-            }
-            // what the block finished left to hash
-            let left = (area.len - hashes.len() as u64) as usize / 32;
-            let whole = (bytes.len() / BLOCK).min(left);
-            let batch: Vec<[u8; 32]> = bytes[..whole * BLOCK]
-                .par_chunks(BLOCK)
-                .map(|block| Sha256::digest(block).into())
-                .collect();
-            hashes.extend(batch.iter().flatten());
-            if whole < left {
-                partial.extend_from_slice(&bytes[whole * BLOCK..]);
-            }
+            let at = (source + first * SHA256_BLOCK - offset) as usize;
+            let len = ((last - first) * SHA256_BLOCK) as usize;
+            self.keep_hashes(index, first, &digests(&buf[at..at + len]));
+        }
+    }
+
+    /// Keep the hashes of the blocks from `first` of the `sha256-blocks`
+    /// area `index`.
+    fn keep_hashes(&self, index: usize, first: u64, digests: &[[u8; 32]]) {
+        let blocks = (self.areas[index].len / 32) as usize;
+        let mut hashed = self.hashed.lock().unwrap();
+        let (hashes, made) = hashed
+            .entry(index)
+            .or_insert_with(|| (vec![0; blocks * 32], vec![false; blocks]));
+        for (i, digest) in digests.iter().enumerate() {
+            let block = first as usize + i;
+            hashes[block * 32..block * 32 + 32].copy_from_slice(digest);
+            made[block] = true;
         }
     }
 
@@ -2429,4 +2443,61 @@ pub enum TrackMode {
     Audio,
     Mode1,
     Mode2,
+}
+
+#[cfg(all(test, feature = "write"))]
+mod tests {
+    use test_support::ctr;
+
+    use super::*;
+
+    #[test]
+    fn clones_reading_slices_make_the_hashes_between_them() {
+        let noise = |len: usize, mut state: u64| -> Vec<u8> {
+            (0..len)
+                .map(|_| {
+                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    (state >> 56) as u8
+                })
+                .collect()
+        };
+        let card = ctr::card(
+            &[(".code", noise(0x800, 1))],
+            &[("a.bin", noise(1 << 20, 2))],
+        );
+        let dir = tempfile::TempDir::new().unwrap();
+        let input = dir.path().join("card.3ds");
+        std::fs::write(&input, &card.img).unwrap();
+        let ore = dir.path().join("card.ore");
+        crate::compress(&input, &ore, &Default::default(), &[], &mut |_| {}).unwrap();
+
+        // two readers, each every other 64 KiB slice, as a decode's cores
+        let first = Reader::open(&ore).unwrap();
+        let mut readers = [first.try_clone().unwrap(), first];
+        let (level2, len) = card.level2;
+        const SLICE: usize = 64 << 10;
+        for (i, at) in (0..level2).step_by(SLICE).enumerate() {
+            let mut buf = vec![0; SLICE.min(level2 - at)];
+            readers[i % 2].read_at(at as u64, &mut buf).unwrap();
+        }
+        // made but for the blocks across a slice's edge
+        let index = readers[0].hash_areas[0];
+        let unmade = readers[0].hashed.lock().unwrap()[&index]
+            .1
+            .iter()
+            .filter(|&&made| !made)
+            .count();
+        assert!(unmade <= level2 / SLICE, "{unmade} blocks unmade");
+        // which a third clone's read of level 2 makes, right
+        let mut buf = vec![0; len];
+        let mut third = readers[0].try_clone().unwrap();
+        third.read_at(level2 as u64, &mut buf).unwrap();
+        assert!(buf == card.img[level2..level2 + len]);
+        assert!(
+            readers[1].hashed.lock().unwrap()[&index]
+                .1
+                .iter()
+                .all(|&made| made)
+        );
+    }
 }
