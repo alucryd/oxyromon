@@ -70,7 +70,7 @@ How much there is to share is in the two columns before it: the releases a title
 | PlayStation 2    |    50 |             1.02 |                       16% | 189.3 GB | 115.9 GB |             61% |                   −10.6% |
 | Wii              |    36 |             1.03 |                        0% | 188.3 GB |  81.1 GB |             43% |                   −10.8% |
 | GameCube         |    63 |             1.04 |                       35% |  92.0 GB |  44.3 GB |             48% |                   −18.3% |
-| 3DS              |    44 |             1.05 |                        0% |  76.2 GB |  31.5 GB |             41% |                   −30.2% |
+| 3DS              |    44 |             1.05 |                        0% |  76.2 GB |  31.3 GB |             41% |                   −30.4% |
 | Xbox 360         |     7 |             1.00 |                       71% |  55.8 GB |  35.3 GB |             63% |                   −22.5% |
 | PlayStation      |    76 |             1.06 |                       46% |  47.7 GB |  16.7 GB |             35% |                   −20.8% |
 | Xbox             |     5 |             1.00 |                        0% |  39.1 GB |  26.0 GB |             66% |                    −0.7% |
