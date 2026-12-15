@@ -916,6 +916,26 @@ impl Reader {
         if at != header.logical_size || records_seen != header.chunk_count as u64 {
             return Err(corrupt("the areas do not cover the disc"));
         }
+        // A hash area hashes stored bytes only: through another one, or a
+        // repeat of one, metadata could make a read's cost grow without
+        // bound. The areas tile, so sorted by start they end in order too.
+        let mut computed: Vec<(u64, u64)> = areas
+            .iter()
+            .filter(|area| matches!(area.kind, AreaKind::Sha256Blocks | AreaKind::Repeat))
+            .map(|area| (area.start, area.start + area.len))
+            .collect();
+        computed.sort_unstable();
+        for area in areas
+            .iter()
+            .filter(|area| area.kind == AreaKind::Sha256Blocks)
+        {
+            let from = area.start - area.period;
+            let to = from + area.len / 32 * SHA256_BLOCK;
+            let next = computed.partition_point(|&(_, end)| end <= from);
+            if computed.get(next).is_some_and(|&(start, _)| start < to) {
+                return Err(corrupt("hashes of hashes or of a repeat"));
+            }
+        }
 
         // Groups, then which chunk lies where
         let count = cursor.uvarint()?;
@@ -1551,7 +1571,8 @@ impl Reader {
                     let first = within / 32;
                     let last = (within + length as u64).div_ceil(32);
                     let mut hashes = Vec::with_capacity(((last - first) * 32) as usize);
-                    let mut blocks = vec![0; (SHA256_BATCH * SHA256_BLOCK) as usize];
+                    let mut blocks =
+                        vec![0; ((last - first).min(SHA256_BATCH) * SHA256_BLOCK) as usize];
                     let mut block = first;
                     while block < last {
                         let count = (last - block).min(SHA256_BATCH);

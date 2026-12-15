@@ -107,7 +107,7 @@ fn read(path: &Path, files: &[(String, u64, String)], out: &Path) -> ore_rs::Res
 
 /// What ore-rs refuses each hostile vector with, so each is refused for
 /// the reason the manifest names: other readers word theirs their own way.
-const REFUSALS: [(&str, &str); 21] = [
+const REFUSALS: [(&str, &str); 22] = [
     ("area-kind.ore", "unknown variant `rax`"),
     ("hostile/class.ore", "disagree on the media class"),
     (
@@ -136,6 +136,7 @@ const REFUSALS: [(&str, &str); 21] = [
         "metadata and header disagree on the disc's size",
     ),
     ("sha256-blocks.ore", "hashes of blocks not before them"),
+    ("sha256-chain.ore", "hashes of hashes or of a repeat"),
     ("store-record.ore", "record kind 9"),
     ("truncated.ore", "metadata lies past the end of the file"),
 ];
@@ -1294,26 +1295,84 @@ mod write {
                 },
             )
         });
+        // 3DS hostile vectors: 3ds.ore, its sha256-blocks area replaced by
+        // what `edit` makes of it
         let card = std::fs::read(dir.join("3ds.ore")).unwrap();
+        type Area = Vec<(ciborium::Value, ciborium::Value)>;
+        let get = |area: &Area, key: &str| -> u64 {
+            let (_, value) = area.iter().find(|(k, _)| k.as_text() == Some(key)).unwrap();
+            value.as_integer().unwrap().try_into().unwrap()
+        };
+        let set = |area: &Area, key: &str, n: u64| -> Area {
+            let mut area = area.clone();
+            let at = area
+                .iter()
+                .position(|(k, _)| k.as_text() == Some(key))
+                .unwrap();
+            area[at].1 = ciborium::Value::Integer(n.into());
+            area
+        };
+        let hostile = |edit: &dyn Fn(&Area) -> Vec<Area>| {
+            relaid(
+                &card,
+                |_| {},
+                |meta| {
+                    let mut value: ciborium::Value = ciborium::from_reader(&meta[..]).unwrap();
+                    fn entry<'a>(
+                        map: &'a mut ciborium::Value,
+                        key: &str,
+                    ) -> &'a mut ciborium::Value {
+                        let map = map.as_map_mut().unwrap();
+                        &mut map
+                            .iter_mut()
+                            .find(|(k, _)| k.as_text() == Some(key))
+                            .unwrap()
+                            .1
+                    }
+                    let areas = entry(entry(&mut value, "media"), "areas")
+                        .as_array_mut()
+                        .unwrap();
+                    let at = areas
+                        .iter()
+                        .position(|area| {
+                            area.as_map().unwrap().iter().any(|(k, v)| {
+                                k.as_text() == Some("kind") && v.as_text() == Some("sha256-blocks")
+                            })
+                        })
+                        .unwrap();
+                    let area = areas[at].as_map().unwrap().clone();
+                    let new = edit(&area).into_iter().map(ciborium::Value::Map);
+                    areas.splice(at..at + 1, new);
+                    *meta = Vec::new();
+                    ciborium::into_writer(&value, meta).unwrap();
+                },
+            )
+        };
+        std::fs::create_dir_all(dir.join("hostile")).unwrap();
         let path = "hostile/sha256-blocks.ore";
-        let hostile = relaid(
-            &card,
-            |_| {},
-            |meta| {
-                // its period 0: the blocks it hashes reach into it
-                let at = meta.windows(7).position(|w| w == b"\x66period").unwrap() + 7;
-                let len = match meta[at] {
-                    0..=0x17 => 1,
-                    0x18 => 2,
-                    0x19 => 3,
-                    0x1A => 5,
-                    _ => 9,
-                };
-                meta.splice(at..at + len, [0]);
-            },
-        );
-        std::fs::write(dir.join(path), hostile).unwrap();
+        // its period 0: the blocks it hashes reach into it
+        std::fs::write(
+            dir.join(path),
+            hostile(&|area| vec![set(area, "period", 0)]),
+        )
+        .unwrap();
         v.refuse(path, "sha256-blocks hashing blocks that reach into it");
+        let path = "hostile/sha256-chain.ore";
+        // cut in two, the second hashing blocks that end with the first
+        let chain = hostile(&|area| {
+            let (start, len) = (get(area, "start"), get(area, "len"));
+            let rest = len - 32;
+            vec![
+                set(area, "len", 32),
+                set(
+                    &set(&set(area, "start", start + 32), "len", rest),
+                    "period",
+                    rest / 32 * 4096,
+                ),
+            ]
+        });
+        std::fs::write(dir.join(path), chain).unwrap();
+        v.refuse(path, "sha256-blocks hashing another sha256-blocks area");
 
         let mut manifest = v.lines.join("\n");
         manifest.push('\n');

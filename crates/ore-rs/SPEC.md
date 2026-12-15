@@ -569,10 +569,12 @@ level 3. A `sha256-blocks` area's logical bytes are, 32 for each block in
 order, the SHA-256 of each 4,096-byte block of the logical stream from
 `period` bytes before the area: bytes `32i` to `32i + 31` of the area are
 the SHA-256 of the logical stream's bytes `start − period + 4096i` to
-`start − period + 4096i + 4095`, read from what comes before, perhaps from
-another `sha256-blocks` area or a `repeat`. `len` MUST be a multiple of
-32, `period` at most `start` and at least `len / 32 × 4096`, so that every
-block ends before the area, and the area takes no records. A writer whose
+`start − period + 4096i + 4095`, read from what comes before. `len` MUST
+be a multiple of 32, `period` at most `start` and at least
+`len / 32 × 4096`, so that every block ends before the area, and the area
+takes no records. The blocks MUST NOT overlap another `sha256-blocks` area
+or a `repeat`: a hash is of stored bytes, so that what one read costs is
+bounded, whatever the metadata says. A writer whose
 input's hashes are not those stores them as `raw`.
 
 ## 9. Generators

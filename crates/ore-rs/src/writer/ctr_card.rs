@@ -271,5 +271,28 @@ mod tests {
         std::fs::write(&path, &img).unwrap();
         let plans = super::plans(&mut Iso::open(&path).unwrap(), size).unwrap();
         assert!(plans.iter().all(|plan| plan.kind == AreaKind::Raw));
+
+        // encrypted, NoCrypto clear: the partition one area, as it is
+        let mut img = card.img.clone();
+        img[ctr::PARTITION + 0x18F] = 0;
+        std::fs::write(&path, &img).unwrap();
+        let plans = super::plans(&mut Iso::open(&path).unwrap(), size).unwrap();
+        let end = ctr::PARTITION as u64 + le32(&img, 0x124) * UNIT;
+        let cuts: Vec<_> = plans
+            .iter()
+            .map(|plan| (plan.start, plan.len, plan.kind))
+            .collect();
+        assert_eq!(
+            cuts,
+            [
+                (0, ctr::PARTITION as u64, AreaKind::Raw),
+                (
+                    ctr::PARTITION as u64,
+                    end - ctr::PARTITION as u64,
+                    AreaKind::Raw
+                ),
+                (end, size - end, AreaKind::Raw),
+            ]
+        );
     }
 }
