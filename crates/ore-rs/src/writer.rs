@@ -114,6 +114,8 @@ struct Plan {
     /// Its chunks' codec, when not the ORE's: a PlayStation 2 DVD's audio,
     /// cut in fixed chunks.
     codec: Option<Codec>,
+    /// A `sha256-blocks` area's period.
+    period: Option<u64>,
 }
 
 /// A PlayStation 2 DVD's audio chunks: a whole number of SPU blocks and of
@@ -165,12 +167,8 @@ fn plan(iso: &mut Iso, volume: &mut Volume) -> Result<Vec<Plan>> {
     let size = iso.size();
     if volume.platform == Platform::GameCube {
         return Ok(vec![Plan {
-            start: 0,
-            len: size,
-            kind: AreaKind::Raw,
             file_system: volume.file_system(iso, None)?,
-            key: None,
-            codec: None,
+            ..raw(0, size)
         }]);
     }
     let mut plans = Vec::new();
@@ -196,12 +194,10 @@ fn plan(iso: &mut Iso, volume: &mut Volume) -> Result<Vec<Plan>> {
             }
             let key = volume.key(iso, partition)?;
             plans.push(Plan {
-                start: data_start,
-                len: data_size,
                 kind: AreaKind::WiiPartition,
                 file_system: volume.file_system(iso, Some(partition))?,
                 key: Some(key),
-                codec: None,
+                ..raw(data_start, data_size)
             });
             at = data_start + data_size;
         }
@@ -220,6 +216,7 @@ fn raw(start: u64, len: u64) -> Plan {
         file_system: None,
         key: None,
         codec: None,
+        period: None,
     }
 }
 
@@ -493,6 +490,14 @@ impl<'a> Encoder<'a> {
         let index_offset = file.stream_position()?;
         file.write_all(&index)?;
         let meta_bytes = to_cbor(&meta);
+        // what a reader would refuse to open is not written
+        if meta_bytes.len() as u64 > META_MAX {
+            return Err(Error::Unsupported(format!(
+                "metadata of {} bytes, past the {} MiB a reader opens",
+                meta_bytes.len(),
+                META_MAX >> 20
+            )));
+        }
         let meta_offset = index_offset + index.len() as u64;
         file.write_all(&meta_bytes)?;
         let header = Header {
@@ -543,6 +548,12 @@ pub fn compress(
     let part = io::part(output);
     let result = encode(input, &part, options, keys, None, progress);
     io::finish(&part, output, result)
+}
+
+/// The areas a dump named `name` may be cut into, each a few dozen bytes of
+/// metadata and its name: half the metadata a reader opens, for them all.
+fn area_budget(name: &str) -> usize {
+    (META_MAX / 2) as usize / (64 + name.len())
 }
 
 /// The codec `input` is best written with when nothing says otherwise:
@@ -902,6 +913,7 @@ impl Drop for StoreBatch {
 }
 
 // A Wii U disc, laid out by wiiu's plan, or eShop title
+mod ctr_card;
 mod ps3_disc;
 mod psn_package;
 mod switch_dump;
@@ -973,8 +985,12 @@ fn encode(
     };
     // An Xbox disc's filler seed, when it has one to find
     let mut xbox = None;
-    let (plans, platform) = match cartridge.map(|platform| (vec![raw(0, size)], platform)) {
-        Some(planned) => planned,
+    let (plans, platform) = match cartridge {
+        Some("3ds") => (
+            ctr_card::plans(&mut iso, size, area_budget(&file_name(input)))?,
+            "3ds",
+        ),
+        Some(platform) => (vec![raw(0, size)], platform),
         None => match Volume::new(&mut iso, keys)? {
             Some(mut volume) => {
                 let platform = match volume.platform {
@@ -1082,6 +1098,19 @@ fn encode(
                     }
                     segmenter.finish(&mut |run| encoder.push(run));
                 }
+                AreaKind::Sha256Blocks => {
+                    // recomputed on read: read for the identity alone
+                    let mut buf = vec![0; WINDOW as usize];
+                    let mut at = 0;
+                    while at < plan.len {
+                        let length = (plan.len - at).min(WINDOW) as usize;
+                        let buf = &mut buf[..length];
+                        iso.read_at(plan.start + at, buf)?;
+                        hashes.update(buf);
+                        progress(length as u64);
+                        at += length as u64;
+                    }
+                }
                 AreaKind::CdData
                 | AreaKind::CdAudio
                 | AreaKind::Wiiu
@@ -1108,7 +1137,7 @@ fn encode(
                 codec: plan.codec,
                 exceptions,
                 wiiu: None,
-                period: None,
+                period: plan.period,
             });
         }
 
@@ -1126,6 +1155,14 @@ fn encode(
         }
         if padded {
             ledger.push(step("gc-wii-filler-prng", Some(encoder.padding)));
+        }
+        let recomputed: u64 = areas
+            .iter()
+            .filter(|area| area.kind == AreaKind::Sha256Blocks)
+            .map(|area| area.len)
+            .sum();
+        if recomputed > 0 {
+            ledger.push(step("ctr-hashes", Some(recomputed)));
         }
         ledger.push(step("zero", Some(encoder.zeros)));
         if encoder.filled > 0 {

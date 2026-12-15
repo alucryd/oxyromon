@@ -8,6 +8,8 @@
 //! differ, so they must not meet. A crate enables the families its tests
 //! use and builds nothing else.
 
+#[cfg(feature = "ctr")]
+pub mod ctr;
 #[cfg(feature = "gcwii")]
 pub mod gcwii;
 #[cfg(feature = "nup")]

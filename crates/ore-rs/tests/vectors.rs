@@ -107,7 +107,7 @@ fn read(path: &Path, files: &[(String, u64, String)], out: &Path) -> ore_rs::Res
 
 /// What ore-rs refuses each hostile vector with, so each is refused for
 /// the reason the manifest names: other readers word theirs their own way.
-const REFUSALS: [(&str, &str); 20] = [
+const REFUSALS: [(&str, &str); 23] = [
     ("area-kind.ore", "unknown variant `rax`"),
     ("hostile/class.ore", "disagree on the media class"),
     (
@@ -135,6 +135,9 @@ const REFUSALS: [(&str, &str); 20] = [
         "size.ore",
         "metadata and header disagree on the disc's size",
     ),
+    ("sha256-blocks.ore", "hashes of blocks not before them"),
+    ("sha256-chain.ore", "hashes of hashes or of a repeat"),
+    ("sha256-overlap.ore", "blocks two hash areas hash"),
     ("store-record.ore", "record kind 9"),
     ("truncated.ore", "metadata lies past the end of the file"),
 ];
@@ -256,9 +259,9 @@ use test_support::gcwii;
 #[cfg(feature = "write")]
 use test_support::ps3;
 #[cfg(feature = "write")]
-use test_support::vita;
-#[cfg(feature = "write")]
 use test_support::wiiu;
+#[cfg(feature = "write")]
+use test_support::{ctr, vita};
 
 #[cfg(feature = "write")]
 mod write {
@@ -1065,6 +1068,22 @@ mod write {
             &image("Vector (Vita).psv", &card),
         );
 
+        // A 3DS card, cut by its file systems, its level 2 hashes recomputed
+        let card = ctr::card(
+            &[(".code", text(0x1800, 21))],
+            &[("a.bin", text(0x2345, 22)), ("b.bin", text(0x9000, 23))],
+        )
+        .img;
+        let input = tmp.join("Vector (3DS).3ds");
+        std::fs::write(&input, &card).unwrap();
+        v.compress(&input, "3ds.ore", &Options::default(), &[]);
+        v.ok(
+            "3ds.ore",
+            "class 17, a 3DS card's files, sha256-blocks",
+            &card,
+            &image("Vector (3DS).3ds", &card),
+        );
+
         // A store, its segments sealed, and two ROMs sharing their text
         let store = dir.join("store").join(ore_rs::STORE_DIR);
         ore_rs::create_store(&store, &StoreOptions::default()).unwrap();
@@ -1277,6 +1296,99 @@ mod write {
                 },
             )
         });
+        // 3DS hostile vectors: 3ds.ore, its sha256-blocks area replaced by
+        // what `edit` makes of it
+        let card = std::fs::read(dir.join("3ds.ore")).unwrap();
+        type Area = Vec<(ciborium::Value, ciborium::Value)>;
+        let get = |area: &Area, key: &str| -> u64 {
+            let (_, value) = area.iter().find(|(k, _)| k.as_text() == Some(key)).unwrap();
+            value.as_integer().unwrap().try_into().unwrap()
+        };
+        let set = |area: &Area, key: &str, n: u64| -> Area {
+            let mut area = area.clone();
+            let at = area
+                .iter()
+                .position(|(k, _)| k.as_text() == Some(key))
+                .unwrap();
+            area[at].1 = ciborium::Value::Integer(n.into());
+            area
+        };
+        let hostile = |edit: &dyn Fn(&Area) -> Vec<Area>| {
+            relaid(
+                &card,
+                |_| {},
+                |meta| {
+                    let mut value: ciborium::Value = ciborium::from_reader(&meta[..]).unwrap();
+                    fn entry<'a>(
+                        map: &'a mut ciborium::Value,
+                        key: &str,
+                    ) -> &'a mut ciborium::Value {
+                        let map = map.as_map_mut().unwrap();
+                        &mut map
+                            .iter_mut()
+                            .find(|(k, _)| k.as_text() == Some(key))
+                            .unwrap()
+                            .1
+                    }
+                    let areas = entry(entry(&mut value, "media"), "areas")
+                        .as_array_mut()
+                        .unwrap();
+                    let at = areas
+                        .iter()
+                        .position(|area| {
+                            area.as_map().unwrap().iter().any(|(k, v)| {
+                                k.as_text() == Some("kind") && v.as_text() == Some("sha256-blocks")
+                            })
+                        })
+                        .unwrap();
+                    let area = areas[at].as_map().unwrap().clone();
+                    let new = edit(&area).into_iter().map(ciborium::Value::Map);
+                    areas.splice(at..at + 1, new);
+                    *meta = Vec::new();
+                    ciborium::into_writer(&value, meta).unwrap();
+                },
+            )
+        };
+        std::fs::create_dir_all(dir.join("hostile")).unwrap();
+        let path = "hostile/sha256-blocks.ore";
+        // its period 0: the blocks it hashes reach into it
+        std::fs::write(
+            dir.join(path),
+            hostile(&|area| vec![set(area, "period", 0)]),
+        )
+        .unwrap();
+        v.refuse(path, "sha256-blocks hashing blocks that reach into it");
+        let path = "hostile/sha256-chain.ore";
+        // cut in two, the second hashing blocks that end with the first
+        let chain = hostile(&|area| {
+            let (start, len) = (get(area, "start"), get(area, "len"));
+            let rest = len - 32;
+            vec![
+                set(area, "len", 32),
+                set(
+                    &set(&set(area, "start", start + 32), "len", rest),
+                    "period",
+                    rest / 32 * 4096,
+                ),
+            ]
+        });
+        std::fs::write(dir.join(path), chain).unwrap();
+        v.refuse(path, "sha256-blocks hashing another sha256-blocks area");
+        let path = "hostile/sha256-overlap.ore";
+        // cut in two, both hashing the first block
+        let overlap = hostile(&|area| {
+            let (start, len, period) = (get(area, "start"), get(area, "len"), get(area, "period"));
+            vec![
+                set(area, "len", 32),
+                set(
+                    &set(&set(area, "start", start + 32), "len", len - 32),
+                    "period",
+                    period + 32,
+                ),
+            ]
+        });
+        std::fs::write(dir.join(path), overlap).unwrap();
+        v.refuse(path, "two sha256-blocks areas hashing the same block");
 
         let mut manifest = v.lines.join("\n");
         manifest.push('\n');

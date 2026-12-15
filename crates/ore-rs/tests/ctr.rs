@@ -1,0 +1,92 @@
+//! A 3DS game card comes back byte for byte, cut by its file systems so
+//! that its files' chunks are those the same files make anywhere else, and
+//! its RomFS's level 2 hashes recomputed rather than stored.
+
+// They write the OREs they read
+#![cfg(feature = "write")]
+
+use std::path::{Path, PathBuf};
+
+use ore_rs::{Options, Reader, StoreOptions};
+use sha1::{Digest, Sha1};
+use tempfile::TempDir;
+use test_support::ctr;
+
+fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+/// `len` bytes of noise, which neither dedups nor compresses.
+fn noise(len: usize, mut state: u64) -> Vec<u8> {
+    (0..len)
+        .map(|_| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (state >> 56) as u8
+        })
+        .collect()
+}
+
+fn card(first: Vec<u8>) -> ctr::Card {
+    ctr::card(
+        &[(".code", noise(0x5000, 1)), ("icon", noise(0x36C0, 2))],
+        &[("a.bin", first), ("b.bin", noise(300 << 10, 4))],
+    )
+}
+
+#[test]
+fn a_card_comes_back_byte_for_byte_its_level_2_recomputed() {
+    let dir = TempDir::new().unwrap();
+    let card = card(noise(0x2345, 3));
+    let input = write(dir.path(), "Game (Europe).3ds", &card.img);
+    let ore = dir.path().join("game.ore");
+    ore_rs::compress(&input, &ore, &Options::default(), &[], &mut |_| {}).unwrap();
+
+    let mut reader = Reader::open(&ore).unwrap();
+    assert_eq!(reader.platform(), "3ds");
+    assert_eq!(reader.file_name(), Some("Game (Europe).3ds"));
+    let (level2, len) = card.level2;
+    // within a hash, across hashes, across level 2's end
+    for (at, n) in [(level2 + 3, 5), (level2 + 30, 70), (level2 + len - 10, 600)] {
+        let mut buf = vec![0; n];
+        reader.read_at(at as u64, &mut buf).unwrap();
+        assert!(buf == card.img[at..at + n], "at {at:#x}");
+    }
+    // read in order, in reads that end within blocks: level 2 then comes
+    // from the hashes the reads of level 3 made
+    let mut reader = Reader::open(&ore).unwrap();
+    let mut read = vec![0; card.img.len()];
+    for (i, buf) in read.chunks_mut(1000).enumerate() {
+        reader.read_at(i as u64 * 1000, buf).unwrap();
+    }
+    assert!(read == card.img);
+    let back = dir.path().join("back.3ds");
+    ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
+    assert!(std::fs::read(&back).unwrap() == card.img);
+    let sha1 = reader
+        .identity()
+        .find(|&(view, algo, _)| view == "logical" && algo == "sha-1")
+        .map(|(_, _, value)| value.to_vec());
+    assert_eq!(sha1.unwrap(), Sha1::digest(&card.img).to_vec());
+}
+
+#[test]
+fn a_file_chunks_alike_on_two_cards() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("library");
+    let store = root.join(".ore-store");
+    std::fs::create_dir_all(&root).unwrap();
+    ore_rs::create_store(&store, &StoreOptions::default()).unwrap();
+    // the same files but the first, longer on the second card: every
+    // file after it is shifted
+    for (name, first) in [("a.3ds", noise(0x2345, 3)), ("b.3ds", noise(0x9876, 5))] {
+        let input = write(dir.path(), name, &card(first).img);
+        let ore = root.join(name.replace("3ds", "ore"));
+        ore_rs::compress_to_store(&input, &ore, &store, &Options::default(), &[], &mut |_| {})
+            .unwrap();
+    }
+    // the second owns its first file and next to nothing else
+    let sizes = Reader::open(&root.join("b.ore")).unwrap().sizes();
+    assert!(sizes.own < sizes.standalone / 4, "{sizes:?}");
+}
