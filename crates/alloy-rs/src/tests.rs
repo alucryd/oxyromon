@@ -93,14 +93,17 @@ fn a_recipe_compiles_from_files_and_its_output_is_checked() {
     let inputs = [eu_path.as_path(), jp_path.as_path()];
     let output = dir.path().join("out.3ds");
 
+    let mut reported = 0;
     let hashes = compile(
         &Recipe::parse(&text(""), None).unwrap(),
         &inputs,
         &output,
-        &mut |_| {},
+        &mut |bytes| reported += bytes,
     )
     .unwrap();
     assert_eq!(hashes.size, std::fs::metadata(&output).unwrap().len());
+    // progress adds up to the inputs' sizes, as every crate's does
+    assert_eq!(reported, (eu.len() + jp.len()) as u64);
 
     // pinned, it compiles to the same bytes again
     let pinned = Recipe::parse(

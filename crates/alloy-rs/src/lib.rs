@@ -120,9 +120,10 @@ pub fn check_output(recipe: &Recipe, hashes: &Hashes) -> Result<()> {
 
 /// Compile `recipe` from `inputs`, its inputs' images in its order, to
 /// `output`, through `<output>.part`, renamed into place only once its hashes
-/// are what the recipe says. `progress` is called with the bytes written,
-/// adding up to the output's size; the builder's hashing before it goes
-/// unreported: call [`layout`] and [`layout::write`] to report both. The
+/// are what the recipe says. `progress` is called with the inputs' bytes
+/// in proportion to the output written, adding up to the inputs' sizes; the
+/// builder's hashing before it goes unreported: call [`layout`] and
+/// [`layout::write`] to report both phases on their own. The
 /// inputs are not checked against the recipe's hashes: the caller found
 /// them by those.
 pub fn compile(
@@ -142,13 +143,23 @@ pub fn compile(
         sources.inputs.push(Box::new(BufReader::new(file)));
     }
     let layout = layout(recipe, &mut sources, &lens, &mut |_| {})?;
-    layout::write(
+    let (total, len) = (lens.iter().sum::<u64>() as u128, layout.len() as u128);
+    let (mut written, mut reported) = (0u128, 0u64);
+    let hashes = layout::write(
         &layout,
         &mut sources,
         output,
         &|hashes| check_output(recipe, hashes),
-        progress,
-    )
+        &mut |bytes| {
+            written += bytes as u128;
+            let now = (written * total / len.max(1)) as u64;
+            progress(now - reported);
+            reported = now;
+        },
+    )?;
+    // an empty output reports nothing as it writes
+    progress(total as u64 - reported);
+    Ok(hashes)
 }
 
 #[cfg(test)]
