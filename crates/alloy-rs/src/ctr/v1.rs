@@ -1,5 +1,7 @@
-//! The 3DS card builder, version 1. Frozen once released: a change to what
-//! it writes is a version 2 beside it, never an edit here.
+//! The 3DS card builder, version 1. Frozen from the first oxyROMon release
+//! that ships it: from then, a change to what it writes is a version 2
+//! beside it, never an edit here. Until then it may still change, and the
+//! recipes pinned to it with it.
 //!
 //! It changes the game partition's RomFS only, and keeps everything before
 //! it as the base card has it. Its rules:
