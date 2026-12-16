@@ -43,7 +43,7 @@ fn build(images: &[&[u8]], ops: &str, payload: Option<&Path>) -> crate::Result<V
     let layout = crate::layout(&recipe, &mut sources, &lens, &mut |_| {})?;
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().join("out.3ds");
-    let hashes = write(&layout, &mut sources, &output, &mut |_| {})?;
+    let hashes = write(&layout, &mut sources, &output, &|_| Ok(()), &mut |_| {})?;
     let img = std::fs::read(output).unwrap();
     assert_eq!(hashes.sha1, sha1(&img));
     Ok(img)
@@ -203,6 +203,17 @@ fn what_v1_can_t_build_is_refused() {
         build(&[&eu, &big], ops, None),
         Err(Error::Unsupported(_))
     ));
+    // a file in the RomFS's place
+    let ops = "[[ops]]\ndelete = \"romfs/\"\n[[ops]]\nadd = \"romfs\"\nfile = \"code\"";
+    assert!(matches!(
+        build(&[&eu], ops, Some(dir.path())),
+        Err(Error::Unsupported(_))
+    ));
+    // a folder table without its root
+    let mut short = eu.clone();
+    let l3 = l3_at(&eu);
+    short[l3 + 0x10..l3 + 0x14].copy_from_slice(&0u32.to_le_bytes());
+    assert!(matches!(build(&[&short], "", None), Err(Error::Corrupt(_))));
     // an encrypted partition
     let mut encrypted = eu.clone();
     encrypted[0x418F] = 0;
@@ -242,4 +253,11 @@ fn card_offset(img: &[u8]) -> u64 {
         Data::Input { offset, .. } => offset,
         _ => unreachable!(),
     }
+}
+
+/// Where `img`'s RomFS level 3 starts.
+fn l3_at(img: &[u8]) -> usize {
+    let romfs = 0x4000 + le32(&img[0x4000..], 0x1B0) as usize * 0x200;
+    let master = le32(&img[romfs..], 8) as usize;
+    romfs + (0x60 + master).next_multiple_of(0x1000)
 }

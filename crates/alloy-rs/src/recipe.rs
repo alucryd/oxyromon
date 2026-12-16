@@ -158,6 +158,10 @@ impl Op {
         if verb != "image" {
             check_path(&target)?;
         }
+        // only a take or a delete names a folder
+        if matches!(verb, "replace" | "add" | "delta") && target.ends_with('/') {
+            return Err(bad(format!("{verb} \"{target}\": a file, not a folder")));
+        }
         let file = || {
             let file = raw
                 .file
@@ -319,6 +323,8 @@ mod tests {
             "[[ops]]\ndelete = \"romfs/a\"\nfile = \"x\"",
             "[[ops]]\ndelta = \"romfs/a\"\nfile = \"x\"\nformat = \"ips\"",
             "[[ops]]\nmove = \"romfs/a\"",
+            "[[ops]]\nadd = \"romfs/new/\"\nfile = \"x\"",
+            "[[ops]]\nreplace = \"romfs/a/\"\nfile = \"x\"",
             // payload files stay in the payload folder
             "[[ops]]\nreplace = \"romfs/a\"\nfile = \"../secret.bin\"",
             "[[ops]]\nadd = \"romfs/a\"\nfile = \"/etc/passwd\"",

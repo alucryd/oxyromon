@@ -182,8 +182,9 @@ pub fn read_card(sources: &mut Sources, input: usize, len: u64) -> Result<Card> 
     let (dir_meta, dir_len) = (le32(&head, 0xC), le32(&head, 0x10));
     let (file_meta, file_len) = (le32(&head, 0x1C), le32(&head, 0x20));
     let data = le32(&head, 0x24);
+    // the root folder's entry at least
     if le32(&head, 0) != 0x28
-        || dir_len > MAX_META
+        || !(0x18..=MAX_META).contains(&dir_len)
         || file_len > MAX_META
         || dir_meta + dir_len > l3_len
         || file_meta + file_len > l3_len

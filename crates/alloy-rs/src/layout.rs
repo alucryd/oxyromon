@@ -190,19 +190,38 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// `<output>.part`, where `output` is written before it is renamed into
+/// place.
+pub fn part_path(output: &Path) -> PathBuf {
+    let mut part = output.as_os_str().to_owned();
+    part.push(".part");
+    PathBuf::from(part)
+}
+
 /// Write `layout` to `output`, through `<output>.part`, `progress` called
-/// with the bytes written since its last call.
+/// with the bytes written since its last call, their sum the output's size.
+/// `check` judges the hashes before the output is renamed into place, so
+/// that output that fails it never replaces one already there. On failure,
+/// nothing is left behind.
 pub fn write(
     layout: &Layout,
     sources: &mut Sources,
     output: &Path,
+    check: &dyn Fn(&Hashes) -> Result<()>,
     progress: &mut dyn FnMut(u64),
 ) -> Result<Hashes> {
-    let mut part = output.as_os_str().to_owned();
-    part.push(".part");
-    let part = PathBuf::from(part);
+    let part = part_path(output);
+    // a stale part, or a link planted there, is removed, not followed
+    match std::fs::remove_file(&part) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
+    }
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part)?;
     let result = (|| {
-        let mut file = std::io::BufWriter::new(File::create(&part)?);
+        let mut file = std::io::BufWriter::new(file);
         let (mut crc, mut sha1, mut size) = (crc32fast::Hasher::new(), Sha1::new(), 0);
         sources.stream(&layout.extents, |bytes| {
             file.write_all(bytes)?;
@@ -213,22 +232,20 @@ pub fn write(
             Ok(())
         })?;
         file.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-        Ok(Hashes {
+        let hashes = Hashes {
             size,
             crc32: format!("{:08x}", crc.finalize()),
             sha1: hex(&sha1.finalize()),
-        })
+        };
+        check(&hashes)?;
+        std::fs::rename(&part, output)?;
+        Ok(hashes)
     })();
-    match result {
-        Ok(hashes) => {
-            std::fs::rename(&part, output)?;
-            Ok(hashes)
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(&part);
-            Err(e)
-        }
+    if result.is_err() {
+        // ours: made by create_new above
+        let _ = std::fs::remove_file(&part);
     }
+    result
 }
 
 #[cfg(test)]
@@ -304,10 +321,64 @@ mod tests {
         };
         let output = dir.path().join("out");
         let mut written = 0;
-        let hashes = write(&layout, &mut sources, &output, &mut |n| written += n).unwrap();
+        let hashes = write(&layout, &mut sources, &output, &|_| Ok(()), &mut |n| {
+            written += n
+        })
+        .unwrap();
         assert_eq!(std::fs::read(&output).unwrap(), b"cdeyz!--");
         assert_eq!((hashes.size, written), (8, 8));
         assert!(!dir.path().join("out.part").exists());
+    }
+
+    fn one_byte() -> (Layout, Sources<'static>) {
+        let layout = Layout {
+            extents: vec![Extent::Bytes(b"new".to_vec())],
+        };
+        (
+            layout,
+            Sources {
+                inputs: Vec::new(),
+                payload: None,
+            },
+        )
+    }
+
+    #[test]
+    fn output_that_fails_its_check_replaces_nothing_and_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("out");
+        std::fs::write(&output, b"good").unwrap();
+        let (layout, mut sources) = one_byte();
+        let refuse = |_: &Hashes| Err(Error::WrongSource("no".into()));
+        assert!(write(&layout, &mut sources, &output, &refuse, &mut |_| {}).is_err());
+        assert_eq!(std::fs::read(&output).unwrap(), b"good");
+        assert!(!part_path(&output).exists());
+    }
+
+    #[test]
+    fn a_failed_rename_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        // a folder where the output goes
+        let output = dir.path().join("out");
+        std::fs::create_dir(&output).unwrap();
+        std::fs::write(output.join("x"), b"x").unwrap();
+        let (layout, mut sources) = one_byte();
+        assert!(write(&layout, &mut sources, &output, &|_| Ok(()), &mut |_| {}).is_err());
+        assert!(!part_path(&output).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_where_the_part_goes_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, b"keep").unwrap();
+        let output = dir.path().join("out");
+        std::os::unix::fs::symlink(&victim, part_path(&output)).unwrap();
+        let (layout, mut sources) = one_byte();
+        write(&layout, &mut sources, &output, &|_| Ok(()), &mut |_| {}).unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+        assert_eq!(std::fs::read(&output).unwrap(), b"new");
     }
 
     #[cfg(unix)]

@@ -76,6 +76,20 @@ fn sha1(path: &Path) -> Result<String, String> {
         .collect())
 }
 
+/// The source that `output`, or its `.part`, would write over: an existing
+/// file that is one of `sources`, however either is named.
+fn lands_on_source<'a>(output: &Path, sources: &[&'a PathBuf]) -> Option<&'a PathBuf> {
+    [output.to_path_buf(), alloy::layout::part_path(output)]
+        .iter()
+        .filter_map(|target| target.canonicalize().ok())
+        .find_map(|target| {
+            sources
+                .iter()
+                .find(|source| source.canonicalize().ok().as_ref() == Some(&target))
+                .copied()
+        })
+}
+
 fn compile(
     path: &Path,
     matches: &ArgMatches,
@@ -105,6 +119,13 @@ fn compile(
     let dir = ui::output_dir(path, matches)?;
     // shortcut: the platform names the extension, true of 3ds alone; map it when a second builder comes
     let output = outputs.claim(ui::output_path(&dir, path, &recipe.platform))?;
+    let sources: Vec<&PathBuf> = matches.get_many::<PathBuf>("source").unwrap().collect();
+    if let Some(source) = lands_on_source(&output, &sources) {
+        return Err(format!(
+            "would overwrite \"{}\", one of the sources",
+            source.display()
+        ));
+    }
     let mut lens = Vec::new();
     let mut sources = alloy::Sources {
         inputs: Vec::new(),
@@ -121,10 +142,15 @@ fn compile(
     bar.finish_and_clear();
     let layout = layout.map_err(|e| e.to_string())?;
     let bar = ui::progress_bar(layout.len(), "Writing", path);
-    let hashes = alloy::layout::write(&layout, &mut sources, &output, &mut |n| bar.inc(n));
+    let hashes = alloy::layout::write(
+        &layout,
+        &mut sources,
+        &output,
+        &|hashes| alloy::check_output(&recipe, hashes),
+        &mut |n| bar.inc(n),
+    );
     bar.finish_and_clear();
     let hashes = hashes.map_err(|e| e.to_string())?;
-    alloy::check_output(&recipe, &hashes).map_err(|e| e.to_string())?;
     Ok(format!(
         "{} (builder {} {}, size {}, crc32 {}, sha1 {})",
         ui::wrote(&output),
@@ -143,6 +169,29 @@ mod tests {
     #[test]
     fn cli_is_well_formed() {
         cli().debug_assert();
+    }
+
+    #[test]
+    fn an_output_never_lands_on_a_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let card = dir.path().join("Game.3ds");
+        std::fs::write(&card, b"card").unwrap();
+        let other = dir.path().join("Other.3ds");
+        std::fs::write(&other, b"other").unwrap();
+        let (card_s, other_s) = (card.clone(), other.clone());
+        let sources = [&other_s, &card_s];
+        // the same file by another name
+        let output = dir.path().join("sub/../Game.3ds");
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        assert_eq!(lands_on_source(&output, &sources), Some(&card_s));
+        // a source named as an output's part
+        let part = dir.path().join("New.3ds.part");
+        std::fs::write(&part, b"part").unwrap();
+        assert_eq!(
+            lands_on_source(&dir.path().join("New.3ds"), &[&part]),
+            Some(&part)
+        );
+        assert_eq!(lands_on_source(&dir.path().join("New.3ds"), &sources), None);
     }
 
     #[test]

@@ -243,15 +243,15 @@ fn level3(tree: &Tree) -> Result<Layout> {
 
     let mut layout = Layout::default();
     layout.push(Extent::Bytes(head));
-    for (i, (_, _, data, _, _)) in files.into_iter().enumerate() {
+    // where each file's data starts, counted, not summed again each time
+    let mut end = 0;
+    for (_, _, data, _, data_offset) in files {
         // padding between files: level 3 ends with the last's data
-        if i > 0 {
-            let len = layout.len();
-            layout.push(Extent::Fill {
-                byte: 0,
-                len: len.next_multiple_of(16) - len,
-            });
-        }
+        layout.push(Extent::Fill {
+            byte: 0,
+            len: data_offset - end,
+        });
+        end = data_offset + data.len();
         layout.push(match data {
             Data::Input { input, offset, len } => Extent::Input {
                 input: *input,
@@ -347,11 +347,10 @@ pub fn layout(
     let tree = trees[0]
         .clone()
         .apply(recipe, &trees, |file| sources.payload_len(file))?;
-    if let Some(path) = tree
-        .files
-        .keys()
-        .chain(&tree.dirs)
-        .find(|path| *path != "romfs" && !path.starts_with("romfs/"))
+    // every file in the RomFS, a folder the RomFS itself at most
+    let outside = |path: &&String| !path.starts_with("romfs/");
+    if let Some(path) = (tree.files.keys().find(outside))
+        .or_else(|| tree.dirs.iter().filter(|dir| *dir != "romfs").find(outside))
     {
         return Err(Error::Unsupported(format!(
             "\"{path}\": builder ctr 1 changes only the RomFS"
