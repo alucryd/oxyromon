@@ -37,7 +37,6 @@ struct RawOp {
     from: Option<usize>,
     to: Option<String>,
     file: Option<String>,
-    format: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -78,14 +77,10 @@ pub enum Op {
     Add { path: String, file: String },
     /// The base's file at `path`, or its folder when `path` ends in `/`.
     Delete { path: String },
-    /// The base's file at `path`, patched by the payload's `file`.
-    Delta {
-        path: String,
-        file: String,
-        format: String,
-    },
-    /// The base's whole image, patched by the payload's `file`.
-    Image { file: String, format: String },
+    /// The base's file at `path`, patched by the payload's delta `file`.
+    Delta { path: String, file: String },
+    /// The base's whole image, patched by the payload's delta `file`.
+    Image { file: String },
 }
 
 #[derive(Debug, Clone)]
@@ -146,14 +141,13 @@ impl Op {
             "take" => &["from", "to"],
             "replace" | "add" => &["file"],
             "delete" => &[],
-            "delta" => &["file", "format"],
-            _ => &["format"],
+            "delta" => &["file"],
+            _ => &[],
         };
         for (key, given) in [
             ("from", raw.from.is_some()),
             ("to", raw.to.is_some()),
             ("file", raw.file.is_some()),
-            ("format", raw.format.is_some()),
         ] {
             if given && !allowed.contains(&key) {
                 return Err(bad(format!("{verb} takes no {key}")));
@@ -166,13 +160,6 @@ impl Op {
             raw.file
                 .clone()
                 .ok_or_else(|| bad(format!("{verb} needs a file")))
-        };
-        let format = |formats: &[&str]| match &raw.format {
-            Some(format) if formats.contains(&format.as_str()) => Ok(format.clone()),
-            _ => Err(bad(format!(
-                "{verb} needs a format: {}",
-                formats.join(", ")
-            ))),
         };
         Ok(match verb {
             "take" => {
@@ -205,12 +192,11 @@ impl Op {
             "delta" => Op::Delta {
                 path: target,
                 file: file()?,
-                format: format(&["xdelta3", "bps"])?,
             },
-            _ => Op::Image {
-                file: target,
-                format: format(&["xdelta3", "bps", "ips"])?,
-            },
+            _ => {
+                check_path(&target)?;
+                Op::Image { file: target }
+            }
         })
     }
 }
@@ -299,7 +285,7 @@ mod tests {
             "[[ops]]\ntake = \"romfs/jp/\"\nfrom = 1\nto = \"romfs/en/\"\n\
              [[ops]]\ntake = \"romfs/a\"\nfrom = 1\n\
              [[ops]]\ndelete = \"romfs/b\"\n\
-             [[ops]]\ndelta = \"romfs/c\"\nfile = \"c.xdelta\"\nformat = \"xdelta3\"",
+             [[ops]]\ndelta = \"romfs/c\"\nfile = \"c.delta\"",
         )
         .unwrap();
         assert_eq!(
@@ -320,8 +306,7 @@ mod tests {
                 },
                 Op::Delta {
                     path: "romfs/c".into(),
-                    file: "c.xdelta".into(),
-                    format: "xdelta3".into()
+                    file: "c.delta".into()
                 },
             ]
         );

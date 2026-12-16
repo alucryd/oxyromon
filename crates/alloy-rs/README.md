@@ -40,7 +40,8 @@ sha1 = "..."               # what alloyrs printed, for others to check
 
 The other ops are `replace` and `add`, of a payload `file`, and `delete`, of a
 file or a folder. `delta` and `image`, patches of a file or of the whole
-image, parse but are not built yet.
+image in a delta format of oxyROMon's own, converted from xdelta3, BPS and IPS
+(#504), parse but are not built yet.
 
 ## Builders
 
