@@ -1,0 +1,166 @@
+//! Alloys, part of oxyROMon: games built from other games' files by a
+//! recipe, as undubs, translations and mod packs are.
+//!
+//! A recipe names its inputs by their DAT hashes, and says which of their
+//! files go where in the first's file tree. A builder, one per platform and
+//! versioned, lays the tree out as the platform's image: a [`Layout`] of
+//! ranges of the inputs and the bytes no input has, the same on any machine
+//! for the same inputs. Written out, it is the image.
+//!
+//! ```no_run
+//! use std::path::Path;
+//!
+//! let recipe = alloy::Recipe::open(Path::new("Game (Europe) (Undub).toml")).unwrap();
+//! let inputs = [Path::new("Game (Europe).3ds"), Path::new("Game (Japan).3ds")];
+//! let hashes =
+//!     alloy::compile(&recipe, &inputs, Path::new("Game (Europe) (Undub).3ds"), &mut |_| {})
+//!         .unwrap();
+//! println!("{}", hashes.sha1);
+//! ```
+
+pub mod ctr;
+mod error;
+pub mod layout;
+pub mod recipe;
+pub mod tree;
+
+use std::fs::File;
+use std::io::BufReader;
+use std::path::Path;
+
+pub use error::{Error, Result};
+pub use layout::{Extent, Hashes, Layout, Sources};
+pub use recipe::{Builder, Op, Recipe};
+
+/// What a builder is: the layout of a recipe's image from its sources.
+type Build = fn(&Recipe, &mut Sources, &[u64], &mut dyn FnMut(u64)) -> Result<Layout>;
+
+/// Every builder this crate has, its versions oldest first: the one place a
+/// version is added.
+const BUILDERS: &[(&str, &str, u32, Build)] = &[("3ds", "ctr", ctr::v1::VERSION, ctr::v1::layout)];
+
+/// The builder `recipe` asks for, or the latest for its platform, and how it
+/// builds.
+fn find(recipe: &Recipe) -> Result<(Builder, Build)> {
+    let mut builders = BUILDERS
+        .iter()
+        .filter(|(platform, ..)| *platform == recipe.platform)
+        .peekable();
+    if builders.peek().is_none() {
+        return Err(Error::Unsupported(format!(
+            "no builder for \"{}\"",
+            recipe.platform
+        )));
+    }
+    let found = match &recipe.builder {
+        None => builders.last(),
+        Some(wanted) => builders
+            .find(|&&(_, name, version, _)| name == wanted.name && version == wanted.version),
+    };
+    match found {
+        Some(&(_, name, version, build)) => Ok((
+            Builder {
+                name: name.into(),
+                version,
+            },
+            build,
+        )),
+        None => {
+            let wanted = recipe.builder.as_ref().unwrap();
+            Err(Error::Unsupported(format!(
+                "builder {} {} for \"{}\"",
+                wanted.name, wanted.version, recipe.platform
+            )))
+        }
+    }
+}
+
+/// The builder `recipe` asks for, or the latest for its platform.
+pub fn builder(recipe: &Recipe) -> Result<Builder> {
+    find(recipe).map(|(builder, _)| builder)
+}
+
+/// The image `recipe` makes from `sources`, whose images are `lens` long,
+/// `progress` called with the bytes the builder reads to hash.
+pub fn layout(
+    recipe: &Recipe,
+    sources: &mut Sources,
+    lens: &[u64],
+    progress: &mut dyn FnMut(u64),
+) -> Result<Layout> {
+    if sources.inputs.len() != recipe.inputs.len() || lens.len() != recipe.inputs.len() {
+        return Err(Error::Recipe(format!(
+            "{} inputs, of {}",
+            sources.inputs.len(),
+            recipe.inputs.len()
+        )));
+    }
+    let (_, build) = find(recipe)?;
+    build(recipe, sources, lens, progress)
+}
+
+/// Whether `hashes` are what `recipe` says it gives, when it says.
+pub fn check_output(recipe: &Recipe, hashes: &Hashes) -> Result<()> {
+    let Some(output) = &recipe.output else {
+        return Ok(());
+    };
+    let size = output.size.is_none_or(|size| size == hashes.size);
+    let crc32 = output
+        .crc32
+        .as_ref()
+        .is_none_or(|crc| crc.eq_ignore_ascii_case(&hashes.crc32));
+    if !size || !crc32 || !output.sha1.eq_ignore_ascii_case(&hashes.sha1) {
+        return Err(Error::WrongSource(format!(
+            "gave sha1 {}, the recipe says {}: another dump of an input, or a builder bug",
+            hashes.sha1, output.sha1
+        )));
+    }
+    Ok(())
+}
+
+/// Compile `recipe` from `inputs`, its inputs' images in its order, to
+/// `output`, through `<output>.part`, renamed into place only once its hashes
+/// are what the recipe says. `progress` is called with the inputs' bytes
+/// in proportion to the output written, adding up to the inputs' sizes; the
+/// builder's hashing before it goes unreported: call [`layout`] and
+/// [`layout::write`] to report both phases on their own. The
+/// inputs are not checked against the recipe's hashes: the caller found
+/// them by those.
+pub fn compile(
+    recipe: &Recipe,
+    inputs: &[&Path],
+    output: &Path,
+    progress: &mut dyn FnMut(u64),
+) -> Result<Hashes> {
+    let mut lens = Vec::new();
+    let mut sources = Sources {
+        inputs: Vec::new(),
+        payload: recipe.payload.clone(),
+    };
+    for input in inputs {
+        let file = File::open(input)?;
+        lens.push(file.metadata()?.len());
+        sources.inputs.push(Box::new(BufReader::new(file)));
+    }
+    let layout = layout(recipe, &mut sources, &lens, &mut |_| {})?;
+    let (total, len) = (lens.iter().sum::<u64>() as u128, layout.len() as u128);
+    let (mut written, mut reported) = (0u128, 0u64);
+    let hashes = layout::write(
+        &layout,
+        &mut sources,
+        output,
+        &|hashes| check_output(recipe, hashes),
+        &mut |bytes| {
+            written += bytes as u128;
+            let now = (written * total / len.max(1)) as u64;
+            progress(now - reported);
+            reported = now;
+        },
+    )?;
+    // an empty output reports nothing as it writes
+    progress(total as u64 - reported);
+    Ok(hashes)
+}
+
+#[cfg(test)]
+mod tests;

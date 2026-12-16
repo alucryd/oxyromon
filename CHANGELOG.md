@@ -2,6 +2,7 @@
 
 ## Features
 
+- Alloys, games made from other games' files by a recipe, start with the `alloy-rs` crate and its `alloyrs` CLI, unpublished for now: a TOML recipe names its inputs by SHA-1 and takes, replaces, adds or deletes files of the base's tree, a folder laid over the base's as LayeredFS lays it, and the 3DS builder builds a decrypted card's RomFS again, its hashes with it; a recipe without ops gives back each of the 38 retail cards it was tried on byte for byte
 - `refresh_rate` ranks in the 1G1R election on systems the annotations mark with a video standard: annotated `60` and `50/60` PAL60 releases come first, then those whose regions infer a rate (60 Hz for US, JP, KR, TW and BR, 50 Hz for Europe and AU), then the unknown ones, and annotated `50` releases last, so a PAL user finally elects the 60 Hz release that ships their language (#429)
 - `import-metadata` imports the annotation files of the [oxyromon-metadata](https://github.com/alucryd/oxyromon-metadata) repository, the per-release languages and refresh rates DAT names don't carry: keyed by ROM SHA1 they survive DAT renames, and in the 1G1R election the annotated languages win over the name's tags, and the name's tags over unknown (#428)
 - `import-dats --into <SYSTEM>` adds the games of a supplement DAT to an existing system as custom games, which its official DAT updates keep, so the games that fill a gap in an incomplete DAT survive them; an update listing a custom game's ROM set again replaces it with the official game, and MCP's `import_dats` takes `into`

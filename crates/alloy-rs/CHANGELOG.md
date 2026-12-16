@@ -1,0 +1,9 @@
+# 0.1.0
+
+## Features
+
+- Added alloy recipes: TOML naming their inputs by SHA-1, and `take`, `replace`, `add` and `delete` ops on the base's file tree, a `take` of a folder laid over the base's as LayeredFS lays it; `delta` and `image` ops, of a delta in a format of our own to come, parse but are not built yet
+- Added the 3DS card builder `ctr` 1, which builds the game partition's RomFS again from the tree, its IVFC levels and the NCCH's hash with it, moves the partitions after it, and keeps all else as the base has it; laying a RomFS out as Nintendo's tools do, so that compiling a recipe without ops gives back each of the 38 retail cards it was tried on, byte for byte
+- Added layouts: a builder gives the image as ranges of its inputs and of the recipe's files and the bytes no input has, the same on any machine, so that a store can take the inputs' chunks again rather than write the image
+- Added writing to `<output>.part`, never through a file already there, with the output's size, CRC-32 and SHA-1, checked against the recipe's `[output]` when it has one before the `.part` is renamed into place, and removed when anything fails
+- Added the `alloyrs` CLI, which compiles each recipe from the sources given, found by their SHA-1, and prints what to write in its `[output]`, refusing an output that would land on a source; it sits behind the default `cli` feature

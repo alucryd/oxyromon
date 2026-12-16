@@ -230,6 +230,15 @@ GPL writer into libsmelt: build, lint and test it with `--manifest-path
 crates/smelt-rs/Cargo.toml`. It is unpublished, and its ABI unstable, until
 ORE 1.0 is released.
 
+`alloy-rs` builds alloys, games made from other games' files by a recipe
+(undubs, translations), designed in `formats/design/15-alloys.md`, the recipes
+themselves in the oxyromon-alloys repository. It follows the rules above, its
+CLI `alloyrs`, but is unpublished, package `oxyromon-alloy`, library `alloy`,
+`alloy` being taken on crates.io (`cargo test -p oxyromon-alloy`). Its
+builders are versioned, `src/<platform>/v<N>.rs`, and a released version is
+frozen: a change to what one writes is a new version beside it, since
+recipes pin a version and the hash of what it gives.
+
 ### Embedded Crates
 
 What is specific to a system rather than a format, and shared by several

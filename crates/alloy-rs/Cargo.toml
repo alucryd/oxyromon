@@ -1,0 +1,41 @@
+[package]
+name = "oxyromon-alloy"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Alloys: games built from other games' files by a recipe, as undubs and translations are"
+license = "GPL-3.0-or-later"
+repository.workspace = true
+keywords = ["3ds", "undub", "romfs", "rom", "patch"]
+categories = ["command-line-utilities"]
+include = ["src/**/*", "tests/**/*", "LICENSE", "README.md", "CHANGELOG.md"]
+# Not published yet: `alloy` is taken on crates.io, hence the package name
+publish = false
+
+[lib]
+name = "alloy"
+path = "src/lib.rs"
+
+[[bin]]
+name = "alloyrs"
+path = "src/bin/alloyrs/main.rs"
+required-features = ["cli"]
+
+[dependencies]
+crc32fast.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+clap = { workspace = true, optional = true }
+console = { workspace = true, optional = true }
+indicatif = { workspace = true, optional = true }
+serde = { version = "1.0.230", features = ["derive"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+test-support = { path = "../test-support", features = ["ctr"] }
+
+[features]
+default = ["cli"]
+cli = ["dep:clap", "dep:console", "dep:indicatif"]
