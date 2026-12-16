@@ -1,0 +1,304 @@
+//! What a builder gives: the output image as ranges of its inputs and of the
+//! recipe's files, and the bytes no input has. Written out from the inputs,
+//! it is the image; a store can instead take the inputs' chunks again for
+//! the ranges that line up with them.
+
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+use sha1::{Digest, Sha1};
+
+use crate::{Error, Result};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Extent {
+    /// `len` bytes at `offset` in input `input`'s image.
+    Input { input: usize, offset: u64, len: u64 },
+    /// `len` bytes at `offset` in the recipe's payload `file`.
+    Payload { file: String, offset: u64, len: u64 },
+    /// Bytes of the output's own: headers, metadata, hashes.
+    Bytes(Vec<u8>),
+    /// `len` times `byte`.
+    Fill { byte: u8, len: u64 },
+}
+
+impl Extent {
+    pub fn len(&self) -> u64 {
+        match self {
+            Extent::Input { len, .. } | Extent::Payload { len, .. } | Extent::Fill { len, .. } => {
+                *len
+            }
+            Extent::Bytes(bytes) => bytes.len() as u64,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// The output image, extent after extent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Layout {
+    pub extents: Vec<Extent>,
+}
+
+impl Layout {
+    pub fn len(&self) -> u64 {
+        self.extents.iter().map(Extent::len).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Append `extent`, joined to the last when it continues it.
+    pub fn push(&mut self, extent: Extent) {
+        if extent.is_empty() {
+            return;
+        }
+        match (self.extents.last_mut(), &extent) {
+            (
+                Some(Extent::Input {
+                    input: a,
+                    offset,
+                    len,
+                }),
+                Extent::Input {
+                    input: b,
+                    offset: next,
+                    len: more,
+                },
+            ) if a == b && *offset + *len == *next => *len += more,
+            (Some(Extent::Fill { byte: a, len }), Extent::Fill { byte: b, len: more })
+                if a == b =>
+            {
+                *len += more
+            }
+            (Some(Extent::Bytes(bytes)), Extent::Bytes(more)) => bytes.extend_from_slice(more),
+            _ => self.extents.push(extent),
+        }
+    }
+
+    pub fn append(&mut self, other: Layout) {
+        for extent in other.extents {
+            self.push(extent);
+        }
+    }
+}
+
+pub trait ReadSeek: Read + Seek {}
+impl<T: Read + Seek> ReadSeek for T {}
+
+/// The inputs' images, in the recipe's order, and its payload folder.
+pub struct Sources<'a> {
+    pub inputs: Vec<Box<dyn ReadSeek + 'a>>,
+    pub payload: Option<PathBuf>,
+}
+
+/// What reads at a time.
+const BUFFER: usize = 1 << 20;
+
+impl Sources<'_> {
+    /// `buf.len()` bytes at `offset` of input `input`.
+    pub fn read_input(&mut self, input: usize, offset: u64, buf: &mut [u8]) -> Result<()> {
+        let source = self
+            .inputs
+            .get_mut(input)
+            .ok_or_else(|| Error::Recipe(format!("no input {input}")))?;
+        source.seek(SeekFrom::Start(offset))?;
+        source.read_exact(buf)?;
+        Ok(())
+    }
+
+    fn payload_file(&self, file: &str) -> Result<File> {
+        let dir = self
+            .payload
+            .as_ref()
+            .ok_or_else(|| Error::Recipe(format!("\"{file}\": the recipe carries no files")))?;
+        Ok(File::open(dir.join(file))?)
+    }
+
+    /// Each extent's bytes in turn, at most `BUFFER` at a time.
+    pub fn stream(
+        &mut self,
+        extents: &[Extent],
+        mut each: impl FnMut(&[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let mut buf = vec![0; BUFFER];
+        for extent in extents {
+            match extent {
+                Extent::Bytes(bytes) => each(bytes)?,
+                Extent::Fill { byte, len } => {
+                    let fill = vec![*byte; BUFFER.min(*len as usize)];
+                    let mut left = *len;
+                    while left > 0 {
+                        let n = left.min(BUFFER as u64) as usize;
+                        each(&fill[..n])?;
+                        left -= n as u64;
+                    }
+                }
+                Extent::Input { input, offset, len } => {
+                    let mut at = 0;
+                    while at < *len {
+                        let n = (*len - at).min(BUFFER as u64) as usize;
+                        self.read_input(*input, offset + at, &mut buf[..n])?;
+                        each(&buf[..n])?;
+                        at += n as u64;
+                    }
+                }
+                Extent::Payload { file, offset, len } => {
+                    let mut source = self.payload_file(file)?;
+                    source.seek(SeekFrom::Start(*offset))?;
+                    let mut at = 0;
+                    while at < *len {
+                        let n = (*len - at).min(BUFFER as u64) as usize;
+                        source.read_exact(&mut buf[..n])?;
+                        each(&buf[..n])?;
+                        at += n as u64;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The length of the payload's `file`.
+    pub fn payload_len(&self, file: &str) -> Result<u64> {
+        Ok(self.payload_file(file)?.metadata()?.len())
+    }
+}
+
+/// The written image's size and hashes, as a DAT lists them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hashes {
+    pub size: u64,
+    pub crc32: String,
+    pub sha1: String,
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Write `layout` to `output`, through `<output>.part`, `progress` called
+/// with the bytes written since its last call.
+pub fn write(
+    layout: &Layout,
+    sources: &mut Sources,
+    output: &Path,
+    progress: &mut dyn FnMut(u64),
+) -> Result<Hashes> {
+    let mut part = output.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let result = (|| {
+        let mut file = std::io::BufWriter::new(File::create(&part)?);
+        let (mut crc, mut sha1, mut size) = (crc32fast::Hasher::new(), Sha1::new(), 0);
+        sources.stream(&layout.extents, |bytes| {
+            file.write_all(bytes)?;
+            crc.update(bytes);
+            sha1.update(bytes);
+            size += bytes.len() as u64;
+            progress(bytes.len() as u64);
+            Ok(())
+        })?;
+        file.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        Ok(Hashes {
+            size,
+            crc32: format!("{:08x}", crc.finalize()),
+            sha1: hex(&sha1.finalize()),
+        })
+    })();
+    match result {
+        Ok(hashes) => {
+            std::fs::rename(&part, output)?;
+            Ok(hashes)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&part);
+            Err(e)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extents_that_continue_each_other_are_joined() {
+        let mut layout = Layout::default();
+        layout.push(Extent::Input {
+            input: 0,
+            offset: 0,
+            len: 4,
+        });
+        layout.push(Extent::Input {
+            input: 0,
+            offset: 4,
+            len: 4,
+        });
+        layout.push(Extent::Input {
+            input: 1,
+            offset: 8,
+            len: 4,
+        });
+        layout.push(Extent::Fill { byte: 0, len: 0 });
+        layout.push(Extent::Fill { byte: 0xFF, len: 2 });
+        layout.push(Extent::Fill { byte: 0xFF, len: 2 });
+        layout.push(Extent::Bytes(vec![1]));
+        layout.push(Extent::Bytes(vec![2]));
+        assert_eq!(
+            layout.extents,
+            [
+                Extent::Input {
+                    input: 0,
+                    offset: 0,
+                    len: 8
+                },
+                Extent::Input {
+                    input: 1,
+                    offset: 8,
+                    len: 4
+                },
+                Extent::Fill { byte: 0xFF, len: 4 },
+                Extent::Bytes(vec![1, 2]),
+            ]
+        );
+        assert_eq!(layout.len(), 18);
+    }
+
+    #[test]
+    fn a_layout_is_written_from_its_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("p"), b"xyz").unwrap();
+        let mut sources = Sources {
+            inputs: vec![Box::new(std::io::Cursor::new(b"abcdef".to_vec()))],
+            payload: Some(dir.path().to_path_buf()),
+        };
+        let layout = Layout {
+            extents: vec![
+                Extent::Input {
+                    input: 0,
+                    offset: 2,
+                    len: 3,
+                },
+                Extent::Payload {
+                    file: "p".into(),
+                    offset: 1,
+                    len: 2,
+                },
+                Extent::Bytes(b"!".to_vec()),
+                Extent::Fill { byte: b'-', len: 2 },
+            ],
+        };
+        let output = dir.path().join("out");
+        let mut written = 0;
+        let hashes = write(&layout, &mut sources, &output, &mut |n| written += n).unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), b"cdeyz!--");
+        assert_eq!((hashes.size, written), (8, 8));
+        assert!(!dir.path().join("out.part").exists());
+    }
+}
