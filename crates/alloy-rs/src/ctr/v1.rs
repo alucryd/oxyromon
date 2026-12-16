@@ -5,9 +5,10 @@
 //! it as the base card has it. Its rules:
 //!
 //! - **Level 3**: its header, the folder hash table, the folders, the file
-//!   hash table, the files, then their data from a 16-byte boundary. The
-//!   folders' entries go breadth first from the root, the files' and their
-//!   data depth first, each folder's subfolders and files by name, their
+//!   hash table, the files, then their data from a 16-byte boundary. Taking
+//!   the folders depth first, each one's subfolders' entries go together,
+//!   and its files' and their data, each folder's subfolders and files by
+//!   name, their
 //!   UTF-16 units compared with ASCII letters upper-cased, then as they are:
 //!   Nintendo's order. Each file's data starts on 16 bytes, zeros between,
 //!   and level 3 ends with the last's. A hash table has as many buckets as
@@ -144,15 +145,14 @@ fn level3(tree: &Tree) -> Result<Layout> {
         stack.extend(dirs[dir].dirs.iter().rev());
     }
 
-    // the folders' entries breadth first, as Nintendo's are
-    let mut breadth = vec![0];
-    let mut next = 0;
-    while next < breadth.len() {
-        breadth.extend(dirs[breadth[next]].dirs.iter().copied());
-        next += 1;
+    // the folders' entries as Nintendo's go: each folder's subfolders
+    // together, the folders taken depth first
+    let mut entries = vec![0];
+    for &dir in &order {
+        entries.extend(dirs[dir].dirs.iter().copied());
     }
     let mut offset = 0;
-    for &dir in &breadth {
+    for &dir in &entries {
         dirs[dir].offset = offset;
         offset += 0x18 + utf16(&dirs[dir].name).len().next_multiple_of(4) as u32;
     }
@@ -176,7 +176,7 @@ fn level3(tree: &Tree) -> Result<Layout> {
     let mut file_table = vec![NONE; file_buckets];
 
     let mut dir_meta = vec![0; dir_meta_len];
-    for &d in &breadth {
+    for &d in &entries {
         let dir = &dirs[d];
         let at = dir.offset as usize;
         let parent = dirs[dir.parent].offset;
@@ -476,6 +476,41 @@ mod tests {
         };
         // a's 3 bytes and 13 of padding, then b's 5, unpadded
         assert_eq!(layout.len(), head.len() as u64 + 16 + 5);
+    }
+
+    #[test]
+    fn a_folder_s_subfolders_go_together_the_folders_taken_depth_first() {
+        let mut tree = Tree::default();
+        for path in ["romfs/b/y", "romfs/a/x/deep", "romfs/a/z"] {
+            tree.dirs.insert(path.into());
+            tree.insert(
+                format!("{path}/f"),
+                Data::Payload {
+                    file: "f".into(),
+                    len: 1,
+                },
+            )
+            .unwrap();
+        }
+        let layout = level3(&tree).unwrap();
+        let Extent::Bytes(head) = &layout.extents[0] else {
+            unreachable!()
+        };
+        let (at, len) = (le32(head, 0xC) as usize, le32(head, 0x10) as usize);
+        let meta = &head[at..at + len];
+        let mut names = Vec::new();
+        let mut i = 0;
+        while i < meta.len() {
+            let n = le32(meta, i + 0x14) as usize;
+            let units: Vec<u16> = meta[i + 0x18..i + 0x18 + n]
+                .chunks(2)
+                .map(|u| u16::from_le_bytes([u[0], u[1]]))
+                .collect();
+            names.push(String::from_utf16(&units).unwrap());
+            i += 0x18 + n.next_multiple_of(4);
+        }
+        // a's subfolders x and z together, then x's, before b's
+        assert_eq!(names, ["", "a", "b", "x", "z", "deep", "y"]);
     }
 
     #[test]
