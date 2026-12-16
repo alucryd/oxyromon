@@ -398,8 +398,14 @@ pub fn layout(
         }
     }
     let end = moved(old_end);
-    // the card's filled size, when it says where its partitions end
+    // the card's filled size, when it says where its partitions end, in
+    // bytes on 32 bits
     if header.len() >= 0x304 && le32(&header, 0x300) == old_end {
+        if end > u32::MAX.into() {
+            return Err(Error::Unsupported(format!(
+                "{end} bytes, past what the card's filled size holds"
+            )));
+        }
         put32(&mut header, 0x300, end);
     }
     // the card's copy of the game's NCCH header

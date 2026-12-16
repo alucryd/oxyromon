@@ -105,14 +105,16 @@ fn is_hex(text: &str, len: usize) -> bool {
     text.len() == len && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// A path in a platform's file tree: `/`-separated names, none empty, `.` or
-/// `..`, a folder's ending in `/`.
+/// A path in a platform's file tree, or in a recipe's payload folder:
+/// `/`-separated names, none empty, `.` or `..`, nor holding `\\` or `:`,
+/// so that it never leaves the folder it is joined to; a folder's ends in
+/// `/`.
 fn check_path(path: &str) -> Result<()> {
     let names = path.strip_suffix('/').unwrap_or(path);
     if names.is_empty()
-        || names
-            .split('/')
-            .any(|name| name.is_empty() || name == "." || name == ".." || name.contains('\\'))
+        || names.split('/').any(|name| {
+            name.is_empty() || name == "." || name == ".." || name.contains(['\\', ':'])
+        })
     {
         return Err(bad(format!("bad path \"{path}\"")));
     }
@@ -157,9 +159,13 @@ impl Op {
             check_path(&target)?;
         }
         let file = || {
-            raw.file
+            let file = raw
+                .file
                 .clone()
-                .ok_or_else(|| bad(format!("{verb} needs a file")))
+                .ok_or_else(|| bad(format!("{verb} needs a file")))?;
+            // a payload file is joined to the payload folder: it stays in it
+            check_path(&file)?;
+            Ok::<_, Error>(file)
         };
         Ok(match verb {
             "take" => {
@@ -251,16 +257,6 @@ impl Recipe {
         let payload = path.with_extension("");
         Recipe::parse(&text, payload.is_dir().then_some(payload))
     }
-
-    /// The payload's `file`: a path within the payload folder.
-    pub fn payload_path(&self, file: &str) -> Result<PathBuf> {
-        check_path(file)?;
-        let dir = self
-            .payload
-            .as_ref()
-            .ok_or_else(|| bad(format!("\"{file}\": the recipe carries no files")))?;
-        Ok(dir.join(file))
-    }
 }
 
 #[cfg(test)]
@@ -323,6 +319,12 @@ mod tests {
             "[[ops]]\ndelete = \"romfs/a\"\nfile = \"x\"",
             "[[ops]]\ndelta = \"romfs/a\"\nfile = \"x\"\nformat = \"ips\"",
             "[[ops]]\nmove = \"romfs/a\"",
+            // payload files stay in the payload folder
+            "[[ops]]\nreplace = \"romfs/a\"\nfile = \"../secret.bin\"",
+            "[[ops]]\nadd = \"romfs/a\"\nfile = \"/etc/passwd\"",
+            "[[ops]]\ndelta = \"romfs/a\"\nfile = \"x/../../y\"",
+            "[[ops]]\nimage = \"C:/secret.bin\"",
+            "[[ops]]\nadd = \"romfs/a\"\nfile = \"..\\\\secret.bin\"",
             "[output]\nsha1 = \"4e36c95718dbb7452e334c6f74757b3f953ec9a8\"",
             "unknown = 1",
         ] {

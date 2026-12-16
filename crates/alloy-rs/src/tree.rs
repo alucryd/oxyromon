@@ -39,13 +39,23 @@ fn bad(message: impl Into<String>) -> Error {
 }
 
 impl Tree {
+    /// Add the folder `path`, unless a file has its name.
+    fn add_dir(&mut self, path: &str) -> Result<()> {
+        if self.files.contains_key(path) {
+            return Err(bad(format!("\"{path}\" is a file")));
+        }
+        self.dirs.insert(path.to_string());
+        Ok(())
+    }
+
     /// Add `path`'s folders, up to the tree's top.
-    fn add_parents(&mut self, path: &str) {
+    fn add_parents(&mut self, path: &str) -> Result<()> {
         let mut at = path;
         while let Some((parent, _)) = at.rsplit_once('/') {
-            self.dirs.insert(parent.to_string());
+            self.add_dir(parent)?;
             at = parent;
         }
+        Ok(())
     }
 
     /// Put the file `path`, its folders made.
@@ -53,7 +63,7 @@ impl Tree {
         if self.dirs.contains(&path) {
             return Err(bad(format!("\"{path}\" is a folder")));
         }
-        self.add_parents(&path);
+        self.add_parents(&path)?;
         self.files.insert(path, data);
         Ok(())
     }
@@ -88,15 +98,15 @@ impl Tree {
             match op {
                 Op::Take { path, from, to } => {
                     let source = &inputs[*from];
-                    if let Some(prefix) = path.strip_suffix('/').map(|_| path.as_str()) {
+                    if path.ends_with('/') {
                         if !source.dirs.contains(path.trim_end_matches('/')) {
                             return Err(bad(format!("no folder \"{path}\" in input {from}")));
                         }
-                        let (files, dirs) = source.under(prefix);
-                        self.dirs.insert(to.trim_end_matches('/').to_string());
-                        self.add_parents(to.trim_end_matches('/'));
+                        let (files, dirs) = source.under(path);
+                        self.add_dir(to.trim_end_matches('/'))?;
+                        self.add_parents(to.trim_end_matches('/'))?;
                         for dir in dirs {
-                            self.dirs.insert(format!("{to}{dir}"));
+                            self.add_dir(&format!("{to}{dir}"))?;
                         }
                         for (file, data) in files {
                             self.insert(format!("{to}{file}"), data.clone())?;
@@ -210,9 +220,9 @@ mod tests {
     }
 
     #[test]
-    fn ops_on_what_is_not_there_fail() {
+    fn ops_that_do_not_fit_the_tree_fail() {
         let base = tree(0, &["romfs/a"]);
-        let inputs = [base.clone(), tree(1, &["romfs/b"])];
+        let inputs = [base.clone(), tree(1, &["romfs/b", "romfs/d/a/x"])];
         for ops in [
             "[[ops]]\ntake = \"romfs/a\"\nfrom = 1",
             "[[ops]]\ntake = \"romfs/none/\"\nfrom = 1",
@@ -220,6 +230,9 @@ mod tests {
             "[[ops]]\nadd = \"romfs/a\"\nfile = \"a\"",
             "[[ops]]\ndelete = \"romfs/b\"",
             "[[ops]]\ndelete = \"romfs/b/\"",
+            // a folder where the base has a file
+            "[[ops]]\ntake = \"romfs/d/\"\nfrom = 1\nto = \"romfs/\"",
+            "[[ops]]\nadd = \"romfs/a/x\"\nfile = \"x\"",
         ] {
             assert!(
                 base.clone()

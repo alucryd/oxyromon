@@ -171,7 +171,10 @@ pub fn read_card(sources: &mut Sources, input: usize, len: u64) -> Result<Card> 
     // the master hash on 16 bytes past the header
     let l3 = romfs + (info.next_multiple_of(16) + master).next_multiple_of(BLOCK);
     let l3_len = le64(&ivfc, 0x44);
-    if l3 + l3_len > romfs + romfs_len {
+    if l3
+        .checked_add(l3_len)
+        .is_none_or(|end| end > romfs + romfs_len)
+    {
         return Err(corrupt("level 3 past the RomFS"));
     }
 

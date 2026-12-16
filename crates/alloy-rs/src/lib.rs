@@ -32,28 +32,52 @@ pub use error::{Error, Result};
 pub use layout::{Extent, Hashes, Layout, Sources};
 pub use recipe::{Builder, Op, Recipe};
 
-/// The builders this crate has, by platform: its name, and its versions.
-const BUILDERS: &[(&str, &str, &[u32])] = &[("3ds", "ctr", &[ctr::v1::VERSION])];
+/// What a builder is: the layout of a recipe's image from its sources.
+type Build = fn(&Recipe, &mut Sources, &[u64], &mut dyn FnMut(u64)) -> Result<Layout>;
+
+/// Every builder this crate has, its versions oldest first: the one place a
+/// version is added.
+const BUILDERS: &[(&str, &str, u32, Build)] = &[("3ds", "ctr", ctr::v1::VERSION, ctr::v1::layout)];
+
+/// The builder `recipe` asks for, or the latest for its platform, and how it
+/// builds.
+fn find(recipe: &Recipe) -> Result<(Builder, Build)> {
+    let mut builders = BUILDERS
+        .iter()
+        .filter(|(platform, ..)| *platform == recipe.platform)
+        .peekable();
+    if builders.peek().is_none() {
+        return Err(Error::Unsupported(format!(
+            "no builder for \"{}\"",
+            recipe.platform
+        )));
+    }
+    let found = match &recipe.builder {
+        None => builders.last(),
+        Some(wanted) => builders
+            .find(|&&(_, name, version, _)| name == wanted.name && version == wanted.version),
+    };
+    match found {
+        Some(&(_, name, version, build)) => Ok((
+            Builder {
+                name: name.into(),
+                version,
+            },
+            build,
+        )),
+        None => {
+            let wanted = recipe.builder.as_ref().unwrap();
+            Err(Error::Unsupported(format!(
+                "builder {} {} for \"{}\"",
+                wanted.name, wanted.version, recipe.platform
+            )))
+        }
+    }
+}
 
 /// The builder `recipe` asks for, or the latest for its platform.
 pub fn builder(recipe: &Recipe) -> Result<Builder> {
-    let &(_, name, versions) = BUILDERS
-        .iter()
-        .find(|(platform, ..)| *platform == recipe.platform)
-        .ok_or_else(|| Error::Unsupported(format!("no builder for \"{}\"", recipe.platform)))?;
-    match &recipe.builder {
-        None => Ok(Builder {
-            name: name.into(),
-            version: *versions.last().unwrap(),
-        }),
-        Some(builder) if builder.name == name && versions.contains(&builder.version) => {
-            Ok(builder.clone())
-        }
-        Some(builder) => Err(Error::Unsupported(format!(
-            "builder {} {} for \"{}\"",
-            builder.name, builder.version, recipe.platform
-        ))),
-    }
+    find(recipe).map(|(builder, _)| builder)
 }
 
 /// The image `recipe` makes from `sources`, whose images are `lens` long,
@@ -71,11 +95,8 @@ pub fn layout(
             recipe.inputs.len()
         )));
     }
-    let builder = builder(recipe)?;
-    match (builder.name.as_str(), builder.version) {
-        ("ctr", 1) => ctr::v1::layout(recipe, sources, lens, progress),
-        _ => unreachable!("every builder in BUILDERS"),
-    }
+    let (_, build) = find(recipe)?;
+    build(recipe, sources, lens, progress)
 }
 
 /// Whether `hashes` are what `recipe` says it gives, when it says.
@@ -122,3 +143,6 @@ pub fn compile(
     check_output(recipe, &hashes)?;
     Ok(hashes)
 }
+
+#[cfg(test)]
+mod tests;

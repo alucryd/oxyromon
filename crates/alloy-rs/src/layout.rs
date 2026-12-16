@@ -117,7 +117,15 @@ impl Sources<'_> {
             .payload
             .as_ref()
             .ok_or_else(|| Error::Recipe(format!("\"{file}\": the recipe carries no files")))?;
-        Ok(File::open(dir.join(file))?)
+        // recipes check their files' paths; a symlink in the folder could
+        // still lead out of it
+        let path = dir.join(file).canonicalize()?;
+        if !path.starts_with(dir.canonicalize()?) {
+            return Err(Error::Recipe(format!(
+                "\"{file}\" leads out of the recipe's folder"
+            )));
+        }
+        Ok(File::open(path)?)
     }
 
     /// Each extent's bytes in turn, at most `BUFFER` at a time.
@@ -300,5 +308,20 @@ mod tests {
         assert_eq!(std::fs::read(&output).unwrap(), b"cdeyz!--");
         assert_eq!((hashes.size, written), (8, 8));
         assert!(!dir.path().join("out.part").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_payload_symlink_does_not_lead_out_of_the_recipe_s_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let payload = dir.path().join("payload");
+        std::fs::create_dir(&payload).unwrap();
+        std::fs::write(dir.path().join("secret"), b"secret").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("secret"), payload.join("link")).unwrap();
+        let sources = Sources {
+            inputs: Vec::new(),
+            payload: Some(payload),
+        };
+        assert!(matches!(sources.payload_len("link"), Err(Error::Recipe(_))));
     }
 }
