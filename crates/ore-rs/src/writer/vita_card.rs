@@ -123,6 +123,10 @@ fn decryption(
     let mut masks = HashMap::new();
     for (start, file) in files {
         let Some(path) = file.path.strip_prefix(title) else {
+            // One PFS database cannot vouch for a second title in the tree.
+            if file.path.starts_with("app/") {
+                return Ok(None);
+            }
             continue;
         };
         if path.starts_with("sce_pfs/") || file.size == 0 || pfs.is_plain(path) {
@@ -226,7 +230,9 @@ pub(super) fn encode(
         let start = offset + partition.offset;
         for file in exfat::files(&mut reader, start, partition.size).map_err(card_error)? {
             extents.extend(file.extents.iter().map(|&(at, len)| (start + at, len)));
-            files.push((start, file));
+            if partition.code == card::GAME_RO {
+                files.push((start, file));
+            }
         }
     }
     extents.sort_unstable();
@@ -369,6 +375,7 @@ pub(super) fn encode(
         ledger.push(step("mincdc-dedup", Some(encoder.deduped)));
         let meta = Meta {
             media: Media {
+                vita_decrypted: decrypted > 0,
                 cue: None,
                 sbi: None,
                 ticket: None,

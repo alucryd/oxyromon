@@ -80,6 +80,7 @@
 
 ## Fixes
 
+- `Reader::vita_tree` and `read_tree` serve the original card files unless `media.vita_decrypted` confirms the whole game was decrypted. Older OREs could mix encrypted and decrypted files. The reader rejects a game partition past the dump and bounds the exFAT tables, directory buffers and listing (#512)
 - A thin ORE's reader loads only the records of its store's index its game uses, read where they lie, where each open loaded the whole index: an emulator opening a PS3 disc and its updates and DLC held 605 MiB per ORE against a 309 GiB store until the machine ran out, and now holds 41 MiB for the disc and a few more per update; the index's CRC is checked once a process for each version of the file, streamed through a small buffer
 - A thin ORE's reader whose clone met a store's compaction first reloads the new index too, rather than reading the old index's chunk ids out of the cache the clone refilled
 - Reading ahead stops at its window past the playhead's group, four groups by default, where it counted only the groups it had yet to decode and walked past the ones held to find that many: every read sent the worker a window further, so a disc played from a share was fetched about as fast as the link carried it; and a CD plane's window counts the groups another plane already asked for, where it walked one past them

@@ -674,6 +674,63 @@ mod tests {
     }
 
     #[test]
+    fn without_a_whole_game_marker_the_tree_matches_the_original_card() {
+        use crate::format::{from_cbor, to_cbor};
+        use crate::{Options, Reader};
+
+        let keys = made_up_keys();
+        let (dump, _) = encrypted_card(&keys, false);
+        let dir = tempfile::TempDir::new().unwrap();
+        let input = dir.path().join("card.vci");
+        std::fs::write(&input, &dump).unwrap();
+        let open = |name: &str, vita_keys| {
+            let ore = dir.path().join(name);
+            let options = Options {
+                vita_keys,
+                ..Options::default()
+            };
+            crate::compress(&input, &ore, &options, &[], &mut |_| {}).unwrap();
+            Reader::open(&ore).unwrap()
+        };
+        let mut original = open("original.ore", None);
+        let mut legacy = open("legacy.ore", Some(keys.into()));
+        // Round-trip the old metadata shape: no marker, even though there
+        // are vita-pfs areas and provenance says stored-decrypted.
+        assert!(legacy.meta.media.vita_decrypted);
+        legacy.meta.media.vita_decrypted = false;
+        legacy.meta = from_cbor(&to_cbor(&legacy.meta)).unwrap();
+        legacy.set_decrypted(true);
+        let expected = original.tree().unwrap();
+        let actual = legacy.tree().unwrap();
+        assert_eq!(actual.len(), expected.len());
+        for (entry, other) in actual.iter().zip(&expected) {
+            assert_eq!(entry.path, other.path);
+            if !entry.dir {
+                let mut bytes = vec![0; entry.size as usize];
+                let mut card = vec![0; other.size as usize];
+                legacy.read_tree(entry, 0, &mut bytes).unwrap();
+                original.read_tree(other, 0, &mut card).unwrap();
+                assert!(bytes == card, "{}", entry.path);
+                assert!(legacy.decrypted());
+            }
+        }
+    }
+
+    #[test]
+    fn a_game_partition_past_the_dump_is_refused_before_reading_exfat() {
+        let (dump, _) = encrypted_card(&made_up_keys(), false);
+        let dir = tempfile::TempDir::new().unwrap();
+        let input = dir.path().join("card.vci");
+        let ore = dir.path().join("card.ore");
+        std::fs::write(&input, dump).unwrap();
+        crate::compress(&input, &ore, &crate::Options::default(), &[], &mut |_| {}).unwrap();
+        let mut reader = crate::Reader::open(&ore).unwrap();
+        reader.header.logical_size = 1024;
+        assert!(matches!(reader.tree(), Err(crate::Error::Corrupt(message))
+            if message == "game partition past the Vita dump"));
+    }
+
+    #[test]
     fn a_card_s_tree_is_its_game_decrypted_with_keys_and_as_the_card_holds_it_without() {
         use std::sync::Arc;
 

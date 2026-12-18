@@ -429,6 +429,9 @@ pub struct Media {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket: Option<Sidecar>,
     pub platform: String,
+    /// All PFS-encrypted files of the game are stored decrypted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vita_decrypted: bool,
 }
 
 /// A file kept beside a title's own, under its name.
@@ -752,6 +755,7 @@ mod canonical {
     fn metadata_keys_sort_deterministically() {
         let meta = Meta {
             media: Media {
+                vita_decrypted: true,
                 cue: Some(b"FILE \"Vector.bin\" BINARY\r\n".to_vec()),
                 sbi: Some(b"SBI\0\x00\x02\x10\x01".to_vec()),
                 size: 1 << 24,

@@ -10,7 +10,6 @@ use std::collections::HashSet;
 use std::io::{self, Read, Seek, SeekFrom};
 
 use crate::error::{Error, Result};
-use crate::format::AreaKind;
 use crate::reader::Reader;
 use crate::vita::{card, exfat};
 use crate::wiiu_tree::{At, TreeEntry};
@@ -89,6 +88,9 @@ impl Reader {
             return Ok(Vec::new());
         };
         let start = offset + gro0.offset;
+        if start + gro0.size > self.size() {
+            return Err(Error::Corrupt("game partition past the Vita dump".into()));
+        }
         let files = exfat::files(
             &mut View {
                 reader: self,
@@ -98,7 +100,9 @@ impl Reader {
             gro0.size,
         )
         .map_err(card_error)?;
-        let decrypted = self.has_area_kind(AreaKind::VitaPfs);
+        // Older writers could decrypt only some files. Without the whole-game
+        // marker, keep sce_pfs and reconstruct every file as the card held it.
+        let decrypted = self.meta.media.vita_decrypted;
 
         let mut tree = Vec::new();
         let mut dirs = HashSet::new();
@@ -144,8 +148,7 @@ impl Reader {
     }
 
     /// Read `buf` from `offset` into a card's file lying in `extents`, which
-    /// hold its first `valid` bytes, zeros after: decrypted, as the ORE
-    /// stores its game.
+    /// hold its first `valid` bytes, zeros after, in the tree's view.
     pub(crate) fn read_extents(
         &mut self,
         extents: &[(u64, u64)],
@@ -154,7 +157,7 @@ impl Reader {
         buf: &mut [u8],
     ) -> Result<()> {
         let decrypted = self.decrypted();
-        self.set_decrypted(true);
+        self.set_decrypted(self.meta.media.vita_decrypted);
         let result = (|| {
             let mut at = offset;
             let mut buf = &mut buf[..];

@@ -232,6 +232,7 @@ pub(super) fn encode_package(
         });
         let meta = Meta {
             media: Media {
+                vita_decrypted: false,
                 cue: None,
                 sbi: None,
                 ticket: None,
