@@ -28,19 +28,36 @@ const MAX_CLUSTERS: usize = 0x1000;
 /// allocation rather than fail.
 const MAX_FST: u64 = 32 << 20;
 
-/// An entry of a title's tree: a directory, or a file and where it lies.
+/// An entry of a title's tree, or a game card's: a directory, or a file and
+/// where it lies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeEntry {
-    /// From the title's root, `/`-separated, as `code/app.xml`.
+    /// From the tree's root, `/`-separated, as `code/app.xml`.
     pub path: String,
     /// A file's size; 0 for a directory.
     pub size: u64,
     pub dir: bool,
-    /// The content's area, the file's offset in its data, and whether the
-    /// content is hashed.
-    area: usize,
-    start: u64,
-    hashed: bool,
+    pub(crate) at: At,
+}
+
+/// Where a file of a tree lies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum At {
+    /// Nowhere: a directory.
+    Dir,
+    /// A Wii U content's area, the file's offset in its data, and whether
+    /// the content is hashed.
+    Content {
+        area: usize,
+        start: u64,
+        hashed: bool,
+    },
+    /// A game card's file: its extents in the logical stream, as
+    /// `(offset, length)`, holding its first `valid` bytes, zeros after.
+    Extents {
+        extents: Vec<(u64, u64)>,
+        valid: u64,
+    },
 }
 
 fn corrupt(what: impl std::fmt::Display) -> Error {
@@ -121,6 +138,17 @@ impl Reader {
         parse(&bytes, &contents)
     }
 
+    /// The tree an emulator mounts: the Wii U title's
+    /// ([`Self::wiiu_tree`]), or the PS Vita game card's
+    /// ([`Self::vita_tree`]); none for an ORE of anything else.
+    pub fn tree(&mut self) -> Result<Vec<TreeEntry>> {
+        let tree = self.wiiu_tree()?;
+        match tree.is_empty() {
+            true => self.vita_tree(),
+            false => Ok(tree),
+        }
+    }
+
     /// Read `buf` from `offset` into `entry`'s file.
     pub fn read_tree(&mut self, entry: &TreeEntry, offset: u64, buf: &mut [u8]) -> Result<()> {
         if entry.dir
@@ -134,10 +162,21 @@ impl Reader {
                 entry.path
             )));
         }
-        let mut at = entry.start + offset;
+        let (area, start, hashed) = match &entry.at {
+            At::Content {
+                area,
+                start,
+                hashed,
+            } => (*area, *start, *hashed),
+            At::Extents { extents, valid } => {
+                return self.read_extents(extents, *valid, offset, buf);
+            }
+            At::Dir => unreachable!("a directory is refused above"),
+        };
+        let mut at = start + offset;
         let mut buf = buf;
         while !buf.is_empty() {
-            let (stored, take) = match entry.hashed {
+            let (stored, take) = match hashed {
                 true => {
                     let within = at % DATA;
                     let take = (DATA - within).min(buf.len() as u64) as usize;
@@ -145,7 +184,7 @@ impl Reader {
                 }
                 false => (at, buf.len()),
             };
-            self.read_area(entry.area, stored, &mut buf[..take])?;
+            self.read_area(area, stored, &mut buf[..take])?;
             buf = &mut buf[take..];
             at += take as u64;
         }
@@ -215,9 +254,7 @@ fn parse(bytes: &[u8], contents: &HashMap<u16, Content>) -> Result<Vec<TreeEntry
                 path: path.clone(),
                 size: 0,
                 dir: true,
-                area: 0,
-                start: 0,
-                hashed: false,
+                at: At::Dir,
             });
             open.push((end, path));
         } else {
@@ -234,9 +271,11 @@ fn parse(bytes: &[u8], contents: &HashMap<u16, Content>) -> Result<Vec<TreeEntry
                 path,
                 size,
                 dir: false,
-                area: content.area,
-                start,
-                hashed: content.hashed,
+                at: At::Content {
+                    area: content.area,
+                    start,
+                    hashed: content.hashed,
+                },
             });
         }
         i += 1;
@@ -298,7 +337,14 @@ mod tests {
             .map(|e| (e.path.as_str(), e.dir, e.size))
             .collect();
         assert_eq!(paths, [("code", true, 0), ("code/app.xml", false, 20)]);
-        assert_eq!((tree[1].area, tree[1].start), (7, 10));
+        assert_eq!(
+            tree[1].at,
+            At::Content {
+                area: 7,
+                start: 10,
+                hashed: false
+            }
+        );
     }
 
     #[test]

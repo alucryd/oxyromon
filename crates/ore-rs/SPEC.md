@@ -561,6 +561,12 @@ derived by the writer from the card's license and the user's keys, and
 the object carries them. What a writer without the keys, or without the
 card's secret, stores instead is `raw`.
 
+If a writer uses `vita-pfs` for any file of a game, it MUST use it for
+every PFS-encrypted file of that game. A tree reader can then serve the
+stored game without its `sce_pfs` directory. When any encrypted file
+cannot be stored decrypted, the writer MUST leave the entire game as
+the card holds it.
+
 ### 8.11 `sha256-blocks`
 
 Hashes a reader recomputes rather than reads: a 3DS card's RomFS keeps,

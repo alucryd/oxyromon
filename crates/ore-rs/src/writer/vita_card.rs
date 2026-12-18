@@ -69,15 +69,17 @@ fn read_file(iso: &mut Iso, start: u64, file: &exfat::File) -> Result<Vec<u8>> {
 /// The most bytes a card's license or PFS database is read in.
 const MAX_DB: u64 = 64 << 20;
 
-/// Each decrypted file's mask, by where the file starts in the dump.
-type Masks = HashMap<u64, [u8; 16]>;
+/// Each decrypted file's mask and length, by where the file starts in the
+/// dump.
+type Masks = HashMap<u64, ([u8; 16], u64)>;
 
 /// The game's data key, and each of its files' masks by where the file
 /// starts in the dump, if `header`, the dump's first 512 bytes, holds the
 /// card's secret, the card holds a game's PFS and its license, and the
-/// keys decrypt them: `files` are each exFAT's, with where it starts. A
-/// file is decrypted whole: one taking more than an extent is not, nor one
-/// the PFS leaves plain or no table of it matches.
+/// keys decrypt every file of the game the PFS does not leave plain:
+/// `files` are each exFAT's, with where it starts. A game is decrypted
+/// whole or not at all, so that its folder reads as a decrypted game's: one
+/// file taking more than an extent, or that no table matches, and none is.
 fn decryption(
     iso: &mut Iso,
     keys: &VitaKeys,
@@ -121,20 +123,24 @@ fn decryption(
     let mut masks = HashMap::new();
     for (start, file) in files {
         let Some(path) = file.path.strip_prefix(title) else {
+            // One PFS database cannot vouch for a second title in the tree.
+            if file.path.starts_with("app/") {
+                return Ok(None);
+            }
             continue;
         };
-        if path.starts_with("sce_pfs/")
-            || file.size == 0
-            || file.valid != file.size
-            || file.extents.len() != 1
-        {
+        if path.starts_with("sce_pfs/") || file.size == 0 || pfs.is_plain(path) {
             continue;
+        }
+        if file.valid != file.size || file.extents.len() != 1 {
+            return Ok(None);
         }
         let mut first = vec![0; file.size.min(SECTOR) as usize];
         iso.read_at(start + file.extents[0].0, &mut first)?;
-        if let Some(mask) = pfs.mask(path, file.size, &first) {
-            masks.insert(start + file.extents[0].0, mask);
-        }
+        match pfs.mask(path, file.size, &first) {
+            Some(mask) => masks.insert(start + file.extents[0].0, (mask, file.size)),
+            None => return Ok(None),
+        };
     }
     Ok(Some((pfs.key(), masks)))
 }
@@ -224,7 +230,9 @@ pub(super) fn encode(
         let start = offset + partition.offset;
         for file in exfat::files(&mut reader, start, partition.size).map_err(card_error)? {
             extents.extend(file.extents.iter().map(|&(at, len)| (start + at, len)));
-            files.push((start, file));
+            if partition.code == card::GAME_RO {
+                files.push((start, file));
+            }
         }
     }
     extents.sort_unstable();
@@ -251,6 +259,15 @@ pub(super) fn encode(
         &extents,
         area_budget(&name),
     );
+    // each decrypted file an area of its own, from its start to its end, or
+    // the game is stored as the card holds it: never in part
+    let masks = match masks.iter().all(|(&start, &(_, len))| {
+        cuts.iter()
+            .any(|cut| cut.file && cut.start == start && cut.len == len)
+    }) {
+        true => masks,
+        false => Masks::default(),
+    };
 
     (|| {
         let mut encoder = Encoder::new(part, options, store)?;
@@ -265,7 +282,10 @@ pub(super) fn encode(
         for cut in &cuts {
             let records = encoder.records;
             // a file only from its start: a cut of it is not decrypted
-            let mask = masks.get(&cut.start).filter(|_| cut.file);
+            let mask = masks
+                .get(&cut.start)
+                .filter(|_| cut.file)
+                .map(|(mask, _)| mask);
             let mut segmenter = Segmenter::without_padding(cut.start);
             let mut at = 0;
             while at < cut.len {

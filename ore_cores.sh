@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build the ORE cores locally, as .github/workflows/ore_cores.yml does in CI,
 # against this checkout's libsmelt:
-#   ./ore_cores.sh [beetle-psx|parallel-ps2|pcee2|dolphin|mesen|mesen-s|sameboy|mgba|melonds-ds|azahar|parallel-n64|cemu|beetle-vb|pokemini|genesis-plus-gx|picodrive|beetle-saturn|flycast|ppsspp ...]
+#   ./ore_cores.sh [beetle-psx|parallel-ps2|pcee2|dolphin|mesen|mesen-s|sameboy|mgba|melonds-ds|azahar|parallel-n64|cemu|beetle-vb|pokemini|genesis-plus-gx|picodrive|beetle-saturn|flycast|ppsspp|vita3k ...]
 # No argument builds them all. The cores are the checkouts next to oxyromon
 # (CORES_DIR, default ..), built in place on whatever branch they are on.
 set -eu
@@ -164,12 +164,22 @@ cemu() {
     cmake --build "$core/build" --target cemu_libretro
 }
 
+vita3k() {
+    core="$CORES_DIR/vita3k-libretro"
+    git -C "$core" submodule update --init --recursive
+    (cd "$core" && cmake --preset linux-ninja-clang -DBUILD_LIBRETRO=ON \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_LINKER_TYPE=LLD \
+        -DVITA3K_FORCE_CUSTOM_BOOST=ON \
+        -DORE=ON -DSMELT_DIR="$SMELT_DIR" &&
+        cmake --build build/linux-ninja-clang --config Release --target vita3k_libretro)
+}
+
 cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
 
-[ $# -gt 0 ] || set -- beetle-psx parallel-ps2 pcee2 dolphin mesen mesen-s sameboy mgba melonds-ds azahar parallel-n64 cemu beetle-vb pokemini genesis-plus-gx picodrive beetle-saturn flycast ppsspp
+[ $# -gt 0 ] || set -- beetle-psx parallel-ps2 pcee2 dolphin mesen mesen-s sameboy mgba melonds-ds azahar parallel-n64 cemu beetle-vb pokemini genesis-plus-gx picodrive beetle-saturn flycast ppsspp vita3k
 for c in "$@"; do
     case "$c" in
-        beetle-psx | parallel-ps2 | pcee2 | dolphin | mesen | mesen-s | sameboy | mgba | melonds-ds | azahar | parallel-n64 | cemu | beetle-vb | pokemini | genesis-plus-gx | picodrive | beetle-saturn | flycast | ppsspp) echo "== $c"; "$(echo "$c" | tr - _)" ;;
+        beetle-psx | parallel-ps2 | pcee2 | dolphin | mesen | mesen-s | sameboy | mgba | melonds-ds | azahar | parallel-n64 | cemu | beetle-vb | pokemini | genesis-plus-gx | picodrive | beetle-saturn | flycast | ppsspp | vita3k) echo "== $c"; "$(echo "$c" | tr - _)" ;;
         *) echo "unknown core: $c" >&2; exit 1 ;;
     esac
 done

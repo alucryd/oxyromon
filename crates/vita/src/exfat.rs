@@ -19,6 +19,20 @@ const NO_FAT_CHAIN: u8 = 0x02;
 const ENTRY: usize = 32;
 /// Directories deeper than this are refused, as a loop would nest forever.
 const DEPTH: usize = 64;
+/// A million 32 KiB clusters cover 32 GiB. Even a tiny compressed image
+/// can claim a much larger heap, so bound the FAT and chain walks too.
+const MAX_CLUSTERS: u32 = 1 << 20;
+/// Parent directories stay live while walking their children.
+const MAX_DIRECTORY_BYTES: u64 = 32 << 20;
+/// Bound the listing separately: many short entries can repeat a long path.
+const MAX_LISTING_BYTES: usize = 32 << 20;
+
+struct Walk {
+    seen: HashSet<u32>,
+    directory_bytes_left: u64,
+    listing_bytes_left: usize,
+    files: Vec<File>,
+}
 
 /// A file of the file system.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,6 +158,9 @@ pub fn files<R: Read + Seek>(reader: &mut R, offset: u64, size: u64) -> io::Resu
     if fat_offset + fat_bytes > size || heap + count as u64 * cluster > size {
         return Err(invalid("an exFAT FAT or cluster heap past its partition"));
     }
+    if count > MAX_CLUSTERS {
+        return Err(invalid("too many exFAT clusters"));
+    }
     let mut raw = vec![0u8; fat_bytes as usize];
     read_at(reader, offset + fat_offset, &mut raw)?;
     let fat = raw
@@ -159,17 +176,18 @@ pub fn files<R: Read + Seek>(reader: &mut R, offset: u64, size: u64) -> io::Resu
         count,
         fat,
     };
-    let mut files = vec![];
-    let mut seen = HashSet::new();
+    let mut walk_state = Walk {
+        seen: HashSet::new(),
+        directory_bytes_left: MAX_DIRECTORY_BYTES,
+        listing_bytes_left: MAX_LISTING_BYTES,
+        files: Vec::new(),
+    };
     // the root alone has no stream entry: its chain is the FAT's
     let clusters = volume.clusters(root, false, None)?;
-    walk(
-        reader, offset, &volume, &clusters, "", 0, &mut seen, &mut files,
-    )?;
-    Ok(files)
+    walk(reader, offset, &volume, &clusters, "", 0, &mut walk_state)?;
+    Ok(walk_state.files)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn walk<R: Read + Seek>(
     reader: &mut R,
     offset: u64,
@@ -177,13 +195,23 @@ fn walk<R: Read + Seek>(
     clusters: &[u32],
     prefix: &str,
     depth: usize,
-    seen: &mut HashSet<u32>,
-    files: &mut Vec<File>,
+    state: &mut Walk,
 ) -> io::Result<()> {
-    if depth > DEPTH || clusters.first().is_some_and(|&first| !seen.insert(first)) {
+    if depth > DEPTH
+        || clusters
+            .first()
+            .is_some_and(|&first| !state.seen.insert(first))
+    {
         return Err(invalid("exFAT directories loop"));
     }
-    let mut entries = vec![0u8; clusters.len() * volume.cluster as usize];
+    // Both factors are bounded above, but their product may exceed usize
+    // on a 32-bit host. Check it before narrowing or allocating.
+    let bytes = clusters.len() as u64 * volume.cluster;
+    state.directory_bytes_left = state
+        .directory_bytes_left
+        .checked_sub(bytes)
+        .ok_or_else(|| invalid("exFAT directories too large"))?;
+    let mut entries = vec![0u8; bytes as usize];
     for (i, &cluster) in clusters.iter().enumerate() {
         let at = i * volume.cluster as usize;
         read_at(
@@ -241,18 +269,14 @@ fn walk<R: Read + Seek>(
         } else {
             format!("{prefix}/{name}")
         };
+        // Count directory paths too: the tree can retain every prefix.
+        state.listing_bytes_left = state
+            .listing_bytes_left
+            .checked_sub(size_of::<File>() + path.len())
+            .ok_or_else(|| invalid("exFAT file listing too large"))?;
         if attributes & DIRECTORY != 0 {
             let clusters = volume.clusters(start, contiguous, Some(size))?;
-            walk(
-                reader,
-                offset,
-                volume,
-                &clusters,
-                &path,
-                depth + 1,
-                seen,
-                files,
-            )?;
+            walk(reader, offset, volume, &clusters, &path, depth + 1, state)?;
         } else {
             if valid > size || (valid > 0 && start == 0) {
                 return Err(invalid(format!("{path:?} holds more than its clusters")));
@@ -266,8 +290,13 @@ fn walk<R: Read + Seek>(
                 )));
             }
             let clusters = volume.clusters(start, contiguous, Some(valid))?;
-            files.push(File {
-                extents: volume.extents(&clusters, valid),
+            let extents = volume.extents(&clusters, valid);
+            state.listing_bytes_left = state
+                .listing_bytes_left
+                .checked_sub(size_of_val(extents.as_slice()))
+                .ok_or_else(|| invalid("exFAT file listing too large"))?;
+            state.files.push(File {
+                extents,
                 path,
                 size,
                 valid,
@@ -275,12 +304,32 @@ fn walk<R: Read + Seek>(
         }
         i += 1 + secondary;
     }
+    state.directory_bytes_left += bytes;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_tables_and_directories_are_refused_before_reading_them() {
+        let mut bytes = vec![0; 1024];
+        bytes[3..11].copy_from_slice(b"EXFAT   ");
+        bytes[0x6C] = 9;
+        bytes[0x50..0x54].copy_from_slice(&1u32.to_le_bytes());
+        bytes[0x5C..0x60].copy_from_slice(&(MAX_CLUSTERS + 1).to_le_bytes());
+        let parse = |bytes: &[u8]| files(&mut io::Cursor::new(bytes), 0, 1 << 40).unwrap_err();
+        assert_eq!(parse(&bytes).to_string(), "too many exFAT clusters");
+
+        // Two 32 MiB clusters in the root, with only the boot sector and FAT present.
+        bytes[0x6D] = 16;
+        bytes[0x5C..0x60].copy_from_slice(&2u32.to_le_bytes());
+        bytes[0x60..0x64].copy_from_slice(&2u32.to_le_bytes());
+        bytes[520..524].copy_from_slice(&3u32.to_le_bytes());
+        bytes[524..528].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(parse(&bytes).to_string(), "exFAT directories too large");
+    }
 
     #[test]
     fn a_looping_chain_is_refused_before_its_length() {

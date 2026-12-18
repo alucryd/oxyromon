@@ -11,3 +11,7 @@
 - Added a progress callback to the library API, reporting input bytes consumed
 - Added writing to `<output>.part`, renamed into place once complete, so a failed run leaves nothing behind
 - Added the `psvrs` CLI, which writes each PSV or VCI dump as its image with its header in a `.hdr` beside it and what followed it in a `.ftr`, each image with its `.hdr` back to its dump, and with `--extract` any dump's files to a folder, in oxyROMon's look, refusing to write over another output or an input; it sits behind the default `cli` feature
+
+## Fixes
+
+- Bound the exFAT cluster count, directory buffers and file listing so a malformed card cannot demand oversized allocations (#512)
