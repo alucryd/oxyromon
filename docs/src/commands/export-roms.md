@@ -15,6 +15,7 @@ When a ROM's prefix matches every header rule, its header is removed; already-he
 Systems without a DAT-declared header are skipped with a warning.
 
 Pass `--patch` with `ORIGINAL`, `ZIP` or `7Z` to apply the patches imported with [`import-patches`](import-patches.md), for a flash cart or an emulator without softpatching.
+An imported [alloy](../alloys.md) recipe is not a patch: `--patch` leaves it out.
 A ROM's patches apply in the order they were imported, each to the previous one's output, as RetroArch applies `.ips`, `.ips1`, `.ips2`, and the result keeps the ROM's own name, a drop-in for the original; ROMs without patches export unchanged, and your library is untouched.
 A disc held as a CHD, CSO, ZSO, RVZ, NSZ, WUX or ORE is patched once it is back to its plain image and tracks.
 A BPS checks its source, and one made for the headerless ROM is applied to the ROM without its DAT-declared header, with a warning: the export does not put a header back, as a hack may change it.

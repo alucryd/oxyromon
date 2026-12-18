@@ -89,7 +89,12 @@ pub async fn create_output(
     base: &Rom,
     system: &System,
 ) -> Result<Rom> {
-    let output = recipe.output.as_ref().unwrap();
+    // open_recipe refuses a recipe without both
+    let output = recipe
+        .output
+        .as_ref()
+        .context("Recipe without an [output]")?;
+    let size = output.size.context("Recipe without an [output] size")?;
     let name = match Path::new(&base.name).extension() {
         Some(extension) => format!("{}.{}", recipe.name, extension.to_string_lossy()),
         None => recipe.name.clone(),
@@ -111,7 +116,7 @@ pub async fn create_output(
             roms: vec![RomXml {
                 name,
                 merge: None,
-                size: output.size.unwrap() as i64,
+                size: size as i64,
                 crc: output.crc32.as_ref().map(|crc| crc.to_lowercase()),
                 md5: None,
                 sha1: Some(output.sha1.to_lowercase()),

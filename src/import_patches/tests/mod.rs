@@ -4,6 +4,8 @@ pub use super::*;
 
 mod test_alloy;
 mod test_alloy_missing_input;
+mod test_alloy_payload;
+mod test_alloy_unknown_builder;
 mod test_alloy_unpinned;
 mod test_bps;
 mod test_bps_by_rom_id;
