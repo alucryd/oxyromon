@@ -161,7 +161,6 @@ pub(super) fn encode(
         };
         let meta = Meta {
             media: Media {
-                vita_decrypted: false,
                 cue: None,
                 sbi: None,
                 ticket: None,

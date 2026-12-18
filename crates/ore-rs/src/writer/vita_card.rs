@@ -375,7 +375,6 @@ pub(super) fn encode(
         ledger.push(step("mincdc-dedup", Some(encoder.deduped)));
         let meta = Meta {
             media: Media {
-                vita_decrypted: decrypted > 0,
                 cue: None,
                 sbi: None,
                 ticket: None,

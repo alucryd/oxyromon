@@ -52,7 +52,7 @@
 
 ## Fixes
 
-- PS Vita card OREs without a whole-game decryption marker now give Vita3K the original encrypted files and `sce_pfs` together. Opening a card also bounds the memory used to read its exFAT directories and file table (#512)
+- Opening a PS Vita card bounds the memory used to read its exFAT directories and file table (#512)
 - Fixed `create-dats` listing two games of one name, of which importing kept only one: a game whose name an earlier one took, from another file of the same stem or a title read from a Switch file or a NUP, is named after its file name, extension included, numbered if need be
 - Fixed colliding archive members (`<name>` against `<clone>/<name>`) in merged sets being disambiguated by CRC32 alone: `check-roms`, `export-roms` and `rebuild-roms` now resolve them by size, CRC32, MD5/SHA1 and game folder, archive extraction rejects member paths that escape the extraction directory, `export-roms` no longer copies a shared archive once per clone, and arcade archives holding unregistered members are now flagged with a warning instead of moved to trash
 - Fixed `romfiles.path` enforcing global uniqueness across systems, which prevented two systems with separate per-system `ROM_DIRECTORY` paths from tracking files at the same relative path (such as `neogeo.zip`)

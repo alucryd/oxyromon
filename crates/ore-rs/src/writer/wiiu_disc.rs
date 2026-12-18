@@ -416,7 +416,6 @@ pub(super) fn encode(
     };
     let meta = Meta {
         media: Media {
-            vita_decrypted: false,
             cue: None,
             sbi: None,
             ticket: None,
@@ -604,7 +603,6 @@ pub(super) fn encode_title(
     );
     let meta = Meta {
         media: Media {
-            vita_decrypted: false,
             cue: None,
             sbi: None,
             ticket,

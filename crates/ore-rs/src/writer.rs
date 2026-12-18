@@ -1176,7 +1176,6 @@ fn encode(
         };
         let meta = Meta {
             media: Media {
-                vita_decrypted: false,
                 cue: None,
                 sbi: None,
                 ticket: None,
@@ -1542,7 +1541,6 @@ fn encode_set(
     ledger.push(step("mincdc-dedup", Some(encoder.deduped)));
     let meta = Meta {
         media: Media {
-            vita_decrypted: false,
             cue: None,
             sbi: None,
             ticket: None,
@@ -1752,7 +1750,6 @@ fn encode_cd(
         let gd_rom = sheet.tracks.iter().any(|track| track.high_density);
         let meta = Meta {
             media: Media {
-                vita_decrypted: false,
                 cue: Some(cue_bytes.clone()),
                 sbi: sbi.clone(),
                 ticket: None,

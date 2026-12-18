@@ -323,7 +323,6 @@ media = {
   class:      uint,                       ; must equal the header's media_class, §13
   ? ticket:   { name: text, bytes: bytes },   ; an eShop title's ticket, a file of its folder
   platform:   text,                       ; §11
-  ? vita_decrypted: bool,                 ; whole game stored decrypted, §8.10
 }
 
 area = {
@@ -562,12 +561,11 @@ derived by the writer from the card's license and the user's keys, and
 the object carries them. What a writer without the keys, or without the
 card's secret, stores instead is `raw`.
 
-A writer MAY set `media.vita_decrypted` to true only when every encrypted
-file of the game is stored decrypted. Only then may a file tree serve the
-stored game without its `sce_pfs` directory. When the flag is absent or
-false, a tree serves the logical bytes, including `sce_pfs`: earlier
-writers could store just some of the game's files decrypted. The flag
-does not change the logical stream.
+If a writer uses `vita-pfs` for any file of a game, it MUST use it for
+every PFS-encrypted file of that game. A tree reader can then serve the
+stored game without its `sce_pfs` directory. When any encrypted file
+cannot be stored decrypted, the writer MUST leave the entire game as
+the card holds it.
 
 ### 8.11 `sha256-blocks`
 

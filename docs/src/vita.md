@@ -55,8 +55,7 @@ A dump with a header is never archived to `7Z` or `ZIP` from its ORE either.
 The Vita3K libretro core built with ORE plays a game card's ORE, installed or run without installing it: see [Playing OREs](ore.md#playing-ores).
 A game the ORE keeps decrypted runs as it is, with no key; one kept as the card holds it is decrypted by Vita3K, which needs a PSV or VCI dump's header for it, so a BlackFin dump's ORE does not play.
 
-Older OREs could store only some files decrypted. Unless the ORE explicitly marks the whole game as decrypted, Vita3K gets the original card files, including `sce_pfs`, and handles decryption itself.
-You can keep those OREs or convert the original dump again with the PS Vita keys to enable the decrypted view.
+Vita3K gets the `sce_pfs` directory only when it needs to decrypt the game itself.
 
 ## PlayStation Network
 
