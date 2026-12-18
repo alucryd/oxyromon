@@ -18,6 +18,10 @@ A plaintext card is cut along its file systems, each ExeFS and RomFS file starti
 
 CIAs are matched against No-Intro's eShop DATs by the files they hold, and kept as CIAs: they do not convert to ORE.
 
+## Alloys
+
+Undubs and translations of cards build from their recipes: see [Alloys](alloys.md).
+
 ## Keys
 
 No 3DS operation needs a key yet.

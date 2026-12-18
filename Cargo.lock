@@ -2488,6 +2488,7 @@ dependencies = [
  "num-derive",
  "num-traits",
  "nup-rs",
+ "oxyromon-alloy",
  "oxyromon-rom-enclosure",
  "percent-encoding",
  "phf",
