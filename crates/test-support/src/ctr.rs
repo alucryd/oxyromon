@@ -47,8 +47,13 @@ fn hashes(bytes: &[u8]) -> Vec<u8> {
 /// `exefs` the ExeFS's files, at most 10, names of 8 bytes at most;
 /// `romfs` the RomFS's, all in its root.
 pub fn card(exefs: &[(&str, Vec<u8>)], romfs: &[(&str, Vec<u8>)]) -> Card {
-    // ExeFS: a header of 10 entries, then the files, each on a unit
-    let mut ex = vec![0; UNIT];
+    // ExeFS: a header of 10 entries, then the files, each on a unit;
+    // without files, the card has no ExeFS at all, as an NCCH may
+    let mut ex = if exefs.is_empty() {
+        Vec::new()
+    } else {
+        vec![0; UNIT]
+    };
     for (i, (name, bytes)) in exefs.iter().enumerate() {
         let at = ex.len() - UNIT;
         ex[i * 16..i * 16 + name.len()].copy_from_slice(name.as_bytes());
@@ -127,8 +132,8 @@ pub fn card(exefs: &[(&str, Vec<u8>)], romfs: &[(&str, Vec<u8>)]) -> Card {
     let mut ncch = vec![0; UNIT];
     ncch[0x100..0x104].copy_from_slice(b"NCCH");
     ncch[0x18F] = 4;
-    let ex_at = UNIT;
-    let rom_at = ex_at + ex.len();
+    let ex_at = if ex.is_empty() { 0 } else { UNIT };
+    let rom_at = UNIT + ex.len();
     for (at, value) in [
         (0x1A0, ex_at),
         (0x1A4, ex.len()),

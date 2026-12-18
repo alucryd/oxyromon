@@ -49,7 +49,7 @@ fn build(images: &[&[u8]], ops: &str, payload: Option<&Path>) -> crate::Result<V
     Ok(img)
 }
 
-/// `img`'s RomFS files, by path, with their bytes.
+/// `img`'s ExeFS and RomFS files, by path, with their bytes.
 fn files(img: &[u8]) -> BTreeMap<String, Vec<u8>> {
     let card = read_card(&mut sources(&[img], None), 0, img.len() as u64).unwrap();
     card.tree
@@ -105,6 +105,7 @@ fn a_take_builds_a_card_whose_hashes_check() {
     assert_eq!(
         files(&img),
         BTreeMap::from([
+            ("exefs/.code".to_string(), vec![0xC0; 0x300]),
             ("romfs/a.bin".to_string(), vec![1; 5000]),
             ("romfs/voice.bin".to_string(), vec![3; 9000]),
         ])
@@ -112,6 +113,8 @@ fn a_take_builds_a_card_whose_hashes_check() {
     assert!(hashes_check(&img));
     // all before the RomFS is the base's, but for the NCCH's sizes and hash
     let romfs = 0x4000 + le32(&eu[0x4000..], 0x1B0) as usize * 0x200;
+    assert_eq!(img[0x41A0..0x41B0], eu[0x41A0..0x41B0]);
+    assert_eq!(img[0x41C0..0x41E0], eu[0x41C0..0x41E0]);
     assert_eq!(img[0x4200..romfs], eu[0x4200..romfs]);
     assert_eq!(img.len(), eu.len());
 }
@@ -141,6 +144,7 @@ fn files_are_added_in_folders_from_the_payload() {
     assert_eq!(
         card.tree.dirs.iter().collect::<Vec<_>>(),
         [
+            "exefs",
             "romfs",
             "romfs/text",
             "romfs/text/en",
@@ -152,6 +156,7 @@ fn files_are_added_in_folders_from_the_payload() {
     assert_eq!(
         files(&img),
         BTreeMap::from([
+            ("exefs/.code".to_string(), vec![0xC0; 0x300]),
             ("romfs/a.bin".to_string(), b"hello".to_vec()),
             ("romfs/text/empty".to_string(), vec![]),
             ("romfs/text/en/script.txt".to_string(), b"hello".to_vec()),
@@ -188,14 +193,19 @@ fn the_partitions_after_the_game_s_move_with_its_end() {
 #[test]
 fn what_v1_can_t_build_is_refused() {
     let eu = card(&exefs(), &[("a.bin", vec![1; 100])]).img;
-    // an ExeFS file
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("code"), b"x").unwrap();
-    let ops = "[[ops]]\nadd = \"exefs/.code\"\nfile = \"code\"";
-    assert!(matches!(
-        build(&[&eu], ops, Some(dir.path())),
-        Err(Error::Unsupported(_))
-    ));
+    for path in ["exefs/too-long!", "exefs/sub/name", "exefs/é", "other/file"] {
+        let ops = format!(
+            r#"[[ops]]
+add = "{path}"
+file = "code""#
+        );
+        assert!(matches!(
+            build(&[&eu], &ops, Some(dir.path())),
+            Err(Error::Unsupported(_))
+        ));
+    }
     // a card that no longer fits
     let big = card(&exefs(), &[("a.bin", vec![1; 2 << 20])]).img;
     let ops = "[[ops]]\ntake = \"romfs/a.bin\"\nfrom = 1";
@@ -260,4 +270,185 @@ fn l3_at(img: &[u8]) -> usize {
     let romfs = 0x4000 + le32(&img[0x4000..], 0x1B0) as usize * 0x200;
     let master = le32(&img[romfs..], 8) as usize;
     romfs + (0x60 + master).next_multiple_of(0x1000)
+}
+
+#[test]
+fn exefs_edits_rehash_the_files_and_move_the_romfs_and_manual() {
+    let dir = tempfile::tempdir().unwrap();
+    let code = vec![0x55; 0x1234];
+    std::fs::write(dir.path().join("code.bin"), &code).unwrap();
+    std::fs::write(dir.path().join("new"), b"new").unwrap();
+    let base = card(
+        &[(".code", vec![1; 100]), ("icon", vec![2; 300])],
+        &[("text", vec![3; 7])],
+    )
+    .img;
+    let mut base = with_manual(base, 0x400, 0x77);
+    base.copy_within(0x4100..0x4200, 0x1100);
+    let other = card(&[("banner", vec![4; 513])], &[("text", vec![5; 8])]).img;
+    let ops = r#"
+        [[ops]]
+        replace = "exefs/.code"
+        file = "code.bin"
+        [[ops]]
+        delete = "exefs/icon"
+        [[ops]]
+        take = "exefs/banner"
+        from = 1
+        [[ops]]
+        add = "exefs/eight888"
+        file = "new"
+        [[ops]]
+        take = "romfs/text"
+        from = 1
+    "#;
+    let img = build(&[&base, &other], ops, Some(dir.path())).unwrap();
+    let ncch = &img[0x4000..0x4200];
+    assert_eq!(img[0x1100..0x1200], ncch[0x100..]);
+    assert_eq!(le32(ncch, 0x1A0), 1);
+    // Header, ten sectors of code, two of banner and one of new data.
+    assert_eq!(le32(ncch, 0x1A4), 14);
+    assert_eq!(le32(ncch, 0x1A8), 1);
+    assert_eq!(le32(ncch, 0x1B0), 15);
+    let header = &img[0x4200..0x4400];
+    assert_eq!(Sha256::digest(header)[..], ncch[0x1C0..0x1E0]);
+    let expected = [
+        (".code", code),
+        ("banner", vec![4; 513]),
+        ("eight888", b"new".to_vec()),
+    ];
+    let actual = files(&img);
+    assert_eq!(actual.len(), 4);
+    assert_eq!(actual["romfs/text"], [5; 8]);
+    for (i, (name, bytes)) in expected.iter().enumerate() {
+        assert_eq!(&actual[&format!("exefs/{name}")], bytes);
+        let at = i * 16;
+        assert_eq!(&header[at..at + name.len()], name.as_bytes());
+        assert_eq!(le32(header, at + 8), [0, 0x1400, 0x1800][i]);
+        assert_eq!(le32(header, at + 12), bytes.len() as u64);
+        let end = 0x200 - i * 32;
+        assert_eq!(Sha256::digest(bytes)[..], header[end - 32..end]);
+    }
+    assert!(hashes_check(&img));
+    let end = 0x4000 + le32(ncch, 0x104) as usize * 0x200;
+    assert_eq!(le32(ncch, 0x104), le32(&img, 0x124));
+    assert_eq!(le32(&img, 0x128) as usize * 0x200, end);
+    assert_eq!(img[end..end + 0x400], [0x77; 0x400]);
+    assert!(build(&[&img], "", None).unwrap() == img);
+}
+
+#[test]
+fn exefs_keeps_the_compression_flag_and_the_romfs_alignment() {
+    // Make space for an exheader, then pad the RomFS start to 4 KiB.
+    let mut base = card(&[(".code", vec![1; 100])], &[("a", vec![7; 10])]).img;
+    let old_len = le32(&base, 0x124) as usize;
+    let end = 0x4000 + old_len * 0x200;
+    base.copy_within(0x4600..end, 0x5000);
+    base.copy_within(0x4200..0x4600, 0x4A00);
+    base[0x4200..0x4A00].fill(0);
+    base[0x420D] = 1;
+    base[0x4E00..0x5000].fill(0);
+    for (at, value) in [
+        (0x124, old_len + 5),
+        (0x4104, old_len + 5),
+        (0x4180, 0x400),
+        (0x41A0, 5),
+        (0x41B0, 8),
+    ] {
+        base[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
+    }
+    let code = vec![0xAA; 1200];
+    let other = card(&[(".code", code.clone())], &[("a", vec![2; 10])]).img;
+    let img = build(
+        &[&base, &other],
+        "[[ops]]\ntake = \"exefs/\"\nfrom = 1",
+        None,
+    )
+    .unwrap();
+    assert_eq!(img[0x4200..0x4A00], base[0x4200..0x4A00]);
+    assert_eq!(files(&img)["exefs/.code"], code);
+    assert_eq!(le32(&img, 0x41B0), 16);
+    assert!(img[0x5200..0x6000].iter().all(|&b| b == 0));
+    assert!(hashes_check(&img));
+    let shrunk = build(
+        &[&img, &base],
+        "[[ops]]\ntake = \"exefs/.code\"\nfrom = 1",
+        None,
+    )
+    .unwrap();
+    assert_eq!(le32(&shrunk, 0x41B0), 8);
+    assert!(hashes_check(&shrunk));
+}
+
+#[test]
+fn invalid_exefs_entries_and_an_eleventh_file_are_refused() {
+    let base = card(
+        &[(".code", vec![1; 16]), ("icon", vec![2; 4])],
+        &[("a", vec![1; 1])],
+    )
+    .img;
+    for (at, bytes) in [
+        (0x4200, &b"../x"[..]),
+        (0x4210, b".code"),
+        (0x4208, &[0xFF; 4]),
+        (0x41A4, &[0xFF; 4]),
+    ] {
+        let mut bad = base.clone();
+        bad[at..at + bytes.len()].copy_from_slice(bytes);
+        assert!(matches!(build(&[&bad], "", None), Err(Error::Corrupt(_))));
+    }
+    let ops = (0..9)
+        .map(|i| format!("[[ops]]\ntake = \"romfs/a\"\nfrom = 0\nto = \"exefs/{i}\"\n"))
+        .collect::<String>();
+    assert!(matches!(
+        build(&[&base], &ops, None),
+        Err(Error::Unsupported(_))
+    ));
+}
+
+#[test]
+fn an_exefs_can_be_added_to_a_card_that_has_none() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("code"), b"code!").unwrap();
+    let base = card(&[], &[("a.bin", vec![1; 100])]).img;
+    let ops = "[[ops]]\nadd = \"exefs/.code\"\nfile = \"code\"";
+    let img = build(&[&base], ops, Some(dir.path())).unwrap();
+    let ncch = &img[0x4000..0x4200];
+    assert_eq!(le32(ncch, 0x1A0), 1);
+    // The header, then one sector of code, and the RomFS after both.
+    assert_eq!(le32(ncch, 0x1A4), 2);
+    assert_eq!(le32(ncch, 0x1B0), 3);
+    let header = &img[0x4200..0x4400];
+    assert_eq!(&header[..5], b".code");
+    assert_eq!(le32(header, 8), 0);
+    assert_eq!(le32(header, 12), 5);
+    assert_eq!(Sha256::digest(b"code!")[..], header[0x1E0..0x200]);
+    assert_eq!(
+        files(&img),
+        BTreeMap::from([
+            ("exefs/.code".to_string(), b"code!".to_vec()),
+            ("romfs/a.bin".to_string(), vec![1; 100]),
+        ])
+    );
+    assert!(hashes_check(&img));
+    assert!(build(&[&img], "", None).unwrap() == img);
+}
+
+#[test]
+fn deleting_every_exefs_file_leaves_an_empty_one() {
+    let base = card(&exefs(), &[("a.bin", vec![1; 100])]).img;
+    let img = build(&[&base], "[[ops]]\ndelete = \"exefs/.code\"", None).unwrap();
+    let ncch = &img[0x4000..0x4200];
+    assert_eq!(le32(ncch, 0x1A0), 1);
+    assert_eq!(le32(ncch, 0x1A4), 1);
+    // The base's RomFS was not on 4 KiB, so the new one follows the
+    // empty header immediately, where the files used to end.
+    assert_eq!(le32(ncch, 0x1B0), 2);
+    assert!(img[0x4200..0x4400].iter().all(|&b| b == 0));
+    assert_eq!(
+        files(&img),
+        BTreeMap::from([("romfs/a.bin".to_string(), vec![1; 100])])
+    );
+    assert!(hashes_check(&img));
+    assert!(build(&[&img], "", None).unwrap() == img);
 }

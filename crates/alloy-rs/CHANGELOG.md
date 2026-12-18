@@ -2,6 +2,7 @@
 
 ## Features
 
+- `ctr` 1 supports `take`, `replace`, `add` and `delete` under `exefs/`, using the native `.code` name. It rebuilds a changed ExeFS and its hashes, moves the RomFS and following partitions as needed, and preserves the code compression flag (#503)
 - Added alloy recipes: TOML naming their inputs by SHA-1, and `take`, `replace`, `add` and `delete` ops on the base's file tree, a `take` of a folder laid over the base's as LayeredFS lays it; `delta` and `image` ops, of a delta in a format of our own to come, parse but are not built yet
 - Added the 3DS card builder `ctr` 1, which builds the game partition's RomFS again from the tree, its IVFC levels and the NCCH's hash with it, moves the partitions after it, and keeps all else as the base has it; laying a RomFS out as Nintendo's tools do, so that compiling a recipe without ops gives back each of the 38 retail cards it was tried on, byte for byte
 - Added layouts: a builder gives the image as ranges of its inputs and of the recipe's files and the bytes no input has, the same on any machine, so that a store can take the inputs' chunks again rather than write the image
