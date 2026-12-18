@@ -112,7 +112,7 @@ impl Sources<'_> {
         Ok(())
     }
 
-    fn payload_file(&self, file: &str) -> Result<File> {
+    pub(crate) fn payload_file(&self, file: &str) -> Result<File> {
         let dir = self
             .payload
             .as_ref()
@@ -134,12 +134,20 @@ impl Sources<'_> {
         extents: &[Extent],
         mut each: impl FnMut(&[u8]) -> Result<()>,
     ) -> Result<()> {
-        let mut buf = vec![0; BUFFER];
+        let mut buf = vec![
+            0;
+            extents
+                .iter()
+                .map(Extent::len)
+                .max()
+                .unwrap_or(0)
+                .min(BUFFER as u64) as usize
+        ];
         for extent in extents {
             match extent {
                 Extent::Bytes(bytes) => each(bytes)?,
                 Extent::Fill { byte, len } => {
-                    let fill = vec![*byte; BUFFER.min(*len as usize)];
+                    let fill = vec![*byte; (*len).min(BUFFER as u64) as usize];
                     let mut left = *len;
                     while left > 0 {
                         let n = left.min(BUFFER as u64) as usize;

@@ -57,13 +57,27 @@ async fn test() {
     let patches = find_patches_by_rom_id(&mut env.connection, rom.id).await;
     assert_eq!(patches.len(), 2);
     let romfiles = find_romfiles(&mut env.connection).await;
-    assert_eq!(romfiles.len(), 3);
+    assert_eq!(romfiles.len(), 5);
+    check_deltas(&env, &patches, &romfiles);
 
+    let first = fs::read(system_directory.join("Test Game (USA, Europe).delta"))
+        .await
+        .unwrap();
+    let second = fs::read(system_directory.join("Test Game (USA, Europe).delta1"))
+        .await
+        .unwrap();
+    // The second patch consumes the first patch's output.
+    assert_eq!(&first[..4], b"OXYD");
+    assert_eq!(&first[36..64], &second[8..36]);
+    assert_ne!(&first[8..36], &second[8..36]);
     let patch = patches.first().unwrap();
     assert_eq!(patch.name, "Test Game (USA, Europe) (BPS)");
     assert_eq!(patch.index, 0);
     assert_eq!(patch.rom_id, rom.id);
-    let romfile = romfiles.first().unwrap();
+    let romfile = romfiles
+        .iter()
+        .find(|file| file.id == patch.romfile_id)
+        .unwrap();
     assert_eq!(
         romfile.path,
         system_directory
@@ -82,7 +96,10 @@ async fn test() {
     assert_eq!(patch.index, 1);
     assert_eq!(patch.rom_id, rom.id);
 
-    let romfile = romfiles.get(1).unwrap();
+    let romfile = romfiles
+        .iter()
+        .find(|file| file.id == patch.romfile_id)
+        .unwrap();
     assert_eq!(
         romfile.path,
         system_directory

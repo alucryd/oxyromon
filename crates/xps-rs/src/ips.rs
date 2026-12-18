@@ -2,7 +2,7 @@
 //! ended by `EOF` and optionally a 24-bit length to truncate to.
 
 use crate::error::{Error, Result};
-use crate::{Warning, read_at};
+use crate::{Origin, Warning, read_at};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 
@@ -98,7 +98,12 @@ pub fn parse(patch: &[u8]) -> Result<Parsed<'_>> {
 }
 
 /// Apply to `source`, into `output`, a new file open to read and write.
-pub fn apply(parsed: Parsed, source: &mut File, output: &mut File) -> Result<Option<Warning>> {
+pub fn apply(
+    parsed: Parsed,
+    source: &mut File,
+    output: &mut File,
+    trace: &mut dyn FnMut(u64, u64, Origin),
+) -> Result<Option<Warning>> {
     let source_len = source.metadata()?.len();
 
     let len = parsed.output_len(source_len);
@@ -121,6 +126,11 @@ pub fn apply(parsed: Parsed, source: &mut File, output: &mut File) -> Result<Opt
     std::io::copy(&mut Read::take(&mut *source, len), output)?;
     output.set_len(len)?;
 
+    let copied = len.min(source_len);
+    trace(0, copied, Origin::Source(0));
+    if len > copied {
+        trace(copied, len - copied, Origin::Fill(0));
+    }
     let mut changed = len != source_len;
     let mut current = Vec::new();
     for (offset, record) in &parsed.records {
@@ -128,6 +138,18 @@ pub fn apply(parsed: Parsed, source: &mut File, output: &mut File) -> Result<Opt
             Record::Bytes(bytes) => bytes.to_vec(),
             Record::Run(size, byte) => vec![*byte; *size],
         };
+        // The truncation after all writes wins over any record.
+        let kept = (bytes.len() as u64).min(len.saturating_sub(*offset));
+        if kept > 0 {
+            trace(
+                *offset,
+                kept,
+                match record {
+                    Record::Bytes(_) => Origin::Literal,
+                    Record::Run(_, byte) => Origin::Fill(*byte),
+                },
+            );
+        }
         if !changed {
             current.resize(bytes.len(), 0);
             let read = read_at(output, &mut current, *offset)?;

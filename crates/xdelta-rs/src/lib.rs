@@ -69,6 +69,16 @@ pub fn decode(
     decode_limited(source, patch, output, u64::MAX, progress)
 }
 
+/// Where a decoded range came from. Offsets are absolute byte positions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Source(u64),
+    /// A possibly overlapping copy of bytes already written.
+    Target(u64),
+    Literal,
+    Fill(u8),
+}
+
 /// [`decode`], refusing a patch that would write more than `limit` bytes, so
 /// that a malicious one cannot fill the disk: each window records its size,
 /// checked before it is decompressed or written.
@@ -78,6 +88,19 @@ pub fn decode_limited(
     output: &Path,
     limit: u64,
     progress: &mut dyn FnMut(u64),
+) -> Result<()> {
+    decode_traced(source, patch, output, limit, progress, &mut |_, _, _| {})
+}
+
+/// Like [`decode_limited`], also reporting each write as (output offset,
+/// length, origin) in order. Discard the trace if decoding fails.
+pub fn decode_traced(
+    source: Option<&Path>,
+    patch: &Path,
+    output: &Path,
+    limit: u64,
+    progress: &mut dyn FnMut(u64),
+    trace: &mut dyn FnMut(u64, u64, Origin),
 ) -> Result<()> {
     let mut reader = Counting {
         inner: BufReader::new(File::open(patch)?),
@@ -104,7 +127,8 @@ pub fn decode_limited(
             if let Some(secondary) = &mut secondary {
                 secondary.decompress(&mut window)?;
             }
-            vcdiff::apply(&window, source.as_ref(), &mut target)?;
+            let base = written - window.target_len as u64;
+            vcdiff::apply(&window, source.as_ref(), &mut target, base, trace)?;
             if window
                 .adler32
                 .is_some_and(|expected| expected != vcdiff::adler32(&target))

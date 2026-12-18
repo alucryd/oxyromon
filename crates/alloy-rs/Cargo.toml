@@ -8,7 +8,7 @@ license = "GPL-3.0-or-later"
 repository.workspace = true
 keywords = ["3ds", "undub", "romfs", "rom", "patch"]
 categories = ["command-line-utilities"]
-include = ["src/**/*", "tests/**/*", "LICENSE", "README.md", "CHANGELOG.md"]
+include = ["src/**/*", "tests/**/*", "LICENSE", "README.md", "CHANGELOG.md", "DELTA.md"]
 # Not published yet: `alloy` is taken on crates.io, hence the package name
 publish = false
 
@@ -22,6 +22,9 @@ path = "src/bin/alloyrs/main.rs"
 required-features = ["cli"]
 
 [dependencies]
+xdelta-rs = { path = "../xdelta-rs", version = "0.1.2", default-features = false, optional = true }
+xps-rs = { path = "../xps-rs", version = "0.1.2", default-features = false, optional = true }
+tempfile = { workspace = true, optional = true }
 crc32fast.workspace = true
 sha1.workspace = true
 sha2.workspace = true
@@ -38,4 +41,5 @@ test-support = { path = "../test-support", features = ["ctr"] }
 
 [features]
 default = ["cli"]
-cli = ["dep:clap", "dep:console", "dep:indicatif"]
+convert = ["dep:xdelta-rs", "dep:xps-rs"]
+cli = ["convert", "dep:tempfile", "dep:clap", "dep:console", "dep:indicatif"]

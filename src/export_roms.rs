@@ -816,7 +816,7 @@ async fn finalize_staged_archive(
     Ok(())
 }
 
-fn resolve_ore_extracted_path(
+pub(crate) fn resolve_ore_extracted_path(
     extracted_files: &[CommonRomfile],
     tmp_directory: &Path,
     rom: &Rom,
@@ -3676,7 +3676,7 @@ async fn write_stripped_rom(
 
 /// [`write_stripped_rom`], the header optional, and the checks only when
 /// `verify` is given: a patched ROM no longer matches its DAT entry.
-async fn write_rom_file(
+pub(crate) async fn write_rom_file(
     progress_bar: &ProgressBar,
     source: &Path,
     destination: &Path,

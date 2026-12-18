@@ -3824,6 +3824,12 @@ pub async fn find_orphan_romfiles(connection: &mut SqliteConnection) -> Vec<Romf
             FROM games g
             WHERE g.playlist_id = rf.id
         )
+        -- An imported patch and its derived delta both belong to the ROM.
+        AND NOT EXISTS (
+            SELECT 1 FROM patches p
+            WHERE p.romfile_id = rf.id
+               OR (rf.romfile_type = 2 AND p.romfile_id = rf.parent_id)
+        )
         -- clone stubs hold no ROM: sort-roms keeps them
         AND rf.romfile_type != 3
         -- trashed files hold none either: only emptying the trash deletes them
@@ -3891,6 +3897,7 @@ pub async fn find_patch_romfiles_by_system_id(
         SELECT rf.*
         FROM romfiles rf
         JOIN patches p ON p.romfile_id = rf.id
+            OR (rf.romfile_type = 2 AND p.romfile_id = rf.parent_id)
         JOIN roms r ON r.id = p.rom_id
         JOIN games g ON g.id = r.game_id
         WHERE g.system_id = ?

@@ -3,21 +3,49 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::recipe::{Op, Recipe};
-use crate::{Error, Result};
+use crate::{Error, Extent, Layout, Result};
 
 /// Where a file's bytes are.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Data {
     /// `len` bytes at `offset` in input `input`'s image.
-    Input { input: usize, offset: u64, len: u64 },
+    Input {
+        input: usize,
+        offset: u64,
+        len: u64,
+    },
     /// The recipe's payload file, `len` bytes long.
-    Payload { file: String, len: u64 },
+    Payload {
+        file: String,
+        len: u64,
+    },
+    Patched(Layout),
 }
 
 impl Data {
     pub fn len(&self) -> u64 {
         match *self {
             Data::Input { len, .. } | Data::Payload { len, .. } => len,
+            Data::Patched(ref layout) => layout.len(),
+        }
+    }
+
+    pub fn layout(&self) -> Layout {
+        let extent = match self {
+            Data::Input { input, offset, len } => Extent::Input {
+                input: *input,
+                offset: *offset,
+                len: *len,
+            },
+            Data::Payload { file, len } => Extent::Payload {
+                file: file.clone(),
+                offset: 0,
+                len: *len,
+            },
+            Data::Patched(layout) => return layout.clone(),
+        };
+        Layout {
+            extents: vec![extent],
         }
     }
 
@@ -87,12 +115,12 @@ impl Tree {
     }
 
     /// Apply `recipe`'s ops to this, input 0's tree, `inputs` all inputs'
-    /// trees, by `len` the length of a payload file.
+    /// trees. A delta patches the file left by the preceding operations.
     pub fn apply(
         mut self,
         recipe: &Recipe,
         inputs: &[Tree],
-        len: impl Fn(&str) -> Result<u64>,
+        mut payload: impl FnMut(&str, Option<Data>) -> Result<Data>,
     ) -> Result<Tree> {
         for op in &recipe.ops {
             match op {
@@ -123,23 +151,14 @@ impl Tree {
                     if !self.files.contains_key(path) {
                         return Err(bad(format!("replace: no file \"{path}\"")));
                     }
-                    let data = Data::Payload {
-                        file: file.clone(),
-                        len: len(file)?,
-                    };
+                    let data = payload(file, None)?;
                     self.files.insert(path.clone(), data);
                 }
                 Op::Add { path, file } => {
                     if self.files.contains_key(path) {
                         return Err(bad(format!("add: \"{path}\" is already there")));
                     }
-                    self.insert(
-                        path.clone(),
-                        Data::Payload {
-                            file: file.clone(),
-                            len: len(file)?,
-                        },
-                    )?;
+                    self.insert(path.clone(), payload(file, None)?)?;
                 }
                 Op::Delete { path } => {
                     if path.ends_with('/') {
@@ -154,9 +173,16 @@ impl Tree {
                         return Err(bad(format!("delete: no file \"{path}\"")));
                     }
                 }
-                Op::Delta { .. } | Op::Image { .. } => {
-                    return Err(Error::Unsupported("delta and image ops: not yet".into()));
+                Op::Delta { path, file } => {
+                    let source = self
+                        .files
+                        .remove(path)
+                        .ok_or_else(|| bad(format!("delta: no file {path:?}")))?;
+                    self.files
+                        .insert(path.clone(), payload(file, Some(source))?);
                 }
+                // Applied before parsing the input tree.
+                Op::Image { .. } => {}
             }
         }
         Ok(self)
@@ -203,7 +229,7 @@ mod tests {
         let recipe = recipe("[[ops]]\ntake = \"romfs/jp/\"\nfrom = 1\nto = \"romfs/en/\"");
         let out = base
             .clone()
-            .apply(&recipe, &[base, other], |_| unreachable!())
+            .apply(&recipe, &[base, other], |_, _| unreachable!())
             .unwrap();
         let files: Vec<(&str, &Data)> = out.files.iter().map(|(p, d)| (p.as_str(), d)).collect();
         assert_eq!(
@@ -236,7 +262,10 @@ mod tests {
         ] {
             assert!(
                 base.clone()
-                    .apply(&recipe(ops), &inputs, |_| Ok(1))
+                    .apply(&recipe(ops), &inputs, |file, _| Ok(Data::Payload {
+                        file: file.into(),
+                        len: 1
+                    }))
                     .is_err(),
                 "{ops}"
             );
@@ -251,7 +280,15 @@ mod tests {
              [[ops]]\nadd = \"romfs/n/n\"\nfile = \"n\"\n\
              [[ops]]\ndelete = \"romfs/d/\"",
         );
-        let out = base.clone().apply(&recipe, &[base], |_| Ok(7)).unwrap();
+        let out = base
+            .clone()
+            .apply(&recipe, &[base], |file, _| {
+                Ok(Data::Payload {
+                    file: file.into(),
+                    len: 7,
+                })
+            })
+            .unwrap();
         assert_eq!(out.files.len(), 2);
         assert_eq!(
             out.files["romfs/a"],

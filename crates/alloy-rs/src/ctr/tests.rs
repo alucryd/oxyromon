@@ -59,7 +59,7 @@ fn files(img: &[u8]) -> BTreeMap<String, Vec<u8>> {
             Data::Input { offset, len, .. } => {
                 (path, img[offset as usize..(offset + len) as usize].to_vec())
             }
-            Data::Payload { .. } => unreachable!(),
+            Data::Payload { .. } | Data::Patched(_) => unreachable!(),
         })
         .collect()
 }
