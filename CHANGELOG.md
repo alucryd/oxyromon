@@ -2,6 +2,7 @@
 
 ## Features
 
+- `import-patches` imports alloy recipes, a `.toml` from the [oxyromon-alloys](https://github.com/alucryd/oxyromon-alloys) repository, on the ROM of their first input, found by SHA-1 with every other input, and builds the game each makes as a custom game of that system, checked against the recipe's pinned output, reading OREs in place; `export-roms --patch` leaves recipes out, and `purge-roms` warns when an input it removes leaves a recipe unbuildable (#502)
 - Alloys, games made from other games' files by a recipe, start with the `alloy-rs` crate and its `alloyrs` CLI, unpublished for now: a TOML recipe names its inputs by SHA-1 and takes, replaces, adds or deletes files of the base's tree, a folder laid over the base's as LayeredFS lays it, and the 3DS builder builds a decrypted card's RomFS again, its hashes with it; a recipe without ops gives back each of the 38 retail cards it was tried on byte for byte
 - `refresh_rate` ranks in the 1G1R election on systems the annotations mark with a video standard: annotated `60` and `50/60` PAL60 releases come first, then those whose regions infer a rate (60 Hz for US, JP, KR, TW and BR, 50 Hz for Europe and AU), then the unknown ones, and annotated `50` releases last, so a PAL user finally elects the 60 Hz release that ships their language (#429)
 - `import-metadata` imports the annotation files of the [oxyromon-metadata](https://github.com/alucryd/oxyromon-metadata) repository, the per-release languages and refresh rates DAT names don't carry: keyed by ROM SHA1 they survive DAT renames, and in the 1G1R election the annotated languages win over the name's tags, and the name's tags over unknown (#428)
@@ -51,6 +52,7 @@
 
 ## Fixes
 
+- Fixed `sort-roms` refusing to move a patched ROM: it moved each patch under its ROM's extension, onto the ROM's own path, rather than its own
 - Fixed `create-dats` listing two games of one name, of which importing kept only one: a game whose name an earlier one took, from another file of the same stem or a title read from a Switch file or a NUP, is named after its file name, extension included, numbered if need be
 - Fixed colliding archive members (`<name>` against `<clone>/<name>`) in merged sets being disambiguated by CRC32 alone: `check-roms`, `export-roms` and `rebuild-roms` now resolve them by size, CRC32, MD5/SHA1 and game folder, archive extraction rejects member paths that escape the extraction directory, `export-roms` no longer copies a shared archive once per clone, and arcade archives holding unregistered members are now flagged with a warning instead of moved to trash
 - Fixed `romfiles.path` enforcing global uniqueness across systems, which prevented two systems with separate per-system `ROM_DIRECTORY` paths from tracking files at the same relative path (such as `neogeo.zip`)

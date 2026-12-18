@@ -162,7 +162,7 @@ pub fn ImportPatchModal() -> impl IntoView {
 
                 <Dropzone
                     icon="puzzle-piece"
-                    hint="BPS, IPS or xdelta patch"
+                    hint="BPS, IPS or xdelta patch, or alloy recipe"
                     selected=selected
                     input_ref=input_ref
                 />

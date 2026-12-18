@@ -9,7 +9,7 @@ Commands:
   import-dats         Parse and import Logiqx DAT files into oxyromon
   download-dats       Download No-Intro and Redump DAT files and import them into oxyromon
   import-irds         Parse and import PlayStation 3 IRD files into oxyromon
-  import-patches      Import patch files into oxyromon
+  import-patches      Import patch files and alloy recipes into oxyromon
   import-keys         Import Wii, Wii U, Switch, 3DS, PS3 and PS Vita keys into oxyromon
   import-clone-lists  Import Retool clone lists into oxyromon
   import-metadata     Import oxyromon-metadata annotations into oxyromon

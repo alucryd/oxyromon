@@ -1,3 +1,4 @@
+use super::alloy::{imported_recipes, warn_unbuildable};
 use super::common::*;
 use super::config::*;
 use super::database::*;
@@ -119,6 +120,7 @@ async fn purge_missing_romfiles(
 
     let romfiles = find_romfiles(connection).await;
     let kept_directories = get_kept_directories(connection).await?;
+    let recipes = imported_recipes(connection).await;
     let mut stores = HashSet::new();
     let mut count = 0;
 
@@ -134,6 +136,7 @@ async fn purge_missing_romfiles(
             if let Some(store) = store_of_ore(&path) {
                 stores.insert(store);
             }
+            warn_unbuildable(connection, progress_bar, &recipes, romfile.id).await;
             delete_romfile_by_id(connection, romfile.id).await;
             if let Some(directory) = path.parent() {
                 remove_empty_directories(directory, &kept_directories).await?;
@@ -171,6 +174,7 @@ async fn purge_romfiles(
 
         if answer_yes || confirm(true)? {
             let kept_directories = get_kept_directories(connection).await?;
+            let recipes = imported_recipes(connection).await;
             let mut stores = HashSet::new();
 
             for romfile in &romfiles {
@@ -183,6 +187,7 @@ async fn purge_romfiles(
                     // Delete the file first, then commit its row's deletion in
                     // its own short transaction: a later failure can no longer
                     // roll a deleted row back to a file already gone (#471).
+                    warn_unbuildable(connection, progress_bar, &recipes, romfile.id).await;
                     common_romfile.delete(progress_bar, false).await?;
                     let mut transaction = begin_transaction(connection).await;
                     delete_romfile_by_id(&mut transaction, romfile.id).await;

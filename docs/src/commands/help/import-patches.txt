@@ -1,9 +1,9 @@
-Import patch files into oxyromon
+Import patch files and alloy recipes into oxyromon
 
 Usage: oxyromon import-patches [OPTIONS] <PATCHES>...
 
 Arguments:
-  <PATCHES>...  Set the patch files to import
+  <PATCHES>...  Set the patch files or alloy recipes to import
 
 Options:
   -n, --name       Customize patch names
