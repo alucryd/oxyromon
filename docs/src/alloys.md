@@ -15,7 +15,7 @@ The recipe is kept as a patch of its first input's ROM, beside it, and moves wit
 The game it makes is added to that ROM's system as a custom game, named after the recipe, as [`import-dats --into`](commands/import-dats.md) adds them, so DAT updates keep it.
 
 When the game has no file yet, oxyROMon builds it there and then, reading OREs in place and extracting archives to the temporary directory, checks it against the hashes the recipe pins, and imports it as any ROM: [`convert-roms`](commands/convert-roms.md) and [`check-roms`](commands/check-roms.md) then handle it as any other.
-Importing the recipe again after its game's file is gone builds it again.
+Importing the recipe again after its game's file is gone builds it again. Another recipe under a name already imported is skipped, its game left as it is, unless `--force` replaces the recipe.
 
 ## What oxyROMon imports
 
@@ -26,4 +26,4 @@ Importing the recipe again after its game's file is gone builds it again.
 ## Removing an input
 
 A recipe needs its inputs only to build its game.
-[`purge-roms`](commands/purge-roms.md) warns when a file it removes is an input of an imported recipe, which can then no longer be built, and [`export-roms --patch`](commands/export-roms.md) never applies a recipe to its input.
+[`purge-games`](commands/purge-games.md) and [`purge-roms`](commands/purge-roms.md) warn when a file they remove is an input of an imported recipe, which can then no longer be built, and [`export-roms --patch`](commands/export-roms.md) never applies a recipe to its input.

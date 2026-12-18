@@ -1,3 +1,4 @@
+use super::alloy::{imported_recipes, warn_unbuildable};
 use super::common::*;
 use super::database::*;
 use super::model::*;
@@ -102,6 +103,7 @@ pub async fn purge_games(
 ) -> Result<()> {
     let game_ids: HashSet<i64> = games.iter().map(|game| game.id).collect();
     let kept_directories = get_kept_directories(connection).await?;
+    let recipes = imported_recipes(connection).await;
     // each system with its Trash and the playlists of its purged games
     let mut systems: BTreeMap<i64, (System, PathBuf, BTreeSet<i64>)> = BTreeMap::new();
 
@@ -141,6 +143,8 @@ pub async fn purge_games(
                 continue;
             }
             let romfile = find_romfile_by_id(connection, romfile_id).await;
+            // before its ROMs lose it, which tell the recipes it is an input of
+            warn_unbuildable(connection, progress_bar, &recipes, romfile_id).await;
             if trash_romfile(
                 connection,
                 progress_bar,

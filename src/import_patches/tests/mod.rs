@@ -3,8 +3,10 @@
 pub use super::*;
 
 mod test_alloy;
+mod test_alloy_changed;
 mod test_alloy_missing_input;
 mod test_alloy_payload;
+mod test_alloy_rebuilt;
 mod test_alloy_unknown_builder;
 mod test_alloy_unpinned;
 mod test_bps;
@@ -16,3 +18,19 @@ mod test_records_system;
 mod test_xdelta;
 
 pub use crate::alloy::tests::{alloy_env, recipe, sha1_hex, write_recipe};
+
+/// Where the alloy's output file is, or would be: its ROM's file's path.
+pub async fn built_path(env: &mut crate::test_support::TestEnv) -> Option<std::path::PathBuf> {
+    let system = env.system().await;
+    let game =
+        find_games_by_name_and_system_id(&mut env.connection, "Game (Europe) (Undub)", system.id)
+            .await
+            .into_iter()
+            .next()?;
+    let rom = find_roms_by_game_id_no_parents(&mut env.connection, game.id)
+        .await
+        .into_iter()
+        .next()?;
+    let romfile = find_romfile_by_id(&mut env.connection, rom.romfile_id?).await;
+    Some(env.rom_directory.join(romfile.path))
+}

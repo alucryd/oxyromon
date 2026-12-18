@@ -28,6 +28,7 @@ pub fn is_recipe(path: &str) -> bool {
     Path::new(path)
         .extension()
         .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
         .is_some_and(|extension| {
             extension
                 .strip_prefix(TOML_EXTENSION)
@@ -127,16 +128,25 @@ pub async fn create_output(
         machines: Vec::new(),
     };
     import_dat_into(connection, progress_bar, &datfile_xml, &system.name).await?;
-    let game = find_games_by_name_and_system_id(connection, &recipe.name, system.id)
-        .await
-        .into_iter()
-        .next()
-        .with_context(|| format!("Custom game \"{}\" was not created", recipe.name))?;
-    find_roms_by_game_id_no_parents(connection, game.id)
-        .await
-        .into_iter()
-        .next()
-        .with_context(|| format!("Custom game \"{}\" has no ROM", recipe.name))
+    // LIKE matches more than the name, and an official game of that name is
+    // left as it is: the output is the game of that name whose ROM it pins
+    let sha1 = output.sha1.to_lowercase();
+    for game in find_games_by_name_and_system_id(connection, &recipe.name, system.id).await {
+        if game.name != recipe.name {
+            continue;
+        }
+        if let Some(rom) = find_roms_by_game_id_no_parents(connection, game.id)
+            .await
+            .into_iter()
+            .find(|rom| rom.sha1.as_deref() == Some(sha1.as_str()))
+        {
+            return Ok(rom);
+        }
+    }
+    bail!(
+        "Another game of \"{}\" is in the way of the recipe's output",
+        recipe.name
+    )
 }
 
 /// Every imported recipe's name and its inputs' SHA-1s.
@@ -207,7 +217,7 @@ pub async fn build(
 ) -> Result<()> {
     let tmp_directory = create_tmp_directory(connection).await?;
     let mut sources = Vec::new();
-    for rom in inputs {
+    for (i, rom) in inputs.iter().enumerate() {
         let romfile = find_romfile_by_id(connection, rom.romfile_id.unwrap())
             .await
             .as_common(connection)
@@ -227,12 +237,10 @@ pub async fn build(
                     .into_iter()
                     .next()
                     .with_context(|| format!("\"{}\" is not in its archive", rom.name))?;
-                Source::File(
-                    archive
-                        .to_common(progress_bar, &tmp_directory.path())
-                        .await?
-                        .path,
-                )
+                // a folder each, as two archives may hold files of one name
+                let directory = tmp_directory.path().join(i.to_string());
+                create_directory(progress_bar, &directory, true).await?;
+                Source::File(archive.to_common(progress_bar, &directory).await?.path)
             }
             _ => Source::File(romfile.path),
         });
