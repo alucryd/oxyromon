@@ -405,3 +405,50 @@ fn invalid_exefs_entries_and_an_eleventh_file_are_refused() {
         Err(Error::Unsupported(_))
     ));
 }
+
+#[test]
+fn an_exefs_can_be_added_to_a_card_that_has_none() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("code"), b"code!").unwrap();
+    let base = card(&[], &[("a.bin", vec![1; 100])]).img;
+    let ops = "[[ops]]\nadd = \"exefs/.code\"\nfile = \"code\"";
+    let img = build(&[&base], ops, Some(dir.path())).unwrap();
+    let ncch = &img[0x4000..0x4200];
+    assert_eq!(le32(ncch, 0x1A0), 1);
+    // The header, then one sector of code, and the RomFS after both.
+    assert_eq!(le32(ncch, 0x1A4), 2);
+    assert_eq!(le32(ncch, 0x1B0), 3);
+    let header = &img[0x4200..0x4400];
+    assert_eq!(&header[..5], b".code");
+    assert_eq!(le32(header, 8), 0);
+    assert_eq!(le32(header, 12), 5);
+    assert_eq!(Sha256::digest(b"code!")[..], header[0x1E0..0x200]);
+    assert_eq!(
+        files(&img),
+        BTreeMap::from([
+            ("exefs/.code".to_string(), b"code!".to_vec()),
+            ("romfs/a.bin".to_string(), vec![1; 100]),
+        ])
+    );
+    assert!(hashes_check(&img));
+    assert!(build(&[&img], "", None).unwrap() == img);
+}
+
+#[test]
+fn deleting_every_exefs_file_leaves_an_empty_one() {
+    let base = card(&exefs(), &[("a.bin", vec![1; 100])]).img;
+    let img = build(&[&base], "[[ops]]\ndelete = \"exefs/.code\"", None).unwrap();
+    let ncch = &img[0x4000..0x4200];
+    assert_eq!(le32(ncch, 0x1A0), 1);
+    assert_eq!(le32(ncch, 0x1A4), 1);
+    // The base's RomFS was not on 4 KiB, so the new one follows the
+    // empty header immediately, where the files used to end.
+    assert_eq!(le32(ncch, 0x1B0), 2);
+    assert!(img[0x4200..0x4400].iter().all(|&b| b == 0));
+    assert_eq!(
+        files(&img),
+        BTreeMap::from([("romfs/a.bin".to_string(), vec![1; 100])])
+    );
+    assert!(hashes_check(&img));
+    assert!(build(&[&img], "", None).unwrap() == img);
+}

@@ -44,7 +44,9 @@ pub struct Card {
     pub partitions: [(u64, u64); 8],
     /// The first partition's NCCH header.
     pub ncch: Vec<u8>,
-    /// Its media unit.
+    /// Its media unit: 512 times a power of two, which is what makes
+    /// the builder's divisions in it exact and reconciles them with
+    /// its other boundary, 4 KiB.
     pub ncch_unit: u64,
     /// Where its RomFS starts, in the image.
     pub romfs: u64,
