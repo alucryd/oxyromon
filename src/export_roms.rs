@@ -578,7 +578,7 @@ async fn load_patches(
         for patch in find_patches_by_rom_id(connection, rom.id).await {
             let romfile = find_romfile_by_id(connection, patch.romfile_id).await;
             // an alloy's recipe builds another game, it patches none
-            if is_recipe(&romfile.path) {
+            if is_recipe(Path::new(&romfile.path)) {
                 continue;
             }
             patches.push(romfile.as_common(connection).await?);

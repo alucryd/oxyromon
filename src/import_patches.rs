@@ -97,7 +97,7 @@ pub async fn main(
 pub async fn parse_patch<P: AsRef<Path>>(path: &P) -> Result<Option<PatchType>> {
     // TOML has no magic bytes to find it by; a stored recipe is numbered
     // after the base's other patches, as .toml1
-    if path.as_ref().to_str().is_some_and(is_recipe) {
+    if is_recipe(path.as_ref()) {
         return Ok(Some(PatchType::Alloy));
     }
     let mimetype = get_mimetype(path).await?;

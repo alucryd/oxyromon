@@ -23,17 +23,15 @@ use std::path::{Path, PathBuf};
 pub const TOML_EXTENSION: &str = "toml";
 
 /// Whether a patch's file is an alloy recipe: `.toml`, then `.toml1`, … as
-/// a ROM's later patches are numbered.
-pub fn is_recipe(path: &str) -> bool {
-    Path::new(path)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase)
-        .is_some_and(|extension| {
-            extension
-                .strip_prefix(TOML_EXTENSION)
-                .is_some_and(|index| index.bytes().all(|b| b.is_ascii_digit()))
-        })
+/// a ROM's later patches are numbered. Its extension alone, which is bytes
+/// on Unix: a directory whose name is not UTF-8 still has its recipes.
+pub fn is_recipe(path: &Path) -> bool {
+    path.extension()
+        .unwrap_or_default()
+        .as_encoded_bytes()
+        .to_ascii_lowercase()
+        .strip_prefix(TOML_EXTENSION.as_bytes())
+        .is_some_and(|index| index.iter().all(u8::is_ascii_digit))
 }
 
 /// A recipe oxyromon can import: it pins its output, carries no files, and
@@ -153,7 +151,7 @@ pub async fn create_output(
 pub async fn imported_recipes(connection: &mut SqliteConnection) -> Vec<(String, Vec<String>)> {
     let mut recipes = Vec::new();
     for romfile in find_romfiles(connection).await {
-        if !is_recipe(&romfile.path) {
+        if !is_recipe(Path::new(&romfile.path)) {
             continue;
         }
         let Ok(common) = romfile.as_common(connection).await else {
