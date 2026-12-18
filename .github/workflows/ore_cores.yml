@@ -20,7 +20,7 @@ on:
         description: "Core to build"
         type: choice
         default: all
-        options: [all, beetle-psx, parallel-ps2, pcee2, dolphin, mesen, mesen-s, sameboy, mgba, melonds-ds, azahar, parallel-n64, cemu, beetle-vb, pokemini, genesis-plus-gx, picodrive, beetle-saturn, flycast, ppsspp, rpcs3]
+        options: [all, beetle-psx, parallel-ps2, pcee2, dolphin, mesen, mesen-s, sameboy, mgba, melonds-ds, azahar, parallel-n64, cemu, beetle-vb, pokemini, genesis-plus-gx, picodrive, beetle-saturn, flycast, ppsspp, rpcs3, vita3k]
 
 concurrency:
   group: ore-cores-${{ github.ref }}
@@ -46,7 +46,7 @@ jobs:
           mkdir info
           for core in mednafen_psx mednafen_psx_hw pcsx2 pcee2 dolphin mesen mesen-s sameboy mgba \
             melondsds azahar parallel_n64 cemu mednafen_vb pokemini genesis_plus_gx picodrive \
-            mednafen_saturn flycast ppsspp rpcs3; do
+            mednafen_saturn flycast ppsspp rpcs3 vita3k; do
             curl -sSf "https://raw.githubusercontent.com/libretro/libretro-core-info/master/${core}_libretro.info" \
               | sed -E 's/^(supported_extensions = ".*)"/\1|ore"/' > "info/${core}_libretro.info"
             grep -q '|ore"' "info/${core}_libretro.info"
@@ -810,3 +810,51 @@ jobs:
         with:
           name: rpcs3_libretro-ore-linux-x86_64
           path: artifacts/rpcs3_libretro.so
+
+  vita3k:
+    name: Vita3K
+    # As vita3k-libretro's own Linux build runs: ubuntu-24.04, clang 20, lld
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'vita3k' }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/vita3k-libretro
+          ref: ${{ env.CORE_REF }}
+          path: core
+          submodules: recursive
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build lld g++ wget lsb-release software-properties-common gnupg \
+            libegl-dev libdbus-1-dev
+          wget -q https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh 20
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - name: Build core
+        working-directory: core
+        run: |
+          cmake --preset linux-ninja-clang -DBUILD_LIBRETRO=ON \
+            -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_LINKER_TYPE=LLD \
+            -DVITA3K_FORCE_CUSTOM_BOOST=ON \
+            -DORE=ON -DSMELT_DIR="$SMELT_DIR"
+          cmake --build build/linux-ninja-clang --config Release --target vita3k_libretro
+      # No test suite in the core: at least the reader is in it
+      - name: Check the ORE reader is linked
+        run: nm core/build/linux-ninja-clang/lib/Release/vita3k_libretro.so | grep -q smelt_tree_read
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vita3k_libretro-ore-linux-x86_64
+          path: core/build/linux-ninja-clang/lib/Release/vita3k_libretro.so

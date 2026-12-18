@@ -107,6 +107,7 @@ These libretro cores read them, from their `feat/ore` branches:
 | PlayStation 2                            | ParaLLEl PS2, PCEE2                    |
 | PlayStation 3                            | RPCS3                                  |
 | PSP                                      | PPSSPP                                 |
+| PS Vita                                  | Vita3K                                 |
 | GameCube, Wii                            | Dolphin                                |
 | Wii U                                    | Cemu                                   |
 | 3DS                                      | Azahar                                 |

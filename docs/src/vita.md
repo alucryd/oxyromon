@@ -43,11 +43,17 @@ Its files are cut apart, so that a [store](ore.md#stores) keeps once what two du
 
 With the [PS Vita keys](keys.md#ps-vita) imported, a PSVgameSD or VCI dump's game files go in decrypted: the header holds the card's secret, which with the card's license gives the game's key.
 Each file is then a plain file inside the ORE, the game's key and the file's own carried with it, so the ORE still reads and exports as the original dump with no key at all.
+A game goes in decrypted whole or not at all: when one of its files cannot be, which a file scattered across the card would be, the whole game is kept as the card holds it.
 The game's data is mostly audio, archives and images compressed already, so decrypting gains little: a test library's VCI dump took 71.0% of its size, where it took 77.0% encrypted.
 `param.sfo` and `clearsign`, which the card leaves plain, and what lies outside the game's PFS, its databases, its package files, the system update and the license, stay as they are, as does every file of a BlackFin dump, which has no header to give the card's secret.
 
 Without the keys, the files stay encrypted, as the card holds them, so they do not compress: a test library's card took 66.9% of its image, what zstd takes it to, its zeros and the rest of its image gone.
 A dump with a header is never archived to `7Z` or `ZIP` from its ORE either.
+
+### Playing
+
+The Vita3K libretro core built with ORE plays a game card's ORE, installed or run without installing it: see [Playing OREs](ore.md#playing-ores).
+A game the ORE keeps decrypted runs as it is, with no key; one kept as the card holds it is decrypted by Vita3K, which needs a PSV or VCI dump's header for it, so a BlackFin dump's ORE does not play.
 
 ## PlayStation Network
 

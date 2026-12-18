@@ -1,6 +1,7 @@
 //! A Wii U title's own files through the C ABI: a disc's game partition and
 //! an eShop title list and read as the title's decrypted tree, which an
-//! emulator mounts as an unpacked title, with no key.
+//! emulator mounts as an unpacked title, with no key. A PS Vita game card's
+//! files list and read alike.
 
 use std::ffi::{CStr, CString};
 use std::path::Path;
@@ -176,5 +177,45 @@ fn what_is_no_wii_u_title_has_no_tree() {
         SmeltErr::SmeltOk
     );
     assert_eq!(count, 0);
+    unsafe { smelt_close(ingot) };
+}
+
+#[test]
+fn a_vita_card_lists_and_reads_its_game_partition_s_files() {
+    use test_support::vita;
+
+    let title = format!("app/{}", vita::TITLE_ID);
+    let files = vec![
+        (format!("{title}/eboot.bin"), vec![7u8; 70000]),
+        (format!("{title}/sce_sys/param.sfo"), b"\0PSF".to_vec()),
+        (format!("{title}/sce_pfs/files.db"), vec![1u8; 2048]),
+        (format!("license/{title}/0123.rif"), vec![2u8; 512]),
+    ];
+    let mut dump = vita::vci(&[], 0)[..vita::SECTOR].to_vec();
+    dump.extend(vita::game_card(&files).img);
+    let dir = TempDir::new().unwrap();
+    let vci = dir.path().join("Game.vci");
+    std::fs::write(&vci, &dump).unwrap();
+    let ore = dir.path().join("Game.ore");
+    ore_rs::compress(&vci, &ore, &Options::default(), &[], &mut |_| {}).unwrap();
+
+    // written without keys: as the card holds it, sce_pfs and all
+    let ingot = open(&ore);
+    let (got, dirs) = through_smelt(ingot);
+    let mut expected = files.clone();
+    expected.sort();
+    assert!(got == expected);
+    assert_eq!(
+        dirs,
+        [
+            "app".to_string(),
+            title.clone(),
+            format!("{title}/sce_sys"),
+            format!("{title}/sce_pfs"),
+            "license".to_string(),
+            "license/app".to_string(),
+            format!("license/{title}"),
+        ]
+    );
     unsafe { smelt_close(ingot) };
 }

@@ -161,8 +161,9 @@ struct Table {
 pub struct Pfs {
     key: Key,
     tables: Vec<Table>,
-    /// The paths of the files it leaves plain, from the title's folder.
-    plain: Vec<String>,
+    /// The paths of the files it lists, from the title's folder, and
+    /// whether it leaves each plain.
+    files: Vec<(String, bool)>,
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> Result<u32> {
@@ -227,7 +228,7 @@ impl Pfs {
         Ok(Some(Self {
             key,
             tables,
-            plain: plain_files(files_db)?,
+            files: listed_files(files_db)?,
         }))
     }
 
@@ -235,11 +236,21 @@ impl Pfs {
         self.key
     }
 
+    /// Whether the PFS leaves the file at `path` in the title's folder plain:
+    /// flagged so, or not listed at all, as the package files beside it in
+    /// `sce_sys/package` on a card.
+    pub fn is_plain(&self, path: &str) -> bool {
+        self.files
+            .iter()
+            .find(|(listed, _)| listed == path)
+            .is_none_or(|&(_, plain)| plain)
+    }
+
     /// The mask of the file at `path` in the title's folder, of `size`
     /// bytes and its first sector `first`, or `None` if the PFS leaves it
     /// plain or no table's ICV matches it.
     pub fn mask(&self, path: &str, size: u64, first: &[u8]) -> Option<[u8; 16]> {
-        if self.plain.iter().any(|plain| plain == path) {
+        if self.is_plain(path) {
             return None;
         }
         self.tables
@@ -252,12 +263,12 @@ impl Pfs {
     }
 }
 
-/// The files `files.db` says are left plain, by their paths from the
-/// title's folder. Its pages after the first each list up to 9 entries:
+/// The files `files.db` lists, by their paths from the title's folder, and
+/// whether it says each is left plain. Its pages after the first each list up to 9 entries:
 /// their parent directory's index and name, 72 bytes each, then each one's
 /// index, type and size, 16 bytes each. Directories and files are indexed
 /// apart, the root being directory 0.
-fn plain_files(files_db: &[u8]) -> Result<Vec<String>> {
+fn listed_files(files_db: &[u8]) -> Result<Vec<(String, bool)>> {
     const DIRECTORY: u32 = 0x8000;
     const PLAIN: u32 = 0x4000;
     let page = u32_at(files_db, 0x10)? as usize;
@@ -265,7 +276,7 @@ fn plain_files(files_db: &[u8]) -> Result<Vec<String>> {
         return Err(Error::Corrupt("a files.db of tiny pages".into()));
     }
     let mut directories = HashMap::new();
-    let mut plain = Vec::new();
+    let mut files = Vec::new();
     for at in (page..files_db.len().saturating_sub(page - 1)).step_by(page) {
         let block = &files_db[at..at + page];
         for i in 0..(u32_at(block, 8)? as usize).min(9) {
@@ -279,20 +290,20 @@ fn plain_files(files_db: &[u8]) -> Result<Vec<String>> {
             let (index, kind) = (u32_at(block, info)?, u32_at(block, info + 4)? & 0xFFFF);
             if kind & DIRECTORY != 0 {
                 directories.insert(index, (parent, name));
-            } else if kind & PLAIN != 0 {
-                plain.push((parent, name));
+            } else {
+                files.push((parent, name, kind & PLAIN != 0));
             }
         }
     }
-    plain
+    files
         .into_iter()
-        .map(|(mut parent, name)| {
+        .map(|(mut parent, name, plain)| {
             let mut parts = vec![name];
             // a directory's chain ends at the root, unless it loops
             for _ in 0..=directories.len() {
                 if parent == 0 {
                     parts.reverse();
-                    return Ok(parts.join("/"));
+                    return Ok((parts.join("/"), plain));
                 }
                 let (up, name) = directories
                     .get(&parent)
@@ -461,8 +472,10 @@ mod tests {
     }
 
     /// A card's game PFS-encrypted under made-up keys, as a VCI dump, and
-    /// its files as they are decrypted, by their paths in the title.
-    fn encrypted_card(keys: &VitaKeys) -> (Vec<u8>, Vec<(&'static str, Vec<u8>)>) {
+    /// its files as they are decrypted, by their paths in the title, a
+    /// package file the PFS does not list among them; with `stray`, a file
+    /// it lists that no table matches besides.
+    fn encrypted_card(keys: &VitaKeys, stray: bool) -> (Vec<u8>, Vec<(&'static str, Vec<u8>)>) {
         use crate::vita_pfs::encrypt;
         use test_support::vita;
 
@@ -521,13 +534,16 @@ mod tests {
         files_db[0x0C..0x10].copy_from_slice(&1u32.to_le_bytes());
         files_db[0x10..0x14].copy_from_slice(&0x400u32.to_le_bytes());
         files_db[0x1C..0x20].copy_from_slice(&files_salt.to_le_bytes());
-        let entries = [
+        let mut entries = vec![
             (0u32, "sce_sys", 1u32, 0x8006u32, 0u32),
             (0, "eboot.bin", 1, 6, 40000),
             (0, "data.bin", 2, 6, 70001),
             (0, "tiny.bin", 3, 6, 5),
             (1, "param.sfo", 4, 0x4006, 300),
         ];
+        if stray {
+            entries.push((0, "stray.bin", 5, 6, 1000));
+        }
         let block = &mut files_db[0x400..];
         block[8..12].copy_from_slice(&(entries.len() as u32).to_le_bytes());
         for (i, (parent, name, index, kind, size)) in entries.into_iter().enumerate() {
@@ -541,19 +557,27 @@ mod tests {
         files.push((format!("{title}/sce_pfs/files.db"), files_db));
         files.push((format!("{title}/sce_pfs/unicv.db"), unicv));
         files.push((format!("license/{title}/0123.rif"), rif));
+        if stray {
+            files.push((format!("{title}/stray.bin"), noise(5, 1000)));
+        }
+        let mut plain = plain;
+        let package = ("sce_sys/package/body.bin", noise(6, 2000));
+        files.push((format!("{title}/{}", package.0), package.1.clone()));
+        plain.push(package);
         let mut dump = header[..512].to_vec();
         dump.extend(vita::game_card(&files).img);
         (dump, plain)
     }
 
-    #[test]
-    fn a_card_s_game_is_stored_decrypted_and_comes_back() {
-        use std::sync::Arc;
+    /// Whether `encrypted_card` holds the file at `path` plain: the PFS
+    /// leaves param.sfo so, and does not list the package file.
+    fn stored_plain(path: &str) -> bool {
+        path.ends_with("param.sfo") || path.contains("sce_sys/package/")
+    }
 
-        use crate::format::DecryptPolicy;
-        use crate::{Options, Reader};
-
-        let keys = VitaKeys::parse(
+    /// Made-up keys, each of its length.
+    fn made_up_keys() -> VitaKeys {
+        VitaKeys::parse(
             &NAMES
                 .iter()
                 .enumerate()
@@ -563,8 +587,18 @@ mod tests {
                 })
                 .collect::<String>(),
         )
-        .unwrap();
-        let (dump, plain) = encrypted_card(&keys);
+        .unwrap()
+    }
+
+    #[test]
+    fn a_card_s_game_is_stored_decrypted_and_comes_back() {
+        use std::sync::Arc;
+
+        use crate::format::DecryptPolicy;
+        use crate::{Options, Reader};
+
+        let keys = made_up_keys();
+        let (dump, plain) = encrypted_card(&keys, false);
         let dir = tempfile::TempDir::new().unwrap();
         let input = dir.path().join("card.vci");
         std::fs::write(&input, &dump).unwrap();
@@ -599,9 +633,101 @@ mod tests {
             reader.read_at(0, &mut all).unwrap();
             for (path, bytes) in &plain {
                 let found = all.windows(bytes.len()).any(|window| window == bytes);
-                let plain = path.ends_with("param.sfo");
-                assert_eq!(found, with_keys || plain, "{path}, with keys: {with_keys}");
+                assert_eq!(
+                    found,
+                    with_keys || stored_plain(path),
+                    "{path}, with keys: {with_keys}"
+                );
             }
+        }
+    }
+
+    #[test]
+    fn a_game_one_file_of_which_cannot_be_decrypted_is_stored_as_the_card_holds_it() {
+        use std::sync::Arc;
+
+        use crate::{Options, Reader};
+
+        let keys = made_up_keys();
+        let (dump, plain) = encrypted_card(&keys, true);
+        let dir = tempfile::TempDir::new().unwrap();
+        let input = dir.path().join("card.vci");
+        std::fs::write(&input, &dump).unwrap();
+        let ore = dir.path().join("card.ore");
+        let options = Options {
+            vita_keys: Some(Arc::new(keys)),
+            ..Options::default()
+        };
+        crate::compress(&input, &ore, &options, &[], &mut |_| {}).unwrap();
+
+        // none of it decrypted, not even the files that could be
+        let mut reader = Reader::open(&ore).unwrap();
+        assert_eq!(reader.decrypt_policy(), None);
+        reader.set_decrypted(true);
+        let mut all = vec![0; dump.len()];
+        reader.read_at(0, &mut all).unwrap();
+        assert!(all == dump);
+        for (path, bytes) in &plain {
+            let found = all.windows(bytes.len()).any(|window| window == bytes);
+            assert_eq!(found, stored_plain(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_card_s_tree_is_its_game_decrypted_with_keys_and_as_the_card_holds_it_without() {
+        use std::sync::Arc;
+
+        use crate::{Options, Reader};
+        use test_support::vita;
+
+        let keys = made_up_keys();
+        let (dump, plain) = encrypted_card(&keys, false);
+        let title = format!("app/{}", vita::TITLE_ID);
+        let dir = tempfile::TempDir::new().unwrap();
+        let input = dir.path().join("card.vci");
+        std::fs::write(&input, &dump).unwrap();
+        for with_keys in [true, false] {
+            let ore = dir.path().join(format!("{with_keys}.ore"));
+            let options = Options {
+                vita_keys: with_keys.then(|| Arc::new(keys.clone())),
+                ..Options::default()
+            };
+            crate::compress(&input, &ore, &options, &[], &mut |_| {}).unwrap();
+            let mut reader = Reader::open(&ore).unwrap();
+            let tree = reader.tree().unwrap();
+            let paths: Vec<&str> = tree.iter().map(|entry| entry.path.as_str()).collect();
+            // a directory before what it holds
+            for (i, entry) in tree.iter().enumerate() {
+                if let Some((parent, _)) = entry.path.rsplit_once('/') {
+                    let at = paths.iter().position(|path| *path == parent).unwrap();
+                    assert!(at < i && tree[at].dir, "{}", entry.path);
+                }
+            }
+            assert!(paths.contains(&format!("license/{title}/0123.rif").as_str()));
+            assert_eq!(
+                paths.contains(&format!("{title}/sce_pfs/files.db").as_str()),
+                !with_keys
+            );
+            for (path, bytes) in &plain {
+                let path = format!("{title}/{path}");
+                let entry = tree.iter().find(|entry| entry.path == path).unwrap();
+                assert_eq!(entry.size, bytes.len() as u64);
+                let mut read = vec![0; bytes.len()];
+                reader.read_tree(entry, 0, &mut read).unwrap();
+                // decrypted with keys; without, as the card holds it
+                let decrypted = read == *bytes;
+                assert_eq!(decrypted, with_keys || stored_plain(&path), "{path}");
+                // a read from within agrees with the whole
+                if bytes.len() > 10 {
+                    let mut tail = vec![0; bytes.len() - 10];
+                    reader.read_tree(entry, 10, &mut tail).unwrap();
+                    assert_eq!(tail, read[10..]);
+                }
+            }
+            // the reader reads as it did
+            let mut head = vec![0; 1024];
+            reader.read_at(0, &mut head).unwrap();
+            assert_eq!(head, dump[..1024]);
         }
     }
 }

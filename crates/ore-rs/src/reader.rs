@@ -1093,6 +1093,16 @@ impl Reader {
         self.decrypted = decrypted;
     }
 
+    /// Whether the reader reads decrypted: [`Self::set_decrypted`].
+    pub(crate) fn decrypted(&self) -> bool {
+        self.decrypted
+    }
+
+    /// Whether any area is of `kind`.
+    pub(crate) fn has_area_kind(&self, kind: AreaKind) -> bool {
+        self.areas.iter().any(|area| area.kind == kind)
+    }
+
     /// The id of the store a thin ORE's chunks lie in.
     pub fn store_uuid(&self) -> Option<[u8; 16]> {
         let store = self.meta.store.as_ref()?;

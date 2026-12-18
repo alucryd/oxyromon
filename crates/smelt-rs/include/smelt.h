@@ -449,12 +449,20 @@ enum smelt_err smelt_file_at(const struct smelt_ingot *ingot,
 enum smelt_err smelt_ticket(const struct smelt_ingot *ingot, uint8_t *buf, size_t *len);
 
 /**
- * A Wii U title's own files and directories, decrypted, as an emulator
- * mounts an unpacked title: `code`, `content` and `meta` and what they
- * hold, from the contents of an eShop title, or a disc's game partition,
- * that the ORE stores decrypted, so reading them needs no key. 0 for what
- * is no Wii U title, and for a title written without its ticket, which an
- * emulator reads from the byte view with its own keys instead.
+ * The files and directories an emulator mounts, read with no key:
+ *
+ * - A Wii U title's own, decrypted, as an emulator mounts an unpacked
+ *   title: `code`, `content` and `meta` and what they hold, from the
+ *   contents of an eShop title, or a disc's game partition, that the ORE
+ *   stores decrypted. None for a title written without its ticket, which
+ *   an emulator reads from the byte view with its own keys instead.
+ * - A PS Vita game card's, its game partition's: `app/<title ID>/`, the
+ *   game, and `license/`. A game the ORE stores decrypted reads decrypted,
+ *   without its PFS metadata, `sce_pfs`, as a decrypted game's folder; one
+ *   stored as the card holds it reads so, `sce_pfs` and all, for an
+ *   emulator to decrypt with the license it makes from the card's.
+ *
+ * 0 for anything else.
  *
  * # Safety
  *
@@ -464,7 +472,7 @@ enum smelt_err smelt_tree_count(const struct smelt_ingot *ingot, size_t *out);
 
 /**
  * The `i`th entry of the tree, from 0, a directory before what it holds:
- * its path from the title's root, `/`-separated, NUL-terminated, into
+ * its path from the tree's root, `/`-separated, NUL-terminated, into
  * `name`, as `code/app.xml`; its size in bytes into `*size`, 0 for a
  * directory; and into `*is_dir`, 1 for a directory, 0 for a file.
  * SMELT_ERR_RANGE past the last. `*size` and `*is_dir` are written even
