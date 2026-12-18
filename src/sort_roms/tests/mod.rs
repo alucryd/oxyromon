@@ -31,6 +31,7 @@ mod test_sort_by_name;
 mod test_sort_custom_extension;
 mod test_sort_games_by_weight;
 mod test_sort_move_failure_keeps_committed_moves;
+mod test_sort_moves_patches_with_their_extension;
 mod test_sort_two_romfiles_onto_one_path;
 mod test_title;
 mod test_trim_categories;

@@ -2201,6 +2201,28 @@ pub async fn find_roms_with_romfile_by_size_and_sha1_and_system_id(
     .expect("Error while finding roms with romfile")
 }
 
+/// The ROMs of any system with this SHA-1 whose file is in the collection:
+/// an alloy's inputs, named by their SHA-1 alone.
+pub async fn find_roms_with_romfile_by_sha1(
+    connection: &mut SqliteConnection,
+    sha1: &str,
+) -> Vec<Rom> {
+    sqlx::query_as!(
+        Rom,
+        "
+        SELECT *
+        FROM roms
+        WHERE romfile_id IS NOT NULL
+        AND sha1 = ?
+        ORDER BY name
+        ",
+        sha1,
+    )
+    .fetch_all(connection)
+    .await
+    .expect("Error while finding roms with romfile")
+}
+
 pub async fn find_roms_without_romfile_by_size_and_sha1(
     connection: &mut SqliteConnection,
     size: u64,

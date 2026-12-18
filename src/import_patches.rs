@@ -1,3 +1,4 @@
+use super::alloy::*;
 use super::common::*;
 use super::database::*;
 use super::mimetype::*;
@@ -18,6 +19,7 @@ use strum::{Display, EnumString};
 #[derive(Clone, Copy, Display, EnumString, PartialEq, Eq)]
 #[strum(serialize_all = "lowercase")]
 pub enum PatchType {
+    Alloy,
     Bps,
     Ips,
     Xdelta,
@@ -25,10 +27,10 @@ pub enum PatchType {
 
 pub fn subcommand() -> Command {
     Command::new("import-patches")
-        .about("Import patch files into oxyromon")
+        .about("Import patch files and alloy recipes into oxyromon")
         .arg(
             Arg::new("PATCHES")
-                .help("Set the patch files to import")
+                .help("Set the patch files or alloy recipes to import")
                 .required(true)
                 .num_args(1..)
                 .index(1)
@@ -93,6 +95,11 @@ pub async fn main(
 }
 
 pub async fn parse_patch<P: AsRef<Path>>(path: &P) -> Result<Option<PatchType>> {
+    // TOML has no magic bytes to find it by; a stored recipe is numbered
+    // after the base's other patches, as .toml1
+    if is_recipe(path.as_ref()) {
+        return Ok(Some(PatchType::Alloy));
+    }
     let mimetype = get_mimetype(path).await?;
     Ok(match mimetype {
         Some(mimetype) => PatchType::from_str(mimetype.extension()).ok(),
@@ -109,6 +116,9 @@ pub async fn import_patch<P: AsRef<Path>>(
     force: bool,
     rom_id: Option<i64>,
 ) -> Result<()> {
+    if *patch_format == PatchType::Alloy {
+        return import_alloy(connection, progress_bar, patch_path, name, force, rom_id).await;
+    }
     // When the target ROM is known it is used directly; otherwise the
     // interactive prompts pick it.
     match rom_id {
@@ -126,6 +136,7 @@ pub async fn import_patch<P: AsRef<Path>>(
                 &rom,
             )
             .await
+            .map(|_| ())
         }
         None => {
             let system = prompt_for_system(connection, None).await?;
@@ -155,8 +166,79 @@ pub async fn import_patch<P: AsRef<Path>>(
                 rom,
             )
             .await
+            .map(|_| ())
         }
     }
+}
+
+/// An alloy recipe, a patch of its first input's ROM, which it names, and
+/// its output, a custom game of that ROM's system, built when it has no file
+/// yet or its file is gone. `rom_id`, when given, must be that ROM. A recipe
+/// skipped, as another under its name, leaves the output be.
+async fn import_alloy<P: AsRef<Path>>(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    patch_path: &P,
+    name: bool,
+    force: bool,
+    rom_id: Option<i64>,
+) -> Result<()> {
+    let recipe = open_recipe(patch_path.as_ref())?;
+    let inputs = find_inputs(connection, &recipe).await?;
+    let base = &inputs[0];
+    if let Some(rom_id) = rom_id {
+        let rom = find_rom_by_id_opt(connection, rom_id)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("ROM with id {} not found", rom_id))?;
+        if rom.sha1 != base.sha1 {
+            anyhow::bail!(
+                "Recipe \"{}\" is built on \"{}\", not \"{}\"",
+                recipe.name,
+                base.name,
+                rom.name
+            );
+        }
+    }
+    // the output follows the recipe the collection keeps, never another
+    if !do_import_patch(
+        connection,
+        progress_bar,
+        patch_path,
+        &PatchType::Alloy,
+        name,
+        force,
+        base,
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let game = find_game_by_id(connection, base.game_id).await;
+    let system = find_system_by_id(connection, game.system_id).await;
+    let output = create_output(connection, progress_bar, &recipe, base, &system).await?;
+    if let Some(romfile_id) = output.romfile_id {
+        let romfile = find_romfile_by_id(connection, romfile_id)
+            .await
+            .as_common(connection)
+            .await?;
+        if romfile.path.is_file() {
+            print_skip(
+                progress_bar,
+                &format!("\"{}\" is already built", recipe.name),
+            );
+            return Ok(());
+        }
+        // its file is gone: unlinked, and built again
+        print_warning(
+            progress_bar,
+            &format!(
+                "\"{}\" is missing, building it again",
+                romfile.path.display()
+            ),
+        );
+        delete_romfile_by_id(connection, romfile_id).await;
+    }
+    build(connection, progress_bar, &recipe, &inputs, &output, &system).await
 }
 
 async fn do_import_patch<P: AsRef<Path>>(
@@ -167,13 +249,13 @@ async fn do_import_patch<P: AsRef<Path>>(
     name: bool,
     force: bool,
     rom: &Rom,
-) -> Result<()> {
+) -> Result<bool> {
     let patch_name = match name {
         true => match editor("Please enter a name for the patch")? {
             Some(name) => name,
             None => {
                 print_skip(progress_bar, "Skipping patch");
-                return Ok(());
+                return Ok(false);
             }
         },
         // the patch name is stored in the database as text: a lossy
@@ -192,6 +274,7 @@ async fn do_import_patch<P: AsRef<Path>>(
     };
 
     let mut extension = match patch_format {
+        PatchType::Alloy => TOML_EXTENSION,
         PatchType::Bps => BPS_EXTENSION,
         PatchType::Ips => IPS_EXTENSION,
         PatchType::Xdelta => XDELTA_EXTENSION,
@@ -224,6 +307,15 @@ async fn do_import_patch<P: AsRef<Path>>(
                 .await?;
         } else {
             print_skip(progress_bar, "Name already exists, skipping patch");
+            // the patch kept is this one when their bytes are the same
+            let kept = find_romfile_by_id(connection, patch.romfile_id)
+                .await
+                .as_common(connection)
+                .await?;
+            return Ok(matches!(
+                (std::fs::read(&kept.path), std::fs::read(patch_path)),
+                (Ok(kept), Ok(new)) if kept == new
+            ));
         }
     } else {
         let mut transaction = begin_transaction(connection).await;
@@ -248,7 +340,7 @@ async fn do_import_patch<P: AsRef<Path>>(
         commit_transaction(transaction).await;
     }
 
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

@@ -20,7 +20,7 @@ use indicatif::{HumanBytes, ProgressBar};
 use ore_rs::{Codec, Options, Profile, Reader, StoreBatch, StoreOptions};
 use sqlx::SqliteConnection;
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -1641,6 +1641,22 @@ fn load_wii_keys() -> Result<Vec<ore_rs::Key>> {
     ore_rs::load_keys(&path).with_context(|| format!("Failed to read \"{}\"", path.display()))
 }
 
+/// An ORE's whole disc as a stream, its positions the disc's own, and its
+/// size: an alloy's input, read in place.
+pub fn disc_stream(path: &Path) -> Result<(impl Read + Seek + Send + 'static, u64)> {
+    let reader =
+        Reader::open(path).with_context(|| format!("Failed to open \"{}\"", path.display()))?;
+    let end = reader.size();
+    Ok((
+        DiscReader {
+            reader,
+            offset: 0,
+            end,
+        },
+        end,
+    ))
+}
+
 /// An ORE's disc as a stream, from `offset` to `end`, for hashing.
 struct DiscReader {
     reader: Reader,
@@ -1656,6 +1672,18 @@ impl Read for DiscReader {
             .map_err(std::io::Error::other)?;
         self.offset += len as u64;
         Ok(len)
+    }
+}
+
+impl Seek for DiscReader {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        let offset = match pos {
+            SeekFrom::Start(offset) => Some(offset),
+            SeekFrom::End(delta) => self.end.checked_add_signed(delta),
+            SeekFrom::Current(delta) => self.offset.checked_add_signed(delta),
+        };
+        self.offset = offset.ok_or_else(|| std::io::Error::other("seek before the disc"))?;
+        Ok(self.offset)
     }
 }
 

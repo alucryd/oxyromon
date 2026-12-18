@@ -1192,7 +1192,7 @@ async fn sort_game<'a>(
             let patches = find_patches_by_rom_id(connection, rom.id).await;
             for patch in patches {
                 let patch_romfile = romfiles_by_id.get(&patch.romfile_id).unwrap();
-                let patch_extension = Path::new(&romfile.path)
+                let patch_extension = Path::new(&patch_romfile.path)
                     .extension()
                     .unwrap()
                     .to_str()

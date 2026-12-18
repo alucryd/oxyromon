@@ -2,6 +2,7 @@
 // wrap it, mirroring the documented As*(parse)/To*(convert) naming convention
 #![allow(clippy::wrong_self_convention)]
 
+mod alloy;
 mod archive;
 mod benchmark;
 mod chd;
