@@ -1,4 +1,4 @@
-//! OXYD known answers, composition, and conversion against the original
+//! FLUX known answers, composition, and conversion against the original
 //! patch tools' fixtures.
 use alloy::{Error, Extent, Layout, Recipe, Sources};
 use sha1::{Digest, Sha1};
@@ -6,7 +6,7 @@ use std::io::Cursor;
 use std::path::Path;
 
 fn header(source: &[u8], target: &[u8]) -> Vec<u8> {
-    let mut bytes = b"OXYD\x01\0\0\0".to_vec();
+    let mut bytes = b"FLUX\x01\0\0\0".to_vec();
     for data in [source, target] {
         bytes.extend((data.len() as u64).to_le_bytes());
         bytes.extend(Sha1::digest(data));
@@ -152,7 +152,7 @@ fn flips_and_xdelta3_fixtures_convert_and_compile() {
             .join(tool)
             .join("tests/data");
         let tmp = tempfile::tempdir().unwrap();
-        let delta = tmp.path().join("patch.delta");
+        let delta = tmp.path().join("patch.flux");
         let patch = data.join(name);
         let source = data.join("source.bin");
         let mut progress = 0;
@@ -162,7 +162,7 @@ fn flips_and_xdelta3_fixtures_convert_and_compile() {
         let (layout, target) = run(
             tmp.path(),
             &std::fs::read(source).unwrap(),
-            "[[ops]]\nimage = \"patch.delta\"",
+            "[[ops]]\nimage = \"patch.flux\"",
         )
         .unwrap();
         assert!(
@@ -192,9 +192,9 @@ fn overlapping_ips_records_runs_and_truncation_use_last_write() {
         b"PATCH\0\0\x03\0\x04WXYZ\0\0\x01\0\0\0\x04!\0\0\x08\0\x03ABCEOF\0\0\x09",
     )
     .unwrap();
-    let delta = dir.join("test.delta");
+    let delta = dir.join("test.flux");
     alloy::convert::convert(&source, &patch, &delta, dir, &mut |_| {}).unwrap();
-    let (_, bytes) = run(dir, b"abcdefghi", "[[ops]]\nimage = \"test.delta\"").unwrap();
+    let (_, bytes) = run(dir, b"abcdefghi", "[[ops]]\nimage = \"test.flux\"").unwrap();
     assert_eq!(bytes, b"a!!!!YZhA");
 }
 
@@ -322,7 +322,7 @@ fn cli_converts_a_patch_then_compiles_the_image_recipe() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     let recipe = dir.join("translated.toml");
-    std::fs::write(&recipe,format!("version=1\nname=\"test\"\nplatform=\"bin\"\n[[inputs]]\nsha1=\"{sha}\"\n[[ops]]\nimage=\"patch.delta\"")).unwrap();
+    std::fs::write(&recipe,format!("version=1\nname=\"test\"\nplatform=\"bin\"\n[[inputs]]\nsha1=\"{sha}\"\n[[ops]]\nimage=\"patch.flux\"")).unwrap();
     let second = Command::new(binary)
         .arg("-s")
         .arg(source)

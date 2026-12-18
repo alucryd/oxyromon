@@ -23,9 +23,7 @@ fn cli() -> Command {
         ))
         .arg(
             Arg::new("INPUTS")
-                .help(
-                    "TOML recipes to compile or BPS, IPS and xdelta3 patches to convert to .delta",
-                )
+                .help("TOML recipes to compile or BPS, IPS and xdelta3 patches to convert to .flux")
                 .required(true)
                 .num_args(1..)
                 .value_parser(value_parser!(PathBuf)),
@@ -107,7 +105,7 @@ fn compile(
             return Err("patch conversion needs exactly one source".into());
         };
         let dir = ui::output_dir(path, matches)?;
-        let output = outputs.claim(ui::output_path(&dir, path, "delta"))?;
+        let output = outputs.claim(ui::output_path(&dir, path, alloy::delta::EXTENSION))?;
         if lands_on_source(&output, &sources).is_some() {
             return Err("would overwrite the source".into());
         }

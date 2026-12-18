@@ -42,7 +42,7 @@ The standalone [alloyrs CLI](https://github.com/alucryd/oxyromon/tree/develop/cr
 
 ## Patching an image or file with alloyrs
 
-Use the standalone `alloyrs` command for recipes that carry deltas.
+Use the standalone `alloyrs` command for recipes that carry FLUX deltas (`.flux`).
 For a recipe named `Translation.toml`, convert a BPS, IPS or xdelta3 patch
 into the adjacent `Translation/` folder. Give `-s` the exact file the patch
 was made for.
@@ -56,18 +56,18 @@ Reference the generated files in the recipe.
 
 ```toml
 [[ops]]
-image = "fix.delta"
+image = "fix.flux"
 
 [[ops]]
 delta = "romfs/script.bin"
-file = "text.delta"
+file = "text.flux"
 ```
 
 `image` patches the entire first input. All image patches run in order before
 any file operations, wherever they appear in the recipe. A recipe with only
 image patches writes the patched bytes directly.
 `delta` patches the file left by the preceding operations. Here, `script.bin`
-must match the script in the image after applying `fix.delta`.
+must match the script in the image after applying `fix.flux`.
 Each delta checks the size and SHA-1 of both its source and its result.
 
 Build the recipe with `alloyrs -s Game.3ds Translation.toml`.

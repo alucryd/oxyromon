@@ -34,7 +34,7 @@ async fn test() {
     assert!(
         children[0]
             .path
-            .ends_with("1G1R/Test Game (USA, Europe).delta")
+            .ends_with("1G1R/Test Game (USA, Europe).flux")
     );
     assert!(env.rom_directory.join(&children[0].path).is_file());
     assert!(find_orphan_romfiles(&mut env.connection).await.is_empty());

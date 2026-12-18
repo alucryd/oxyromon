@@ -1,5 +1,5 @@
 //! Optional authoring tools. Only conversion needs the original patch
-//! decoders. Reading a recipe uses the standalone OXYD reader in `delta`.
+//! decoders. Reading a recipe uses the standalone FLUX reader in `delta`.
 
 use crate::delta::{
     encode::{self, Origin, Plan},

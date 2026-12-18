@@ -41,7 +41,7 @@ sha1 = "..."               # what alloyrs printed, for others to check
 The other ops are `replace` and `add`, of a payload `file`, and `delete`, of a
 file or a folder.
 
-## Deltas
+## FLUX deltas
 
 Convert a BPS, IPS or xdelta3 patch with the exact source it was made for.
 For a recipe named `Translation.toml`, put the output in `Translation/`.
@@ -53,20 +53,20 @@ alloyrs -s script.bin -o Translation text.xdelta
 
 ```toml
 [[ops]]
-image = "fix.delta"
+image = "fix.flux"
 
 [[ops]]
 delta = "romfs/script.bin"
-file = "text.delta"
+file = "text.flux"
 ```
 
 All `image` ops run in order on input 0 before the builder reads its file
 tree. With only `image` ops, the result is the patched image itself. The
 generic `image` builder, version 1, accepts an alphanumeric platform name
 as the output extension. File ops run in recipe order, so `script.bin`
-above must match the file as it appears after applying `fix.delta`.
+above must match the file as it appears after applying `fix.flux`.
 
-The [OXYD format](DELTA.md) stores copies, literals and fills. The library
+The [FLUX format](FLUX.md) stores copies, literals and fills. The library
 can read and generate deltas without default features. The `convert` feature
 enables tracing the original patch decoders and checking the converted
 output byte for byte. The CLI enables it by default.

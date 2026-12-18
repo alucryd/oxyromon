@@ -2,7 +2,7 @@
 
 ## Features
 
-- `image` and `delta` apply OXYD deltas to an image and to individual files as layout extents. Generate deltas from two files, or convert BPS, IPS and xdelta3 patches with `alloyrs` (#504)
+- `image` and `delta` apply FLUX deltas to an image and to individual files as layout extents. Generate deltas from two files, or convert BPS, IPS and xdelta3 patches with `alloyrs` (#504)
 
 - `ctr` 1 supports `take`, `replace`, `add` and `delete` under `exefs/`, using the native `.code` name. It rebuilds a changed ExeFS and its hashes, moves the RomFS and following partitions as needed, and preserves the code compression flag (#503)
 - Added alloy recipes: TOML naming their inputs by SHA-1, and `take`, `replace`, `add` and `delete` ops on the base's file tree, a `take` of a folder laid over the base's as LayeredFS lays it

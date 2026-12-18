@@ -285,7 +285,7 @@ mod tests {
             "[[ops]]\ntake = \"romfs/jp/\"\nfrom = 1\nto = \"romfs/en/\"\n\
              [[ops]]\ntake = \"romfs/a\"\nfrom = 1\n\
              [[ops]]\ndelete = \"romfs/b\"\n\
-             [[ops]]\ndelta = \"romfs/c\"\nfile = \"c.delta\"",
+             [[ops]]\ndelta = \"romfs/c\"\nfile = \"c.flux\"",
         )
         .unwrap();
         assert_eq!(
@@ -306,7 +306,7 @@ mod tests {
                 },
                 Op::Delta {
                     path: "romfs/c".into(),
-                    file: "c.delta".into()
+                    file: "c.flux".into()
                 },
             ]
         );

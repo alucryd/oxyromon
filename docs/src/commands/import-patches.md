@@ -4,9 +4,9 @@ Imports BPS, IPS and XDELTA patches, named after their ROM files following Retro
 RetroArch applies them when it loads the ROM, and [`export-roms --patch`](export-roms.md) writes patched copies for everything else.
 
 When oxyROMon can read the source ROM and apply the patch, it also saves a
-verified [alloy delta](../alloys.md#patching-an-image-or-file-with-alloyrs)
-beside the original patch. For example, `Game.bps` gets `Game.delta`, and a
-following `Game.ips1` gets `Game.delta1` against the result of the BPS.
+verified [FLUX delta](../alloys.md#patching-an-image-or-file-with-alloyrs)
+beside the original patch. For example, `Game.bps` gets `Game.flux`, and a
+following `Game.ips1` gets `Game.flux1` against the result of the BPS.
 The deltas move with the patches when sorting. Export still applies each
 original patch once.
 

@@ -60,14 +60,14 @@ async fn test() {
     assert_eq!(romfiles.len(), 5);
     check_deltas(&env, &patches, &romfiles);
 
-    let first = fs::read(system_directory.join("Test Game (USA, Europe).delta"))
+    let first = fs::read(system_directory.join("Test Game (USA, Europe).flux"))
         .await
         .unwrap();
-    let second = fs::read(system_directory.join("Test Game (USA, Europe).delta1"))
+    let second = fs::read(system_directory.join("Test Game (USA, Europe).flux1"))
         .await
         .unwrap();
     // The second patch consumes the first patch's output.
-    assert_eq!(&first[..4], b"OXYD");
+    assert_eq!(&first[..4], b"FLUX");
     assert_eq!(&first[36..64], &second[8..36]);
     assert_ne!(&first[8..36], &second[8..36]);
     let patch = patches.first().unwrap();

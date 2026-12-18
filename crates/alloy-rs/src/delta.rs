@@ -1,4 +1,4 @@
-//! OXYD version 1. A delta names its source and target by size and SHA-1.
+//! FLUX version 1. A delta names its source and target by size and SHA-1.
 //! Its copies are sliced out of the source layout, so even a chain of
 //! patches still points at the original inputs and payloads.
 
@@ -9,7 +9,10 @@ use crate::{Error, Extent, Layout, Op, Recipe, Result, Sources};
 use sha1::{Digest, Sha1};
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 
-pub(crate) const MAGIC: &[u8; 8] = b"OXYD\x01\0\0\0";
+/// File extension for a FLUX delta, without the leading dot.
+pub const EXTENSION: &str = "flux";
+
+pub(crate) const MAGIC: &[u8; 8] = b"FLUX\x01\0\0\0";
 pub(crate) const COPY: u8 = 0;
 pub(crate) const LITERAL: u8 = 1;
 pub(crate) const FILL: u8 = 2;
@@ -120,7 +123,7 @@ fn apply_checked(
     let size = payload.metadata()?.len();
     let mut r = BufReader::new(payload);
     if &bytes::<8>(&mut r)? != MAGIC {
-        return Err(corrupt("expected OXYD version 1"));
+        return Err(corrupt("expected FLUX version 1"));
     }
     let source_len = u64::from_le_bytes(bytes(&mut r)?);
     let source_sha = bytes::<20>(&mut r)?;

@@ -12,6 +12,7 @@ use crate::{
     wux::disc_to_wud,
     xso::AsXso,
 };
+use alloy::delta::EXTENSION as FLUX_EXTENSION;
 use anyhow::bail;
 
 async fn source(
@@ -93,7 +94,7 @@ async fn convert(
     let (source, patch, scratch) = (source.to_owned(), patch.to_owned(), scratch.to_owned());
     let length = patch.metadata()?.len();
     run_blocking(bar, length, move |progress| {
-        let delta = scratch.join("converted.delta");
+        let delta = scratch.join("converted.flux");
         let target = alloy::convert::convert(&source, &patch, &delta, &scratch, progress)?;
         Ok::<_, alloy::Error>((delta, target))
     })
@@ -119,9 +120,9 @@ async fn store(
     system_id: i64,
 ) -> Result<()> {
     let extension = if patch.index == 0 {
-        "delta".to_owned()
+        FLUX_EXTENSION.to_owned()
     } else {
-        format!("delta{}", patch.index)
+        format!("{FLUX_EXTENSION}{}", patch.index)
     };
     let path = parent.path.with_extension(extension);
     let child = companion(connection, patch).await;

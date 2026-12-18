@@ -1,6 +1,6 @@
-# OXYD version 1
+# FLUX version 1
 
-A `.delta` describes a target as a sequence of ranges of one source, literal
+A FLUX delta (`.flux`) describes a target as a sequence of ranges of one source, literal
 bytes and repeated bytes. The same format patches a single file or a whole
 image. All integers are unsigned and little-endian. Offsets and lengths
 count bytes from zero. SHA-1 values are the raw 20 bytes of the digest.
@@ -9,7 +9,7 @@ count bytes from zero. SHA-1 values are the raw 20 bytes of the digest.
 
 | Offset | Bytes | Field |
 | ---: | ---: | --- |
-| 0 | 4 | ASCII `OXYD` |
+| 0 | 4 | ASCII `FLUX` |
 | 4 | 1 | Version, 1 |
 | 5 | 3 | Reserved, all zero |
 | 8 | 8 | Source size |

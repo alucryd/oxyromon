@@ -27,7 +27,7 @@ async fn retry_when_the_source_arrives_and_protect_unmanaged_files() {
 
     let input = env.fixture("Test Game (USA, Europe).rom").await;
     env.import_roms(&[&input]).await;
-    let path = original.with_extension("delta");
+    let path = original.with_extension("flux");
     std::fs::write(&path, b"mine").unwrap();
     env.run(&args).await.unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"mine");
