@@ -52,7 +52,23 @@ edit to an old one, so a recipe's `[output]` holds.
 
 | Platform | Builder | Builds |
 | --- | --- | --- |
-| `3ds` | `ctr` 1 | decrypted cards: the game partition's RomFS, its IVFC levels and the NCCH's sizes and hash; its ExeFS, the other partitions and the signatures stay as they are |
+| `3ds` | `ctr` 1 | decrypted cards with the game partition's RomFS and ExeFS, their hashes and the NCCH offsets and sizes. The other partitions and signatures keep their original bytes |
+
+Use the names on the card under `exefs/`, including the dot in `exefs/.code`.
+For example, to replace the executable with a payload named `code.bin`, use this op.
+
+```toml
+[[ops]]
+replace = "exefs/.code"
+file = "code.bin"
+```
+
+The builder copies the supplied bytes directly. If the base card marks its
+code as compressed, supply compressed code. The flag stays as it was.
+ExeFS holds at most ten files, each with a name of one to eight printable
+ASCII bytes, with no subfolders. When its files change, the builder writes
+them in name order on 512-byte boundaries and moves the RomFS as needed.
+Otherwise it copies the original ExeFS intact.
 
 `ctr` 1 lays a RomFS out as Nintendo's tools do: a recipe without ops gives
 back the retail cards it was tried on byte for byte.

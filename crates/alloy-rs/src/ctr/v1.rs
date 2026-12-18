@@ -3,8 +3,9 @@
 //! beside it, never an edit here. Until then it may still change, and the
 //! recipes pinned to it with it.
 //!
-//! It changes the game partition's RomFS only, and keeps everything before
-//! it as the base card has it. Its rules:
+//! It rebuilds the game partition's RomFS and, only when changed, its ExeFS.
+//! ExeFS files go in name order, each on 512 bytes, with the original code
+//! compression flag. Their bytes come straight from the recipe's sources.
 //!
 //! - **Level 3**: its header, the folder hash table, the folders, the file
 //!   hash table, the files, then their data from a 16-byte boundary. Taking
@@ -19,7 +20,7 @@
 //!   a 4 KiB block from the RomFS's start, the RomFS ending on one, zeros
 //!   between. Level 1 is at 0 of the logical space, levels 2 and 3 each on
 //!   the next 4 KiB after the one before.
-//! - **Headers**: the NCCH's sizes and RomFS hash, and its copy at 0x1100 of
+//! - **Headers**: the NCCH's sizes and file system hashes, and its copy at 0x1100 of
 //!   the card when it is one, are written again; its signature is not.
 //!   The partitions after the game's move by as much as it grew or shrank,
 //!   and the card's filled size with them. The card keeps its size, padded
@@ -30,7 +31,9 @@ use std::collections::BTreeMap;
 
 use sha2::{Digest, Sha256};
 
-use super::{BLOCK, BlockHasher, Card, hashes, le32, read_card};
+use super::{
+    BLOCK, BlockHasher, Card, EXEFS_FILES, EXEFS_HEADER, exefs_name, hashes, le32, read_card,
+};
 use crate::layout::{Extent, Layout, Sources};
 use crate::recipe::Recipe;
 use crate::tree::{Data, Tree};
@@ -252,23 +255,27 @@ fn level3(tree: &Tree) -> Result<Layout> {
             len: data_offset - end,
         });
         end = data_offset + data.len();
-        layout.push(match data {
-            Data::Input { input, offset, len } => Extent::Input {
-                input: *input,
-                offset: *offset,
-                len: *len,
-            },
-            Data::Payload { file, len } => Extent::Payload {
-                file: file.clone(),
-                offset: 0,
-                len: *len,
-            },
-        });
+        layout.push(file_extent(data));
     }
     Ok(layout)
 }
 
-/// Zeros from `len` to its next multiple of `to`.
+fn file_extent(data: &Data) -> Extent {
+    match data {
+        Data::Input { input, offset, len } => Extent::Input {
+            input: *input,
+            offset: *offset,
+            len: *len,
+        },
+        Data::Payload { file, len } => Extent::Payload {
+            file: file.clone(),
+            offset: 0,
+            len: *len,
+        },
+    }
+}
+
+/// Zeros from the current length to its next multiple of `to`.
 fn pad(layout: &mut Layout, to: u64) {
     let len = layout.len();
     layout.push(Extent::Fill {
@@ -332,8 +339,112 @@ fn romfs(
     Ok((layout, ivfc))
 }
 
+/// The ExeFS header and file data, in name order. Each digest covers
+/// only the file bytes, before padding to the next sector.
+fn exefs(
+    files: &BTreeMap<String, Data>,
+    unit: u64,
+    sources: &mut Sources,
+    progress: &mut dyn FnMut(u64),
+) -> Result<(Vec<u8>, Layout)> {
+    if files.len() > EXEFS_FILES {
+        return Err(Error::Unsupported("more than ten ExeFS files".into()));
+    }
+    // The NCCH hashes the first media unit. The ExeFS header records
+    // offsets from byte 0x200 and holds the file hashes in reverse order.
+    let mut header = vec![0; unit as usize];
+    let mut body = Layout::default();
+    for (i, (path, data)) in files.iter().enumerate() {
+        let name = &path["exefs/".len()..];
+        if !exefs_name(name) {
+            return Err(Error::Unsupported(format!("invalid ExeFS file {path:?}")));
+        }
+        let offset = unit - EXEFS_HEADER + body.len();
+        if offset > u32::MAX as u64 || data.len() > u32::MAX as u64 {
+            return Err(Error::Unsupported(format!(
+                "{path:?} exceeds the ExeFS fields"
+            )));
+        }
+        let entry = i * 16;
+        header[entry..entry + name.len()].copy_from_slice(name.as_bytes());
+        put32(&mut header, entry + 8, offset);
+        put32(&mut header, entry + 12, data.len());
+        let extent = file_extent(data);
+        let mut hash = Sha256::new();
+        sources.stream(std::slice::from_ref(&extent), |bytes| {
+            hash.update(bytes);
+            progress(bytes.len() as u64);
+            Ok(())
+        })?;
+        let end = EXEFS_HEADER as usize - i * 32;
+        header[end - 32..end].copy_from_slice(&hash.finalize());
+        body.push(extent);
+        pad(&mut body, EXEFS_HEADER);
+    }
+    pad(&mut body, unit);
+    Ok((header, body))
+}
+
+/// The NCCH bytes between its header and RomFS. Copy even the original
+/// padding unless the ExeFS files have changed.
+fn before_romfs(
+    base: &Card,
+    tree: &mut Tree,
+    ncch: &mut [u8],
+    sources: &mut Sources,
+    progress: &mut dyn FnMut(u64),
+) -> Result<Layout> {
+    let start = base.partitions[0].0;
+    let unit = base.ncch_unit;
+    let old_romfs = base.romfs - start;
+    let mut layout = Layout::default();
+    let prefix = |end| Extent::Input {
+        input: 0,
+        offset: start + 0x200,
+        len: end - 0x200,
+    };
+    tree.dirs.remove("exefs");
+    let files: BTreeMap<_, _> = tree
+        .files
+        .extract_if(.., |path, _| path.starts_with("exefs/"))
+        .collect();
+    let original = base
+        .tree
+        .files
+        .iter()
+        .filter(|(path, _)| path.starts_with("exefs/"));
+    if files.iter().eq(original) {
+        layout.push(prefix(old_romfs));
+        return Ok(layout);
+    }
+    let at = if le32(ncch, 0x1A4) == 0 {
+        old_romfs
+    } else {
+        le32(ncch, 0x1A0) * unit
+    };
+    layout.push(prefix(at));
+    let (header, body) = exefs(&files, unit, sources, progress)?;
+    let len = unit + body.len();
+    put32(ncch, 0x1A0, at / unit);
+    put32(ncch, 0x1A4, len / unit);
+    put32(ncch, 0x1A8, 1);
+    ncch[0x1C0..0x1E0].copy_from_slice(&Sha256::digest(&header));
+    layout.push(Extent::Bytes(header));
+    layout.append(body);
+    // Retail cards either align the RomFS to 4 KiB or follow the ExeFS
+    // immediately. The gap belongs to neither file system.
+    if old_romfs.is_multiple_of(BLOCK) {
+        let end = at + len;
+        layout.push(Extent::Fill {
+            byte: 0,
+            len: end.next_multiple_of(BLOCK) - end,
+        });
+    }
+    Ok(layout)
+}
+
 /// The card `recipe` makes from `sources`, whose images are `lens` long,
-/// `progress` called with the bytes of the new RomFS hashed.
+/// `progress` called with the bytes hashed for the file systems.
 pub fn layout(
     recipe: &Recipe,
     sources: &mut Sources,
@@ -344,25 +455,27 @@ pub fn layout(
         .map(|i| read_card(sources, i, lens[i]))
         .collect::<Result<_>>()?;
     let trees: Vec<Tree> = cards.iter().map(|card| card.tree.clone()).collect();
-    let tree = trees[0]
+    let mut tree = trees[0]
         .clone()
         .apply(recipe, &trees, |file| sources.payload_len(file))?;
-    // every file in the RomFS, a folder the RomFS itself at most
+    let base = &cards[0];
+    let mut ncch = base.ncch.clone();
+    let prefix = before_romfs(base, &mut tree, &mut ncch, sources, progress)?;
+    // Only the RomFS may remain.
     let outside = |path: &&String| !path.starts_with("romfs/");
     if let Some(path) = (tree.files.keys().find(outside))
         .or_else(|| tree.dirs.iter().filter(|dir| *dir != "romfs").find(outside))
     {
         return Err(Error::Unsupported(format!(
-            "\"{path}\": builder ctr 1 changes only the RomFS"
+            "\"{path}\": expected a RomFS or ExeFS path"
         )));
     }
-    let base = &cards[0];
     let (romfs, superblock) = romfs(&tree, sources, progress)?;
 
-    // the game partition: its header and all before the RomFS as they were
+    // The RomFS follows the rebuilt or copied prefix.
     let (start, old_len) = base.partitions[0];
     let unit = base.ncch_unit;
-    let romfs_at = base.romfs - start;
+    let romfs_at = 0x200 + prefix.len();
     let new_len = romfs_at + romfs.len();
     if !new_len.is_multiple_of(base.unit) {
         return Err(Error::Unsupported(
@@ -373,8 +486,8 @@ pub fn layout(
     let hash_region = (superblock.len() as u64).next_multiple_of(unit);
     let mut superblock = superblock;
     superblock.resize(hash_region as usize, 0);
-    let mut ncch = base.ncch.clone();
     put32(&mut ncch, 0x104, new_len / unit);
+    put32(&mut ncch, 0x1B0, romfs_at / unit);
     put32(&mut ncch, 0x1B4, romfs.len() / unit);
     put32(&mut ncch, 0x1B8, hash_region / unit);
     ncch[0x1E0..0x200].copy_from_slice(&Sha256::digest(&superblock));
@@ -421,11 +534,7 @@ pub fn layout(
     let mut layout = Layout::default();
     layout.push(Extent::Bytes(header));
     layout.push(Extent::Bytes(ncch));
-    layout.push(Extent::Input {
-        input: 0,
-        offset: start + 0x200,
-        len: romfs_at - 0x200,
-    });
+    layout.append(prefix);
     layout.append(romfs);
     layout.push(Extent::Input {
         input: 0,

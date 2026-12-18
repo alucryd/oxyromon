@@ -48,7 +48,7 @@ pub struct Card {
     pub ncch_unit: u64,
     /// Where its RomFS starts, in the image.
     pub romfs: u64,
-    /// The RomFS's files, under `romfs/`.
+    /// The game partition's files, under `exefs/` and `romfs/`.
     pub tree: Tree,
 }
 
@@ -109,6 +109,55 @@ fn name(bytes: &[u8]) -> Result<String> {
     Ok(name)
 }
 
+const EXEFS_FILES: usize = 10;
+const EXEFS_HEADER: u64 = 0x200;
+
+fn exefs_name(name: &str) -> bool {
+    (1..=8).contains(&name.len())
+        && name != "."
+        && name != ".."
+        && name.bytes().all(|b| (0x20..=0x7e).contains(&b))
+        && !name.contains(['/', '\\', ':'])
+}
+
+/// ExeFS offsets count from the end of its fixed-size header. Use the
+/// names on the card, including the leading dot of `.code`.
+fn read_exefs(
+    sources: &mut Sources,
+    input: usize,
+    start: u64,
+    len: u64,
+    tree: &mut Tree,
+) -> Result<()> {
+    let header = read(sources, input, start, EXEFS_HEADER)?;
+    tree.dirs.insert("exefs".into());
+    for entry in header.as_chunks::<16>().0.iter().take(EXEFS_FILES) {
+        if *entry == [0; 16] {
+            continue;
+        }
+        let name = std::str::from_utf8(&entry[..8])
+            .map_err(|_| corrupt("an ExeFS name is not ASCII"))?
+            .trim_end_matches('\0');
+        if !exefs_name(name) {
+            return Err(corrupt(format!("invalid ExeFS name {name:?}")));
+        }
+        let offset = EXEFS_HEADER + le32(entry, 8);
+        let size = le32(entry, 12);
+        if offset + size > len {
+            return Err(corrupt(format!("{name:?} past the ExeFS")));
+        }
+        let data = Data::Input {
+            input,
+            offset: start + offset,
+            len: size,
+        };
+        if tree.files.insert(format!("exefs/{name}"), data).is_some() {
+            return Err(corrupt(format!("duplicate ExeFS name {name:?}")));
+        }
+    }
+    Ok(())
+}
+
 /// Input `input`'s card, `len` bytes long.
 pub fn read_card(sources: &mut Sources, input: usize, len: u64) -> Result<Card> {
     let ncsd = read(sources, input, 0, 0x200)?;
@@ -126,7 +175,7 @@ pub fn read_card(sources: &mut Sources, input: usize, len: u64) -> Result<Card> 
         )
     });
     let (start, size) = partitions[0];
-    if size == 0 || start + size > len {
+    if start < 0x200 || size == 0 || start + size > len {
         return Err(corrupt("no game partition"));
     }
     for &(other, other_size) in &partitions[1..] {
@@ -158,6 +207,21 @@ pub fn read_card(sources: &mut Sources, input: usize, len: u64) -> Result<Card> 
         return Err(Error::Unsupported(
             "a game partition whose RomFS is not last".into(),
         ));
+    }
+
+    if romfs < start + 0x200 || romfs + romfs_len > start + size {
+        return Err(corrupt("RomFS outside the game partition"));
+    }
+    let mut tree = Tree::default();
+    let exefs = start + le32(&ncch, 0x1A0) * ncch_unit;
+    let exefs_len = le32(&ncch, 0x1A4) * ncch_unit;
+    if exefs_len != 0 {
+        if exefs < start + 0x200 || exefs + exefs_len > romfs {
+            return Err(corrupt(
+                "ExeFS outside the game partition or overlapping the RomFS",
+            ));
+        }
+        read_exefs(sources, input, exefs, exefs_len, &mut tree)?;
     }
 
     let ivfc = read(sources, input, romfs, 0x60)?;
@@ -192,7 +256,6 @@ pub fn read_card(sources: &mut Sources, input: usize, len: u64) -> Result<Card> 
         return Err(corrupt("RomFS metadata"));
     }
 
-    let mut tree = Tree::default();
     tree.dirs.insert("romfs".into());
     let dir_bytes = read(sources, input, l3 + dir_meta, dir_len)?;
     let mut dirs = BTreeMap::from([(0, "romfs".to_string())]);

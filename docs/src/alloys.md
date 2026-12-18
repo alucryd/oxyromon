@@ -23,6 +23,23 @@ Importing the recipe again after its game's file is gone builds it again. Anothe
 - **A builder it has.** Only 3DS cards have one for now, `ctr` 1, which needs decrypted cards, as No-Intro's decrypted DAT lists them.
 - **No files of its own.** A recipe that carries files, in a folder of its name beside it, is refused for now.
 
+## 3DS files
+
+The `ctr` builder exposes the game partition under `romfs/` and `exefs/`.
+Use the names on the card, including the leading dot in `exefs/.code`.
+For example, this op takes the executable from the second input and keeps the base card's banner and icon.
+
+```toml
+[[ops]]
+take = "exefs/.code"
+from = 1
+```
+
+The builder preserves the base card's code compression flag and copies the executable byte for byte.
+Choose a replacement with the same compression as the base.
+ExeFS has no subfolders and holds up to ten files with names of one to eight printable ASCII bytes.
+The standalone [alloyrs CLI](https://github.com/alucryd/oxyromon/tree/develop/crates/alloy-rs) can also `replace` or `add` files from a recipe's payload.
+
 ## Removing an input
 
 A recipe needs its inputs only to build its game.
