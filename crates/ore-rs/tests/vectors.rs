@@ -308,6 +308,36 @@ mod write {
         }
     }
 
+    fn file_index_vectors(v: &mut Vectors, tmp: &Path) {
+        let card =
+            test_support::nds::card(0, &[("voice/en", b"hello"), ("empty", b"")], 0xff, false);
+        let input = tmp.join("Vector.nds");
+        std::fs::write(&input, &card).unwrap();
+        let options = Options {
+            platform: Some("nds"),
+            ..Default::default()
+        };
+        v.compress(&input, "files.ore", &options, &[]);
+        v.ok(
+            "files.ore",
+            "optional file index, data/voice/en and data/empty",
+            &card,
+            &image("Vector.nds", &card),
+        );
+        let mut bytes = std::fs::read(v.dir.join("files.ore")).unwrap();
+        let offset = |i| u64::from_be_bytes(bytes[i..i + 8].try_into().unwrap()) as usize;
+        let start = offset(48) + offset(56);
+        assert_eq!(&bytes[start..start + 4], b"OFT1");
+        bytes[start + 8] ^= 1;
+        std::fs::write(v.dir.join("files-bad-crc.ore"), bytes).unwrap();
+        v.ok(
+            "files-bad-crc.ore",
+            "bad optional file index CRC, tree refused but image readable",
+            &card,
+            &image("Vector.nds", &card),
+        );
+    }
+
     /// Text-like bytes from a few words: chunks that compress, all different.
     fn text(len: usize, mut state: u64) -> Vec<u8> {
         const WORDS: [&str; 12] = [
@@ -889,6 +919,8 @@ mod write {
             &rom,
             &image("Vector.fds", &rom),
         );
+
+        file_index_vectors(&mut v, tmp);
 
         // A GameCube disc's padding, and a Wii partition's hashes
         let disc = gcwii::gamecube_disc(0x200000);

@@ -139,6 +139,7 @@ impl Seek for Member<'_> {
 /// An NCA section read decrypted: `len` bytes of the dump at `start`, under
 /// `crypt`.
 struct Plain<'a> {
+    root: String,
     file: &'a File,
     start: u64,
     len: u64,
@@ -199,6 +200,11 @@ impl Plain<'_> {
         if data.checked_add(len).is_none_or(|end| end > self.len) {
             return;
         }
+        if let Some((nca, _)) = self.root.split_once('/')
+            && layout.listing.parent(nca).is_none()
+        {
+            layout.listing.discard()
+        }
         match fs[2] {
             0 => self.romfs(data, len, layout),
             1 => self.pfs0(data, len, layout),
@@ -219,6 +225,10 @@ impl Plain<'_> {
         let Some(table) = self.read(data + 0x10, count * 0x18) else {
             return;
         };
+        let names = self.read(data + 0x10 + count * 0x18, le32(&head, 8));
+        if layout.listing.dir(&self.root).is_none() {
+            layout.listing.discard()
+        }
         self.bound(data + header, layout);
         for entry in table.chunks(0x18) {
             if layout.over {
@@ -226,7 +236,34 @@ impl Plain<'_> {
             }
             let (at, size) = (le64(entry, 0), le64(entry, 8));
             if at.checked_add(size).is_some_and(|end| end <= len - header) {
-                layout.extent(self.start + data + header + at, size);
+                let start = self.start + data + header + at;
+                layout.extent(start, size);
+                if layout.listing.disabled {
+                    continue;
+                }
+                let name = names
+                    .as_ref()
+                    .and_then(|b| b.get(le32(entry, 16) as usize..))
+                    .and_then(|b| {
+                        let n = b
+                            .iter()
+                            .take(crate::file_index::MAX_PATH + 1)
+                            .position(|&c| c == 0)?;
+                        std::str::from_utf8(&b[..n]).ok()
+                    });
+                if name
+                    .filter(|s| crate::file_index::component(s))
+                    .and_then(|s| {
+                        layout
+                            .listing
+                            .file(format!("{}/{s}", self.root), start, size)
+                    })
+                    .is_none()
+                {
+                    layout.listing.discard()
+                }
+            } else {
+                layout.listing.discard()
             }
         }
     }
@@ -252,6 +289,25 @@ impl Plain<'_> {
         let Some(meta) = self.read(data + meta, meta_len) else {
             return;
         };
+        let (dir, bytes) = (le64(&header, 0x18), le64(&header, 0x20));
+        if dir.checked_add(bytes).is_none_or(|end| end > len)
+            || bytes > MAX_META
+            || self
+                .read(data + dir, bytes)
+                .and_then(|dirs| {
+                    layout.listing.romfs(
+                        &self.root,
+                        &dirs,
+                        &meta,
+                        self.start + data + files,
+                        len - files,
+                        false,
+                    )
+                })
+                .is_none()
+        {
+            layout.listing.discard()
+        }
         self.bound(data + files, layout);
         let mut at = 0;
         while at + 0x20 <= meta.len() && !layout.over {
@@ -262,7 +318,11 @@ impl Plain<'_> {
             {
                 layout.extent(self.start + data + files + offset, size);
             }
-            at += 0x20 + (le32(&meta, at + 0x1C) as usize).next_multiple_of(4);
+            let name = le32(&meta, at + 0x1C) as usize;
+            if name > meta.len() - at - 0x20 {
+                break;
+            }
+            at += 0x20 + name.next_multiple_of(4);
         }
     }
 }
@@ -337,7 +397,19 @@ fn nca_pieces(
             .flatten()
         {
             let fs = nca::fs_header_offset(i);
+            let folder = match (header[fs + 2], parsed.content_type, i) {
+                (0, _, _) => "romfs",
+                (1, nca::CONTENT_PROGRAM, 0) => "exefs",
+                (1, nca::CONTENT_PROGRAM, 2) => "logo",
+                _ => "pfs0",
+            };
+            if entry.name.len() > crate::file_index::MAX_PATH
+                || !crate::file_index::component(&entry.name)
+            {
+                layout.listing.discard();
+            }
             Plain {
+                root: format!("{}/{folder}", entry.name),
                 file,
                 start: entry.offset + offset,
                 len,
@@ -550,6 +622,7 @@ pub(super) fn encode(
             identity,
             provenance,
         };
+        encoder.file_index = layout.listing.encode(&meta.media)?;
         Ok(Stats {
             input_size: size,
             output_size: encoder.finish(meta, options, logical_hash)?,

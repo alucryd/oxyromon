@@ -47,6 +47,29 @@ crate to. In short:
   with the disc before it is stored decrypted. Decompressing checks the disc
   against the BLAKE3 it was written with; every group carries a CRC-32C.
 
+## Reading files inside an image
+
+`Reader::tree()` lists the optional [file index](SPEC.md#63-optional-file-index)
+or walks the native Wii U or Vita filesystem if the index is absent.
+Use `Reader::has_file_index()` to check the flag without I/O and
+`Reader::indexed_tree()` to request only that view. A damaged listing
+returns an error independently of `read_at`. Each directory precedes its
+children. Keep the entries for repeated range reads.
+
+```rust,no_run
+# fn example(reader: &mut ore_rs::Reader) -> ore_rs::Result<()> {
+for file in reader.tree()?.iter().filter(|file| !file.dir) {
+    let mut prefix = vec![0; file.size.min(64) as usize];
+    reader.read_tree(file, 0, &mut prefix)?;
+}
+# Ok(())
+# }
+```
+
+Files from decrypted Switch sections and Vita PFS read as stored plaintext.
+Index paths are untrusted. Compare with the native filesystem when identity
+matters and check destination paths before extraction.
+
 ## CDs
 
 A CD is given as its cue sheet, a BIN a track as Redump lists them, and

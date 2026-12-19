@@ -2561,6 +2561,7 @@ dependencies = [
  "lzma-rust2",
  "md-5",
  "mothcdc",
+ "oxyromon-alloy",
  "rayon",
  "reed-solomon-erasure",
  "rusty_flac",

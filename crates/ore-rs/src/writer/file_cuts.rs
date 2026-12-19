@@ -11,6 +11,7 @@ const MAX_ENDS: usize = 1 << 22;
 pub(super) struct FileCuts {
     ends: Vec<u64>,
     pub(super) over: bool,
+    pub(super) listing: listing::Listing,
 }
 
 impl FileCuts {
@@ -18,6 +19,7 @@ impl FileCuts {
         if self.ends.len() == MAX_ENDS {
             self.ends = Vec::new();
             self.over = true;
+            self.listing.discard();
         }
         if !self.over {
             self.ends.push(at);
@@ -160,7 +162,7 @@ mod tests {
     fn exceeding_the_offset_limit_drops_all_hints() {
         let mut cuts = FileCuts {
             ends: vec![0; MAX_ENDS],
-            over: false,
+            ..Default::default()
         };
         cuts.extent(42, 3);
         assert!(cuts.over && cuts.ends.is_empty());

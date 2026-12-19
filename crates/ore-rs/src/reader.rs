@@ -404,7 +404,7 @@ fn reader_sizes(path: &Path, index: Option<&Index>) -> Option<Sizes> {
 
 /// An ORE, read as the disc it holds.
 pub struct Reader {
-    file: Arc<dyn Source>,
+    pub(super) file: Arc<dyn Source>,
     file_size: u64,
     pub(super) header: Header,
     pub(super) meta: Meta,
@@ -1091,11 +1091,6 @@ impl Reader {
     /// hashes are the encrypted disc's, which this view no longer matches.
     pub fn set_decrypted(&mut self, decrypted: bool) {
         self.decrypted = decrypted;
-    }
-
-    /// Whether the reader reads decrypted: [`Self::set_decrypted`].
-    pub(crate) fn decrypted(&self) -> bool {
-        self.decrypted
     }
 
     /// Whether any area is of `kind`.
@@ -1865,6 +1860,35 @@ impl Reader {
             return Err(corrupt("a read past an area's end"));
         }
         self.read_stored(area, offset, buf)
+    }
+
+    /// Read byte-addressable plaintext without changing the image view.
+    pub(crate) fn read_tree_range(&mut self, mut offset: u64, mut buf: &mut [u8]) -> Result<()> {
+        // a file streamed through its tree reads ahead as the image does
+        let ahead = self.ahead.watch(offset, buf.len() as u64);
+        let end = offset + buf.len() as u64;
+        while !buf.is_empty() {
+            let i = self
+                .by_start
+                .partition_point(|&i| self.areas[i].start + self.areas[i].len <= offset);
+            let index = *self
+                .by_start
+                .get(i)
+                .ok_or_else(|| corrupt("tree extent past the image"))?;
+            let area = &self.areas[index];
+            if !matches!(area.kind, AreaKind::Raw | AreaKind::VitaPfs | AreaKind::Ctr) {
+                return Err(corrupt("unsupported tree area"));
+            }
+            let within = offset - area.start;
+            let n = (area.len - within).min(buf.len() as u64) as usize;
+            self.read_stored(index, within, &mut buf[..n])?;
+            offset += n as u64;
+            buf = &mut buf[n..];
+        }
+        if ahead {
+            self.prefetch(end);
+        }
+        Ok(())
     }
 
     /// Read an area's stored stream: a raw area's bytes, a partition's data.

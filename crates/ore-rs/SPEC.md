@@ -68,13 +68,14 @@ a bug in one of them, to be reported.
  offset 0          header, 192 bytes or more (§3)
  header_len        groups, each an envelope and its stored bytes, end to end (§4)
  index_offset      the index: records, then the group table (§6)
+                   optional file index (§6.3)
  meta_offset       the metadata, CBOR (§7)
                    anything after, which readers ignore
 ```
 
 The index and metadata are found by their offsets in the header, so they
 may lie anywhere after the groups; ore-rs writes the index right after the
-last group and the metadata right after the index. A *thin* ORE (flag
+last group and the metadata after the index and any optional file index. A *thin* ORE (flag
 `REQ_LIBRARY`) has no groups: its chunks lie in a store (§12).
 
 ## 3. The header
@@ -133,7 +134,8 @@ A reader:
 | 2-4 | reserved | §15 |
 | 5 | `REQ_SOLID_GROUPS` | chunks are compressed in groups (§4); set on every standalone ORE |
 
-No bit of `flags_optional` is defined in 1.0; ore-rs writes it 0.
+Bit 0 of `flags_optional` is `OPT_FILE_INDEX` (§6.3). A reader that does
+not use it skips directly to the metadata.
 
 ## 4. Groups
 
@@ -285,6 +287,84 @@ The stored chunks fill the groups in order: group 0 holds the first `chunks`
 of them, and so on. A group's chunks' lengths MUST add up to its
 `logical_len`, and the groups MUST hold every stored chunk, and no more. A
 thin ORE's `count` is 0.
+
+### 6.3 Optional file index
+
+`OPT_FILE_INDEX` describes a tree inside the image. When set, the region
+starts at `index_offset + index_len` and ends just before `meta_offset`.
+These offsets MUST be in order and within the file. The region has its own
+limits and checksums outside the record index and metadata. A reader MAY
+skip the entire region. Its absence, contents or failure MUST NOT change
+the logical stream, identities or output names (§10).
+
+```
+4   magic             4F 46 54 31, "OFT1" (version 1)
+4   decoded_len       1 to 67,108,864
+4   crc               CRC-32C of the concatenated decoded pages
+    pages             to exactly decoded_len decoded bytes, no trailing bytes
+```
+
+A page decodes to 65,536 bytes or the remaining length if smaller. A page
+starts with a four-byte stored length from 1 to its decoded length, followed
+by that many bytes. Equal lengths mean plain bytes. Otherwise the bytes
+MUST be one independent Zstandard frame without a dictionary, with a window
+of at most 65,536 bytes and exactly the expected output length. Entries
+can cross pages. Readers MUST bound the region before reading it to
+`12 + 67,108,864 + 4 × 1024` bytes and bound decoding by the page lengths.
+
+The decoded bytes hold 1 to 524,288 entries, with no count or padding.
+Each entry begins with the following fields.
+
+```
+2   path_len          1 to 4096 bytes
+1   kind              0 file, 1 directory, 2 file with BLAKE3
+    path              path_len bytes of UTF-8
+```
+
+Paths are relative, strictly increasing by unsigned UTF-8 bytes, case
+sensitive, without normalization. The root is implicit. Each parent MUST
+already appear as a directory. Components separated by `/` MUST be nonempty
+and MUST NOT be `.` or `..` or contain NUL, `\` or `:`. An extractor also
+checks the target filesystem's own naming and collision rules.
+
+A directory ends there. A file continues as follows.
+
+```
+8   size              file length, at most logical_size
+8   valid             bytes backed by extents, at most size
+4   count             number of extents
+    extents           count pairs of (start:8, len:8), in file order
+    blake3            32 bytes, kind 2 only
+```
+
+Each extent covers `len > 0` bytes at absolute logical position `start`,
+wholly within the image. Extents concatenate to exactly `valid` bytes,
+followed by `size − valid` zeros. Empty files have zero extents. A reader
+MUST bound counts by bytes remaining and check all sums before use.
+Files may share bytes. At each position, read the area's **stored stream**
+at the position minus the area's start, crossing area boundaries as needed.
+Only the following mappings are defined in version 1.
+
+| Platform | Areas | Paths written by ore-rs |
+| --- | --- | --- |
+| `nds`, `dsi` | `raw` | NitroFS under `data/`, overlays by file ID under `overlay/`, system files at the root. FNT bytes map to U+0000 through U+00FF. |
+| `3ds` | `raw` | The plaintext game partition's `exefs/` and `romfs/`. RomFS names are converted from UTF-16LE. |
+| `vita` | `raw`, `vita-pfs` | The game partition's paths. Omit the game's `sce_pfs` only for a game stored decrypted in full. |
+| `switch` | `ctr` | Under the NCA filename, `exefs/`, `logo/`, `pfs0/` or `romfs/`. Opaque and patched BKTR views are omitted. |
+
+Thus `raw` reads unchanged and `ctr` and `vita-pfs` read plaintext before
+the transforms in §8. An index can describe only a supported subset of
+the image. An absent index allows native filesystem discovery. A reader
+using the index MUST refuse the indexed view on unknown versions or kinds,
+bad checksums, malformed entries or unsupported extents. Damage to the
+index does not prevent independent native discovery.
+
+The original filesystem is authoritative. Even a structurally valid index
+can disagree with it. Paths, extents and digests are untrusted claims.
+A consumer requiring agreement MUST compare with the original filesystem.
+A kind 2 digest covers the entire file including its zero tail. A reader
+MUST verify it on a whole-file read and MUST NOT treat a partial read as
+verified. Version 1 of ore-rs writes kinds 0 and 1.
 
 ## 7. The metadata
 
@@ -855,6 +935,10 @@ its size and BLAKE3, writes each of its outputs (§10) to the manifest's
 sizes and SHA-1s, and refuses every `refuse` vector. ore-rs's
 `tests/vectors.rs` holds it to them. The vectors' inputs are synthetic, made
 by ore-rs's tests, with test keys of no console.
+
+The two file-index vectors reconstruct the same DS image. In `files.ore`,
+`data/voice/en` contains the five ASCII bytes `hello` and `data/empty` is
+empty. In `files-bad-crc.ore` the indexed view alone fails its CRC.
 
 ## Appendix A: the GameCube and Wii padding generator
 

@@ -274,6 +274,7 @@ enum Sink<'a> {
 struct Encoder<'a> {
     file: BufWriter<File>,
     index: Vec<u8>,
+    file_index: Vec<u8>,
     records: u64,
     record_max: u64,
     sink: Sink<'a>,
@@ -305,6 +306,7 @@ impl<'a> Encoder<'a> {
         Ok(Self {
             file,
             index: Vec::new(),
+            file_index: Vec::new(),
             records: 0,
             record_max: 0,
             sink,
@@ -498,10 +500,16 @@ impl<'a> Encoder<'a> {
                 META_MAX >> 20
             )));
         }
-        let meta_offset = index_offset + index.len() as u64;
+        file.write_all(&self.file_index)?;
+        let meta_offset = index_offset + index.len() as u64 + self.file_index.len() as u64;
         file.write_all(&meta_bytes)?;
         let header = Header {
             flags_required: flags,
+            flags_optional: if self.file_index.is_empty() {
+                0
+            } else {
+                crate::file_index::FLAG
+            },
             profile: options.profile.id(),
             media_class: meta.media.class,
             index_kind,
@@ -908,6 +916,7 @@ impl Drop for StoreBatch {
 
 mod ctr_card;
 mod file_cuts;
+mod listing;
 mod nds_card;
 mod ps3_disc;
 mod psn_package;
@@ -1214,6 +1223,7 @@ fn encode(
             ],
             provenance: placeholder_provenance(options.codec),
         };
+        encoder.file_index = cuts.listing.encode(&meta.media)?;
         Ok(Stats {
             input_size: size,
             output_size: encoder.finish(meta, options, logical_hash)?,
@@ -1413,6 +1423,8 @@ fn rewrite(
             reported = consumed;
             Ok(())
         })?;
+        // Preserve the optional region when changing stores or repacking.
+        encoder.file_index = reader.index_bytes()?.unwrap_or_default();
         let (meta, logical_hash) = (reader.meta.clone(), reader.header.logical_hash);
         Ok(Stats {
             input_size,

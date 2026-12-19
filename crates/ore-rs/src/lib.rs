@@ -45,6 +45,7 @@ mod cd;
 mod cdc;
 mod cdtrack;
 mod codec;
+mod file_index;
 mod format;
 // The GameCube and Wii disc specifics, shared with rvz-rs and wbfs-rs:
 // `src/gcwii` is a copy of the gcwii crate's source

@@ -32,6 +32,7 @@ pub(super) fn le64(bytes: &[u8], at: usize) -> u64 {
 /// File cuts and checked level 2 hashes as (start, length, period).
 struct Layout<'a> {
     cuts: &'a mut FileCuts,
+    game: bool,
     hashes: Vec<(u64, u64, u64)>,
 }
 
@@ -49,6 +50,7 @@ fn read(iso: &mut Iso, at: u64, len: u64) -> Result<Option<Vec<u8>>> {
 pub(super) fn plans(iso: &mut Iso, size: u64, cuts: &mut FileCuts) -> Result<Vec<Plan>> {
     let mut layout = Layout {
         cuts,
+        game: false,
         hashes: Vec::new(),
     };
     let Some(header) = read(iso, 0, UNIT)? else {
@@ -60,6 +62,8 @@ pub(super) fn plans(iso: &mut Iso, size: u64, cuts: &mut FileCuts) -> Result<Vec
         // a trimmed card ends with its last partition
         if len > 0 && start + len <= size {
             layout.cuts.extent(start, len);
+            // Alloys address the game partition, not the manual or update.
+            layout.game = i == 0;
             partition(iso, start, len, &mut layout)?;
         }
     }
@@ -107,9 +111,24 @@ fn exefs(iso: &mut Iso, start: u64, len: u64, layout: &mut Layout) -> Result<()>
     let Some(header) = read(iso, start, UNIT)? else {
         return Ok(());
     };
+    if layout.game && layout.cuts.listing.dir("exefs").is_none() {
+        layout.cuts.listing.discard()
+    }
     for entry in header[..0xA0].chunks(16) {
         let at = start + UNIT + le32(entry, 8);
         let size = le32(entry, 12);
+        if layout.game && entry[0] != 0 {
+            let name = entry[..8].split(|&b| b == 0).next().unwrap_or_default();
+            if at + size > start + len
+                || std::str::from_utf8(name)
+                    .ok()
+                    .filter(|s| crate::file_index::component(s))
+                    .and_then(|s| layout.cuts.listing.file(format!("exefs/{s}"), at, size))
+                    .is_none()
+            {
+                layout.cuts.listing.discard()
+            }
+        }
         if size > 0 && at + size <= start + len {
             layout.cuts.extent(at, size);
         }
@@ -173,6 +192,25 @@ fn files(iso: &mut Iso, l3: u64, len: u64, layout: &mut Layout) -> Result<()> {
     let Some(meta) = read(iso, l3 + meta, meta_len)? else {
         return Ok(());
     };
+    if layout.game {
+        let (dir, bytes) = (le32(&header, 0xc), le32(&header, 0x10));
+        let dirs = if dir + bytes <= len && bytes <= MAX_META && data <= len {
+            read(iso, l3 + dir, bytes)?
+        } else {
+            None
+        };
+        if dirs
+            .and_then(|dirs| {
+                layout
+                    .cuts
+                    .listing
+                    .romfs("romfs", &dirs, &meta, l3 + data, len - data, true)
+            })
+            .is_none()
+        {
+            layout.cuts.listing.discard()
+        }
+    }
     let mut at = 0;
     while at + 0x20 <= meta.len() && !layout.cuts.over {
         let offset = le64(&meta, at + 8);
@@ -184,7 +222,11 @@ fn files(iso: &mut Iso, l3: u64, len: u64, layout: &mut Layout) -> Result<()> {
         {
             layout.cuts.extent(l3 + end - size, size);
         }
-        at += 0x20 + (le32(&meta, at + 0x1C) as usize).next_multiple_of(4);
+        let name = le32(&meta, at + 0x1C) as usize;
+        if name > meta.len() - at - 0x20 {
+            break;
+        }
+        at += 0x20 + name.next_multiple_of(4);
     }
     Ok(())
 }

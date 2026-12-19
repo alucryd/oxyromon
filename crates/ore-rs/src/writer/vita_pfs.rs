@@ -693,8 +693,10 @@ mod tests {
         crate::compress(&input, &ore, &crate::Options::default(), &[], &mut |_| {}).unwrap();
         let mut reader = crate::Reader::open(&ore).unwrap();
         reader.header.logical_size = 1024;
-        assert!(matches!(reader.tree(), Err(crate::Error::Corrupt(message))
-            if message == "game partition past the Vita dump"));
+        assert!(
+            matches!(reader.vita_tree(), Err(crate::Error::Corrupt(message))
+            if message == "game partition past the Vita dump")
+        );
     }
 
     #[test]
@@ -718,7 +720,10 @@ mod tests {
             };
             crate::compress(&input, &ore, &options, &[], &mut |_| {}).unwrap();
             let mut reader = Reader::open(&ore).unwrap();
-            let tree = reader.tree().unwrap();
+            let tree = reader.indexed_tree().unwrap().unwrap();
+            let mut native = reader.vita_tree().unwrap();
+            native.sort_by(|a, b| a.path.cmp(&b.path));
+            assert_eq!(tree, native);
             let paths: Vec<&str> = tree.iter().map(|entry| entry.path.as_str()).collect();
             // a directory before what it holds
             for (i, entry) in tree.iter().enumerate() {

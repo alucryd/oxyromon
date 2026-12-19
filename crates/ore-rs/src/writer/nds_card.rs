@@ -52,10 +52,12 @@ pub(super) fn cuts(iso: &mut Iso, size: u64, cuts: &mut FileCuts) -> Result<()> 
         region(le32(&header, entry), le32(&header, entry + 4));
     }
     let banner = le32(&header, 0x68);
+    let mut banner_size = 0;
     if banner > 0 && within(banner, 2) {
         let mut version = [0; 2];
         iso.read_at(banner, &mut version)?;
-        region(banner, banner_len(u16::from_le_bytes(version)));
+        banner_size = banner_len(u16::from_le_bytes(version));
+        region(banner, banner_size);
     }
     // a DSi-enhanced card's ARM9i and ARM7i, and where its DSi area ends
     if header[0x12] & 2 != 0 {
@@ -67,6 +69,35 @@ pub(super) fn cuts(iso: &mut Iso, size: u64, cuts: &mut FileCuts) -> Result<()> 
     if within(fat, fat_len) && fat_len <= MAX_FAT {
         let mut table = vec![0; fat_len as usize];
         iso.read_at(fat, &mut table)?;
+        let fnt = le32(&header, 0x40);
+        let bytes = le32(&header, 0x44);
+        if within(fnt, bytes) && (8..=MAX_FAT).contains(&bytes) {
+            let mut names = vec![0; bytes as usize];
+            iso.read_at(fnt, &mut names)?;
+            let arm9 = le32(&header, 0x20);
+            let mut arm9_len = le32(&header, 0x2c);
+            if within(arm9, arm9_len + 12) {
+                let mut magic = [0; 4];
+                iso.read_at(arm9 + arm9_len, &mut magic)?;
+                if u32::from_le_bytes(magic) == 0xdec00621 {
+                    arm9_len += 12
+                }
+            }
+            for (name, start, len) in [
+                ("arm9.bin", arm9, arm9_len),
+                ("arm7.bin", le32(&header, 0x30), le32(&header, 0x3c)),
+                ("y9.bin", le32(&header, 0x50), le32(&header, 0x54)),
+                ("y7.bin", le32(&header, 0x58), le32(&header, 0x5c)),
+                ("banner.bin", banner, banner_size),
+            ] {
+                if within(start, len) && cuts.listing.file(name.into(), start, len).is_none() {
+                    cuts.listing.discard()
+                }
+            }
+            if nitrofs(&mut cuts.listing, &names, &table, size).is_none() {
+                cuts.listing.discard()
+            }
+        }
         for entry in table.as_chunks::<8>().0 {
             let (start, end) = (le32(entry, 0), le32(entry, 4));
             if end > start && end <= size {
@@ -75,6 +106,85 @@ pub(super) fn cuts(iso: &mut Iso, size: u64, cuts: &mut FileCuts) -> Result<()> 
         }
     }
     Ok(())
+}
+
+/// Directory IDs index the FNT's leading table. The first file ID of
+/// each directory advances only for files. Earlier IDs belong to overlays.
+fn nitrofs(list: &mut listing::Listing, names: &[u8], fat: &[u8], size: u64) -> Option<()> {
+    let word = |i: usize| u16::from_le_bytes([names[i], names[i + 1]]) as usize;
+    let count = word(6);
+    let first = word(4);
+    if !(1..=4096).contains(&count)
+        || count * 8 > names.len()
+        || !fat.len().is_multiple_of(8)
+        || fat.len() > 8 * 65536
+        || first > fat.len() / 8
+    {
+        return None;
+    }
+    let mut seen = vec![false; fat.len() / 8];
+    let mut add = |list: &mut listing::Listing, path: String, id: usize| {
+        if std::mem::replace(seen.get_mut(id)?, true) {
+            return None;
+        }
+        let at = le32(fat, id * 8);
+        let end = le32(fat, id * 8 + 4);
+        if end > size {
+            return None;
+        }
+        list.file(path, at, end.checked_sub(at)?)
+    };
+    if first > 0 {
+        list.dir("overlay")?
+    }
+    for id in 0..first {
+        add(list, format!("overlay/overlay_{id:04}.bin"), id)?
+    }
+    list.dir("data")?;
+    let mut dirs = HashSet::from([0usize]);
+    let mut todo = vec![(0usize, String::from("data"))];
+    while let Some((dir, parent)) = todo.pop() {
+        let mut at = le32(names, 8 * dir) as usize;
+        if at < count * 8 {
+            return None;
+        }
+        let mut id = word(8 * dir + 4);
+        loop {
+            let tag = *names.get(at)?;
+            at += 1;
+            if tag == 0 {
+                break;
+            }
+            let end = at + (tag & 127) as usize;
+            let name: String = names
+                .get(at..end)?
+                .iter()
+                .copied()
+                .map(char::from)
+                .collect();
+            if !crate::file_index::component(&name) {
+                return None;
+            }
+            let path = format!("{parent}/{name}");
+            at = end;
+            if tag & 128 == 0 {
+                add(list, path, id)?;
+                id += 1;
+            } else {
+                if at + 2 > names.len() {
+                    return None;
+                }
+                let child = word(at).checked_sub(0xf000)?;
+                if child >= count || !dirs.insert(child) {
+                    return None;
+                }
+                list.dir(&path)?;
+                todo.push((child, path));
+                at += 2;
+            }
+        }
+    }
+    (dirs.len() == count && seen.iter().all(|v| *v)).then_some(())
 }
 
 #[cfg(test)]
