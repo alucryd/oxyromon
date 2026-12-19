@@ -95,7 +95,16 @@ Games of the first import are the system's own, which `--into` never replaces: i
 An NSP converts to [NSZ](formats.md) and back, losslessly, and an NSZ is listed and imported as the NSP it holds.
 An XCI is kept as it is: oxyROMon does not compress XCIs to XCZ.
 
-An XCI or an NSP also converts to [ORE](ore.md) and back, byte for byte. With your keys imported, its NCAs go in decrypted, which compresses them, and their keys go in with them; without, they go in as they are, encrypted, and an ORE saves little.
+An XCI or NSP converts to [ORE](ore.md) and back byte for byte.
+With [Switch keys](keys.md#switch), the writer stores readable NCA headers
+and CTR sections decrypted. Unreadable headers and opaque sections stay
+as supplied.
+
+**Keep these OREs private.** Even a thin ORE can contain the console-wide
+`header_key` from `prod.keys` and the title keys needed to reconstruct the
+dump. You don't need a separate key file to read it. Readers that predate
+the `xts` area kind cannot open an ORE containing decrypted headers.
+
 Each decrypted section keeps one continuous encryption counter. The writer cuts [chunks](ore.md#stores) at the exact byte where each ExeFS or RomFS file starts and ends. An update's RomFS, a patch over its game's, is kept whole.
 In numbers, see [How small](ore.md#how-small): a test library's 100 Switch OREs, 71 games and 29 updates, take 373.5 GB of 589.0 GB in one store, 9.2% less than standalone; standalone, a game's ORE is 31.9% smaller than its XCI or NSP, a card's unused space included, and an update's 13.4% smaller than its NSP.
 

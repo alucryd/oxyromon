@@ -17,6 +17,7 @@
 
 ## Features
 
+- Switch NCA headers stored decrypted in `xts` areas with the user’s header key. `Reader::switch_tree` walks NSP and XCI files without an index. `set_decrypted` exposes plaintext headers and CTR sections. Older readers refuse the new area kind (#519)
 - Optional file index (SPEC §6.3) for DS, 3DS, Vita and Switch. `Reader::tree` uses it when present, with `has_file_index` and `indexed_tree` for direct access. Attaching and detaching preserve it (#522)
 - A Switch NCA's decrypted section is cut by its file system, an ExeFS's or a logo's PFS0 or a RomFS: chunks for each file and each stretch between them and around its hash levels in one `ctr` area, so that a file's chunks are those it makes anywhere else; an update's patched RomFS is one area, as before; on a pair of sister versions a card's ORE is 0.03-0.1% larger and the second version's share of a store the same (#497)
 - Area kind `sha256-blocks`: hashes recomputed on read, the SHA-256 of each 4 KiB block of the logical stream `period` bytes before the area, which takes no records; a reader reading the blocks in order hashes them as they pass, so a decode reads them once; SPEC.md §7, §8 and §8.11 say so, with a conformance vector and a hostile one (#496)

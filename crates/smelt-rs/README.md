@@ -33,7 +33,11 @@ Unpublished, and its ABI unstable, until ORE's specification is.
   `smelt_tree_read` includes the optional index of DS, 3DS, Vita and Switch
   images. The first tree call loads the index. Clones share that listing.
   An invalid index fails tree calls independently of image reads. Unindexed
-  Wii U and Vita images still use their native filesystems.
+  Wii U and Vita images and Switch NCAs with plaintext headers use their
+  native filesystems. Switch files are grouped under the NCA filename.
+  `SMELT_OPEN_DECRYPTED` also exposes stored plaintext NCA headers and
+  CTR sections through the byte view. Keep Switch OREs private, as they
+  can carry the console-wide header key.
 - **The drive view**, for a CD: `smelt_track_count` and `smelt_track_at`,
   each track's number, mode, LBA, the pregap its file holds, its length,
   and where its file lies in the byte view; `smelt_read_sectors`, whole

@@ -3,11 +3,10 @@
 //! (design 14): the dump bit for bit, each NCA's AES-CTR sections stored
 //! decrypted, so that what lies under the encryption compresses and dedups,
 //! and encrypted back on read under the title key their areas carry. NCA
-//! headers, containers, tickets and what the writer does not recognise stay
-//! raw; a card's padding, one byte repeated, becomes runs. Without the
-//! user's Switch keys, or for an NCA they do not open, everything is raw:
-//! decrypting under a wrong key is still undone on read, so a key only ever
-//! changes the size, never the bytes.
+//! headers use the user's 32-byte XTS key. Containers, tickets and what
+//! the writer does not recognise stay raw. A card's padding becomes runs.
+//! Without a working header key the whole NCA stays raw. A wrong section
+//! key still gives the original bytes back when the reader reverses CTR.
 //!
 //! A decrypted section is cut by its file system, an ExeFS's or a logo's
 //! PFS0 or a RomFS. File boundaries restart chunking at the exact byte
@@ -104,8 +103,13 @@ pub(super) fn dump(input: &Path) -> Option<Dump> {
     }
 }
 
-/// A section's start, length, key and initial counter.
-type Section = (u64, u64, ([u8; 16], [u8; 16]));
+#[derive(Clone, Copy)]
+enum Transform {
+    Header([u8; 32]),
+    Ctr([u8; 16], [u8; 16]),
+}
+
+type Section = (u64, u64, Transform);
 
 /// An NCA within the dump, read as a file of its own.
 struct Member<'a> {
@@ -327,7 +331,7 @@ impl Plain<'_> {
     }
 }
 
-/// The AES-CTR sections of the NCA `entry` holds, each under its title key
+/// The XTS header and AES-CTR sections of `entry`, each section under its key
 /// and its counter at its first byte, their file systems in `layout`: none
 /// when the keys do not open it, or what is not an NCA.
 fn nca_pieces(
@@ -348,13 +352,22 @@ fn nca_pieces(
         return Vec::new();
     }
     nca::decrypt_header_bytes(&header_key, &mut header);
+    if !matches!(&header[0x200..0x204], b"NCA2" | b"NCA3") {
+        return Vec::new();
+    }
+    // A readable header does not imply a usable section key.
+    let mut pieces = vec![(
+        entry.offset,
+        HEADER_ENCRYPTED_SIZE as u64,
+        Transform::Header(header_key),
+    )];
     let rights_id: [u8; 16] = header[0x230..0x240].try_into().unwrap();
     let rights_key = tickets
         .get(&rights_id)
         .copied()
         .or_else(|| keys.title_key_by_rights(&hex::encode(rights_id)));
     let Ok(parsed) = NcaHeader::parse(&header, keys, rights_key.as_ref()) else {
-        return Vec::new();
+        return pieces;
     };
     let mut member = Member {
         file,
@@ -363,10 +376,9 @@ fn nca_pieces(
         at: 0,
     };
     let Ok(mut sections) = parsed.encryption_sections(&header, &mut member) else {
-        return Vec::new();
+        return pieces;
     };
     sections.sort_by_key(|section| section.offset);
-    let mut pieces: Vec<Section> = Vec::new();
     let mut end = HEADER_ENCRYPTED_SIZE as u64;
     for section in sections {
         let (Ok(offset), Ok(len)) = (u64::try_from(section.offset), u64::try_from(section.size))
@@ -417,7 +429,11 @@ fn nca_pieces(
             }
             .walk(&header[fs..fs + 0x200], layout);
         }
-        pieces.push((entry.offset + offset, len, (section.crypto_key, iv)));
+        pieces.push((
+            entry.offset + offset,
+            len,
+            Transform::Ctr(section.crypto_key, iv),
+        ));
         end = offset + len;
     }
     pieces
@@ -523,9 +539,18 @@ pub(super) fn encode(
         let mut areas = Vec::new();
         let mut decrypted = 0;
         let mut buf = vec![0; WINDOW as usize];
-        for (start, len, ctr) in tiled {
+        for (start, len, transform) in tiled {
             let records = encoder.records;
-            let crypt = ctr.map(|(key, iv)| Crypt::new(&key, &iv));
+            let (kind, title_key, iv, crypt) = match transform {
+                Some(Transform::Header(key)) => (AreaKind::Xts, Some(key.to_vec()), None, None),
+                Some(Transform::Ctr(key, iv)) => (
+                    AreaKind::Ctr,
+                    Some(key.to_vec()),
+                    Some(iv.to_vec()),
+                    Some(Crypt::new(&key, &iv)),
+                ),
+                None => (AreaKind::Raw, None, None, None),
+            };
             layout.write(
                 start,
                 len,
@@ -538,30 +563,30 @@ pub(super) fn encode(
                         let keep = end.saturating_sub(from).min(buf.len() as u64) as usize;
                         trimmed.update(&buf[..keep]);
                     }
-                    if let Some(crypt) = &crypt {
+                    if let Some(Transform::Header(key)) = transform {
+                        // The whole header fits in one FileCuts window.
+                        nca::decrypt_header_bytes(&key, buf);
+                    } else if let Some(crypt) = &crypt {
                         crypt.crypt(from - start, buf);
                     }
                     Ok(())
                 },
                 progress,
             )?;
-            if crypt.is_some() {
+            if transform.is_some() {
                 decrypted += len;
             }
             areas.push(Area {
-                iv: ctr.map(|(_, iv)| iv.to_vec()),
+                iv,
                 len,
                 file: Some(name.clone()),
-                kind: match ctr {
-                    Some(_) => AreaKind::Ctr,
-                    None => AreaKind::Raw,
-                },
+                kind,
                 frame: None,
                 start,
                 keyreq: None,
                 records: encoder.records - records,
                 sectors: None,
-                title_key: ctr.map(|(key, _)| key.to_vec()),
+                title_key,
                 codec: None,
                 exceptions: Vec::new(),
                 wiiu: None,
@@ -667,14 +692,17 @@ mod tests {
 
         let (size, sections, mut cuts) = walked(&path);
         cuts.sort();
-        assert_eq!(sections.len(), 2);
+        assert_eq!(sections.len(), 3);
         let ends = cuts.inside(0, size);
         for &(start, len) in &program.files {
             assert!(ends.contains(&(start as u64)));
             assert!(ends.contains(&((start + len) as u64)));
         }
         let mut plain = program.img.clone();
-        for (start, len, (key, iv)) in sections {
+        for (start, len, transform) in sections {
+            let Transform::Ctr(key, iv) = transform else {
+                continue;
+            };
             Crypt::new(&key, &iv).crypt(0, &mut plain[start as usize..(start + len) as usize]);
         }
         for (&(start, len), file) in program.files.iter().zip([&main, &npdm, &a, &b]) {

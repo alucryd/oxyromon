@@ -139,12 +139,15 @@ impl Reader {
         parse(&bytes, &contents)
     }
 
-    /// The optional indexed tree, falling back to the native Wii U or
+    /// The optional indexed tree, falling back to the native Wii U, Switch or
     /// Vita filesystem when absent. Other unindexed images have no tree.
     /// Paths and contents are claims. Verify files before relying on them.
     pub fn tree(&mut self) -> Result<Vec<TreeEntry>> {
         if let Some(entries) = self.indexed_tree()? {
             return Ok(entries);
+        }
+        if self.platform() == "switch" {
+            return self.switch_tree();
         }
         let tree = self.wiiu_tree()?;
         match tree.is_empty() {

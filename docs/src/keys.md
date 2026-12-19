@@ -36,6 +36,8 @@ When only `title.keys` were imported, or nothing, `~/.switch/prod.keys`, where n
 Importing, checking and decompressing NSZs never need keys.
 `create-dats` reads them to name Switch games after the titles their NSPs, NSZs and XCIs hold.
 
+[Switch OREs](switch.md#formats) can carry the console-wide header key and title keys. Keep them private.
+
 ## 3DS
 
 3DS keys come from Azahar's `aes_keys.txt`, known by its key slots' names (`slot0x2CKeyX`) and its generator constant.

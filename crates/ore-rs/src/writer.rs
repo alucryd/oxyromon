@@ -1142,6 +1142,7 @@ fn encode(
                 | AreaKind::Repeat
                 | AreaKind::Ps3
                 | AreaKind::Ctr
+                | AreaKind::Xts
                 | AreaKind::VitaPfs => {
                     unreachable!("a disc image's plan has no CD track, Wii U nor PS3 region")
                 }

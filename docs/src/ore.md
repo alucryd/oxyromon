@@ -151,8 +151,12 @@ Exporting or checking the image still uses the original bytes.
 
 The writer skips the index if names are unsafe or the listing exceeds its
 limits. Indexed entries sort by UTF-8 path, with each directory before its
-children. Older readers can still reconstruct the image. Without an index,
-Wii U and Vita readers can still walk the native filesystem. If an index is
+children. Readers can ignore the index, but they must support the image's
+area kinds, including `xts` for decrypted Switch headers. Without an index,
+the reader can walk Wii U and Vita filesystems and [Switch](switch.md#formats)
+NCAs whose headers and sections were stored decrypted. Each NCA has its own
+directory containing `exefs/`, `logo/`, `pfs0/` or `romfs/`. Older Switch
+OREs with encrypted headers need an index to list files. If an index is
 damaged, tree access fails independently of image reads. Re-encoding from
 the original dump rebuilds the listing.
 

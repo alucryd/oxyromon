@@ -126,11 +126,9 @@ pub struct OpenOptions {
 /// An `OpenOptions.read_ahead` that starts no worker.
 pub const SMELT_READ_AHEAD_OFF: u32 = u32::MAX;
 
-/// An `OpenOptions.flags` bit: a PS3 disc reads as a decrypted ISO, its
-/// encrypted regions as the ORE stores them, decrypted with the disc key
-/// it carries, so an emulator needs no key and spends no AES. A disc
-/// written without its key reads encrypted all the same, as does any other
-/// ORE; `smelt_identity` stays the encrypted disc's.
+/// Expose stored plaintext in the byte view for PS3 disc regions,
+/// Vita PFS files, Switch NCA headers and Switch CTR sections.
+/// Raw ranges and the original image's identity remain unchanged.
 pub const SMELT_OPEN_DECRYPTED: u32 = 1;
 
 /// A frontend's own file access, for [`smelt_open_io`]: an ORE it reaches
@@ -1031,6 +1029,9 @@ pub unsafe extern "C" fn smelt_ticket(
 /// - An ORE's optional file index, including DS files, 3DS ExeFS and
 ///   RomFS, and decrypted Switch files under their NCA names. A damaged
 ///   index fails tree access, while the byte view remains available.
+/// - Without an index, Switch OREs with stored plaintext NCA headers
+///   expose ordinary decrypted sections under the NCA filename. Patched
+///   RomFS sections that require a base title are absent.
 /// - A Wii U title's own, decrypted, as an emulator mounts an unpacked
 ///   title: `code`, `content` and `meta` and what they hold, from the
 ///   contents of an eShop title, or a disc's game partition, that the ORE

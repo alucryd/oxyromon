@@ -152,3 +152,55 @@ fn a_program_cut_at_its_files_comes_back_byte_for_byte() {
         round_trip(dir.path(), &input, keys);
     }
 }
+
+#[test]
+fn headers_and_sections_switch_views_even_across_sector_boundaries() {
+    let dir = TempDir::new().unwrap();
+    let program = switch::program_nsp(&[("main", b"1234")], &[("a", b"words")]);
+    let input = write(dir.path(), "game.nsp", &program.img);
+    let (_, mut reader) = round_trip(dir.path(), &input, true);
+    let nca = 0x28 + u32::from_le_bytes(program.img[8..12].try_into().unwrap()) as usize;
+    for at in [nca - 5, nca + 13, nca + 509, nca + 1023, nca + 0xbff] {
+        let mut buf = [0; 45];
+        reader.read_at(at as u64, &mut buf).unwrap();
+        assert_eq!(buf, program.img[at..at + 45]);
+    }
+    reader.set_decrypted(true);
+    let mut plain = vec![0; program.img.len()];
+    reader.read_at(0, &mut plain).unwrap();
+    assert_eq!(&plain[nca + 512..nca + 516], b"NCA3");
+    let (at, len) = program.files[0];
+    assert_eq!(&plain[at..at + len], b"1234");
+    assert_eq!(reader.switch_tree().unwrap(), reader.tree().unwrap());
+    reader.set_decrypted(false);
+    reader.read_at(0, &mut plain).unwrap();
+    assert!(plain == program.img);
+}
+
+#[test]
+fn an_unreadable_header_stays_raw_and_a_missing_section_key_keeps_files_opaque() {
+    let dir = TempDir::new().unwrap();
+    let program = switch::program_nsp(&[("main", b"1234")], &[("a", b"words")]);
+    let input = write(dir.path(), "game.nsp", &program.img);
+    for (keys, opened) in [
+        (KEYS.replace("header_key = 00", "header_key = ff"), false),
+        (KEYS.replace("master_key_00", "absent"), true),
+    ] {
+        let opts = Options {
+            switch_keys: Some(SwitchKeys::parse(&keys, false).unwrap().into()),
+            ..Default::default()
+        };
+        let ore = dir.path().join("game.ore");
+        ore_rs::compress(&input, &ore, &opts, &[], &mut |_| {}).unwrap();
+        let mut reader = Reader::open(&ore).unwrap();
+        assert!(reader.tree().unwrap().is_empty());
+        assert!(reader.switch_tree().unwrap().is_empty());
+        reader.set_decrypted(true);
+        let mut plain = vec![0; program.img.len()];
+        reader.read_at(0, &mut plain).unwrap();
+        assert_eq!(plain != program.img, opened);
+        reader.set_decrypted(false);
+        reader.read_at(0, &mut plain).unwrap();
+        assert!(plain == program.img);
+    }
+}

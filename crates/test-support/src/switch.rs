@@ -270,34 +270,64 @@ fn romfs(nacp: &[u8]) -> Vec<u8> {
     romfs_of(&[("control.nacp", nacp)]).0
 }
 
-/// A RomFS whose root holds `files`, (name, bytes) pairs, each on 0x10
+/// A RomFS holding `files`, (path, bytes) pairs, each on 0x10
 /// bytes, and where each file's bytes start in it.
 fn romfs_of(files: &[(&str, &[u8])]) -> (Vec<u8>, Vec<usize>) {
-    const META: usize = 0x60;
-    let entries: Vec<usize> = files
+    // Encode parent offsets for nested RomFS fixtures. Keep the compact
+    // implicit root for flat fixtures.
+    let mut dirs = Vec::new();
+    let mut parents = std::collections::BTreeMap::new();
+    let mut leaves = Vec::new();
+    for &(path, data) in files {
+        let mut parent = 0u32;
+        let mut parts = path.split('/');
+        let leaf = parts.next_back().unwrap();
+        for part in parts {
+            parent = *parents.entry((parent, part)).or_insert_with(|| {
+                if dirs.is_empty() {
+                    dirs.resize(24, 0);
+                }
+                let id = dirs.len();
+                dirs.resize(id + 24 + part.len().next_multiple_of(4), 0);
+                dirs[id..id + 4].copy_from_slice(&parent.to_le_bytes());
+                dirs[id + 20..id + 24].copy_from_slice(&(part.len() as u32).to_le_bytes());
+                dirs[id + 24..id + 24 + part.len()].copy_from_slice(part.as_bytes());
+                id as u32
+            });
+        }
+        leaves.push((parent, leaf, data));
+    }
+    let meta = 0x60 + dirs.len();
+    let entries: Vec<usize> = leaves
         .iter()
-        .map(|(name, _)| 0x20 + name.len().next_multiple_of(4))
+        .map(|(_, name, _)| 0x20 + name.len().next_multiple_of(4))
         .collect();
     let meta_len: usize = entries.iter().sum();
-    let data = (META + meta_len).next_multiple_of(0x10).max(0x200);
+    let data = (meta + meta_len).next_multiple_of(0x10).max(0x200);
     let mut romfs = vec![0u8; data];
     let fields: [(usize, u64); 4] = [
         (0x0, 0x50),
-        (0x38, META as u64),
+        (0x38, meta as u64),
         (0x40, meta_len as u64),
         (0x48, data as u64),
     ];
     for (at, value) in fields {
         romfs[at..at + 8].copy_from_slice(&value.to_le_bytes());
     }
+    if !dirs.is_empty() {
+        romfs[0x18..0x20].copy_from_slice(&0x60u64.to_le_bytes());
+        romfs[0x20..0x28].copy_from_slice(&(dirs.len() as u64).to_le_bytes());
+        romfs[0x60..meta].copy_from_slice(&dirs);
+    }
     let mut starts = vec![];
-    let (mut entry_at, mut offset) = (META, 0usize);
-    for (i, ((name, bytes), len)) in files.iter().zip(&entries).enumerate() {
+    let (mut entry_at, mut offset) = (meta, 0usize);
+    for (i, ((parent, name, bytes), len)) in leaves.iter().zip(&entries).enumerate() {
         let sibling = match i + 1 < files.len() {
-            true => (entry_at + len - META) as u32,
+            true => (entry_at + len - meta) as u32,
             false => u32::MAX,
         };
         let entry = &mut romfs[entry_at..entry_at + 0x20 + name.len()];
+        entry[..4].copy_from_slice(&parent.to_le_bytes());
         entry[4..8].copy_from_slice(&sibling.to_le_bytes());
         entry[8..0x10].copy_from_slice(&(offset as u64).to_le_bytes());
         entry[0x10..0x18].copy_from_slice(&(bytes.len() as u64).to_le_bytes());

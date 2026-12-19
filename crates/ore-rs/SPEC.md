@@ -408,7 +408,7 @@ media = {
 area = {
   len:          uint,                     ; bytes of the logical stream it covers, > 0
   ? file:       text,                     ; the file it is, or part of, §10
-  kind:         "raw" / "wii-partition" / "cd-data" / "cd-audio" / "wiiu" / "repeat" / "ps3" / "ctr" / "vita-pfs" / "sha256-blocks",
+  kind:         "raw" / "wii-partition" / "cd-data" / "cd-audio" / "wiiu" / "repeat" / "ps3" / "ctr" / "vita-pfs" / "sha256-blocks" / "xts",
   ? wiiu:       { ? outer: layer, ? pieces: [ { len: uint, layer: layer, offset: uint } ] },
   ? codec:      codec name,               ; what its groups were meant for, informational
   ? frame:      uint,                     ; a CD track's first sector, frames from 00:00:00
@@ -416,7 +416,7 @@ area = {
   ? period:     uint,                     ; a repeat's, §8.7, or a `sha256-blocks` area's, §8.11
   records:      uint,                     ; the index records it takes
   ? sectors:    bytes,                    ; a CD data track's sector map, §8.4
-  ? title_key:  bytes(16),                ; a Wii partition's, decrypted, a PS3 region's disc key, a `ctr` region's key, or a `vita-pfs` file's data key
+  ? title_key:  bytes(16) / bytes(32),    ; 32 only for `xts` (§8.12), 16 for all other keys
   ? iv:         bytes(16),                ; a `ctr` region's counter, §8.9, or a `vita-pfs` file's mask, §8.10
   ? keyreq:     text,                     ; a `ctr` region's key by name, not carried, §8.9
   ? exceptions: [ { block: uint, hashes: bytes(1024) } ],   ; a Wii partition's, §8.5
@@ -461,12 +461,13 @@ and its bytes of logical stream are made from it as its kind says:
 | `ps3` | `len` bytes | the stored stream encrypted sector by sector (§8.8) |
 | `ctr` | `len` bytes | the stored stream encrypted as one AES-128-CTR stream (§8.9) |
 | `vita-pfs` | `len` bytes | the stored stream encrypted sector by sector as a PS Vita game's file (§8.10) |
+| `xts` | 3,072 bytes | a Switch NCA header encrypted in six AES-128-XTS sectors (§8.12) |
 | `sha256-blocks` | none | the SHA-256 of 4 KiB blocks of the logical stream before it (§8.11) |
 
 A reader MUST refuse an area missing what its kind needs: `cd-data` its
 `sectors` and `frame`, `cd-audio` its `frame`, `wii-partition` its
 `title_key`, `wiiu` its `wiiu`, `repeat` its `period`, `ps3` its
-`title_key`, `ctr` its `iv` and one of `keyreq` and `title_key`,
+`title_key`, `xts` its `title_key`, `ctr` its `iv` and one of `keyreq` and `title_key`,
 `vita-pfs` its `iv` and `title_key`, `sha256-blocks` its `period` — and one carrying what its kind must
 not: a `ctr` area carrying both `keyreq` and `title_key`, a `vita-pfs`
 area carrying `keyreq`.
@@ -664,6 +665,37 @@ is of stored bytes, and a block makes one hash, so that what one read
 costs is bounded, whatever the metadata says. A writer whose
 input's hashes are not those stores them as `raw`.
 
+### 8.12 `xts`
+
+One decrypted Switch NCA header, the first 0xC00 bytes of the NCA.
+A reader MUST refuse this kind outside platform `switch` and classes
+96 and 97, a `len` other than 0xC00, a missing or non-32-byte `title_key`,
+or an `iv` or `keyreq`. The start in the enclosing image need not be
+sector aligned.
+
+The logical bytes are the stored bytes encrypted with AES-128-XTS.
+Split `title_key` into the first 16 bytes (data key) and last 16 bytes
+(tweak key). Each 512-byte sector is a separate data unit. Its number
+is 0 through 5 relative to the start of this header, encoded as a
+128-bit **big-endian** integer. Encrypt that integer with the tweak
+key to obtain the first tweak. For each 16-byte block, XOR with the
+tweak, encrypt with the data key, then XOR with the same tweak. Advance
+the tweak by multiplying by x in the XTS field, interpreting it as
+little-endian, shifting left one bit and XORing 0x87 into the first
+byte if the high bit carried out. No sector has a partial block.
+
+A writer without a working header key leaves the header `raw`. A header
+can be decrypted even if a section stays opaque. The key is the user's
+console-wide header key, carried in full even in a thin ORE. Readers
+unaware of this kind MUST refuse the object (§14).
+
+Native tree discovery can follow the NSP's PFS0 or the XCI's root and
+partition HFS0 tables to NCAs starting at `xts` areas. It uses the FS
+headers to find ordinary CTR sections stored decrypted, then the last
+hash region's PFS0 or RomFS. File paths and plaintext extents follow
+§6.3. The header itself is never an indexed file extent. A patched
+RomFS that needs its base game is omitted.
+
 ## 9. Generators
 
 A `GENERATED` record names its generator with a byte, then what it takes:
@@ -746,8 +778,8 @@ holding no directory, or that another file of the same output takes.
 | 33 | `cd-mixed` | a CD with audio tracks | `cd` | `cd-data`, `cd-audio` |
 | 48 | `gd-rom` | a GD-ROM: a CD's single-density area and its high-density area | `gd-rom` | `cd-data`, `cd-audio` |
 | 64 | `dvd-2048` | a disc image of 2,048-byte sectors, or a Wii U disc's of 32 KiB | `gamecube`, `wii`, `ps2`, `ps3`, `psp`, `wiiu`, `xbox`, `xbox360` | `raw`, `wii-partition`, `wiiu`, `repeat`, `ps3` |
-| 96 | `gamecard` | a game card's dump, as its DAT lists it: a PS Vita card whole, its image, or its image behind a PSV or VCI header; a Switch card's XCI | `vita`, `switch` | `raw`, `ctr`, `vita-pfs` |
-| 97 | `cdn-title` | an eShop title as its CDN delivers it: a Wii U NUS folder, or a Switch NSP, its CDN files in one PFS0 | `wiiu`, `switch` | `raw`, `wiiu`, `ctr` |
+| 96 | `gamecard` | a game card's dump, as its DAT lists it: a PS Vita card whole, its image, or its image behind a PSV or VCI header; a Switch card's XCI | `vita`, `switch` | `raw`, `ctr`, `xts`, `vita-pfs` |
+| 97 | `cdn-title` | an eShop title as its CDN delivers it: a Wii U NUS folder, or a Switch NSP, its CDN files in one PFS0 | `wiiu`, `switch` | `raw`, `wiiu`, `ctr`, `xts` |
 | 98 | `psn-package` | a PlayStation Network entry as its CDN delivers it: a PKG, its licence beside it when there is one | `ps3` | `raw`, `ctr` |
 
 The class tells a reader what an emulator is handed: sectors of 2,352 bytes
@@ -939,6 +971,11 @@ by ore-rs's tests, with test keys of no console.
 The two file-index vectors reconstruct the same DS image. In `files.ore`,
 `data/voice/en` contains the five ASCII bytes `hello` and `data/empty` is
 empty. In `files-bad-crc.ore` the indexed view alone fails its CRC.
+
+`switch.ore` holds an NSP with no file index. Its NCA
+`00112233445566778899aabbccddeeff.nca` contains `exefs/main` with
+the ASCII bytes `program` and `romfs/sound` with `music`.
+`hostile/xts-key.ore` shortens the header key to 31 bytes.
 
 ## Appendix A: the GameCube and Wii padding generator
 
