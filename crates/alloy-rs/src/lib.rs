@@ -24,6 +24,7 @@ pub mod ctr;
 pub mod delta;
 mod error;
 pub mod layout;
+pub mod nds;
 pub mod recipe;
 pub mod tree;
 
@@ -40,7 +41,10 @@ type Build = fn(&Recipe, &mut Sources, &[u64], &mut dyn FnMut(u64)) -> Result<La
 
 /// Every builder this crate has, its versions oldest first: the one place a
 /// version is added.
-const BUILDERS: &[(&str, &str, u32, Build)] = &[("3ds", "ctr", ctr::v1::VERSION, ctr::v1::layout)];
+const BUILDERS: &[(&str, &str, u32, Build)] = &[
+    ("3ds", "ctr", ctr::v1::VERSION, ctr::v1::layout),
+    ("nds", "ntr", nds::v1::VERSION, nds::v1::layout),
+];
 
 fn image_only(recipe: &Recipe) -> bool {
     !recipe.ops.is_empty() && recipe.ops.iter().all(|op| matches!(op, Op::Image { .. }))

@@ -12,6 +12,8 @@
 pub mod ctr;
 #[cfg(feature = "gcwii")]
 pub mod gcwii;
+#[cfg(feature = "nds")]
+pub mod nds;
 #[cfg(feature = "nup")]
 pub mod nup;
 #[cfg(feature = "ps3")]

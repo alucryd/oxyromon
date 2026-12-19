@@ -6,7 +6,7 @@ use crate::recipe::{Op, Recipe};
 use crate::{Error, Extent, Layout, Result};
 
 /// Where a file's bytes are.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Data {
     /// `len` bytes at `offset` in input `input`'s image.
     Input {

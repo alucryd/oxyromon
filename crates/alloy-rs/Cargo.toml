@@ -6,7 +6,7 @@ rust-version.workspace = true
 description = "Alloys: games built from other games' files by a recipe, as undubs and translations are"
 license = "GPL-3.0-or-later"
 repository.workspace = true
-keywords = ["3ds", "undub", "romfs", "rom", "patch"]
+keywords = ["3ds", "nds", "undub", "rom", "patch"]
 categories = ["command-line-utilities"]
 include = ["src/**/*", "tests/**/*", "LICENSE", "README.md", "CHANGELOG.md", "FLUX.md"]
 # Not published yet: `alloy` is taken on crates.io, hence the package name
@@ -37,7 +37,7 @@ toml = { version = "1.2.3", default-features = false, features = ["parse", "serd
 
 [dev-dependencies]
 tempfile.workspace = true
-test-support = { path = "../test-support", features = ["ctr"] }
+test-support = { path = "../test-support", features = ["ctr", "nds"] }
 
 [features]
 default = ["cli"]

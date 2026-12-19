@@ -11,7 +11,7 @@ use sha1::{Digest, Sha1};
 
 use crate::{Error, Result};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Extent {
     /// `len` bytes at `offset` in input `input`'s image.
     Input { input: usize, offset: u64, len: u64 },
@@ -39,7 +39,7 @@ impl Extent {
 }
 
 /// The output image, extent after extent.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Layout {
     pub extents: Vec<Extent>,
 }
