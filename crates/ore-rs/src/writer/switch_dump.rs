@@ -148,11 +148,25 @@ impl Seek for Member<'_> {
 }
 
 /// Where the dump's sections are cut, and their files' extents as
-/// `(offset, length)`, in the dump, on their sections' 16-byte grid.
-#[derive(Default)]
+/// `(offset, length)`, in the dump, on their sections' 16-byte grid: none
+/// once more than `max`, more than the metadata holds, are found, so a
+/// dump of millions of tiny files costs no more memory than its areas may.
 struct Layout {
     bounds: Vec<u64>,
     extents: Vec<(u64, u64)>,
+    max: usize,
+    over: bool,
+}
+
+impl Layout {
+    fn new(max: usize) -> Self {
+        Self {
+            bounds: Vec::new(),
+            extents: Vec::new(),
+            max,
+            over: false,
+        }
+    }
 }
 
 /// An NCA section read decrypted: `len` bytes of the dump at `start`, under
@@ -189,7 +203,13 @@ impl Plain<'_> {
     fn extent(&self, at: u64, len: u64, layout: &mut Layout) {
         if let Some(end) = at.checked_add(len).filter(|&end| end <= self.len) {
             let (start, end) = (at / 16 * 16, end / 16 * 16);
-            if start < end {
+            if start < end && !layout.over {
+                // past the budget the files are not cut apart: drop them
+                if layout.extents.len() >= layout.max {
+                    layout.over = true;
+                    layout.extents = Vec::new();
+                    return;
+                }
                 layout.extents.push((self.start + start, end - start));
             }
         }
@@ -253,6 +273,9 @@ impl Plain<'_> {
         };
         self.bound(data + header, layout);
         for entry in table.chunks(0x18) {
+            if layout.over {
+                break;
+            }
             let (at, size) = (le64(entry, 0), le64(entry, 8));
             if at.checked_add(size).is_some_and(|end| end <= len - header) {
                 self.extent(data + header + at, size, layout);
@@ -283,7 +306,7 @@ impl Plain<'_> {
         };
         self.bound(data + files, layout);
         let mut at = 0;
-        while at + 0x20 <= meta.len() {
+        while at + 0x20 <= meta.len() && !layout.over {
             let (offset, size) = (le64(&meta, at + 8), le64(&meta, at + 0x10));
             if offset
                 .checked_add(size)
@@ -494,7 +517,8 @@ pub(super) fn encode(
             .flat_map(|entry| [entry.offset, entry.offset + entry.size]),
     );
     let mut pieces = Vec::new();
-    let mut layout = Layout::default();
+    let name = file_name(input);
+    let mut layout = Layout::new(area_budget(&name));
     if let Some(keys) = &options.switch_keys {
         let mut tickets = HashMap::new();
         for entry in entries.iter().filter(|entry| entry.name.ends_with(".tik")) {
@@ -514,7 +538,6 @@ pub(super) fn encode(
             end = entry.offset + entry.size;
         }
     }
-    let name = file_name(input);
     let tiled = tile(size, &bounds, &pieces, layout, area_budget(&name));
 
     (|| {
@@ -651,7 +674,7 @@ mod tests {
             100,
             &[0, 10, 50, 90],
             &[piece(20, 10, true), piece(30, 5, true)],
-            Layout::default(),
+            Layout::new(usize::MAX),
             usize::MAX,
         );
         assert_eq!(
@@ -671,18 +694,24 @@ mod tests {
     /// The NSP at `path` tiled, as the writer tiles it, with the
     /// synthetic keys.
     fn tiled(path: &Path, max: usize) -> Vec<Piece> {
+        let (size, pieces, layout) = walked(path, max);
+        tile(size, &[], &pieces, layout, max)
+    }
+
+    /// The NSP at `path` walked, as the writer walks it: its size, its
+    /// pieces and their layout, past `max` extents none.
+    fn walked(path: &Path, max: usize) -> (u64, Vec<Piece>, Layout) {
         let file = File::open(path).unwrap();
         let entries = Pfs0Reader::new(std::io::BufReader::new(&file))
             .unwrap()
             .entries;
         let keys = Keys::from_str(test_support::switch::KEYS, false).unwrap();
-        let mut layout = Layout::default();
+        let mut layout = Layout::new(max);
         let pieces: Vec<Piece> = entries
             .iter()
             .flat_map(|entry| nca_pieces(&file, entry, &keys, &HashMap::new(), &mut layout))
             .collect();
-        let size = file.metadata().unwrap().len();
-        tile(size, &[], &pieces, layout, max)
+        (file.metadata().unwrap().len(), pieces, layout)
     }
 
     #[test]
@@ -738,5 +767,9 @@ mod tests {
         let bounded = tiled(&path, 4);
         assert!(bounded.len() < cut.len());
         assert_eq!(bounded.iter().map(|piece| piece.len).sum::<u64>(), at);
+        // more files than that: the walk keeps none of them
+        let (_, _, layout) = walked(&path, 3);
+        assert!(layout.over && layout.extents.is_empty());
+        assert_eq!(walked(&path, 4).2.extents.len(), 4);
     }
 }
