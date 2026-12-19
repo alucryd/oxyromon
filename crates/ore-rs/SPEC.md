@@ -727,6 +727,13 @@ log2 size for IVFC. It MUST check every digest against the decrypted dump
 before omitting the table. On mismatch it stores the original table.
 Upper hash levels and alignment bytes remain stored in either case.
 
+Only the level that hashes the data is regenerated, on either platform:
+no hash source lies in a hash area (§8.11), so no level is computed from a
+computed one. On real cards the levels above it were at most 0.0061% of
+the hashed data. Regenerating them would make a cold read of one 32-byte
+entry hash 512 KiB of a 3DS RomFS, 8 MiB of a Switch section, and, at the
+top of a Switch table, the whole section.
+
 ## 9. Generators
 
 A `GENERATED` record names its generator with a byte, then what it takes:
