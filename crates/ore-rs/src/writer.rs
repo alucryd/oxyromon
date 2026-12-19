@@ -550,12 +550,6 @@ pub fn compress(
     io::finish(&part, output, result)
 }
 
-/// The areas a dump named `name` may be cut into, each a few dozen bytes of
-/// metadata and its name: half the metadata a reader opens, for them all.
-fn area_budget(name: &str) -> usize {
-    (META_MAX / 2) as usize / (64 + name.len())
-}
-
 /// The codec `input` is best written with when nothing says otherwise:
 /// LZMA2 for a cartridge's ROM, small and read whole, which Zstandard
 /// loses to 7z on by 7%; Zstandard for the rest, the quicker to read,
@@ -912,8 +906,8 @@ impl Drop for StoreBatch {
     }
 }
 
-// A Wii U disc, laid out by wiiu's plan, or eShop title
 mod ctr_card;
+mod file_cuts;
 mod nds_card;
 mod ps3_disc;
 mod psn_package;
@@ -921,6 +915,8 @@ mod switch_dump;
 mod vita_card;
 mod vita_pfs;
 mod wiiu_disc;
+
+use file_cuts::FileCuts;
 pub use psn_package::is_psn_folder;
 pub use switch_dump::SwitchKeys;
 pub use vita_pfs::VitaKeys;
@@ -987,15 +983,13 @@ fn encode(
     };
     // An Xbox disc's filler seed, when it has one to find
     let mut xbox = None;
+    let mut cuts = FileCuts::default();
     let (plans, platform) = match cartridge {
-        Some("3ds") => (
-            ctr_card::plans(&mut iso, size, area_budget(&file_name(input)))?,
-            "3ds",
-        ),
-        Some(platform @ ("nds" | "dsi")) => (
-            nds_card::plans(&mut iso, size, area_budget(&file_name(input)))?,
-            platform,
-        ),
+        Some("3ds") => (ctr_card::plans(&mut iso, size, &mut cuts)?, "3ds"),
+        Some(platform @ ("nds" | "dsi")) => {
+            nds_card::cuts(&mut iso, size, &mut cuts)?;
+            (vec![raw(0, size)], platform)
+        }
         Some(platform) => (vec![raw(0, size)], platform),
         None => match Volume::new(&mut iso, keys)? {
             Some(mut volume) => {
@@ -1024,6 +1018,7 @@ fn encode(
             },
         },
     };
+    cuts.sort();
     // A Sony disc is hashed as it is planned; only Nintendo's discs have
     // padding generated
     let sony = matches!(platform, "ps2" | "psp");
@@ -1056,6 +1051,21 @@ fn encode(
                         progress(length as u64);
                         at += length as u64;
                     }
+                }
+                AreaKind::Raw if matches!(platform, "nds" | "dsi" | "3ds") => {
+                    let mut buf = vec![0; WINDOW as usize];
+                    cuts.write(
+                        plan.start,
+                        plan.len,
+                        &mut encoder,
+                        &mut buf,
+                        |from, buf| {
+                            iso.read_at(from, buf)?;
+                            hashes.update(buf);
+                            Ok(())
+                        },
+                        progress,
+                    )?;
                 }
                 AreaKind::Raw => {
                     let mut segmenter = if padded {
