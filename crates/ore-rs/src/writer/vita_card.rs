@@ -63,6 +63,18 @@ const MAX_DB: u64 = 64 << 20;
 /// dump.
 type Masks = Vec<(u64, u64, [u8; 16])>;
 
+/// Whether the game's files may be stored decrypted under `masks`: each a
+/// PFS file's own area, so never one a sector of which another extent's
+/// boundary splits, within the `budget` of areas, and the dump's file
+/// boundaries all known. Otherwise none is, never only part of the game.
+fn decryptable(cuts: &FileCuts, masks: &Masks, budget: usize) -> bool {
+    !cuts.over
+        && masks.len() <= budget
+        && masks
+            .iter()
+            .all(|&(start, len, _)| cuts.inside(start, start + len).is_empty())
+}
+
 /// The game's data key, and each of its files' masks by where the file
 /// starts in the dump, if `header`, the dump's first 512 bytes, holds the
 /// card's secret, the card holds a game's PFS and its license, and the
@@ -200,15 +212,8 @@ pub(super) fn encode(
         cuts.bound(at);
     }
     cuts.sort();
-    // A PFS file needs its own area. Never split a sector at another
-    // extent's boundary, or store only part of the game decrypted.
     let budget = area_budget(&name);
-    if cuts.over
-        || masks.len() > budget
-        || masks
-            .iter()
-            .any(|&(start, len, _)| !cuts.inside(start, start + len).is_empty())
-    {
+    if !decryptable(&cuts, &masks, budget) {
         masks.clear();
     }
     let mut tiled = file_cuts::tile(size, masks);
@@ -329,4 +334,31 @@ pub(super) fn encode(
             output_size: encoder.finish(meta, options, logical_hash)?,
         })
     })()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_game_is_stored_decrypted_only_when_each_file_is_an_area_of_its_own() {
+        let mut cuts = FileCuts::default();
+        cuts.extent(0x10000, 0x8000);
+        cuts.extent(0x20000, 0x10000);
+        cuts.sort();
+        let masks: Masks = vec![(0x10000, 0x8000, [1; 16]), (0x20000, 0x10000, [2; 16])];
+        assert!(decryptable(&cuts, &masks, 2));
+        // more files than areas the metadata holds
+        assert!(!decryptable(&cuts, &masks, 1));
+        // another extent's boundary within a file
+        let mut split = FileCuts::default();
+        split.extent(0x10000, 0x8000);
+        split.extent(0x20000, 0x10000);
+        split.bound(0x28000);
+        split.sort();
+        assert!(!decryptable(&split, &masks, 2));
+        // the dump's boundaries dropped, past what is kept of them
+        cuts.over = true;
+        assert!(!decryptable(&cuts, &masks, 2));
+    }
 }
