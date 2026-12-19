@@ -44,6 +44,15 @@ pub enum OreProfile {
     Archive,
 }
 
+impl From<&OreProfile> for Profile {
+    fn from(profile: &OreProfile) -> Self {
+        match profile {
+            OreProfile::Stream => Profile::Stream,
+            OreProfile::Archive => Profile::Archive,
+        }
+    }
+}
+
 /// Parity shards a store's segment gets against its 239 data shards: 16
 /// adds 6.7% and rebuilds up to 16 damaged blocks in a row of 255, 0 adds
 /// nothing and rebuilds nothing.
@@ -726,10 +735,7 @@ async fn compress(
     );
 
     let options = Options {
-        profile: match profile {
-            OreProfile::Stream => Profile::Stream,
-            OreProfile::Archive => Profile::Archive,
-        },
+        profile: profile.into(),
         codec: match compression_algorithm {
             OreCompressionAlgorithm::Auto => ore_rs::default_codec(source, platform)?,
             OreCompressionAlgorithm::Zstd => Codec::Zstd,
@@ -962,8 +968,31 @@ impl StoreSink {
         keys: Vec<ore_rs::Key>,
         size: u64,
     ) -> Result<()> {
-        let (store, parity, batch) = (self.store.clone(), self.parity, self.batch.take());
         let (input, output) = (input.to_path_buf(), output.to_path_buf());
+        self.write(
+            progress_bar,
+            size,
+            options,
+            move |batch, options, progress| {
+                batch.compress(&input, &output, options, &keys, progress)?;
+                Ok(())
+            },
+        )
+        .await
+    }
+
+    /// Write a game into the batch with `work`, on the blocking pool, the
+    /// batch opened with `options` for the first; `size` the bytes the
+    /// progress bar counts. A game refused leaves the batch as it was, for
+    /// the next.
+    pub async fn write(
+        &mut self,
+        progress_bar: &ProgressBar,
+        size: u64,
+        options: Options,
+        work: impl FnOnce(&mut StoreBatch, &Options, &mut dyn FnMut(u64)) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
+        let (store, parity, batch) = (self.store.clone(), self.parity, self.batch.take());
         let (batch, result) = run_blocking(progress_bar, size, move |progress| {
             let mut batch = match batch {
                 Some(batch) => batch,
@@ -972,13 +1001,12 @@ impl StoreSink {
                     StoreBatch::open(&store, &options)?
                 }
             };
-            // A game refused leaves the batch as it was, for the next
-            let result = batch.compress(&input, &output, &options, &keys, progress);
+            let result = work(&mut batch, &options, progress);
             Ok::<_, ore_rs::Error>((batch, result))
         })
         .await?;
         self.batch = Some(batch);
-        result.map(|_| ()).map_err(anyhow::Error::from)
+        result
     }
 
     /// Commit what was written, landing its thin OREs.
@@ -1336,10 +1364,7 @@ pub async fn sync_store(
     )
     .unwrap()
         == OreStoreBatch::Game;
-    let profile = match profile {
-        OreProfile::Stream => Profile::Stream,
-        OreProfile::Archive => Profile::Archive,
-    };
+    let profile = Profile::from(profile);
 
     let mut moving = Vec::new();
     for romfile in romfiles {
@@ -1549,10 +1574,7 @@ pub async fn compact_store(
 ) -> Result<()> {
     print_action(progress_bar, &format!("Compacting \"{}\"", store.display()));
     let options = Options {
-        profile: match profile {
-            OreProfile::Stream => Profile::Stream,
-            OreProfile::Archive => Profile::Archive,
-        },
+        profile: profile.into(),
         ..Options::default()
     };
     let path = store.to_path_buf();

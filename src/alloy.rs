@@ -7,11 +7,15 @@ pub mod payload;
 
 use super::archive::*;
 use super::common::*;
+use super::config::*;
 use super::database::*;
 use super::import_dats::import_dat_into;
 use super::import_roms::{UnattendedMode, import_rom};
 use super::mimetype::*;
 use super::model::*;
+use super::ore::{
+    OreCompressionAlgorithm, OreProfile, StoreSink, cartridge_platform, store_settings_system_id,
+};
 use super::progress::*;
 use super::util::*;
 use alloy::Recipe;
@@ -21,6 +25,7 @@ use sqlx::sqlite::SqliteConnection;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 pub const TOML_EXTENSION: &str = "toml";
 
@@ -211,16 +216,14 @@ enum Source {
     Ore(PathBuf),
 }
 
-/// Build and verify without changing the collection. check-roms uses the
-/// pinned output to detect even a same-size edit to a payload file.
-async fn render(
+/// Each input's image, read in place when it is a file or an ORE, or
+/// extracted to `tmp_directory` from its archive.
+async fn sources(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
-    recipe: &Recipe,
     inputs: &[Rom],
     tmp_directory: &Path,
-    output: &Path,
-) -> Result<()> {
+) -> Result<Vec<Source>> {
     let mut sources = Vec::new();
     for (i, rom) in inputs.iter().enumerate() {
         let romfile = find_romfile_by_id(connection, rom.romfile_id.unwrap())
@@ -250,36 +253,62 @@ async fn render(
             _ => Source::File(romfile.path),
         });
     }
+    Ok(sources)
+}
 
-    print_action(progress_bar, &format!("Building \"{}\"", recipe.name));
-    let length = recipe
+/// The inputs opened, and their images' sizes, with the recipe's payload.
+fn open_sources(
+    sources: Vec<Source>,
+    recipe: &Recipe,
+) -> alloy::Result<(alloy::Sources<'static>, Vec<u64>)> {
+    let mut lens = Vec::new();
+    let mut readers: Vec<Box<dyn alloy::layout::ReadSeek>> = Vec::new();
+    for source in sources {
+        match source {
+            Source::File(path) => {
+                let file = File::open(&path)?;
+                lens.push(file.metadata()?.len());
+                readers.push(Box::new(BufReader::new(file)));
+            }
+            Source::Ore(path) => {
+                let (reader, len) = super::ore::disc_stream(&path)
+                    .map_err(|e| alloy::Error::Io(std::io::Error::other(format!("{e:#}"))))?;
+                lens.push(len);
+                readers.push(Box::new(reader));
+            }
+        }
+    }
+    let sources = alloy::Sources {
+        inputs: readers,
+        payload: recipe.payload.clone(),
+    };
+    Ok((sources, lens))
+}
+
+/// The bytes the recipe's output pins, which a build reads.
+fn output_size(recipe: &Recipe) -> u64 {
+    recipe
         .output
         .as_ref()
         .and_then(|output| output.size)
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+/// Build and verify without changing the collection. check-roms uses the
+/// pinned output to detect even a same-size edit to a payload file.
+async fn render(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    recipe: &Recipe,
+    inputs: &[Rom],
+    tmp_directory: &Path,
+    output: &Path,
+) -> Result<()> {
+    let sources = sources(connection, progress_bar, inputs, tmp_directory).await?;
+    print_action(progress_bar, &format!("Building \"{}\"", recipe.name));
     let (recipe_, output_) = (recipe.clone(), output.to_owned());
-    run_blocking(progress_bar, length, move |progress| {
-        let mut lens = Vec::new();
-        let mut readers: Vec<Box<dyn alloy::layout::ReadSeek>> = Vec::new();
-        for source in sources {
-            match source {
-                Source::File(path) => {
-                    let file = File::open(&path)?;
-                    lens.push(file.metadata()?.len());
-                    readers.push(Box::new(BufReader::new(file)));
-                }
-                Source::Ore(path) => {
-                    let (reader, len) = super::ore::disc_stream(&path)
-                        .map_err(|e| alloy::Error::Io(std::io::Error::other(format!("{e:#}"))))?;
-                    lens.push(len);
-                    readers.push(Box::new(reader));
-                }
-            }
-        }
-        let mut sources = alloy::Sources {
-            inputs: readers,
-            payload: recipe_.payload.clone(),
-        };
+    run_blocking(progress_bar, output_size(recipe), move |progress| {
+        let (mut sources, lens) = open_sources(sources, &recipe_)?;
         let layout = alloy::layout(&recipe_, &mut sources, &lens, &mut |_| {})?;
         alloy::layout::write(
             &layout,
@@ -370,7 +399,10 @@ async fn check_payload(
     .await
 }
 
-/// Builds `recipe` from `inputs` and imports it into `system` as `output`.
+/// Builds `recipe` from `inputs` and imports it into `system` as `output`:
+/// a thin ORE written straight into the system's store when the system
+/// keeps one and its base is an ORE, the image never written out; an image
+/// imported as any ROM otherwise.
 pub async fn build(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -380,6 +412,22 @@ pub async fn build(
     system: &System,
 ) -> Result<()> {
     let tmp_directory = create_tmp_directory(connection).await?;
+    if let Some(sink) = thin_sink(connection, recipe, system, &inputs[0]).await? {
+        build_thin(
+            connection,
+            progress_bar,
+            recipe,
+            inputs,
+            output,
+            system,
+            sink,
+            tmp_directory.path(),
+        )
+        .await?;
+        compute_system_completion(connection, progress_bar, system).await?;
+        print_success(progress_bar, &format!("Built \"{}\"", recipe.name));
+        return Ok(());
+    }
     let output = tmp_directory.path().join(&output.name);
     render(
         connection,
@@ -406,6 +454,152 @@ pub async fn build(
     // as import-roms does once its files are in
     compute_system_completion(connection, progress_bar, system).await?;
     print_success(progress_bar, &format!("Built \"{}\"", recipe.name));
+    Ok(())
+}
+
+/// Whether ore-rs writes `recipe`'s output into a store from a stream: a
+/// ROM of a system naming a cartridge or a floppy ore-rs takes whole, or,
+/// whatever the system, a card a card builder makes. A Vita card, which
+/// ore-rs reads only from a file, a Switch dump or a disc an image recipe
+/// patches, is built and imported as an image.
+pub fn streams(recipe: &Recipe, system: &System) -> bool {
+    match cartridge_platform(system) {
+        Some(platform) => {
+            ore_rs::CARTRIDGE_PLATFORMS.contains(&platform)
+                || ore_rs::FLOPPY_PLATFORMS.contains(&platform)
+        }
+        None => alloy::builder(recipe)
+            .is_ok_and(|builder| matches!(builder.name.as_str(), "ctr" | "ntr")),
+    }
+}
+
+/// The system's store sink, when the output goes into it: ore-rs streams
+/// it, the system keeps a store and the base is an ORE, as the system's
+/// games then are.
+async fn thin_sink(
+    connection: &mut SqliteConnection,
+    recipe: &Recipe,
+    system: &System,
+    base: &Rom,
+) -> Result<Option<StoreSink>> {
+    if !streams(recipe, system) {
+        return Ok(None);
+    }
+    let Some(romfile_id) = base.romfile_id else {
+        return Ok(None);
+    };
+    let romfile = find_romfile_by_id(connection, romfile_id).await;
+    if !crate::wux::has_extension(Path::new(&romfile.path), ORE_EXTENSION) {
+        return Ok(None);
+    }
+    StoreSink::open(connection, system).await
+}
+
+/// Build `recipe` into `sink`'s store as the thin ORE of `output`, named
+/// after its game, in the system's directory, then link it to `output`.
+/// The image is read from the inputs as the store writer reads it and
+/// checked against the recipe's pin before the ORE is finished: a build
+/// that fails commits nothing.
+#[allow(clippy::too_many_arguments)]
+async fn build_thin(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    recipe: &Recipe,
+    inputs: &[Rom],
+    output: &Rom,
+    system: &System,
+    mut sink: StoreSink,
+    tmp_directory: &Path,
+) -> Result<()> {
+    // none recognises the card by its header
+    let platform = cartridge_platform(system);
+    let compression_algorithm = OreCompressionAlgorithm::from_str(
+        &get_string(connection, "ORE_COMPRESSION_ALGORITHM", Some(system.id))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let settings_id = store_settings_system_id(connection, system).await?;
+    let profile = OreProfile::from_str(
+        &get_string(connection, "ORE_PROFILE", Some(settings_id))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let options = ore_rs::Options {
+        profile: (&profile).into(),
+        codec: match compression_algorithm {
+            // as a file of it would take, the system or else the recipe
+            // naming the cartridge
+            OreCompressionAlgorithm::Auto => {
+                ore_rs::codec_for(platform.or(Some(recipe.platform.as_str())))
+            }
+            OreCompressionAlgorithm::Zstd => ore_rs::Codec::Zstd,
+            OreCompressionAlgorithm::Lzma2 => ore_rs::Codec::Lzma2,
+        },
+        platform,
+        ..Default::default()
+    };
+    let path = get_system_directory(connection, system)
+        .await?
+        .join(format!("{}.{ORE_EXTENSION}", recipe.name));
+    // a system sharing the directory may hold a game of that name: its file
+    // is not written over, which a store commit would do. A file no row
+    // tracks, a build's that failed to link, is
+    if let Some(romfile) = find_romfile_by_file(connection, Some(system.id), &path).await? {
+        bail!(
+            "\"{}\" is already the file of another ROM (romfile {})",
+            path.display(),
+            romfile.id
+        );
+    }
+
+    let sources = sources(connection, progress_bar, inputs, tmp_directory).await?;
+    print_action(progress_bar, &format!("Building \"{}\"", recipe.name));
+    let (recipe_, name, path_) = (recipe.clone(), output.name.clone(), path.clone());
+    sink.write(
+        progress_bar,
+        output_size(recipe),
+        options,
+        move |batch, options, progress| {
+            let (mut sources, lens) = open_sources(sources, &recipe_)?;
+            let layout = alloy::layout(&recipe_, &mut sources, &lens, &mut |_| {})?;
+            let check = |size, crc32: u32, sha1: [u8; 20]| {
+                let hashes = alloy::Hashes {
+                    size,
+                    crc32: format!("{crc32:08x}"),
+                    sha1: sha1.iter().map(|byte| format!("{byte:02x}")).collect(),
+                };
+                alloy::check_output(&recipe_, &hashes)
+                    .map_err(|error| ore_rs::Error::Corrupt(error.to_string()))
+            };
+            batch.compress_source(
+                &mut alloy::Image::new(&layout, sources),
+                &name,
+                &path_,
+                options,
+                &check,
+                progress,
+            )?;
+            Ok(())
+        },
+    )
+    .await
+    .with_context(|| format!("Failed to build \"{}\"", recipe.name))?;
+    sink.commit(progress_bar).await?;
+    stop_action(progress_bar);
+
+    let mut transaction = begin_immediate_transaction(connection).await;
+    let romfile_id = CommonRomfile::from_path(&path)?
+        .create(
+            &mut transaction,
+            progress_bar,
+            RomfileType::Romfile,
+            Some(system.id),
+        )
+        .await?;
+    update_rom_romfile(&mut transaction, output.id, Some(romfile_id)).await;
+    commit_transaction(transaction).await;
     Ok(())
 }
 

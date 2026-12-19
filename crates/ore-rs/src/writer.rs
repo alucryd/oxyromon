@@ -570,10 +570,26 @@ pub fn default_codec(input: &Path, platform: Option<&str>) -> Result<Codec> {
         None if is_cue(input) || input.is_dir() => None,
         None => cartridge_platform(&mut Iso::open(input)?)?,
     };
-    Ok(match platform {
-        Some(platform) if platform != "3ds" => Codec::Lzma2,
+    Ok(codec_for(platform))
+}
+
+/// The codec an input of `platform` takes by default, one of
+/// [`CARTRIDGE_PLATFORMS`] or [`FLOPPY_PLATFORMS`], or any other name:
+/// LZMA2 for a cartridge's or a floppy's small ROM, but a 3DS card, Zstd,
+/// the quicker to read, for it and for a disc or anything else. For a
+/// caller with no file for [`default_codec`] to look at, as an image built
+/// from a recipe.
+pub fn codec_for(platform: Option<&str>) -> Codec {
+    match platform {
+        Some(platform)
+            if platform != "3ds"
+                && (CARTRIDGE_PLATFORMS.contains(&platform)
+                    || FLOPPY_PLATFORMS.contains(&platform)) =>
+        {
+            Codec::Lzma2
+        }
         _ => Codec::Zstd,
-    })
+    }
 }
 
 /// Whether `input`'s header says it is a ROM of `platform`, one of
@@ -2046,4 +2062,19 @@ fn decrypt_group(
         )));
     }
     Ok(data[..count].concat())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cartridge_or_floppy_takes_lzma2_and_the_rest_zstd() {
+        for platform in ["gb", "nds", "snes", "amiga", "fds"] {
+            assert_eq!(codec_for(Some(platform)), Codec::Lzma2, "{platform}");
+        }
+        for platform in [None, Some("3ds"), Some("ps2"), Some("psp"), Some("switch")] {
+            assert_eq!(codec_for(platform), Codec::Zstd, "{platform:?}");
+        }
+    }
 }
