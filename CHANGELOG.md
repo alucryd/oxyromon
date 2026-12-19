@@ -53,6 +53,7 @@
 
 ## Changes
 
+- ORE hash tables stay regenerated one level deep. The levels above were 0.0023% of the hashed data on real 3DS cards and XCIs, and regenerating them would make a cold read hash up to a whole Switch section (#524)
 - Documented the metadata cost of Vita PFS files and Switch CTR sections. The shared-key benchmark found enough headroom to keep the current ORE encoding (#523)
 - The web UI's statistics card is a compact Library card showing the whole library rather than the selection, in three columns of rows: systems, games, ROMs, files and patches; the games' completion, a progress bar over complete, incomplete, wanted and ignored; and the sizes, each as declared → on disk, what conversion saved, and the stores' dedup savings and parity cost once one exists; a system's own figures are in its info modal. The server keeps each ORE's sizes between refreshes until the ORE or its store's index changes, so a refresh with nothing changed reads no ORE
 - The web UI uses Web Awesome 3.16.0, and its free-form list settings take tags in a `wa-tag-input`
