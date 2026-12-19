@@ -190,7 +190,8 @@ it is stored as it is, still bit-exact.
   trying every seed, and otherwise kept as it is: RC4 noise, which no codec
   shrinks; Game Boy, Game Boy Color and Game Boy Advance
   ROMs, by the Nintendo logo or the header checksum their console checks,
-  DS ROMs by their logo CRC and header CRC-16, N64 ROMs by their first
+  DS ROMs by their logo CRC and header CRC-16, cut at their files and the
+  regions their header points at, N64 ROMs by their first
   word, in any byte order, and Mega Drive ROMs by their `SEGA`, each kept
   with its file name, its padding, a run of one byte, stored as that byte
   and its length. A ROM named a cartridge's, by `Options::platform` or
