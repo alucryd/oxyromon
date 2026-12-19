@@ -273,9 +273,11 @@ fn romfs(nacp: &[u8]) -> Vec<u8> {
 /// A RomFS holding `files`, (path, bytes) pairs, each on 0x10
 /// bytes, and where each file's bytes start in it.
 fn romfs_of(files: &[(&str, &[u8])]) -> (Vec<u8>, Vec<usize>) {
-    // Encode parent offsets for nested RomFS fixtures. Keep the compact
-    // implicit root for flat fixtures.
+    // Encode nested RomFS fixtures as linked directory and file tables.
+    // Keep the compact implicit root for flat fixtures.
     let mut dirs = Vec::new();
+    // Each directory's (offset, parent offset), the root first
+    let mut dir_ids = vec![(0u32, 0u32)];
     let mut parents = std::collections::BTreeMap::new();
     let mut leaves = Vec::new();
     for &(path, data) in files {
@@ -292,6 +294,7 @@ fn romfs_of(files: &[(&str, &[u8])]) -> (Vec<u8>, Vec<usize>) {
                 dirs[id..id + 4].copy_from_slice(&parent.to_le_bytes());
                 dirs[id + 20..id + 24].copy_from_slice(&(part.len() as u32).to_le_bytes());
                 dirs[id + 24..id + 24 + part.len()].copy_from_slice(part.as_bytes());
+                dir_ids.push((id as u32, parent));
                 id as u32
             });
         }
@@ -303,6 +306,39 @@ fn romfs_of(files: &[(&str, &[u8])]) -> (Vec<u8>, Vec<usize>) {
         .map(|(_, name, _)| 0x20 + name.len().next_multiple_of(4))
         .collect();
     let meta_len: usize = entries.iter().sum();
+    // Each file entry's offset in the file table
+    let file_ids: Vec<u32> = entries
+        .iter()
+        .scan(0, |at, len| {
+            let id = *at as u32;
+            *at += len;
+            Some(id)
+        })
+        .collect();
+    let next_file = |after: usize, parent: u32| {
+        (after..leaves.len())
+            .find(|&j| leaves[j].0 == parent)
+            .map_or(u32::MAX, |j| file_ids[j])
+    };
+    if !dirs.is_empty() {
+        for (i, &(id, parent)) in dir_ids.iter().enumerate() {
+            let sibling = match id {
+                0 => None,
+                _ => dir_ids[i + 1..].iter().find(|d| d.1 == parent),
+            };
+            let child = dir_ids[1..].iter().find(|d| d.1 == id);
+            let links = [
+                sibling.map_or(u32::MAX, |d| d.0),
+                child.map_or(u32::MAX, |d| d.0),
+                next_file(0, id),
+                u32::MAX,
+            ];
+            for (k, link) in links.into_iter().enumerate() {
+                let at = id as usize + 4 + k * 4;
+                dirs[at..at + 4].copy_from_slice(&link.to_le_bytes());
+            }
+        }
+    }
     let data = (meta + meta_len).next_multiple_of(0x10).max(0x200);
     let mut romfs = vec![0u8; data];
     let fields: [(usize, u64); 4] = [
@@ -322,10 +358,7 @@ fn romfs_of(files: &[(&str, &[u8])]) -> (Vec<u8>, Vec<usize>) {
     let mut starts = vec![];
     let (mut entry_at, mut offset) = (meta, 0usize);
     for (i, ((parent, name, bytes), len)) in leaves.iter().zip(&entries).enumerate() {
-        let sibling = match i + 1 < files.len() {
-            true => (entry_at + len - meta) as u32,
-            false => u32::MAX,
-        };
+        let sibling = next_file(i + 1, *parent);
         let entry = &mut romfs[entry_at..entry_at + 0x20 + name.len()];
         entry[..4].copy_from_slice(&parent.to_le_bytes());
         entry[4..8].copy_from_slice(&sibling.to_le_bytes());
@@ -539,4 +572,55 @@ fn pfs0(files: &[(&str, &[u8])], nxdumptool: bool) -> Vec<u8> {
         out.extend_from_slice(bytes);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Walks a RomFS by its links from the root: every file's path.
+    fn walk(romfs: &[u8]) -> Vec<String> {
+        let u32_at = |at: usize| u32::from_le_bytes(romfs[at..at + 4].try_into().unwrap());
+        let u64_at = |at: usize| u64::from_le_bytes(romfs[at..at + 8].try_into().unwrap()) as usize;
+        let (dirs, files) = (u64_at(0x18), u64_at(0x38));
+        let name = |at: usize, header: usize| {
+            let len = u32_at(at + header - 4) as usize;
+            String::from_utf8(romfs[at + header..at + header + len].to_vec()).unwrap()
+        };
+        let mut paths = vec![];
+        let mut stack = vec![(0u32, String::new())];
+        while let Some((dir, prefix)) = stack.pop() {
+            let at = dirs + dir as usize;
+            let mut file = u32_at(at + 12);
+            while file != u32::MAX {
+                let entry = files + file as usize;
+                assert_eq!(u32_at(entry), dir);
+                paths.push(format!("{prefix}{}", name(entry, 0x20)));
+                file = u32_at(entry + 4);
+            }
+            let mut child = u32_at(at + 8);
+            while child != u32::MAX {
+                let entry = dirs + child as usize;
+                assert_eq!(u32_at(entry), dir);
+                stack.push((child, format!("{prefix}{}/", name(entry, 0x18))));
+                child = u32_at(entry + 4);
+            }
+        }
+        paths.sort();
+        paths
+    }
+
+    #[test]
+    fn nested_romfs_links_reach_every_file() {
+        let files: [(&str, &[u8]); 5] = [
+            ("audio/en/sound", b"words"),
+            ("empty", b""),
+            ("audio/fr/son", b"mots"),
+            ("audio/en/voice", b"hi"),
+            ("readme", b"r"),
+        ];
+        let mut expected: Vec<String> = files.iter().map(|(p, _)| p.to_string()).collect();
+        expected.sort();
+        assert_eq!(walk(&romfs_of(&files).0), expected);
+    }
 }
