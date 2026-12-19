@@ -254,6 +254,10 @@ impl<'a> Image<'a> {
 impl Read for Image<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let n = (self.len.saturating_sub(self.at)).min(buf.len() as u64) as usize;
+        // at or past the end, as a seek may leave it
+        if n == 0 {
+            return Ok(0);
+        }
         self.read_at(self.at, &mut buf[..n])
             .map_err(std::io::Error::other)?;
         self.at += n as u64;
@@ -469,6 +473,8 @@ mod tests {
             }
         }
         assert_eq!(image.seek(SeekFrom::End(0)).unwrap(), 8);
+        assert_eq!(image.read(&mut [0; 4]).unwrap(), 0);
+        image.seek(SeekFrom::End(1)).unwrap();
         assert_eq!(image.read(&mut [0; 4]).unwrap(), 0);
         assert!(image.read_at(7, &mut [0; 2]).is_err());
     }
