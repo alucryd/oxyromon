@@ -15,6 +15,8 @@ The recipe is kept as a patch of its first input's ROM, beside it, and moves wit
 The game it makes is added to that ROM's system as a custom game, named after the recipe, as [`import-dats --into`](commands/import-dats.md) adds them, so DAT updates keep it.
 
 When the game has no file yet, oxyROMon builds it there and then, reading OREs in place and extracting archives to the temporary directory, checks it against the hashes the recipe pins, and imports it as any ROM: [`convert-roms`](commands/convert-roms.md) and [`check-roms`](commands/check-roms.md) then handle it as any other.
+
+When the system keeps its ORE store (`ORE_STORE`) and the recipe's base is an ORE, the game goes straight into the store as a thin ORE named after it, its image never written out: oxyROMon reads the recipe's output from its inputs as the store takes it, and only the chunks the inputs lack are added, about 65 to 140 KB for a 3DS undub. A build whose hashes are not the pinned ones adds nothing to the store.
 Importing the recipe again after its game's file is gone builds it again. Another recipe under a name already imported is skipped, its game left as it is, unless `--force` replaces the recipe.
 
 ## What oxyROMon imports

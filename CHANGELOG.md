@@ -2,6 +2,7 @@
 
 ## Features
 
+- An alloy whose system keeps its ORE store and whose base is an ORE is built straight into the store as a thin ORE, its image never written out: a 3DS undub writes about 9 MiB rather than 1 GiB, and adds only the chunks its inputs lack (#502)
 - Switch OREs can rebuild verified PFS0 and RomFS hash tables on read. Files using this feature require a reader that supports `sha256-ctr` (#520)
 - Switch OREs with decrypted NCA headers expose files even without an index. They carry the console-wide header key and require a reader supporting XTS (#519)
 - ORE can index files inside DS, plaintext 3DS, Vita and Switch images for emulators to read by path. Existing readers can still restore the original image (#522)

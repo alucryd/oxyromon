@@ -962,8 +962,31 @@ impl StoreSink {
         keys: Vec<ore_rs::Key>,
         size: u64,
     ) -> Result<()> {
-        let (store, parity, batch) = (self.store.clone(), self.parity, self.batch.take());
         let (input, output) = (input.to_path_buf(), output.to_path_buf());
+        self.write(
+            progress_bar,
+            size,
+            options,
+            move |batch, options, progress| {
+                batch.compress(&input, &output, options, &keys, progress)?;
+                Ok(())
+            },
+        )
+        .await
+    }
+
+    /// Write a game into the batch with `work`, on the blocking pool, the
+    /// batch opened with `options` for the first; `size` the bytes the
+    /// progress bar counts. A game refused leaves the batch as it was, for
+    /// the next.
+    pub async fn write(
+        &mut self,
+        progress_bar: &ProgressBar,
+        size: u64,
+        options: Options,
+        work: impl FnOnce(&mut StoreBatch, &Options, &mut dyn FnMut(u64)) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
+        let (store, parity, batch) = (self.store.clone(), self.parity, self.batch.take());
         let (batch, result) = run_blocking(progress_bar, size, move |progress| {
             let mut batch = match batch {
                 Some(batch) => batch,
@@ -972,13 +995,12 @@ impl StoreSink {
                     StoreBatch::open(&store, &options)?
                 }
             };
-            // A game refused leaves the batch as it was, for the next
-            let result = batch.compress(&input, &output, &options, &keys, progress);
+            let result = work(&mut batch, &options, progress);
             Ok::<_, ore_rs::Error>((batch, result))
         })
         .await?;
         self.batch = Some(batch);
-        result.map(|_| ()).map_err(anyhow::Error::from)
+        result
     }
 
     /// Commit what was written, landing its thin OREs.
