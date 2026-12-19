@@ -168,7 +168,9 @@ Even two Switch files sharing a 16-byte encryption block get separate chunks.
 They can still compress together in one group.
 
 The writer only needs separate areas where the image is rebuilt differently, such as a 3DS hash table or a decrypted Vita PFS file.
-This leaves room for more files in the same metadata budget.
+Each decrypted Vita file needs its own mask. A Switch section stores one initial counter and advances it across file boundaries.
+All areas share the ORE's 16 MiB [metadata budget](https://github.com/alucryd/oxyromon/tree/develop/crates/ore-rs/bench/params).
+If a Vita game needs more areas than the writer allows, it keeps the game encrypted so the original card can still be restored.
 The writer limits the list of boundaries to 32 MiB per dump. If the list would grow larger, it skips those cuts and still preserves the original bytes.
 
 ISOs and cartridge ROMs, loose or in an archive, are written straight into the store, compressed once.
