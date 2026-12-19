@@ -2,6 +2,8 @@
 
 ## Features
 
+- `import-patches` automatically keeps a verified FLUX delta (`.flux`) beside each BPS, IPS or xdelta3 patch it can apply. `alloyrs` converts those patches and builds recipes that patch a whole image or individual files (#504)
+
 - 3DS alloy recipes can take or delete ExeFS files, including `exefs/.code`, alongside RomFS edits. The builder keeps the base card's code compression flag (#503)
 - `import-patches` imports alloy recipes, a `.toml` from the [oxyromon-alloys](https://github.com/alucryd/oxyromon-alloys) repository, on the ROM of their first input, found by SHA-1 with every other input, and builds the game each makes as a custom game of that system, checked against the recipe's pinned output, reading OREs in place; `export-roms --patch` leaves recipes out, and `purge-roms` warns when an input it removes leaves a recipe unbuildable (#502)
 - Alloys, games made from other games' files by a recipe, start with the `alloy-rs` crate and its `alloyrs` CLI, unpublished for now: a TOML recipe names its inputs by SHA-1 and takes, replaces, adds or deletes files of the base's tree, a folder laid over the base's as LayeredFS lays it, and the 3DS builder builds a decrypted card's RomFS again, its hashes with it; a recipe without ops gives back each of the 38 retail cards it was tried on byte for byte

@@ -255,24 +255,9 @@ fn level3(tree: &Tree) -> Result<Layout> {
             len: data_offset - end,
         });
         end = data_offset + data.len();
-        layout.push(file_extent(data));
+        layout.append(data.layout());
     }
     Ok(layout)
-}
-
-fn file_extent(data: &Data) -> Extent {
-    match data {
-        Data::Input { input, offset, len } => Extent::Input {
-            input: *input,
-            offset: *offset,
-            len: *len,
-        },
-        Data::Payload { file, len } => Extent::Payload {
-            file: file.clone(),
-            offset: 0,
-            len: *len,
-        },
-    }
 }
 
 /// Zeros from the current length to its next multiple of `to`.
@@ -369,16 +354,16 @@ fn exefs(
         header[entry..entry + name.len()].copy_from_slice(name.as_bytes());
         put32(&mut header, entry + 8, offset);
         put32(&mut header, entry + 12, data.len());
-        let extent = file_extent(data);
+        let contents = data.layout();
         let mut hash = Sha256::new();
-        sources.stream(std::slice::from_ref(&extent), |bytes| {
+        sources.stream(&contents.extents, |bytes| {
             hash.update(bytes);
             progress(bytes.len() as u64);
             Ok(())
         })?;
         let end = EXEFS_HEADER as usize - i * 32;
         header[end - 32..end].copy_from_slice(&hash.finalize());
-        body.push(extent);
+        body.append(contents);
         pad(&mut body, EXEFS_HEADER);
     }
     pad(&mut body, unit);
@@ -457,7 +442,15 @@ pub fn layout(
     let trees: Vec<Tree> = cards.iter().map(|card| card.tree.clone()).collect();
     let mut tree = trees[0]
         .clone()
-        .apply(recipe, &trees, |file| sources.payload_len(file))?;
+        .apply(recipe, &trees, |file, source| match source {
+            Some(data) => {
+                crate::delta::apply(sources, &data.layout(), file, progress).map(Data::Patched)
+            }
+            None => Ok(Data::Payload {
+                file: file.to_owned(),
+                len: sources.payload_len(file)?,
+            }),
+        })?;
     let base = &cards[0];
     let mut ncch = base.ncch.clone();
     let prefix = before_romfs(base, &mut tree, &mut ncch, sources, progress)?;

@@ -29,6 +29,15 @@ async fn test() {
     let patch = find_romfile_by_id(&mut env.connection, patch).await;
     assert!(patch.path.ends_with("1G1R/Test Game (USA, Europe).bps"));
     assert!(env.rom_directory.join(&patch.path).is_file());
+    let children = find_romfiles_by_parent_id(&mut env.connection, patch.id).await;
+    assert_eq!(children.len(), 1);
+    assert!(
+        children[0]
+            .path
+            .ends_with("1G1R/Test Game (USA, Europe).flux")
+    );
+    assert!(env.rom_directory.join(&children[0].path).is_file());
+    assert!(find_orphan_romfiles(&mut env.connection).await.is_empty());
     let rom = find_rom_by_id_opt(&mut env.connection, rom_id)
         .await
         .unwrap();

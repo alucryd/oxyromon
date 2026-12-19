@@ -23,7 +23,7 @@ fn cli() -> Command {
         ))
         .arg(
             Arg::new("INPUTS")
-                .help("Recipes to compile, TOML")
+                .help("TOML recipes to compile or BPS, IPS and xdelta3 patches to convert to .flux")
                 .required(true)
                 .num_args(1..)
                 .value_parser(value_parser!(PathBuf)),
@@ -32,7 +32,7 @@ fn cli() -> Command {
             Arg::new("source")
                 .short('s')
                 .long("source")
-                .help("A game the recipes are made from, decrypted; repeat for each")
+                .help("One source file for a patch, or repeat for each recipe input")
                 .required(true)
                 .action(ArgAction::Append)
                 .value_parser(value_parser!(PathBuf)),
@@ -96,6 +96,31 @@ fn compile(
     outputs: &mut ui::Outputs,
     known: &mut HashMap<PathBuf, String>,
 ) -> Result<String, String> {
+    if matches!(
+        ui::extension(path).as_str(),
+        "ips" | "bps" | "xdelta" | "xdelta3" | "vcdiff"
+    ) {
+        let sources: Vec<_> = matches.get_many::<PathBuf>("source").unwrap().collect();
+        let [source] = sources.as_slice() else {
+            return Err("patch conversion needs exactly one source".into());
+        };
+        let dir = ui::output_dir(path, matches)?;
+        let output = outputs.claim(ui::output_path(&dir, path, alloy::delta::EXTENSION))?;
+        if lands_on_source(&output, &sources).is_some() {
+            return Err("would overwrite the source".into());
+        }
+        let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let bar = ui::progress_bar(
+            path.metadata().map_err(|e| e.to_string())?.len(),
+            "Converting",
+            path,
+        );
+        let result =
+            alloy::convert::convert(source, path, &output, scratch.path(), &mut |n| bar.inc(n));
+        bar.finish_and_clear();
+        result.map_err(|e| e.to_string())?;
+        return Ok(ui::wrote(&output));
+    }
     let recipe = alloy::Recipe::open(path).map_err(|e| e.to_string())?;
     let builder = alloy::builder(&recipe).map_err(|e| e.to_string())?;
 
@@ -117,7 +142,7 @@ fn compile(
     }
 
     let dir = ui::output_dir(path, matches)?;
-    // shortcut: the platform names the extension, true of 3ds alone; map it when a second builder comes
+    // The platform names the output extension for image-only recipes too.
     let output = outputs.claim(ui::output_path(&dir, path, &recipe.platform))?;
     let sources: Vec<&PathBuf> = matches.get_many::<PathBuf>("source").unwrap().collect();
     if let Some(source) = lands_on_source(&output, &sources) {

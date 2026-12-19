@@ -2,7 +2,7 @@
 //! the target so far, with CRC-32s of the source, the target and the patch.
 
 use crate::error::{Error, Result};
-use crate::read_at;
+use crate::{Origin, read_at};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 
@@ -140,7 +140,12 @@ impl<'a> Bps<'a> {
         self.target_len
     }
 
-    pub fn apply(mut self, output: &mut File, progress: &mut dyn FnMut(u64)) -> Result<()> {
+    pub fn apply(
+        mut self,
+        output: &mut File,
+        progress: &mut dyn FnMut(u64),
+        trace: &mut dyn FnMut(u64, u64, Origin),
+    ) -> Result<()> {
         let mut target = Target::new(output);
         let mut buf = vec![0; CHUNK];
         let (mut source_at, mut target_at) = (0u64, 0u64);
@@ -157,9 +162,11 @@ impl<'a> Bps<'a> {
             match action & 3 {
                 SOURCE_READ => {
                     let at = target.len;
+                    trace(at, len, Origin::Source(at));
                     self.copy_source(&mut target, &mut buf, at, len)?;
                 }
                 TARGET_READ => {
+                    trace(target.len, len, Origin::Literal);
                     let mut left = len;
                     while left > 0 {
                         let n = (left as usize).min(CHUNK);
@@ -170,6 +177,7 @@ impl<'a> Bps<'a> {
                 }
                 SOURCE_COPY => {
                     source_at = step(source_at, read_number(&mut self.patch)?)?;
+                    trace(target.len, len, Origin::Source(source_at));
                     self.copy_source(&mut target, &mut buf, source_at, len)?;
                     source_at += len;
                 }
@@ -178,6 +186,7 @@ impl<'a> Bps<'a> {
                     if target_at >= target.len {
                         return Err(broken());
                     }
+                    trace(target.len, len, Origin::Target(target_at));
                     target.copy_within(target_at, len, &mut buf)?;
                     target_at += len;
                 }

@@ -18,7 +18,10 @@
 //! println!("{}", hashes.sha1);
 //! ```
 
+#[cfg(feature = "convert")]
+pub mod convert;
 pub mod ctr;
+pub mod delta;
 mod error;
 pub mod layout;
 pub mod recipe;
@@ -39,6 +42,10 @@ type Build = fn(&Recipe, &mut Sources, &[u64], &mut dyn FnMut(u64)) -> Result<La
 /// version is added.
 const BUILDERS: &[(&str, &str, u32, Build)] = &[("3ds", "ctr", ctr::v1::VERSION, ctr::v1::layout)];
 
+fn image_only(recipe: &Recipe) -> bool {
+    !recipe.ops.is_empty() && recipe.ops.iter().all(|op| matches!(op, Op::Image { .. }))
+}
+
 /// The builder `recipe` asks for, or the latest for its platform, and how it
 /// builds.
 fn find(recipe: &Recipe) -> Result<(Builder, Build)> {
@@ -46,6 +53,22 @@ fn find(recipe: &Recipe) -> Result<(Builder, Build)> {
         .iter()
         .filter(|(platform, ..)| *platform == recipe.platform)
         .peekable();
+    if image_only(recipe)
+        && !recipe.platform.is_empty()
+        && recipe.platform.bytes().all(|b| b.is_ascii_alphanumeric())
+        && recipe.builder.as_ref().map_or_else(
+            || builders.peek().is_none(),
+            |b| b.name == "image" && b.version == 1,
+        )
+    {
+        return Ok((
+            Builder {
+                name: "image".into(),
+                version: 1,
+            },
+            delta::image,
+        ));
+    }
     if builders.peek().is_none() {
         return Err(Error::Unsupported(format!(
             "no builder for \"{}\"",
@@ -63,7 +86,11 @@ fn find(recipe: &Recipe) -> Result<(Builder, Build)> {
                 name: name.into(),
                 version,
             },
-            build,
+            if image_only(recipe) {
+                delta::image
+            } else {
+                build
+            },
         )),
         None => {
             let wanted = recipe.builder.as_ref().unwrap();
@@ -88,7 +115,10 @@ pub fn layout(
     lens: &[u64],
     progress: &mut dyn FnMut(u64),
 ) -> Result<Layout> {
-    if sources.inputs.len() != recipe.inputs.len() || lens.len() != recipe.inputs.len() {
+    if recipe.inputs.is_empty()
+        || sources.inputs.len() != recipe.inputs.len()
+        || lens.len() != recipe.inputs.len()
+    {
         return Err(Error::Recipe(format!(
             "{} inputs, of {}",
             sources.inputs.len(),
@@ -96,7 +126,11 @@ pub fn layout(
         )));
     }
     let (_, build) = find(recipe)?;
-    build(recipe, sources, lens, progress)
+    if recipe.ops.iter().any(|op| matches!(op, Op::Image { .. })) && !image_only(recipe) {
+        delta::build(recipe, sources, lens, progress, build)
+    } else {
+        build(recipe, sources, lens, progress)
+    }
 }
 
 /// Whether `hashes` are what `recipe` says it gives, when it says.

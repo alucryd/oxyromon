@@ -2540,6 +2540,8 @@ dependencies = [
  "test-support",
  "thiserror",
  "toml",
+ "xdelta-rs",
+ "xps-rs",
 ]
 
 [[package]]
@@ -4856,7 +4858,7 @@ dependencies = [
 
 [[package]]
 name = "xdelta-rs"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "clap",
  "console",
@@ -4868,7 +4870,7 @@ dependencies = [
 
 [[package]]
 name = "xps-rs"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "clap",
  "console",

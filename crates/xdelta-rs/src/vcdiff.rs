@@ -1,6 +1,7 @@
 //! VCDIFF (RFC 3284) as xdelta3 writes it: the default code table, and its
 //! extensions for a per-window Adler-32 and secondary compression.
 
+use crate::Origin;
 use crate::error::{Error, Result};
 use std::fs::File;
 use std::io::{self, Read};
@@ -304,7 +305,13 @@ fn take<'a>(section: &mut &'a [u8], len: usize) -> Result<&'a [u8]> {
 
 /// Rebuild a window's target into `target` from its sections, which must
 /// already be decompressed.
-pub fn apply(window: &Window, source: Option<&File>, target: &mut Vec<u8>) -> Result<()> {
+pub fn apply(
+    window: &Window,
+    source: Option<&File>,
+    target: &mut Vec<u8>,
+    base: u64,
+    trace: &mut dyn FnMut(u64, u64, Origin),
+) -> Result<()> {
     let (segment_len, segment_pos) = window.source.unwrap_or((0, 0));
     let source = match (window.source, source) {
         (Some(_), None) => {
@@ -332,9 +339,13 @@ pub fn apply(window: &Window, source: Option<&File>, target: &mut Vec<u8>) -> Re
             }
             let size = size as usize;
             match kind {
-                ADD => target.extend_from_slice(take(&mut data, size)?),
+                ADD => {
+                    trace(base + target.len() as u64, size as u64, Origin::Literal);
+                    target.extend_from_slice(take(&mut data, size)?);
+                }
                 RUN => {
                     let byte = take(&mut data, 1)?[0];
+                    trace(base + target.len() as u64, size as u64, Origin::Fill(byte));
                     target.resize(target.len() + size, byte);
                 }
                 _ => {
@@ -346,12 +357,22 @@ pub fn apply(window: &Window, source: Option<&File>, target: &mut Vec<u8>) -> Re
                         let start = target.len();
                         target.resize(start + len, 0);
                         read_source(source, &mut target[start..], segment_pos + address)?;
+                        trace(
+                            base + start as u64,
+                            len as u64,
+                            Origin::Source(segment_pos + address),
+                        );
                         left -= len;
                         address += len as u64;
                     }
                     if left > 0 {
                         // What overlaps the bytes being written repeats them, so byte by byte.
                         let start = (address - segment_len) as usize;
+                        trace(
+                            base + target.len() as u64,
+                            left as u64,
+                            Origin::Target(base + start as u64),
+                        );
                         for i in start..start + left {
                             let byte = target[i];
                             target.push(byte);

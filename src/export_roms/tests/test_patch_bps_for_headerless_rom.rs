@@ -10,6 +10,11 @@ async fn test() {
     let rom_id = env.roms_with_romfiles(&system).await[0].id;
     let bps = env.fixture(BPS).await;
     import_patch(&mut env, rom_id, &bps).await;
+    let patch =
+        crate::database::find_patches_by_rom_id(&mut env.connection, rom_id).await[0].romfile_id;
+    let deltas = crate::database::find_romfiles_by_parent_id(&mut env.connection, patch).await;
+    assert_eq!(deltas.len(), 1);
+    assert!(env.rom_directory.join(&deltas[0].path).is_file());
     let (progress_bar, term) = RecordingTerm::progress_bar();
     env.progress_bar = progress_bar;
 

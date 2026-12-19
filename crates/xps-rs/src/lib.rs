@@ -83,6 +83,16 @@ pub fn apply(
     apply_limited(source, patch, output, u64::MAX, progress)
 }
 
+/// Where a decoded range came from. Offsets are absolute byte positions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Source(u64),
+    /// A possibly overlapping copy of bytes already written.
+    Target(u64),
+    Literal,
+    Fill(u8),
+}
+
 /// [`apply`], refusing a patch that would write more than `limit` bytes, so
 /// that a malicious one cannot fill the disk. The output's size, which a BPS
 /// records and an IPS's records and source give, is checked before anything
@@ -94,6 +104,19 @@ pub fn apply_limited(
     limit: u64,
     progress: &mut dyn FnMut(u64),
 ) -> Result<Option<Warning>> {
+    apply_traced(source, patch, output, limit, progress, &mut |_, _, _| {})
+}
+
+/// Like [`apply_limited`], also reporting each write as (output offset,
+/// length, origin) in order. Discard the trace if decoding fails.
+pub fn apply_traced(
+    source: &Path,
+    patch: &Path,
+    output: &Path,
+    limit: u64,
+    progress: &mut dyn FnMut(u64),
+    trace: &mut dyn FnMut(u64, u64, Origin),
+) -> Result<Option<Warning>> {
     let format = identify(patch)?;
     let patch_file = File::open(patch)?;
     let mut source = File::open(source)?;
@@ -104,7 +127,7 @@ pub fn apply_limited(
             let parsed = ips::parse(&bytes)?;
             check_limit(parsed.output_len(source.metadata()?.len()), limit)?;
             let result = (|| {
-                let warning = ips::apply(parsed, &mut source, &mut create(&part)?)?;
+                let warning = ips::apply(parsed, &mut source, &mut create(&part)?, trace)?;
                 progress(bytes.len() as u64);
                 Ok(warning)
             })();
@@ -113,7 +136,10 @@ pub fn apply_limited(
         Format::Bps => {
             let bps = bps::Bps::open(&patch_file, &source)?;
             check_limit(bps.target_len(), limit)?;
-            let result = (|| bps.apply(&mut create(&part)?, progress).map(|()| None))();
+            let result = (|| {
+                bps.apply(&mut create(&part)?, progress, trace)
+                    .map(|()| None)
+            })();
             finish(&part, output, result)
         }
     }

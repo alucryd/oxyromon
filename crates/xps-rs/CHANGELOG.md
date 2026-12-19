@@ -1,3 +1,9 @@
+# 0.1.2
+
+## Features
+
+- Added `apply_traced` to report the origin of each write while decoding, for conversion to alloy deltas (#504)
+
 # 0.1.1
 
 ## Features

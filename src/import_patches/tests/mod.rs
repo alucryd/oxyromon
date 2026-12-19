@@ -12,6 +12,12 @@ mod test_alloy_unpinned;
 mod test_bps;
 mod test_bps_by_rom_id;
 mod test_bps_ips;
+mod test_delta_chd;
+mod test_delta_custom_extension;
+mod test_delta_recipe_replacement;
+mod test_delta_refresh_keeps_stored;
+mod test_delta_replacement;
+mod test_delta_retry;
 mod test_ips;
 mod test_non_utf8_patch_name;
 mod test_records_system;
@@ -33,4 +39,19 @@ pub async fn built_path(env: &mut crate::test_support::TestEnv) -> Option<std::p
         .next()?;
     let romfile = find_romfile_by_id(&mut env.connection, rom.romfile_id?).await;
     Some(env.rom_directory.join(romfile.path))
+}
+
+fn check_deltas(
+    env: &crate::test_support::TestEnv,
+    patches: &[crate::model::Patch],
+    romfiles: &[Romfile],
+) {
+    for patch in patches {
+        let delta = romfiles
+            .iter()
+            .find(|f| f.parent_id == Some(patch.romfile_id))
+            .unwrap();
+        assert_eq!(delta.romfile_type, RomfileType::Patch as i64);
+        assert!(env.rom_directory.join(&delta.path).is_file());
+    }
 }

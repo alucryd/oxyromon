@@ -1,3 +1,5 @@
+mod delta;
+
 use super::alloy::*;
 use super::common::*;
 use super::database::*;
@@ -282,8 +284,12 @@ async fn do_import_patch<P: AsRef<Path>>(
     .to_string();
 
     let existing_patches = find_patches_by_rom_id(connection, rom.id).await;
-    if !existing_patches.is_empty() {
-        extension = format!("{}{}", extension, existing_patches.len());
+    let existing = existing_patches
+        .iter()
+        .find(|patch| patch.name == patch_name);
+    let index = existing.map_or(existing_patches.len() as i64, |patch| patch.index);
+    if index != 0 {
+        extension = format!("{extension}{index}");
     }
 
     let game = find_game_by_id(connection, rom.game_id).await;
@@ -295,10 +301,7 @@ async fn do_import_patch<P: AsRef<Path>>(
     };
     romfile_path = romfile_path.join(&rom.name).with_extension(extension);
 
-    if let Some(patch) = existing_patches
-        .iter()
-        .find(|patch| patch.name == patch_name)
-    {
+    if let Some(patch) = existing {
         if force {
             CommonRomfile::from_path(patch_path)?
                 .rename(progress_bar, &romfile_path, false)
@@ -312,10 +315,19 @@ async fn do_import_patch<P: AsRef<Path>>(
                 .await
                 .as_common(connection)
                 .await?;
-            return Ok(matches!(
+            let same = matches!(
                 (std::fs::read(&kept.path), std::fs::read(patch_path)),
                 (Ok(kept), Ok(new)) if kept == new
-            ));
+            );
+            // Retry an earlier conversion that lacked its source.
+            if !same || *patch_format == PatchType::Alloy {
+                return Ok(same);
+            }
+            if let Some(child) = delta::companion(connection, patch).await
+                && child.as_common(connection).await?.path.is_file()
+            {
+                return Ok(true);
+            }
         }
     } else {
         let mut transaction = begin_transaction(connection).await;
@@ -340,6 +352,17 @@ async fn do_import_patch<P: AsRef<Path>>(
         commit_transaction(transaction).await;
     }
 
+    // a recipe replacing a patch changes what later patches apply to, so
+    // their deltas are rebuilt too; only binary patches have deltas
+    let replaced = existing.filter(|_| force).map(|p| p.index);
+    if (*patch_format != PatchType::Alloy || replaced.is_some())
+        && let Err(error) = delta::refresh(connection, progress_bar, rom, system.id, replaced).await
+    {
+        print_warning(
+            progress_bar,
+            &format!("Kept the original patch, but could not build its delta: {error:#}"),
+        );
+    }
     Ok(true)
 }
 

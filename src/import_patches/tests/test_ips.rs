@@ -43,8 +43,12 @@ async fn test() {
     assert_eq!(patch.rom_id, rom.id);
 
     let romfiles = find_romfiles(&mut env.connection).await;
-    assert_eq!(romfiles.len(), 2);
-    let romfile = romfiles.first().unwrap();
+    assert_eq!(romfiles.len(), 3);
+    check_deltas(&env, &patches, &romfiles);
+    let romfile = romfiles
+        .iter()
+        .find(|file| file.id == patch.romfile_id)
+        .unwrap();
     assert_eq!(
         romfile.path,
         system_directory
