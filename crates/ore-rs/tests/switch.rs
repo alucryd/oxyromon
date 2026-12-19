@@ -134,3 +134,21 @@ fn wrong_keys_cost_size_never_bytes() {
     ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
     assert!(std::fs::read(&back).unwrap() == std::fs::read(&input).unwrap());
 }
+
+#[test]
+fn a_program_cut_at_its_files_comes_back_byte_for_byte() {
+    let dir = TempDir::new().unwrap();
+    let bytes = |len: usize, seed: u8| -> Vec<u8> {
+        (0..len)
+            .map(|i| (i as u8).wrapping_mul(31) ^ seed)
+            .collect()
+    };
+    let program = switch::program_nsp(
+        &[("main", &bytes(0x1234, 1)), ("main.npdm", &bytes(0x81, 2))],
+        &[("a.bin", &bytes(0x2345, 3)), ("b.bin", &bytes(0x10001, 4))],
+    );
+    let input = write(dir.path(), "program.nsp", &program.img);
+    for keys in [true, false] {
+        round_trip(dir.path(), &input, keys);
+    }
+}

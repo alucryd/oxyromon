@@ -267,27 +267,127 @@ fn nacp(
 
 /// A RomFS whose root holds `control.nacp` alone.
 fn romfs(nacp: &[u8]) -> Vec<u8> {
+    romfs_of(&[("control.nacp", nacp)]).0
+}
+
+/// A RomFS whose root holds `files`, (name, bytes) pairs, each on 0x10
+/// bytes, and where each file's bytes start in it.
+fn romfs_of(files: &[(&str, &[u8])]) -> (Vec<u8>, Vec<usize>) {
     const META: usize = 0x60;
-    const DATA: usize = 0x200;
-    let name = b"control.nacp";
-    let mut romfs = vec![0u8; DATA];
+    let entries: Vec<usize> = files
+        .iter()
+        .map(|(name, _)| 0x20 + name.len().next_multiple_of(4))
+        .collect();
+    let meta_len: usize = entries.iter().sum();
+    let data = (META + meta_len).next_multiple_of(0x10).max(0x200);
+    let mut romfs = vec![0u8; data];
     let fields: [(usize, u64); 4] = [
         (0x0, 0x50),
         (0x38, META as u64),
-        (0x40, (0x20 + name.len()) as u64),
-        (0x48, DATA as u64),
+        (0x40, meta_len as u64),
+        (0x48, data as u64),
     ];
     for (at, value) in fields {
         romfs[at..at + 8].copy_from_slice(&value.to_le_bytes());
     }
-    let entry = &mut romfs[META..META + 0x20 + name.len()];
-    entry[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
-    entry[0x10..0x18].copy_from_slice(&(nacp.len() as u64).to_le_bytes());
-    entry[0x18..0x1C].copy_from_slice(&u32::MAX.to_le_bytes());
-    entry[0x1C..0x20].copy_from_slice(&(name.len() as u32).to_le_bytes());
-    entry[0x20..].copy_from_slice(name);
-    romfs.extend_from_slice(nacp);
-    romfs
+    let mut starts = vec![];
+    let (mut entry_at, mut offset) = (META, 0usize);
+    for (i, ((name, bytes), len)) in files.iter().zip(&entries).enumerate() {
+        let sibling = match i + 1 < files.len() {
+            true => (entry_at + len - META) as u32,
+            false => u32::MAX,
+        };
+        let entry = &mut romfs[entry_at..entry_at + 0x20 + name.len()];
+        entry[4..8].copy_from_slice(&sibling.to_le_bytes());
+        entry[8..0x10].copy_from_slice(&(offset as u64).to_le_bytes());
+        entry[0x10..0x18].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+        entry[0x18..0x1C].copy_from_slice(&u32::MAX.to_le_bytes());
+        entry[0x1C..0x20].copy_from_slice(&(name.len() as u32).to_le_bytes());
+        entry[0x20..].copy_from_slice(name.as_bytes());
+        entry_at += len;
+        starts.push(data + offset);
+        offset = (offset + bytes.len()).next_multiple_of(0x10);
+    }
+    for ((_, bytes), &start) in files.iter().zip(&starts) {
+        romfs.resize(start, 0);
+        romfs.extend_from_slice(bytes);
+    }
+    (romfs, starts)
+}
+
+/// An NSP of one program NCA, and where each of its files' bytes lie in it.
+pub struct Program {
+    pub img: Vec<u8>,
+    /// Each ExeFS file's, then each RomFS file's `(start, len)`.
+    pub files: Vec<(usize, usize)>,
+}
+
+/// An NSP of one program NCA, its ExeFS, a PFS0 behind a hash table,
+/// holding `exefs`, and its RomFS, behind a level of IVFC hashes, `romfs`,
+/// both sections encrypted under its key area's title key.
+pub fn program_nsp(exefs: &[(&str, &[u8])], romfs: &[(&str, &[u8])]) -> Program {
+    const HASHES: usize = 0x200;
+    let u32le = |value: usize| (value as u32).to_le_bytes().to_vec();
+    let u64le = |value: usize| (value as u64).to_le_bytes().to_vec();
+    let pfs = pfs0(exefs, true);
+    let mut exefs_plain = vec![0u8; HASHES];
+    exefs_plain.extend_from_slice(&pfs);
+    exefs_plain.resize(exefs_plain.len().next_multiple_of(0x200), 0);
+    let (rom, rom_starts) = romfs_of(romfs);
+    let mut romfs_plain = vec![0u8; HASHES];
+    romfs_plain.extend_from_slice(&rom);
+    romfs_plain.resize(romfs_plain.len().next_multiple_of(0x200), 0);
+    let romfs_at = 0xC00 + exefs_plain.len();
+    let nca = build_nca(
+        &keys(),
+        nca::CONTENT_PROGRAM,
+        [0; 16],
+        [0x77; 16],
+        &[
+            // PFS0, HierarchicalSha256: the hash table, then the PFS0
+            section(
+                0xC00,
+                exefs_plain,
+                3,
+                vec![
+                    (0x2, vec![1, 2]),
+                    (0x2C, u32le(2)),
+                    (0x30, u64le(0)),
+                    (0x38, u64le(0x20)),
+                    (0x40, u64le(HASHES)),
+                    (0x48, u64le(pfs.len())),
+                ],
+            ),
+            // RomFS, HierarchicalIntegrity: a level of hashes, then the RomFS
+            section(
+                romfs_at as u64,
+                romfs_plain,
+                3,
+                vec![
+                    (0x2, vec![0, 3]),
+                    (0x8, b"IVFC".to_vec()),
+                    (0x14, u32le(3)),
+                    (0x18, u64le(0)),
+                    (0x20, u64le(0x20)),
+                    (0x30, u64le(HASHES)),
+                    (0x38, u64le(rom.len())),
+                ],
+            ),
+        ],
+    );
+    let img = pfs0(&[("00112233445566778899aabbccddeeff.nca", &nca)], false);
+    let nca_at = img.len() - nca.len();
+    let exefs_files = pfs.len() - exefs.iter().map(|(_, bytes)| bytes.len()).sum::<usize>();
+    let mut at = nca_at + 0xC00 + HASHES + exefs_files;
+    let mut files = vec![];
+    for (_, bytes) in exefs {
+        files.push((at, bytes.len()));
+        at += bytes.len();
+    }
+    for ((_, bytes), start) in romfs.iter().zip(rom_starts) {
+        files.push((nca_at + romfs_at + HASHES + start, bytes.len()));
+    }
+    Program { img, files }
 }
 
 /// One NCA section: plaintext at `offset`, CTR-encrypted for crypto type 3,
