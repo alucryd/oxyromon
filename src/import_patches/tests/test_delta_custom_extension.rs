@@ -11,7 +11,7 @@ async fn a_rom_under_its_system_s_custom_extension_gets_its_delta() {
     let rom = env.fixture("Test Game (USA, Europe).rom").await;
     env.import_roms(&[&rom]).await;
     let system = env.system().await;
-    let rom = env.roms_with_romfiles(&system).await[0].clone();
+    let rom = env.roms_with_romfiles(&system).await.swap_remove(0);
     let stored = find_romfile_by_id(&mut env.connection, rom.romfile_id.unwrap()).await;
     assert!(stored.path.ends_with(".bin"));
 
