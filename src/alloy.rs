@@ -412,7 +412,7 @@ pub async fn build(
     system: &System,
 ) -> Result<()> {
     let tmp_directory = create_tmp_directory(connection).await?;
-    if let Some(sink) = thin_sink(connection, system, &inputs[0]).await? {
+    if let Some(sink) = thin_sink(connection, recipe, system, &inputs[0]).await? {
         build_thin(
             connection,
             progress_bar,
@@ -457,13 +457,27 @@ pub async fn build(
     Ok(())
 }
 
-/// The system's store sink, when the output goes into it: the system keeps
-/// a store and the base is an ORE, as the system's games then are.
+/// Whether ore-rs writes `recipe`'s output into a store from a stream: a 3DS
+/// or DS card, or a ROM of a system naming its cartridge. Other images, a
+/// Switch dump or a Vita card an image recipe patches, ore-rs reads only
+/// from a file, so they are built and imported as images.
+pub fn streams(recipe: &Recipe, system: &System) -> bool {
+    matches!(recipe.platform.as_str(), "3ds" | "nds" | "dsi")
+        || cartridge_platform(system).is_some()
+}
+
+/// The system's store sink, when the output goes into it: ore-rs streams
+/// it, the system keeps a store and the base is an ORE, as the system's
+/// games then are.
 async fn thin_sink(
     connection: &mut SqliteConnection,
+    recipe: &Recipe,
     system: &System,
     base: &Rom,
 ) -> Result<Option<StoreSink>> {
+    if !streams(recipe, system) {
+        return Ok(None);
+    }
     let Some(romfile_id) = base.romfile_id else {
         return Ok(None);
     };
@@ -508,12 +522,11 @@ async fn build_thin(
     let options = ore_rs::Options {
         profile: (&profile).into(),
         codec: match compression_algorithm {
-            // as ore-rs's default_codec has it, the image being no file:
-            // the recipe names the cartridge
-            OreCompressionAlgorithm::Auto => match recipe.platform.as_str() {
-                "3ds" => ore_rs::Codec::Zstd,
-                _ => ore_rs::Codec::Lzma2,
-            },
+            // as a file of it would take, the system or else the recipe
+            // naming the cartridge
+            OreCompressionAlgorithm::Auto => {
+                ore_rs::codec_for(platform.or(Some(recipe.platform.as_str())))
+            }
             OreCompressionAlgorithm::Zstd => ore_rs::Codec::Zstd,
             OreCompressionAlgorithm::Lzma2 => ore_rs::Codec::Lzma2,
         },
@@ -523,6 +536,16 @@ async fn build_thin(
     let path = get_system_directory(connection, system)
         .await?
         .join(format!("{}.{ORE_EXTENSION}", recipe.name));
+    // a system sharing the directory may hold a game of that name: its file
+    // is not written over, which a store commit would do. A file no row
+    // tracks, a build's that failed to link, is
+    if let Some(romfile) = find_romfile_by_file(connection, Some(system.id), &path).await? {
+        bail!(
+            "\"{}\" is already the file of another ROM (romfile {})",
+            path.display(),
+            romfile.id
+        );
+    }
 
     let sources = sources(connection, progress_bar, inputs, tmp_directory).await?;
     print_action(progress_bar, &format!("Building \"{}\"", recipe.name));

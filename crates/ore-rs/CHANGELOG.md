@@ -20,6 +20,7 @@
 
 ## Features
 
+- `codec_for` gives the codec an input of a platform takes by default, LZMA2 for a cartridge or a floppy but a 3DS card, Zstd for the rest, for a caller with no file for `default_codec` to look at; `default_codec` uses it (#539)
 - `StoreBatch::compress_source` writes a disc image or cartridge ROM into a store from any seekable reader instead of a file, as an alloy built from its inputs, and a `Check` callback judges its size, CRC-32 and SHA-1 before the thin ORE is finished: on Layton undubs this removes a 1 GiB temporary image and a 1 GiB read, for the same thin ORE and store growth (#507)
 - Switch NCA headers stored decrypted in `xts` areas with the user’s header key. `Reader::switch_tree` walks NSP and XCI files without an index. `set_decrypted` exposes plaintext headers and CTR sections. Older readers refuse the new area kind (#519)
 - Optional file index (SPEC §6.3) for DS, 3DS, Vita and Switch. `Reader::tree` uses it when present, with `has_file_index` and `indexed_tree` for direct access. Attaching and detaching preserve it (#522)
