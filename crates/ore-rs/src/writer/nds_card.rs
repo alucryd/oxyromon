@@ -26,7 +26,7 @@ fn banner_len(version: u16) -> u64 {
 }
 
 /// Record the DS card's file and system boundaries.
-pub(super) fn cuts(iso: &mut Iso, size: u64, cuts: &mut FileCuts) -> Result<()> {
+pub(super) fn cuts(iso: &mut dyn Source, size: u64, cuts: &mut FileCuts) -> Result<()> {
     if size < 0x1000 {
         return Ok(());
     }

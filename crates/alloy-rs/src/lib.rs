@@ -33,7 +33,7 @@ use std::io::BufReader;
 use std::path::Path;
 
 pub use error::{Error, Result};
-pub use layout::{Extent, Hashes, Layout, Sources};
+pub use layout::{Extent, Hashes, Image, Layout, Sources};
 pub use recipe::{Builder, Op, Recipe};
 
 /// What a builder is: the layout of a recipe's image from its sources.

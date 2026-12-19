@@ -2533,6 +2533,7 @@ dependencies = [
  "console",
  "crc32fast",
  "indicatif",
+ "oxyromon-rom-enclosure",
  "serde",
  "sha1 0.11.0",
  "sha2 0.11.3",

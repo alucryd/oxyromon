@@ -125,7 +125,7 @@ const AUDIO_FIXED: usize = 16 << 10;
 /// A PlayStation 2 DVD or a PSP UMD read once, in order, for its hashes and its audio:
 /// its areas, the rest in disc order, then the audio, each codec's
 /// together.
-fn plan_sony(iso: &mut Iso, hashes: &mut Hashes) -> Result<Vec<Plan>> {
+fn plan_sony(iso: &mut dyn Source, hashes: &mut Hashes) -> Result<Vec<Plan>> {
     let size = iso.size();
     let mut scanner = ps2audio::Scanner::new(size);
     let mut buf = vec![0; WINDOW as usize + ps2audio::LOOKAHEAD];
@@ -163,7 +163,7 @@ fn plan_sony(iso: &mut Iso, hashes: &mut Hashes) -> Result<Vec<Plan>> {
 
 /// The disc cut into areas: a GameCube disc whole; a Wii disc's partitions'
 /// data apart, and what lies between them as it is.
-fn plan(iso: &mut Iso, volume: &mut Volume) -> Result<Vec<Plan>> {
+fn plan(iso: &mut dyn Source, volume: &mut Volume) -> Result<Vec<Plan>> {
     let size = iso.size();
     if volume.platform == Platform::GameCube {
         return Ok(vec![Plan {
@@ -643,7 +643,7 @@ fn crc16(bytes: &[u8]) -> u16 {
 /// - a Mega Drive's `SEGA` at 0x100, which a 32X's has too;
 /// - a 3DS card's `NCSD` at 0x100, its image no larger than its header
 ///   says, a trimmed one smaller.
-fn cartridge_platform(iso: &mut Iso) -> Result<Option<&'static str>> {
+fn cartridge_platform(iso: &mut dyn Source) -> Result<Option<&'static str>> {
     let size = iso.size();
     if !(0x150..=CTR_MAX).contains(&size) {
         return Ok(None);
@@ -687,7 +687,7 @@ fn cartridge_platform(iso: &mut Iso) -> Result<Option<&'static str>> {
 /// Which of Sony's discs `iso` is, if one: a PlayStation 2 DVD, an ISO
 /// 9660 file system whose `SYSTEM.CNF` boots a `BOOT2` executable, or a
 /// PSP UMD, one holding `UMD_DATA.BIN` or `PSP_GAME/PARAM.SFO`.
-fn sony_platform(iso: &mut Iso) -> Result<Option<&'static str>> {
+fn sony_platform(iso: &mut dyn Source) -> Result<Option<&'static str>> {
     let mut read = |lba: u32, sector: &mut [u8; 2048]| {
         iso.read_at(u64::from(lba) * 2048, sector)
             .map_err(|error| std::io::Error::other(error.to_string()))
@@ -731,7 +731,7 @@ const XGD_GAMES: [(u64, &str); 3] = [
 /// The platform of an Xbox or Xbox 360 disc, known by its game partition's
 /// volume descriptor, at its sector 32, which starts and ends with its
 /// magic.
-fn xbox_platform(iso: &mut Iso) -> Result<Option<&'static str>> {
+fn xbox_platform(iso: &mut dyn Source) -> Result<Option<&'static str>> {
     const MAGIC: &[u8; 20] = b"MICROSOFT*XBOX*MEDIA";
     for (game, platform) in XGD_GAMES {
         let descriptor = game + 32 * 2048;
@@ -751,7 +751,7 @@ fn xbox_platform(iso: &mut Iso) -> Result<Option<&'static str>> {
 /// mastered it, which seeded its generator with 32 bits: tried them all
 /// against the game partition's first sector, filler. Later tools use RC4,
 /// with a key no search finds.
-fn xbox_seed(iso: &mut Iso) -> Result<Option<u32>> {
+fn xbox_seed(iso: &mut dyn Source) -> Result<Option<u32>> {
     if iso.size() < XGD1_GAME + 34 * 2048 {
         return Ok(None);
     }
@@ -834,6 +834,40 @@ impl StoreBatch {
     ) -> Result<Stats> {
         self.add(output, |part, writer| {
             encode(input, part, options, keys, Some(writer), progress)
+        })
+    }
+
+    /// [`compress_to_store`] of an image read from `source`, any seekable
+    /// reader, rather than a file, as an alloy is built from its inputs without being written
+    /// out: a disc image or cartridge ROM, read once, in windows, so that
+    /// nothing the image's size is held. `name` is the file a ROM comes
+    /// back as. `check` judges the image's size, CRC-32 and SHA-1 once it
+    /// is read; an error from it fails the game, and a batch dropped then
+    /// leaves the store as it was.
+    pub fn compress_source(
+        &mut self,
+        source: &mut (impl std::io::Read + std::io::Seek),
+        name: &str,
+        output: &Path,
+        options: &Options,
+        check: Check,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<Stats> {
+        let mut image = Image {
+            size: source.seek(std::io::SeekFrom::End(0))?,
+            source,
+        };
+        self.add(output, |part, writer| {
+            encode_image(
+                &mut image,
+                name,
+                part,
+                options,
+                &[],
+                Some(writer),
+                check,
+                progress,
+            )
         })
     }
 
@@ -967,6 +1001,59 @@ fn encode(
         return vita_card::encode(input, part, options, store, progress);
     }
     let mut iso = Iso::open(input)?;
+    encode_image(
+        &mut iso,
+        &file_name(input),
+        part,
+        options,
+        keys,
+        store,
+        &|_, _, _| Ok(()),
+        progress,
+    )
+}
+
+/// An image read through a seekable reader, as the disc writer reads.
+struct Image<'a, R> {
+    source: &'a mut R,
+    size: u64,
+}
+
+impl<R: std::io::Read + std::io::Seek> Source for Image<'_, R> {
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
+        if offset + buf.len() as u64 > self.size {
+            return Err(Error::Corrupt(format!(
+                "read of {:#x} bytes at {offset:#x} past the end of the image",
+                buf.len()
+            )));
+        }
+        self.source.seek(std::io::SeekFrom::Start(offset))?;
+        Ok(self.source.read_exact(buf)?)
+    }
+}
+
+/// The size, CRC-32 and SHA-1 of an image, judged before its ORE is
+/// finished: an error fails the write.
+pub type Check<'a> = &'a dyn Fn(u64, u32, [u8; 20]) -> Result<()>;
+
+/// Write the disc image or cartridge ROM `iso`, named `name`, as an ORE:
+/// what [`encode`] does once the input is none of the folders, cue sheets
+/// and dumps it reads by path.
+#[allow(clippy::too_many_arguments)]
+fn encode_image(
+    iso: &mut dyn Source,
+    name: &str,
+    part: &Path,
+    options: &Options,
+    keys: &[Key],
+    store: Option<&mut StoreWriter>,
+    check: Check,
+    progress: &mut dyn FnMut(u64),
+) -> Result<Stats> {
     let size = iso.size();
     // A GameCube or Wii disc, a 3DS card and a DS card are cut by their
     // structure; a PlayStation 2 DVD and a cartridge are one area, their
@@ -988,33 +1075,33 @@ fn encode(
             )));
         }
         Some(platform) => Some(platform),
-        None => cartridge_platform(&mut iso)?,
+        None => cartridge_platform(&mut *iso)?,
     };
     // An Xbox disc's filler seed, when it has one to find
     let mut xbox = None;
     let mut cuts = FileCuts::default();
     let (plans, platform) = match cartridge {
-        Some("3ds") => (ctr_card::plans(&mut iso, size, &mut cuts)?, "3ds"),
+        Some("3ds") => (ctr_card::plans(&mut *iso, size, &mut cuts)?, "3ds"),
         Some(platform @ ("nds" | "dsi")) => {
-            nds_card::cuts(&mut iso, size, &mut cuts)?;
+            nds_card::cuts(&mut *iso, size, &mut cuts)?;
             (vec![raw(0, size)], platform)
         }
         Some(platform) => (vec![raw(0, size)], platform),
-        None => match Volume::new(&mut iso, keys)? {
+        None => match Volume::new(&mut *iso, keys)? {
             Some(mut volume) => {
                 let platform = match volume.platform {
                     Platform::GameCube => "gamecube",
                     Platform::Wii => "wii",
                 };
-                (plan(&mut iso, &mut volume)?, platform)
+                (plan(&mut *iso, &mut volume)?, platform)
             }
-            None => match sony_platform(&mut iso)? {
-                Some(platform) => (plan_sony(&mut iso, &mut hashes)?, platform),
-                None => match xbox_platform(&mut iso)? {
+            None => match sony_platform(&mut *iso)? {
+                Some(platform) => (plan_sony(&mut *iso, &mut hashes)?, platform),
+                None => match xbox_platform(&mut *iso)? {
                     Some(platform) => {
                         // Only the Xbox's early layout tools seeded their filler
                         if platform == "xbox" {
-                            xbox = Some(xbox_seed(&mut iso)?);
+                            xbox = Some(xbox_seed(&mut *iso)?);
                         }
                         (vec![raw(0, size)], platform)
                     }
@@ -1032,6 +1119,7 @@ fn encode(
     // padding generated
     let sony = matches!(platform, "ps2" | "psp");
     let padded = matches!(platform, "gamecube" | "wii");
+    let mut verify = ctr_card::Verify::new(&plans);
     (|| {
         let mut encoder = Encoder::new(part, options, store)?;
         let mut areas = Vec::new();
@@ -1041,7 +1129,14 @@ fn encode(
             let fs = plan.file_system.as_deref();
             let mut exceptions = Vec::new();
             encoder.set_codec(plan.codec.unwrap_or(options.codec))?;
-            match plan.kind {
+            // a 3DS level 2 whose hashes are wrong is stored as it is
+            let (kind, period) = if plan.kind == AreaKind::Sha256Blocks && !verify.right(plan.start)
+            {
+                (AreaKind::Raw, None)
+            } else {
+                (plan.kind, plan.period)
+            };
+            match kind {
                 AreaKind::Raw if plan.codec.is_some() => {
                     let mut buf = vec![0; WINDOW as usize];
                     let mut at = 0;
@@ -1071,7 +1166,7 @@ fn encode(
                         |from, buf| {
                             iso.read_at(from, buf)?;
                             hashes.update(buf);
-                            Ok(())
+                            verify.feed(&mut *iso, from, buf)
                         },
                         progress,
                     )?;
@@ -1154,8 +1249,8 @@ fn encode(
                 iv: None,
                 len: plan.len,
                 // A ROM comes back under its name
-                file: cartridge.map(|_| file_name(input)),
-                kind: plan.kind,
+                file: cartridge.map(|_| name.to_owned()),
+                kind,
                 frame: None,
                 start: plan.start,
                 keyreq: None,
@@ -1165,7 +1260,7 @@ fn encode(
                 codec: plan.codec,
                 exceptions,
                 wiiu: None,
-                period: plan.period,
+                period,
             });
         }
 
@@ -1175,6 +1270,8 @@ fn encode(
             sha1,
             blake3: logical,
         } = hashes;
+        let (crc32, sha1) = (crc32.finalize(), sha1.finalize());
+        check(size, crc32, sha1.into())?;
         let logical_hash: [u8; 32] = logical.finalize().into();
         let mut ledger = Vec::new();
         if areas.iter().any(|area| area.kind == AreaKind::WiiPartition) {
@@ -1220,9 +1317,9 @@ fn encode(
             ledger,
             identity: vec![
                 identity("blake3-256", logical_hash.to_vec()),
-                identity("sha-1", sha1.finalize().to_vec()),
+                identity("sha-1", sha1.to_vec()),
                 identity("md5", md5.finalize().to_vec()),
-                identity("crc-32", crc32.finalize().to_be_bytes().to_vec()),
+                identity("crc-32", crc32.to_be_bytes().to_vec()),
             ],
             provenance: placeholder_provenance(options.codec),
         };

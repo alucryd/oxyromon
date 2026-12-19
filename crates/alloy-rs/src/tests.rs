@@ -132,3 +132,84 @@ fn a_recipe_compiles_from_files_and_its_output_is_checked() {
     // a source too few
     assert!(compile(&pinned, &inputs[..1], &output, &mut |_| {}).is_err());
 }
+
+#[test]
+fn a_layout_is_written_into_a_store_without_its_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let exefs = [(".code", vec![0xC0; 0x300])];
+    let (eu, jp) = (
+        card(&exefs, &[("voice.bin", vec![1; 300])]).img,
+        card(&exefs, &[("voice.bin", vec![2; 900])]).img,
+    );
+    let sha1 = |img: &[u8]| layout::hex(&Sha1::digest(img));
+    let recipe = Recipe::parse(
+        &format!(
+            "version = 1\nname = \"t\"\nplatform = \"3ds\"\n\
+             [[inputs]]\nsha1 = \"{}\"\n[[inputs]]\nsha1 = \"{}\"\n\
+             [[ops]]\ntake = \"romfs/voice.bin\"\nfrom = 1\n",
+            sha1(&eu),
+            sha1(&jp)
+        ),
+        None,
+    )
+    .unwrap();
+    let sources = || Sources {
+        inputs: vec![
+            Box::new(std::io::Cursor::new(eu.clone())),
+            Box::new(std::io::Cursor::new(jp.clone())),
+        ],
+        payload: None,
+    };
+    let lens = [eu.len() as u64, jp.len() as u64];
+    let layout = layout(&recipe, &mut sources(), &lens, &mut |_| {}).unwrap();
+    // what the image route writes out
+    let written = dir.path().join("t.3ds");
+    let expected =
+        layout::write(&layout, &mut sources(), &written, &|_| Ok(()), &mut |_| {}).unwrap();
+    let image = std::fs::read(&written).unwrap();
+
+    let store = dir.path().join(ore_rs::STORE_DIR);
+    ore_rs::create_store(&store, &Default::default()).unwrap();
+    let options = ore_rs::Options {
+        platform: Some("3ds"),
+        ..Default::default()
+    };
+    let write = |output: &std::path::Path, sha1: &str| {
+        let mut batch = ore_rs::StoreBatch::open(&store, &options).unwrap();
+        let mut read = 0;
+        batch.compress_source(
+            &mut Image::new(&layout, sources()),
+            "t.3ds",
+            output,
+            &options,
+            &|size, crc32, digest| {
+                let hashes = Hashes {
+                    size,
+                    crc32: format!("{crc32:08x}"),
+                    sha1: layout::hex(&digest),
+                };
+                assert_eq!(hashes.crc32, expected.crc32);
+                (hashes.sha1 == sha1)
+                    .then_some(())
+                    .ok_or_else(|| ore_rs::Error::Corrupt("not the recipe's output".into()))
+            },
+            &mut |n| read += n,
+        )?;
+        assert_eq!(read, image.len() as u64);
+        batch.commit(&mut |_| {})
+    };
+
+    // a check that fails leaves the store as it was, and no ORE
+    let before = ore_rs::store_size(&store).unwrap();
+    let wrong = dir.path().join("wrong.ore");
+    assert!(write(&wrong, &"0".repeat(40)).is_err());
+    assert!(!wrong.exists());
+    assert_eq!(ore_rs::store_size(&store).unwrap(), before);
+
+    let thin = dir.path().join("t.ore");
+    write(&thin, &expected.sha1).unwrap();
+    let mut reader = ore_rs::Reader::open(&thin).unwrap();
+    let mut back = vec![0; reader.size() as usize];
+    reader.read_at(0, &mut back).unwrap();
+    assert!(back == image);
+}
