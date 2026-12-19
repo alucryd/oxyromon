@@ -28,7 +28,7 @@ pub const DATA_DIR: &str = "data";
 
 /// What the ARM9 binary's build may leave after it: the nitrocode magic,
 /// then two words.
-const FOOTER: [u8; 4] = 0xDEC0_0621u32.to_le_bytes();
+pub(crate) const FOOTER: [u8; 4] = 0xDEC0_0621u32.to_le_bytes();
 pub(crate) const FOOTER_LEN: u64 = 12;
 /// The header's CRC-16 covers the bytes before it.
 pub(crate) const HEADER_CRC: usize = 0x15E;
@@ -37,6 +37,9 @@ pub(crate) const ROOT: u16 = 0xF000;
 /// What download play's signature, after the DS area, starts with.
 const SIGNATURE: &[u8; 2] = b"ac";
 const SIGNATURE_LEN: u64 = 0x88;
+/// A card holds 128 KiB shifted by its capacity byte: past this, 4 GiB,
+/// its sizes no longer fit the header's fields.
+const MAX_CAPACITY: u8 = 15;
 /// Past this, a table is taken as garbage.
 const MAX_TABLE: u64 = 16 << 20;
 
@@ -262,6 +265,9 @@ pub fn read_card(sources: &mut Sources, input: usize, len: u64) -> Result<Card> 
         return Err(corrupt("header size"));
     }
     let header = read(sources, input, 0, header_len)?;
+    if header[0x14] > MAX_CAPACITY {
+        return Err(corrupt(format!("capacity {:#x}", header[0x14])));
+    }
     let twl = header[0x12] & 2 != 0;
     let within = |what: &str, at: u64, size: u64| -> Result<()> {
         if at.checked_add(size).is_none_or(|end| end > len) {
@@ -277,6 +283,9 @@ pub fn read_card(sources: &mut Sources, input: usize, len: u64) -> Result<Card> 
     within("the FAT", fat_at, fat_len)?;
     if !(8..=MAX_TABLE).contains(&fnt_len) || fat_len > MAX_TABLE || fat_len % 8 != 0 {
         return Err(corrupt("FNT or FAT size"));
+    }
+    if fat_len == 0 {
+        return Err(Error::Unsupported("a card without a FAT".into()));
     }
     let fat: Vec<(u64, u64)> = read(sources, input, fat_at, fat_len)?
         .as_chunks::<8>()

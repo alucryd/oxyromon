@@ -31,8 +31,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::{
-    ARM7, ARM9, BANNER, Card, DATA_DIR, FOOTER_LEN, HEADER_CRC, OVERLAY_DIR, OVERLAYS7, OVERLAYS9,
-    ROOT, Role, crc16, name_bytes, read_card,
+    ARM7, ARM9, BANNER, Card, DATA_DIR, FOOTER, FOOTER_LEN, HEADER_CRC, OVERLAY_DIR, OVERLAYS7,
+    OVERLAYS9, ROOT, Role, crc16, name_bytes, read_card,
 };
 use crate::layout::{Extent, Layout, Sources};
 use crate::recipe::Recipe;
@@ -179,6 +179,33 @@ fn place(
         by_slot.insert(slot, pieces.len() - 1);
     }
     pieces.len() - 1
+}
+
+/// Whether `data` ends with the ARM9 footer, which the header's ARM9 size
+/// leaves out.
+fn ends_with_footer(sources: &mut Sources, data: &Data) -> Result<bool> {
+    let Some(at) = data.len().checked_sub(FOOTER_LEN) else {
+        return Ok(false);
+    };
+    let extent = match data_extent(data) {
+        Extent::Input { input, offset, .. } => Extent::Input {
+            input,
+            offset: offset + at,
+            len: 4,
+        },
+        Extent::Payload { file, .. } => Extent::Payload {
+            file,
+            offset: at,
+            len: 4,
+        },
+        _ => unreachable!("data is an input's or the payload's"),
+    };
+    let mut magic = Vec::new();
+    sources.stream(&[extent], |bytes| {
+        magic.extend_from_slice(bytes);
+        Ok(())
+    })?;
+    Ok(magic == FOOTER)
 }
 
 fn data_extent(data: &Data) -> Extent {
@@ -452,6 +479,11 @@ pub fn layout(
             "{end} bytes, past what a DS header counts"
         )));
     }
+    // the footer as the new ARM9 binary has it, not as the base's did
+    let arm9_footer = match system.iter().find(|(role, _)| *role == Role::Arm9) {
+        Some((_, data)) => ends_with_footer(sources, data)?,
+        None => false,
+    };
     let mut header = base.header.clone();
     let mut capacity = header[0x14];
     while 0x20000u64 << capacity < end {
@@ -467,7 +499,7 @@ pub fn layout(
         {
             put32(&mut header, at, starts[p]);
             let len = match role {
-                Role::Arm9 if base.footer => pieces[p].len.saturating_sub(FOOTER_LEN),
+                Role::Arm9 if arm9_footer => pieces[p].len - FOOTER_LEN,
                 _ => pieces[p].len,
             };
             match role {

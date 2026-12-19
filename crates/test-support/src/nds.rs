@@ -123,10 +123,24 @@ fn fnt(files: &[&str], first: usize) -> (Vec<u8>, Vec<String>) {
     (bytes, ids)
 }
 
-/// A card of `overlays` overlays, of their index's byte, and `files`, paths
-/// under NitroFS's root, `fill` between regions and after them; flagged
+/// A card of `overlays` ARM9 overlays, of their file ID's byte, and `files`,
+/// paths under NitroFS's root, `fill` between regions and after them; flagged
 /// DSi-enhanced when `twl`, though with no DSi area.
 pub fn card(overlays: usize, files: &[(&str, &[u8])], fill: u8, twl: bool) -> Vec<u8> {
+    card_with(overlays, 0, 1, files, fill, twl)
+}
+
+/// [`card`], with `overlays7` ARM7 overlays too and a banner of `banner`'s
+/// version.
+pub fn card_with(
+    overlays9: usize,
+    overlays7: usize,
+    banner: u16,
+    files: &[(&str, &[u8])],
+    fill: u8,
+    twl: bool,
+) -> Vec<u8> {
+    let overlays = overlays9 + overlays7;
     let mut img = vec![0u8; HEADER];
     img[..12].copy_from_slice(b"ALLOY TEST  ");
     img[0xC..0x10].copy_from_slice(b"ATST");
@@ -149,25 +163,32 @@ pub fn card(overlays: usize, files: &[(&str, &[u8])], fill: u8, twl: bool) -> Ve
     put32(&mut img, 0x2C, 0x123);
     img.extend_from_slice(&0xDEC0_0621u32.to_le_bytes());
     img.extend_from_slice(&[0x55; 8]);
-    let mut table = vec![0; 32 * overlays];
-    for i in 0..overlays {
-        put32(&mut table, 32 * i, i);
-        put32(&mut table, 32 * i + 0x18, i);
-    }
     let mut fat = vec![0; 8 * (overlays + files.len())];
-    if overlays > 0 {
-        let at = region(&mut img, &table);
-        put32(&mut img, 0x50, at);
-        put32(&mut img, 0x54, table.len());
-        for i in 0..overlays {
-            let at = region(&mut img, &vec![i as u8; 0x80 + i]);
-            put32(&mut fat, 8 * i, at);
-            put32(&mut fat, 8 * i + 4, at + 0x80 + i);
-        }
-    }
+    // an overlay table at `entry` of the overlays of file IDs `ids`
+    let overlay_table =
+        |img: &mut Vec<u8>, fat: &mut Vec<u8>, entry, ids: std::ops::Range<usize>| {
+            if ids.is_empty() {
+                return;
+            }
+            let mut table = vec![0; 32 * ids.len()];
+            for (i, id) in ids.clone().enumerate() {
+                put32(&mut table, 32 * i, i);
+                put32(&mut table, 32 * i + 0x18, id);
+            }
+            let at = region(img, &table);
+            put32(img, entry, at);
+            put32(img, entry + 4, table.len());
+            for id in ids {
+                let at = region(img, &vec![id as u8; 0x80 + id]);
+                put32(fat, 8 * id, at);
+                put32(fat, 8 * id + 4, at + 0x80 + id);
+            }
+        };
+    overlay_table(&mut img, &mut fat, 0x50, 0..overlays9);
     let arm7 = region(&mut img, &[7; 0x77]);
     put32(&mut img, 0x30, arm7);
     put32(&mut img, 0x3C, 0x77);
+    overlay_table(&mut img, &mut fat, 0x58, overlays9..overlays);
     let paths: Vec<&str> = files.iter().map(|(path, _)| *path).collect();
     let (fnt, ids) = fnt(&paths, overlays);
     let at = region(&mut img, &fnt);
@@ -176,9 +197,16 @@ pub fn card(overlays: usize, files: &[(&str, &[u8])], fill: u8, twl: bool) -> Ve
     let fat_at = region(&mut img, &fat);
     put32(&mut img, 0x48, fat_at);
     put32(&mut img, 0x4C, fat.len());
-    let mut banner = vec![0; 0x840];
-    put16(&mut banner, 0, 1);
-    let at = region(&mut img, &banner);
+    let len = match banner {
+        1 => 0x840,
+        2 => 0x940,
+        3 => 0xA40,
+        0x103 => 0x23C0,
+        _ => panic!("banner version {banner:#x}"),
+    };
+    let mut bytes = vec![0; len];
+    put16(&mut bytes, 0, banner.into());
+    let at = region(&mut img, &bytes);
     put32(&mut img, 0x68, at);
 
     // the files' data, the last ID first; an empty file points where the

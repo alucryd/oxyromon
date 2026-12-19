@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::path::Path;
 
-use test_support::nds::card;
+use test_support::nds::{card, card_with};
 
 use super::*;
 use crate::layout::{ReadSeek, write};
@@ -89,6 +89,15 @@ fn compiling_without_ops_gives_the_card_back() {
     let full = card(1, FILES, 0xFF, false);
     let trimmed = full[..le32(&full, 0x80) as usize].to_vec();
     assert_eq!(build(&[&trimmed], "", None).unwrap(), trimmed);
+    // ARM7 overlays, and every banner version
+    for banner in [1, 2, 3, 0x103] {
+        let img = card_with(2, 2, banner, FILES, 0xFF, false);
+        assert_eq!(build(&[&img], "", None).unwrap(), img);
+    }
+    let img = card_with(1, 2, 0x103, FILES, 0xFF, false);
+    let read = files(&img);
+    assert_eq!(read[OVERLAYS7].len(), 2 * 32);
+    assert_eq!(read["overlay/overlay_0002.bin"], vec![2; 0x82]);
 }
 
 #[test]
@@ -181,6 +190,16 @@ fn the_arm9_size_leaves_its_footer_out() {
     .unwrap();
     assert_eq!(le32(&out, 0x2C), 0x400);
     assert_eq!(files(&out)[ARM9], arm9);
+    // one without a footer declares all of itself
+    std::fs::write(dir.path().join("arm9"), [0xA9; 0x400]).unwrap();
+    let out = build(
+        &[&img],
+        "[[ops]]\nreplace = \"arm9.bin\"\nfile = \"arm9\"",
+        Some(dir.path()),
+    )
+    .unwrap();
+    assert_eq!(le32(&out, 0x2C), 0x400);
+    assert_eq!(files(&out)[ARM9], [0xA9; 0x400]);
 }
 
 #[test]
@@ -230,6 +249,24 @@ fn what_v1_can_t_build_is_refused() {
     assert!(matches!(
         build(&[&bad], "", None),
         Err(Error::BadMagic { .. })
+    ));
+    // a capacity past what a shift can hold, and a card without a FAT
+    let resign = |mut img: Vec<u8>| {
+        let crc = test_support::nds::crc16(&img[..0x15E]);
+        img[0x15E..0x160].copy_from_slice(&crc.to_le_bytes());
+        img
+    };
+    let mut huge = img.clone();
+    huge[0x14] = 0x40;
+    assert!(matches!(
+        build(&[&resign(huge)], "", None),
+        Err(Error::Corrupt(_))
+    ));
+    let mut no_fat = img.clone();
+    no_fat[0x4C..0x50].fill(0);
+    assert!(matches!(
+        build(&[&resign(no_fat)], "", None),
+        Err(Error::Unsupported(_))
     ));
 }
 
