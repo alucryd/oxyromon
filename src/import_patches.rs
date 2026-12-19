@@ -352,15 +352,11 @@ async fn do_import_patch<P: AsRef<Path>>(
         commit_transaction(transaction).await;
     }
 
-    if *patch_format != PatchType::Alloy
-        && let Err(error) = delta::refresh(
-            connection,
-            progress_bar,
-            rom,
-            system.id,
-            existing.filter(|_| force).map(|p| p.index),
-        )
-        .await
+    // a recipe replacing a patch changes what later patches apply to, so
+    // their deltas are rebuilt too; only binary patches have deltas
+    let replaced = existing.filter(|_| force).map(|p| p.index);
+    if (*patch_format != PatchType::Alloy || replaced.is_some())
+        && let Err(error) = delta::refresh(connection, progress_bar, rom, system.id, replaced).await
     {
         print_warning(
             progress_bar,

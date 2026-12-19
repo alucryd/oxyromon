@@ -1199,10 +1199,13 @@ async fn sort_game<'a>(
                     .unwrap();
                 let new_patch_romfile_path = new_romfile_path.with_extension(patch_extension);
                 romfile_moves.push((patch_romfile, new_patch_romfile_path));
+                // a delta deleted by hand is left behind: importing its
+                // patch again stores it beside the patch's new place
                 for delta in find_romfiles_by_parent_id(connection, patch.romfile_id).await {
                     if delta.romfile_type == RomfileType::Patch as i64
                         && let Some(file) = romfiles_by_id.get(&delta.id)
                         && let Some(ext) = Path::new(&file.path).extension()
+                        && file.as_common(connection).await?.path.is_file()
                     {
                         romfile_moves.push((file, new_romfile_path.with_extension(ext)));
                     }

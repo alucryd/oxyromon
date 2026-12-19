@@ -19,6 +19,7 @@ async fn source(
     connection: &mut SqliteConnection,
     bar: &ProgressBar,
     rom: &Rom,
+    custom_extension: Option<&str>,
     dir: &Path,
 ) -> Result<PathBuf> {
     let id = rom.romfile_id.context("the source ROM is missing")?;
@@ -73,10 +74,12 @@ async fn source(
         }
         RVZ_EXTENSION => file.as_rvz()?.to_iso(bar, &dir).await?.romfile,
         CSO_EXTENSION | ZSO_EXTENSION => file.as_xso().await?.to_iso(bar, &dir).await?.romfile,
+        // a ROM is kept as it is under its own extension, or its system's
         _ if Path::new(&rom.name)
             .extension()
             .unwrap_or_default()
-            .eq_ignore_ascii_case(OsStr::new(&extension)) =>
+            .eq_ignore_ascii_case(OsStr::new(&extension))
+            || custom_extension.is_some_and(|custom| custom.eq_ignore_ascii_case(&extension)) =>
         {
             file
         }
@@ -197,7 +200,9 @@ pub(super) async fn refresh(
     chain.truncate(last + 1);
     let tmp = create_tmp_directory(connection).await?;
     let input = create_tmp_directory_in(tmp.path()).await?;
-    let mut current = source(connection, bar, rom, input.path()).await?;
+    let system = find_system_by_id(connection, system_id).await;
+    let custom_extension = system.custom_extension.as_deref();
+    let mut current = source(connection, bar, rom, custom_extension, input.path()).await?;
     let mut previous = None;
     for (patch, parent, stored) in chain {
         let scratch = create_tmp_directory_in(tmp.path()).await?;
