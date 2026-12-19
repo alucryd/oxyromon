@@ -94,9 +94,17 @@ fn inspect(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
+/// What a recipe ZIP may extract to, in all.
+const MAX_UNPACKED: u64 = 4 << 30;
+
 /// Extract into a fresh private directory. Never restore links, permissions
 /// or paths outside the single recipe and its folder.
 pub fn unpack(archive: &Path, directory: &Path) -> Result<PathBuf> {
+    unpack_within(archive, directory, MAX_UNPACKED)
+}
+
+/// [`unpack`], extracting at most `limit` bytes.
+pub(crate) fn unpack_within(archive: &Path, directory: &Path, limit: u64) -> Result<PathBuf> {
     let mut zip = zip::ZipArchive::new(File::open(archive)?)?;
     let mut recipe = None;
     let mut entries = Vec::new();
@@ -120,7 +128,7 @@ pub fn unpack(archive: &Path, directory: &Path) -> Result<PathBuf> {
     }
     let recipe = recipe.context("Expected a recipe at the root of the ZIP")?;
     let root = recipe.with_extension("");
-    let mut remaining = 4_u64 << 30;
+    let mut remaining = limit;
     for (i, path) in entries.into_iter().enumerate() {
         if path != recipe && !path.starts_with(&root) {
             bail!("Unexpected recipe ZIP entry: {}", path.display());

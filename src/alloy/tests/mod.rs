@@ -1,6 +1,7 @@
 pub use super::*;
 
 mod test_is_recipe;
+mod test_unpack;
 
 use crate::test_support::TestEnv;
 use sha1::{Digest, Sha1};
