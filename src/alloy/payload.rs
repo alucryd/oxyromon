@@ -325,6 +325,19 @@ impl Import {
             }
         }
         for (target, source) in self.moves {
+            // a folder where the file goes held only managed files, now
+            // gone, and folders: those left empty go too, deepest first,
+            // and one that is not, filled meanwhile, fails the import
+            if target.is_dir() {
+                for entry in walkdir::WalkDir::new(&target).contents_first(true) {
+                    let entry = entry?;
+                    if entry.file_type().is_dir() {
+                        fs::remove_dir(entry.path()).with_context(|| {
+                            format!("Failed to delete \"{}\"", entry.path().display())
+                        })?;
+                    }
+                }
+            }
             rename_file(bar, &source, &target, true).await?;
             let id = CommonRomfile::from_path(&target)?
                 .create(connection, bar, RomfileType::Patch, Some(system))

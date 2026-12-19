@@ -23,7 +23,9 @@ async fn test() {
     let folder = voice.parent().unwrap().to_path_buf();
     assert!(folder.ends_with("sound"));
 
-    // the managed folder `sound` replaced by a file `sound`
+    // the managed folder `sound`, an empty folder left in it, replaced by
+    // a file `sound`
+    std::fs::create_dir_all(folder.join("empty/deeper")).unwrap();
     let root = path.with_extension("");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("sound"), [2; 900]).unwrap();
