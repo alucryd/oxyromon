@@ -457,13 +457,20 @@ pub async fn build(
     Ok(())
 }
 
-/// Whether ore-rs writes `recipe`'s output into a store from a stream: a 3DS
-/// or DS card, or a ROM of a system naming its cartridge. Other images, a
-/// Switch dump or a Vita card an image recipe patches, ore-rs reads only
-/// from a file, so they are built and imported as images.
+/// Whether ore-rs writes `recipe`'s output into a store from a stream: a
+/// ROM of a system naming a cartridge or a floppy ore-rs takes whole, or,
+/// whatever the system, a card a card builder makes. A Vita card, which
+/// ore-rs reads only from a file, a Switch dump or a disc an image recipe
+/// patches, is built and imported as an image.
 pub fn streams(recipe: &Recipe, system: &System) -> bool {
-    matches!(recipe.platform.as_str(), "3ds" | "nds" | "dsi")
-        || cartridge_platform(system).is_some()
+    match cartridge_platform(system) {
+        Some(platform) => {
+            ore_rs::CARTRIDGE_PLATFORMS.contains(&platform)
+                || ore_rs::FLOPPY_PLATFORMS.contains(&platform)
+        }
+        None => alloy::builder(recipe)
+            .is_ok_and(|builder| matches!(builder.name.as_str(), "ctr" | "ntr")),
+    }
 }
 
 /// The system's store sink, when the output goes into it: ore-rs streams
