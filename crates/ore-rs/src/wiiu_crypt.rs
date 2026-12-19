@@ -11,10 +11,15 @@
 //! - hashed 64 KiB blocks: 1 KiB of hashes, a chain from a zero IV, then
 //!   the data, a chain from the first 16 bytes of its block's hash in them,
 //!   its hash the block's position among each 16.
+//!
+//! A 3DS NCCH, an `ncch` area, is laid out the same way: its CTR regions
+//! are the pieces, each AES-128-CTR from its counter, and the CDN's chain
+//! the outer layer, when it has one.
 
 use crate::crypto::{Key, cbc_decrypt, cbc_encrypt};
 use crate::error::{Error, Result};
 use crate::format::{Layer, LayerMode, Wiiu};
+use crate::ps3::pkg;
 
 /// The block every layer counts in, and a chain keeps its IV at.
 pub const BLOCK: u64 = 0x10000;
@@ -30,13 +35,16 @@ pub fn block_iv(index: u16, block: u64) -> [u8; 16] {
     iv
 }
 
-/// A layer, checked: its key, mode, index and kept IVs.
+/// A layer, checked: its key, mode, index and kept IVs; a CTR piece's
+/// counter at its first AES block, and how far into it the piece starts.
 #[derive(Debug, Clone)]
 pub struct Crypt {
     pub mode: LayerMode,
     pub key: Key,
     pub index: u16,
     pub ivs: Vec<[u8; 16]>,
+    pub counter: [u8; 16],
+    pub skew: u64,
 }
 
 /// A region's layers, checked against its length: pieces in order, apart,
@@ -52,14 +60,24 @@ fn corrupt(what: &str) -> Error {
 }
 
 impl Crypt {
-    fn new(layer: &Layer, len: u64) -> Result<Crypt> {
+    /// A layer of `len` bytes, starting `skew` bytes into an AES block.
+    fn new(layer: &Layer, len: u64, skew: u64) -> Result<Crypt> {
         let key = Key::try_from(layer.key.as_slice()).map_err(|_| corrupt("key"))?;
         let chains = match layer.mode {
             LayerMode::Chain => len.div_ceil(BLOCK).saturating_sub(1),
-            LayerMode::Blocks | LayerMode::Hashed => 0,
+            LayerMode::Blocks | LayerMode::Hashed | LayerMode::Ctr => 0,
+        };
+        // Only a CTR piece has a counter, and only it may start or end
+        // within an AES block, the keystream following the area's blocks
+        let counter = match (layer.mode, &layer.iv) {
+            (LayerMode::Ctr, Some(iv)) => {
+                <[u8; 16]>::try_from(iv.as_slice()).map_err(|_| corrupt("counter"))?
+            }
+            (LayerMode::Ctr, None) | (_, Some(_)) => return Err(corrupt("counter")),
+            (_, None) => [0; 16],
         };
         if layer.ivs.len() as u64 != chains * 16
-            || !len.is_multiple_of(16)
+            || (layer.mode != LayerMode::Ctr && (!len.is_multiple_of(16) || skew != 0))
             || (layer.mode == LayerMode::Hashed && !len.is_multiple_of(BLOCK))
         {
             return Err(corrupt("layer"));
@@ -69,7 +87,14 @@ impl Crypt {
             key,
             index: layer.index,
             ivs: layer.ivs.as_chunks::<16>().0.to_vec(),
+            counter,
+            skew,
         })
+    }
+
+    /// XOR `buf`, `at` bytes into a CTR piece, with its keystream.
+    fn ctr(&self, at: u64, buf: &mut [u8]) {
+        pkg::Crypt::new(&self.key, &self.counter).crypt(self.skew + at, buf);
     }
 
     /// The IV a chain starts with `at` bytes into it, at a 64 KiB boundary.
@@ -84,6 +109,7 @@ impl Crypt {
     /// encrypts it.
     fn decrypt(&self, at: u64, buf: &mut [u8]) {
         match self.mode {
+            LayerMode::Ctr => self.ctr(at, buf),
             LayerMode::Chain => cbc_decrypt(&self.key, &self.iv(at), buf),
             LayerMode::Blocks => {
                 for (i, block) in buf.chunks_mut(BLOCK as usize).enumerate() {
@@ -137,6 +163,7 @@ impl Crypt {
     /// layer's end or one after `buf`.
     fn encrypt(&self, at: u64, buf: &mut [u8]) {
         match self.mode {
+            LayerMode::Ctr => self.ctr(at, buf),
             LayerMode::Chain => cbc_encrypt(&self.key, &self.iv(at), buf),
             LayerMode::Blocks => {
                 for (i, block) in buf.chunks_mut(BLOCK as usize).enumerate() {
@@ -161,24 +188,54 @@ impl Crypt {
 }
 
 impl Layers {
-    /// `wiiu`'s layers over a region of `len` bytes.
+    /// `wiiu`'s layers over a Wii U region of `len` bytes: pieces of CBC
+    /// chains or hashed blocks, an outer layer of any CBC mode.
     pub fn new(wiiu: &Wiiu, len: u64) -> Result<Layers> {
-        if !len.is_multiple_of(16) {
-            return Err(corrupt("length"));
+        Self::checked(
+            wiiu,
+            len,
+            |mode| matches!(mode, LayerMode::Chain | LayerMode::Hashed),
+            |mode| mode != LayerMode::Ctr,
+        )
+    }
+
+    /// `ncch`'s layers over a 3DS NCCH of `len` bytes: CTR pieces, and the
+    /// CDN's chain around them, if any.
+    pub fn ncch(ncch: &Wiiu, len: u64) -> Result<Layers> {
+        Self::checked(
+            ncch,
+            len,
+            |mode| mode == LayerMode::Ctr,
+            |mode| mode == LayerMode::Chain,
+        )
+    }
+
+    /// The layers, pieces in order, apart and within the region, of the
+    /// modes `piece` takes, the outer layer of one `outer` takes.
+    fn checked(
+        wiiu: &Wiiu,
+        len: u64,
+        piece: fn(LayerMode) -> bool,
+        outer: fn(LayerMode) -> bool,
+    ) -> Result<Layers> {
+        if !len.is_multiple_of(16)
+            || wiiu.outer.as_ref().is_some_and(|layer| !outer(layer.mode))
+            || wiiu.pieces.iter().any(|p| !piece(p.layer.mode))
+        {
+            return Err(corrupt("layers"));
         }
         let outer = wiiu
             .outer
             .as_ref()
-            .map(|layer| Crypt::new(layer, len))
+            .map(|layer| Crypt::new(layer, len, 0))
             .transpose()?;
         let mut pieces = Vec::with_capacity(wiiu.pieces.len());
         let mut end = 0;
         for piece in &wiiu.pieces {
             if piece.offset < end
-                || !piece.offset.is_multiple_of(16)
+                || (piece.layer.mode != LayerMode::Ctr && !piece.offset.is_multiple_of(16))
                 || piece.len == 0
                 || piece.offset.checked_add(piece.len).is_none_or(|e| e > len)
-                || piece.layer.mode == LayerMode::Blocks
             {
                 return Err(corrupt("pieces"));
             }
@@ -186,7 +243,7 @@ impl Layers {
             pieces.push((
                 piece.offset,
                 piece.len,
-                Crypt::new(&piece.layer, piece.len)?,
+                Crypt::new(&piece.layer, piece.len, piece.offset % 16)?,
             ));
         }
         Ok(Layers { outer, pieces })
@@ -204,7 +261,8 @@ impl Layers {
         let (mut lo, mut hi) = (from, to);
         for (offset, piece, crypt) in &self.pieces {
             let end = offset + piece;
-            if lo > *offset && lo < end {
+            // A CTR piece starts anywhere; a chain, at one of its kept IVs
+            if lo > *offset && lo < end && crypt.mode != LayerMode::Ctr {
                 lo = offset + (lo - offset) / BLOCK * BLOCK;
             }
             // A chain encrypts forward from where it starts; a hashed
@@ -282,6 +340,8 @@ mod tests {
             key: [key; 16],
             index,
             ivs: Vec::new(),
+            counter: [0; 16],
+            skew: 0,
         }
     }
 
@@ -371,5 +431,100 @@ mod tests {
                 assert!(encrypted[window] == disc[at], "{span:?}");
             }
         }
+    }
+
+    /// An NCCH's CTR pieces under the CDN's chain, a piece ending and the
+    /// next starting within an AES block as an ExeFS's do: each byte takes
+    /// its piece's keystream at its own AES block of the area, counted from
+    /// the block the piece starts in, then the chain encrypts it all.
+    #[test]
+    fn ncch_pieces_follow_the_area_s_blocks_under_the_chain() {
+        use crate::format::Piece;
+        use aes::Aes128;
+        use aes::cipher::{BlockCipherEncrypt, KeyInit};
+
+        let len = 6 * BLOCK;
+        let plain = noise(len as usize, 3);
+        let ctr = |key: u8, counter: u128, offset: u64, piece: u64| Piece {
+            offset,
+            len: piece,
+            layer: Layer {
+                iv: Some(counter.to_be_bytes().to_vec()),
+                ivs: Vec::new(),
+                key: vec![key; 16],
+                mode: LayerMode::Ctr,
+                index: 0,
+            },
+        };
+        let mut ncch = Wiiu {
+            outer: None,
+            pieces: vec![
+                ctr(1, 0x10, 0x200, 0x800),
+                ctr(2, 0x20, 0x2000, 0x1234),
+                ctr(3, 0x20 + 0x1234 / 16, 0x3234, 0x2DCC),
+                ctr(2, 0x9000, 3 * BLOCK, 2 * BLOCK + 0x10),
+            ],
+        };
+        // The pieces by hand: AES blocks of the counter, XORed on
+        let mut disc = plain.clone();
+        for piece in &ncch.pieces {
+            let cipher = Aes128::new(piece.layer.key.as_slice().try_into().unwrap());
+            let counter = u128::from_be_bytes(piece.layer.iv.clone().unwrap().try_into().unwrap());
+            for o in piece.offset..piece.offset + piece.len {
+                let mut block = (counter + (o / 16 - piece.offset / 16) as u128)
+                    .to_be_bytes()
+                    .into();
+                cipher.encrypt_block(&mut block);
+                disc[o as usize] ^= block[(o % 16) as usize];
+            }
+        }
+        cbc_encrypt(&[9; 16], &block_iv(5, 0), &mut disc);
+        ncch.outer = Some(Layer {
+            iv: None,
+            ivs: ivs(&disc).concat(),
+            key: vec![9; 16],
+            mode: LayerMode::Chain,
+            index: 5,
+        });
+        let layers = Layers::ncch(&ncch, len).unwrap();
+
+        let mut state = 11;
+        for _ in 0..200 {
+            let from = noise(8, state).iter().fold(0u64, |a, &b| a << 8 | b as u64) % len;
+            state += 1;
+            let to = (from
+                + noise(4, state)
+                    .iter()
+                    .fold(1u64, |a, &b| a + b as u64 * 300))
+            .min(len);
+            state += 1;
+            let span = layers.span(len, from, to);
+            let range = span.lo as usize..span.hi as usize;
+            let window = (span.from - span.lo) as usize..(span.to - span.lo) as usize;
+            let at = (span.from as usize)..(span.to as usize);
+            let mut encrypted = plain[range.clone()].to_vec();
+            layers.encrypt(&span, &mut encrypted);
+            assert!(encrypted[window.clone()] == disc[at.clone()], "{span:?}");
+            let mut before = [0; 16];
+            if span.lo > 0 {
+                before.copy_from_slice(&disc[span.lo as usize - 16..span.lo as usize]);
+            }
+            let mut decrypted = disc[range].to_vec();
+            layers.decrypt(&span, &before, &mut decrypted);
+            assert!(decrypted[window] == plain[at], "{span:?}");
+        }
+
+        // Each kind takes its own modes alone, and a CTR piece its counter
+        assert!(Layers::new(&ncch, len).is_err());
+        let mut chained = ncch.clone();
+        chained.pieces[0].layer.mode = LayerMode::Chain;
+        chained.pieces[0].layer.iv = None;
+        assert!(Layers::ncch(&chained, len).is_err());
+        let mut uncounted = ncch.clone();
+        uncounted.pieces[1].layer.iv = None;
+        assert!(Layers::ncch(&uncounted, len).is_err());
+        let mut hashed_outer = ncch.clone();
+        hashed_outer.outer.as_mut().unwrap().mode = LayerMode::Hashed;
+        assert!(Layers::ncch(&hashed_outer, len).is_err());
     }
 }

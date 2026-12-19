@@ -43,7 +43,7 @@ Importing, checking and decompressing NSZs never need keys.
 3DS keys come from Azahar's `aes_keys.txt`, known by its key slots' names (`slot0x2CKeyX`) and its generator constant.
 They are merged by name into `3ds_keys.txt`, in the same format, a newer value replacing an older one.
 A key slot's key, `common0` to `common5` or the generator constant that is not 16 bytes is refused, and nothing is written.
-Nothing uses them yet: they are there for decrypting 3DS games to come.
+They decrypt [3DS eShop titles](3ds.md#eshop-titles) as they convert to ORE.
 
 ## PlayStation 3
 

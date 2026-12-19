@@ -3489,8 +3489,8 @@ async fn to_ore(
         }
     }
 
-    // convert Wii U titles, each NUS folder an ORE beside it, its ticket in
-    // it
+    // convert Wii U and 3DS titles, each NUS folder an ORE beside it, its
+    // ticket in it; a 3DS title's CIA, unpacked into one, an ORE beside it
     for roms in titles.values() {
         let mut transaction = begin_transaction(connection).await;
         let mut sources = Vec::with_capacity(roms.len());
@@ -3499,20 +3499,63 @@ async fn to_ore(
             sources.push((romfile.id, romfile.as_common(&mut transaction).await?));
         }
         drop(transaction);
-        // Loose in one folder, every one of them
-        let folder = sources[0].1.path.parent().unwrap().to_path_buf();
-        if sources
-            .iter()
-            .any(|(_, source)| source.path.parent() != Some(folder.as_path()))
-        {
-            print_skip(progress_bar, "Title files not in one folder, skipping");
-            continue;
-        }
+        // A CIA's ROMs share its file
+        sources.dedup_by_key(|(id, _)| *id);
+        let cia = match sources.as_slice() {
+            [(_, source)] if super::wux::has_extension(&source.path, CIA_EXTENSION) => {
+                Some(source.path.clone())
+            }
+            _ => None,
+        };
+        // Its title as the CDN delivers it, named after the CIA, which the
+        // ORE is then too
+        let staged = match &cia {
+            Some(path) => {
+                let tmp_directory = create_tmp_directory(connection).await?;
+                let folder = tmp_directory.path().join(path.file_stem().unwrap());
+                tokio::fs::create_dir(&folder).await?;
+                super::cia::extract_cdn_folder(progress_bar, path, &folder).await?;
+                // Each file under the name of the ROM it is, which a DAT may
+                // give otherwise than the CDN does; the ticket, no ROM, aside
+                for entry in std::fs::read_dir(&folder)? {
+                    let file = entry?.path();
+                    let (crc, size) = CommonRomfile::from_path(&file)?
+                        .get_hash_and_size(connection, progress_bar, 1, 1, &HashAlgorithm::Crc)
+                        .await?;
+                    if let Some(rom) = roms
+                        .iter()
+                        .find(|rom| rom.size as u64 == size && rom.crc.as_deref() == Some(&crc))
+                    {
+                        tokio::fs::rename(&file, folder.join(&rom.name)).await?;
+                    }
+                }
+                Some((tmp_directory, folder))
+            }
+            None => None,
+        };
+        let (folder, destination) = match (&staged, &cia) {
+            (Some((_, folder)), Some(path)) => {
+                (folder.clone(), path.parent().unwrap().to_path_buf())
+            }
+            _ => {
+                // Loose in one folder, every one of them
+                let folder = sources[0].1.path.parent().unwrap().to_path_buf();
+                if sources
+                    .iter()
+                    .any(|(_, source)| source.path.parent() != Some(folder.as_path()))
+                {
+                    print_skip(progress_bar, "Title files not in one folder, skipping");
+                    continue;
+                }
+                let destination = folder.parent().unwrap().to_path_buf();
+                (folder, destination)
+            }
+        };
         let ore_romfile = title_to_ore(
             connection,
             progress_bar,
             &folder,
-            folder.parent().unwrap(),
+            &destination,
             compression_algorithm,
             profile,
             sink.as_deref_mut(),
@@ -3529,7 +3572,8 @@ async fn to_ore(
             &roms.iter().collect::<Vec<&Rom>>(),
             &sources,
             &ore_romfile,
-            Some(&folder),
+            // a CIA's folder is the system's, never the title's alone
+            cia.is_none().then_some(folder.as_path()),
             check,
             header,
             diff,

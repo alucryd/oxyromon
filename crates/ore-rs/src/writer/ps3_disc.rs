@@ -143,6 +143,7 @@ pub(super) fn encode(
                 title_key: crypt.as_ref().and(key).map(|key| key.to_vec()),
                 codec: None,
                 exceptions: Vec::new(),
+                ncch: None,
                 wiiu: None,
                 period: None,
             });

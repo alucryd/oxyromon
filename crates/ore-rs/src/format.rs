@@ -458,6 +458,11 @@ pub struct Area {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hash: Option<HashSource>,
     pub kind: AreaKind,
+    /// A 3DS NCCH's encryption, its bytes stored decrypted: its CTR
+    /// regions, the pieces, and the CDN's CBC chain around them, the
+    /// outer layer, laid out as a Wii U region's are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ncch: Option<Wiiu>,
     /// A Wii U region's encryption, its bytes stored decrypted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wiiu: Option<Wiiu>,
@@ -515,10 +520,15 @@ pub struct Piece {
     pub offset: u64,
 }
 
-/// One AES-128-CBC encryption: its key, how it chains, and the cluster or
-/// content index its IVs start from.
+/// One AES-128 encryption: its key, how it chains, and the cluster or
+/// content index its IVs start from; or, a CTR piece of an `ncch` area,
+/// its key and counter.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Layer {
+    /// A `ctr` piece's counter at the AES block its first byte lies in,
+    /// counting the area's blocks from its start.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
+    pub iv: Option<Vec<u8>>,
     /// A chain's IV at each 64 KiB from its start but the first: the
     /// ciphertext block before it, so a read starts at any of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty", with = "serde_bytes")]
@@ -539,6 +549,8 @@ pub enum LayerMode {
     /// 64 KiB blocks of 1 KiB of hashes, a chain from a zero IV, then data,
     /// a chain from the block's own hash.
     Hashed,
+    /// AES-128-CTR, from the layer's `iv`: an `ncch` area's pieces only.
+    Ctr,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -579,6 +591,9 @@ pub enum AreaKind {
     Sha256Blocks,
     /// SHA-256 of plaintext blocks, encrypted with the section's CTR stream.
     Sha256Ctr,
+    /// A 3DS NCCH, stored decrypted: its `ncch` encrypts it back, its CTR
+    /// regions first, then the CDN's CBC chain when it has one.
+    Ncch,
 }
 
 /// The plaintext range hashed by a Switch NCA hash level.
@@ -705,6 +720,7 @@ mod canonical {
 
     fn layer(mode: LayerMode) -> Layer {
         Layer {
+            iv: Some(vec![0x55; 16]),
             ivs: vec![0x22; 32],
             key: vec![0x11; 16],
             mode,
@@ -718,6 +734,14 @@ mod canonical {
             len: 0x8000,
             file: Some("Vector (Track 1).bin".into()),
             kind,
+            ncch: Some(Wiiu {
+                outer: Some(layer(LayerMode::Chain)),
+                pieces: vec![Piece {
+                    len: 0x800,
+                    layer: layer(LayerMode::Ctr),
+                    offset: 0x200,
+                }],
+            }),
             wiiu: Some(Wiiu {
                 outer: Some(layer(LayerMode::Chain)),
                 pieces: vec![Piece {
@@ -796,6 +820,7 @@ mod canonical {
                     AreaKind::VitaPfs,
                     AreaKind::Sha256Blocks,
                     AreaKind::Sha256Ctr,
+                    AreaKind::Ncch,
                 ]
                 .into_iter()
                 .map(area)

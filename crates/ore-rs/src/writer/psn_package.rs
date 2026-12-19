@@ -206,6 +206,7 @@ pub(super) fn encode_package(
                     title_key: None,
                     codec: None,
                     exceptions: Vec::new(),
+                    ncch: None,
                     wiiu: None,
                     period: None,
                 });

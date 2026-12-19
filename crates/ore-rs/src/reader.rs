@@ -745,9 +745,13 @@ impl Reader {
                 (AreaKind::CdData, None) => return Err(corrupt("a CD data track without its map")),
                 _ => None,
             };
-            let wiiu = match (area.kind, &area.wiiu) {
-                (AreaKind::Wiiu, Some(wiiu)) => Some(Arc::new(Layers::new(wiiu, area.len)?)),
-                (AreaKind::Wiiu, None) => return Err(corrupt("a Wii U region without its layers")),
+            let wiiu = match (area.kind, &area.wiiu, &area.ncch) {
+                (AreaKind::Wiiu, Some(wiiu), _) => Some(Arc::new(Layers::new(wiiu, area.len)?)),
+                (AreaKind::Wiiu, None, _) => {
+                    return Err(corrupt("a Wii U region without its layers"));
+                }
+                (AreaKind::Ncch, _, Some(ncch)) => Some(Arc::new(Layers::ncch(ncch, area.len)?)),
+                (AreaKind::Ncch, _, None) => return Err(corrupt("a 3DS NCCH without its layers")),
                 _ => None,
             };
             // A repeat reads the disc a whole number of sectors before it,
@@ -871,6 +875,7 @@ impl Reader {
                 AreaKind::Raw
                 | AreaKind::CdAudio
                 | AreaKind::Wiiu
+                | AreaKind::Ncch
                 | AreaKind::Ps3
                 | AreaKind::Ctr
                 | AreaKind::Xts
@@ -890,6 +895,7 @@ impl Reader {
                     | AreaKind::CdData
                     | AreaKind::CdAudio
                     | AreaKind::Wiiu
+                    | AreaKind::Ncch
                     | AreaKind::Repeat
                     | AreaKind::Ctr
                     | AreaKind::Xts
@@ -1649,7 +1655,7 @@ impl Reader {
                         }
                     }
                 }
-                AreaKind::Wiiu => {
+                AreaKind::Wiiu | AreaKind::Ncch => {
                     let to = within + length as u64;
                     if !matches!(&self.wiiu, Some((a, lo, bytes))
                         if *a == index && *lo <= within && lo + bytes.len() as u64 >= to)
@@ -2079,6 +2085,7 @@ impl Reader {
             | AreaKind::CdData
             | AreaKind::CdAudio
             | AreaKind::Wiiu
+            | AreaKind::Ncch
             | AreaKind::Repeat
             | AreaKind::Ps3
             | AreaKind::Ctr
@@ -2363,6 +2370,7 @@ impl Reader {
             AreaKind::Raw
             | AreaKind::CdAudio
             | AreaKind::Wiiu
+            | AreaKind::Ncch
             | AreaKind::Ps3
             | AreaKind::Ctr
             | AreaKind::Xts

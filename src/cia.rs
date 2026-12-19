@@ -128,3 +128,33 @@ pub async fn extract_files_from_cia<P: AsRef<Path>, Q: AsRef<Path>>(
 
     Ok(extracted_paths)
 }
+
+/// The title a CIA holds, as its CDN delivers it, into `directory`: each
+/// content and the TMD under the names its DAT gives them, and the ticket,
+/// which no DAT lists, as `cetk`, the title key ORE decrypts it with.
+pub async fn extract_cdn_folder<P: AsRef<Path>, Q: AsRef<Path>>(
+    progress_bar: &ProgressBar,
+    cia_path: &P,
+    directory: &Q,
+) -> Result<()> {
+    let directory = directory.as_ref();
+    let names = parse_cia(progress_bar, cia_path).await?;
+    let paths = extract_files_from_cia(progress_bar, cia_path, &directory).await?;
+    for (name, path) in names.iter().zip(&paths) {
+        tokio::fs::rename(path, directory.join(&name.path)).await?;
+    }
+    tokio::fs::remove_file(directory.join("certs")).await?;
+
+    let path = cia_path.as_ref().to_path_buf();
+    let cia = tokio::task::spawn_blocking(move || cia_rs::Cia::parse(&path, &mut |_| {}))
+        .await?
+        .with_context(|| format!("Failed to parse CIA: {}", cia_path.as_ref().display()))?;
+    if let Some((offset, size)) = cia.section(cia_rs::Section::Ticket) {
+        let mut ticket = vec![0; size as usize];
+        let mut file = File::open(cia_path.as_ref()).await?;
+        file.seek(SeekFrom::Start(offset)).await?;
+        file.read_exact(&mut ticket).await?;
+        tokio::fs::write(directory.join("cetk"), ticket).await?;
+    }
+    Ok(())
+}

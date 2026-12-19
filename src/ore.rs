@@ -674,6 +674,32 @@ pub fn cartridge_platform(system: &System) -> Option<&'static str> {
 /// The PS Vita keys a game card's files are decrypted with, imported by
 /// import-keys, or `None`, told why, without them all: its files then go in
 /// encrypted.
+/// The 3DS keys `import-keys` keeps, which an eShop title's contents are
+/// decrypted with: none, told so, when there are none or they do not read.
+fn load_ctr_keys(progress_bar: &ProgressBar) -> Option<Arc<ore_rs::CtrKeys>> {
+    let path = match get_data_directory() {
+        Ok(directory) => directory.join(super::import_keys::N3DS_KEYS_FILE),
+        Err(_) => return None,
+    };
+    if !path.is_file() {
+        print_warning(
+            progress_bar,
+            "No 3DS keys imported, its contents go in encrypted",
+        );
+        return None;
+    }
+    match ore_rs::CtrKeys::load(&path) {
+        Ok(keys) => Some(Arc::new(keys)),
+        Err(error) => {
+            print_warning(
+                progress_bar,
+                &format!("Failed to read the 3DS keys, its contents go in encrypted: {error}"),
+            );
+            None
+        }
+    }
+}
+
 fn load_vita_keys(progress_bar: &ProgressBar) -> Option<Arc<ore_rs::VitaKeys>> {
     let path = match get_data_directory() {
         Ok(directory) => directory.join(super::import_keys::VITA_KEYS_FILE),
@@ -772,6 +798,10 @@ async fn compress(
             || super::wux::has_extension(source, VCI_EXTENSION)
         {
             true => load_vita_keys(progress_bar),
+            false => None,
+        },
+        ctr_keys: match ore_rs::is_ctr_title_folder(source) {
+            true => load_ctr_keys(progress_bar),
             false => None,
         },
     };

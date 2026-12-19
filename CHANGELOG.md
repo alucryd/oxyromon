@@ -2,6 +2,7 @@
 
 ## Features
 
+- 3DS eShop titles convert to ORE, from their CDN folder or a CIA, which is unpacked into its CDN folder first, and come back as the CDN folder, its ticket kept as `cetk`; with Azahar's `aes_keys.txt` imported, each content is stored decrypted, its NCCH's ExHeader, ExeFS and RomFS under their own keys, every hash checked first: a test library's contents took 48% of their size where they took 100%, and an update 0-4% of a store holding the one before (#290)
 - An alloy whose system keeps its ORE store, whose base is an ORE and which is a 3DS or DS card or a cartridge ROM is built straight into the store as a thin ORE, its image never written out: a 3DS undub writes about 9 MiB rather than 1 GiB, and adds only the chunks its inputs lack (#502)
 - Switch OREs can rebuild verified PFS0 and RomFS hash tables on read. Files using this feature require a reader that supports `sha256-ctr` (#520)
 - Switch OREs with decrypted NCA headers expose files even without an index. They carry the console-wide header key and require a reader supporting XTS (#519)

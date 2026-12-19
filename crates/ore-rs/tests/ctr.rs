@@ -7,10 +7,10 @@
 
 use std::path::{Path, PathBuf};
 
-use ore_rs::{Options, Reader, StoreOptions};
+use ore_rs::{CtrKeys, Options, Reader, StoreOptions};
 use sha1::{Digest, Sha1};
 use tempfile::TempDir;
-use test_support::ctr;
+use test_support::{ctr, ctr_title};
 
 fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
     let path = dir.join(name);
@@ -89,4 +89,95 @@ fn a_file_chunks_alike_on_two_cards() {
     // the second owns its first file and next to nothing else
     let sizes = Reader::open(&root.join("b.ore")).unwrap().sizes();
     assert!(sizes.own < sizes.standalone / 4, "{sizes:?}");
+}
+
+/// Every file in `dir`, with its contents, sorted by name.
+fn folder(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, std::fs::read(&path).unwrap())
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// The synthetic eShop title's folder in `dir`, and an ORE of it written
+/// with `keys`: its size.
+fn eshop(dir: &Path, keys: Option<&str>, name: &str) -> (PathBuf, PathBuf, u64) {
+    let cdn = dir.join(name);
+    std::fs::create_dir(&cdn).unwrap();
+    ctr_title::title(&cdn);
+    let options = Options {
+        ctr_keys: keys.map(|keys| std::sync::Arc::new(CtrKeys::parse(keys).unwrap())),
+        ..Options::default()
+    };
+    let ore = dir.join(format!("{name}.ore"));
+    ore_rs::compress(&cdn, &ore, &options, &[], &mut |_| {}).unwrap();
+    let size = std::fs::metadata(&ore).unwrap().len();
+    (cdn, ore, size)
+}
+
+#[test]
+fn an_eshop_title_is_stored_decrypted_and_comes_back_as_its_folder() {
+    let dir = TempDir::new().unwrap();
+    let (cdn, ore, decrypted) = eshop(dir.path(), Some(ctr_title::KEYS), "Title");
+    let reader = Reader::open(&ore).unwrap();
+    assert!(reader.is_title());
+    assert_eq!(reader.platform(), "3ds");
+    // Each file's hashes, the ticket's among them, as a DAT would list them
+    for (name, _) in folder(&cdn) {
+        assert!(
+            reader
+                .identity()
+                .any(|(view, algo, _)| view == name && algo == "sha-1")
+        );
+    }
+    let back = dir.path().join("back");
+    ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
+    assert!(folder(&back) == folder(&cdn));
+
+    // Its contents compress once both layers are off, and are noise until
+    let (_, _, kept) = eshop(dir.path(), None, "Kept");
+    assert!(decrypted * 3 < kept, "{decrypted} decrypted, {kept} kept");
+}
+
+#[test]
+fn an_eshop_title_whose_ncch_keys_are_wrong_keeps_that_layer() {
+    let dir = TempDir::new().unwrap();
+    let (_, _, right) = eshop(dir.path(), Some(ctr_title::KEYS), "Right");
+    // The first content's secondary keyslot wrong: its hashes do not check
+    // out, so its NCCH stays encrypted under the chain taken off
+    let wrong = ctr_title::KEYS.replace(
+        "slot0x25KeyX=25252525252525252525252525252525",
+        "slot0x25KeyX=52525252525252525252525252525252",
+    );
+    let (cdn, ore, size) = eshop(dir.path(), Some(&wrong), "Wrong");
+    assert!(size > right * 2, "{size} with a wrong key, {right} right");
+    let back = dir.path().join("back");
+    ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
+    assert!(folder(&back) == folder(&cdn));
+}
+
+#[test]
+fn an_eshop_title_without_its_ticket_is_kept_as_it_is() {
+    let dir = TempDir::new().unwrap();
+    let cdn = dir.path().join("Title");
+    std::fs::create_dir(&cdn).unwrap();
+    ctr_title::title(&cdn);
+    std::fs::remove_file(cdn.join("cetk")).unwrap();
+    let options = Options {
+        ctr_keys: Some(std::sync::Arc::new(
+            CtrKeys::parse(ctr_title::KEYS).unwrap(),
+        )),
+        ..Options::default()
+    };
+    let ore = dir.path().join("Title.ore");
+    ore_rs::compress(&cdn, &ore, &options, &[], &mut |_| {}).unwrap();
+    let back = dir.path().join("back");
+    ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
+    assert!(folder(&back) == folder(&cdn));
 }
