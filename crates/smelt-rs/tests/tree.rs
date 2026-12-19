@@ -236,3 +236,87 @@ fn indexed_ds_files_and_a_bad_tree_checksum() {
     );
     unsafe { smelt_close(ingot) };
 }
+
+/// An ORE's bytes behind counted reads: each read's offset and length.
+struct Counted {
+    bytes: Vec<u8>,
+    reads: std::sync::Mutex<Vec<(u64, usize)>>,
+}
+
+unsafe extern "C" fn counted_read(
+    user: *mut std::ffi::c_void,
+    offset: u64,
+    buf: *mut u8,
+    len: usize,
+) -> i64 {
+    let file = unsafe { &*user.cast::<Counted>() };
+    file.reads.lock().unwrap().push((offset, len));
+    let from = (offset as usize).min(file.bytes.len());
+    let n = len.min(file.bytes.len() - from);
+    unsafe { ptr::copy_nonoverlapping(file.bytes[from..].as_ptr(), buf, n) };
+    n as i64
+}
+
+unsafe extern "C" fn counted_size(user: *mut std::ffi::c_void) -> i64 {
+    unsafe { &*user.cast::<Counted>() }.bytes.len() as i64
+}
+
+#[test]
+fn clones_share_an_index_loaded_once_and_not_on_open() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ore-rs/spec/vectors/files.ore");
+    let bytes = std::fs::read(path).unwrap();
+    // the index region starts with its magic, found once in the file
+    let magic: Vec<usize> = bytes
+        .windows(4)
+        .enumerate()
+        .filter(|(_, window)| *window == b"OFT1")
+        .map(|(at, _)| at)
+        .collect();
+    let [index] = magic.as_slice() else {
+        panic!("the index's magic {} times", magic.len());
+    };
+    let index = *index as u64;
+    let file = Box::new(Counted {
+        bytes,
+        reads: Default::default(),
+    });
+    let file = &*file;
+    let index_reads = || {
+        file.reads
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|&&(offset, len)| offset <= index && index < offset + len as u64)
+            .count()
+    };
+    let io = SmeltIo {
+        user: ptr::from_ref(file).cast_mut().cast(),
+        read: Some(counted_read),
+        size: Some(counted_size),
+        close: None,
+        open_store: None,
+    };
+    let opts = OpenOptions {
+        cache_bytes: 0,
+        read_ahead: SMELT_READ_AHEAD_OFF,
+        precache: 0,
+        flags: 0,
+    };
+    let mut ingot = ptr::null_mut();
+    assert_eq!(
+        unsafe { smelt_open_io(&io, &opts, &mut ingot) },
+        SmeltErr::SmeltOk
+    );
+    let mut clone = ptr::null_mut();
+    assert_eq!(unsafe { smelt_clone(ingot, &mut clone) }, SmeltErr::SmeltOk);
+    assert_eq!(index_reads(), 0, "the open read the index");
+
+    let listed = through_smelt(clone);
+    assert_eq!(index_reads(), 1);
+    assert!(through_smelt(ingot) == listed);
+    assert_eq!(index_reads(), 1, "each clone loaded the index");
+    unsafe {
+        smelt_close(clone);
+        smelt_close(ingot);
+    }
+}

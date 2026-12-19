@@ -1864,6 +1864,9 @@ impl Reader {
 
     /// Read byte-addressable plaintext without changing the image view.
     pub(crate) fn read_tree_range(&mut self, mut offset: u64, mut buf: &mut [u8]) -> Result<()> {
+        // a file streamed through its tree reads ahead as the image does
+        let ahead = self.ahead.watch(offset, buf.len() as u64);
+        let end = offset + buf.len() as u64;
         while !buf.is_empty() {
             let i = self
                 .by_start
@@ -1881,6 +1884,9 @@ impl Reader {
             self.read_stored(index, within, &mut buf[..n])?;
             offset += n as u64;
             buf = &mut buf[n..];
+        }
+        if ahead {
+            self.prefetch(end);
         }
         Ok(())
     }
