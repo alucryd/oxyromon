@@ -914,6 +914,7 @@ impl Drop for StoreBatch {
 
 // A Wii U disc, laid out by wiiu's plan, or eShop title
 mod ctr_card;
+mod nds_card;
 mod ps3_disc;
 mod psn_package;
 mod switch_dump;
@@ -962,8 +963,9 @@ fn encode(
     }
     let mut iso = Iso::open(input)?;
     let size = iso.size();
-    // A GameCube or Wii disc is cut by its structure; a PlayStation 2 DVD
-    // and a cartridge are one area, their zeros and the rest
+    // A GameCube or Wii disc, a 3DS card and a DS card are cut by their
+    // structure; a PlayStation 2 DVD and a cartridge are one area, their
+    // zeros and the rest
     let mut hashes = Hashes::default();
     let cartridge = match options.platform {
         Some(platform)
@@ -989,6 +991,10 @@ fn encode(
         Some("3ds") => (
             ctr_card::plans(&mut iso, size, area_budget(&file_name(input)))?,
             "3ds",
+        ),
+        Some(platform @ ("nds" | "dsi")) => (
+            nds_card::plans(&mut iso, size, area_budget(&file_name(input)))?,
+            platform,
         ),
         Some(platform) => (vec![raw(0, size)], platform),
         None => match Volume::new(&mut iso, keys)? {

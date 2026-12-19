@@ -2,6 +2,7 @@
 
 ## Features
 
+- A DS card converts to an ORE cut at its files, each file and overlay starting chunks of its own, so a store shares them between a game's versions and the alloys built from it: four undubs add 20% less to a store of their bases, and a test library's store of 90 cards is 1.0% smaller, for standalone OREs 0.7% larger
 - `import-patches` automatically keeps a verified FLUX delta (`.flux`) beside each BPS, IPS or xdelta3 patch it can apply. `alloyrs` converts those patches and builds recipes that patch a whole image or individual files (#504)
 - DS alloy recipes build with the `ntr` 1 builder: system files, overlays and NitroFS files are taken, replaced, added or deleted, the FNT, FAT and header rebuilt, every file kept where the base card has it; a recipe without ops gives back each of the 86 retail cards it was tried on byte for byte, DSi-enhanced ones only unchanged (#506)
 - 3DS alloy recipes can take or delete ExeFS files, including `exefs/.code`, alongside RomFS edits. The builder keeps the base card's code compression flag (#503)
