@@ -506,10 +506,7 @@ async fn build_thin(
     )
     .unwrap();
     let options = ore_rs::Options {
-        profile: match profile {
-            OreProfile::Stream => ore_rs::Profile::Stream,
-            OreProfile::Archive => ore_rs::Profile::Archive,
-        },
+        profile: (&profile).into(),
         codec: match compression_algorithm {
             // as ore-rs's default_codec has it, the image being no file:
             // the recipe names the cartridge

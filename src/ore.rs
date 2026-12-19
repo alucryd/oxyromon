@@ -44,6 +44,15 @@ pub enum OreProfile {
     Archive,
 }
 
+impl From<&OreProfile> for Profile {
+    fn from(profile: &OreProfile) -> Self {
+        match profile {
+            OreProfile::Stream => Profile::Stream,
+            OreProfile::Archive => Profile::Archive,
+        }
+    }
+}
+
 /// Parity shards a store's segment gets against its 239 data shards: 16
 /// adds 6.7% and rebuilds up to 16 damaged blocks in a row of 255, 0 adds
 /// nothing and rebuilds nothing.
@@ -726,10 +735,7 @@ async fn compress(
     );
 
     let options = Options {
-        profile: match profile {
-            OreProfile::Stream => Profile::Stream,
-            OreProfile::Archive => Profile::Archive,
-        },
+        profile: profile.into(),
         codec: match compression_algorithm {
             OreCompressionAlgorithm::Auto => ore_rs::default_codec(source, platform)?,
             OreCompressionAlgorithm::Zstd => Codec::Zstd,
@@ -1358,10 +1364,7 @@ pub async fn sync_store(
     )
     .unwrap()
         == OreStoreBatch::Game;
-    let profile = match profile {
-        OreProfile::Stream => Profile::Stream,
-        OreProfile::Archive => Profile::Archive,
-    };
+    let profile = Profile::from(profile);
 
     let mut moving = Vec::new();
     for romfile in romfiles {
@@ -1571,10 +1574,7 @@ pub async fn compact_store(
 ) -> Result<()> {
     print_action(progress_bar, &format!("Compacting \"{}\"", store.display()));
     let options = Options {
-        profile: match profile {
-            OreProfile::Stream => Profile::Stream,
-            OreProfile::Archive => Profile::Archive,
-        },
+        profile: profile.into(),
         ..Options::default()
     };
     let path = store.to_path_buf();
