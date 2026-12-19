@@ -158,7 +158,7 @@ mod tests {
         assert!(plans.iter().any(|plan| plan.start == le32(&img, 0x80)));
 
         // a header pointing past the card cuts nothing there
-        let mut img = img.clone();
+        let mut img = img;
         img[0x4C..0x50].copy_from_slice(&u32::MAX.to_le_bytes());
         std::fs::write(&path, &img).unwrap();
         let plans = super::plans(&mut Iso::open(&path).unwrap(), size, usize::MAX).unwrap();
@@ -168,5 +168,35 @@ mod tests {
                 .iter()
                 .any(|plan| plan.start == fat as u64 && plan.len == fat_len as u64)
         );
+    }
+
+    #[test]
+    fn a_dsi_enhanced_card_is_cut_at_its_dsi_binaries() {
+        let mut img = nds::card_with(1, 0, 1, &[("a.bin", &[1; 0x345])], 0xFF, true);
+        let used = le32(&img, 0x80);
+        // ARM9i and ARM7i in the padding, the DSi area ending past them
+        let put = |img: &mut Vec<u8>, at: usize, value: u64| {
+            img[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes())
+        };
+        put(&mut img, 0x1C0, used);
+        put(&mut img, 0x1CC, 0x100);
+        put(&mut img, 0x1D0, used + 0x100);
+        put(&mut img, 0x1DC, 0x80);
+        put(&mut img, 0x210, used + 0x400);
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("card.nds");
+        std::fs::write(&path, &img).unwrap();
+        let size = img.len() as u64;
+        let plans = plans(&mut Iso::open(&path).unwrap(), size, usize::MAX).unwrap();
+        assert_eq!(plans.iter().map(|plan| plan.len).sum::<u64>(), size);
+        let starts = |start: u64, len: u64| {
+            plans
+                .iter()
+                .any(|plan| plan.start == start && plan.len == len)
+        };
+        assert!(starts(used, 0x100), "ARM9i");
+        assert!(starts(used + 0x100, 0x80), "ARM7i");
+        assert!(starts(used + 0x180, 0x280), "up to the DSi area's end");
+        assert!(plans.iter().any(|plan| plan.start == used + 0x400));
     }
 }
