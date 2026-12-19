@@ -8,10 +8,19 @@
 //! user's Switch keys, or for an NCA they do not open, everything is raw:
 //! decrypting under a wrong key is still undone on read, so a key only ever
 //! changes the size, never the bytes.
+//!
+//! A decrypted section is cut by its file system, an ExeFS's or a logo's
+//! PFS0 or a RomFS: an area for each file, and one for each stretch between
+//! them and around its hash levels, each still a `ctr` area, its counter
+//! where it starts, so that a file's first chunk starts with the file, as it
+//! does in the game's other copies. An update's patched RomFS, which only
+//! reads over its base game's, is cut no further.
 
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 
+use super::ctr_card::{MAX_META, le32, le64};
+use super::vita_card::cuts;
 use super::*;
 use crate::ps3::pkg::Crypt;
 use crate::switch::error::Error as SwitchError;
@@ -138,14 +147,187 @@ impl Seek for Member<'_> {
     }
 }
 
+/// Where the dump's sections are cut, and their files' extents as
+/// `(offset, length)`, in the dump, on their sections' 16-byte grid: none
+/// once more than `max`, more than the metadata holds, are found, so a
+/// dump of millions of tiny files costs no more memory than its areas may.
+struct Layout {
+    bounds: Vec<u64>,
+    extents: Vec<(u64, u64)>,
+    max: usize,
+    over: bool,
+}
+
+impl Layout {
+    fn new(max: usize) -> Self {
+        Self {
+            bounds: Vec::new(),
+            extents: Vec::new(),
+            max,
+            over: false,
+        }
+    }
+}
+
+/// An NCA section read decrypted: `len` bytes of the dump at `start`, under
+/// `crypt`.
+struct Plain<'a> {
+    file: &'a File,
+    start: u64,
+    len: u64,
+    crypt: Crypt,
+}
+
+impl Plain<'_> {
+    /// `len` bytes at `at`, none when they lie past the section's end.
+    fn read(&self, at: u64, len: u64) -> Option<Vec<u8>> {
+        if at.checked_add(len).is_none_or(|end| end > self.len) {
+            return None;
+        }
+        let mut buf = vec![0; len as usize];
+        io::read_exact_at(self.file, &mut buf, self.start + at).ok()?;
+        self.crypt.crypt(at, &mut buf);
+        Some(buf)
+    }
+
+    /// A bound at `at`, within the section, on its 16-byte grid.
+    fn bound(&self, at: u64, layout: &mut Layout) {
+        if at < self.len {
+            layout.bounds.push(self.start + at / 16 * 16);
+        }
+    }
+
+    /// A file of `len` bytes at `at`, within the section, both its ends
+    /// moved back to its 16-byte grid: files sharing a block each start an
+    /// area of their own, but for one lying within a single block.
+    fn extent(&self, at: u64, len: u64, layout: &mut Layout) {
+        if let Some(end) = at.checked_add(len).filter(|&end| end <= self.len) {
+            let (start, end) = (at / 16 * 16, end / 16 * 16);
+            if start < end && !layout.over {
+                // past the budget the files are not cut apart: drop them
+                if layout.extents.len() >= layout.max {
+                    layout.over = true;
+                    layout.extents = Vec::new();
+                    return;
+                }
+                layout.extents.push((self.start + start, end - start));
+            }
+        }
+    }
+
+    /// The section's file system, which its FS header `fs` describes: its
+    /// hash levels, then the PFS0 or RomFS the last one holds.
+    fn walk(&self, fs: &[u8], layout: &mut Layout) {
+        let regions: Vec<(u64, u64)> = match fs[3] {
+            // HierarchicalSha256: a hash table, then the data
+            2 => {
+                let count = le32(fs, 0x2C) as usize;
+                if !(1..=5).contains(&count) {
+                    return;
+                }
+                (0..count)
+                    .map(|k| (le64(fs, 0x30 + 16 * k), le64(fs, 0x38 + 16 * k)))
+                    .collect()
+            }
+            // HierarchicalIntegrity: IVFC levels of hashes, then the data.
+            // MaxLayers counts the master hash, which the header holds:
+            // a retail NCA's 7 are 6 levels, the 6th the data
+            3 => {
+                let count = le32(fs, 0x14) as usize;
+                if fs[8..12] != *b"IVFC" || !(2..=7).contains(&count) {
+                    return;
+                }
+                (0..count - 1)
+                    .map(|k| (le64(fs, 0x18 + 0x18 * k), le64(fs, 0x20 + 0x18 * k)))
+                    .collect()
+            }
+            _ => return,
+        };
+        for &(at, len) in &regions {
+            self.bound(at, layout);
+            self.bound(at.saturating_add(len), layout);
+        }
+        let &(data, len) = regions.last().unwrap();
+        if data.checked_add(len).is_none_or(|end| end > self.len) {
+            return;
+        }
+        match fs[2] {
+            0 => self.romfs(data, len, layout),
+            1 => self.pfs0(data, len, layout),
+            _ => {}
+        }
+    }
+
+    /// The PFS0 at `data`, `len` long: its header, then its files.
+    fn pfs0(&self, data: u64, len: u64, layout: &mut Layout) {
+        let Some(head) = self.read(data, 0x10) else {
+            return;
+        };
+        let count = le32(&head, 4);
+        let header = 0x10 + count * 0x18 + le32(&head, 8);
+        if head[..4] != *b"PFS0" || header > len.min(MAX_META) {
+            return;
+        }
+        let Some(table) = self.read(data + 0x10, count * 0x18) else {
+            return;
+        };
+        self.bound(data + header, layout);
+        for entry in table.chunks(0x18) {
+            if layout.over {
+                break;
+            }
+            let (at, size) = (le64(entry, 0), le64(entry, 8));
+            if at.checked_add(size).is_some_and(|end| end <= len - header) {
+                self.extent(data + header + at, size, layout);
+            }
+        }
+    }
+
+    /// The RomFS at `data`, `len` long: its header, then its files from its
+    /// file metadata, each entry 0x20 bytes then its name, on 4 bytes.
+    fn romfs(&self, data: u64, len: u64, layout: &mut Layout) {
+        let Some(header) = self.read(data, 0x50) else {
+            return;
+        };
+        let (meta, meta_len, files) = (
+            le64(&header, 0x38),
+            le64(&header, 0x40),
+            le64(&header, 0x48),
+        );
+        if le64(&header, 0) != 0x50
+            || meta_len > MAX_META
+            || meta.checked_add(meta_len).is_none_or(|end| end > len)
+            || files > len
+        {
+            return;
+        }
+        let Some(meta) = self.read(data + meta, meta_len) else {
+            return;
+        };
+        self.bound(data + files, layout);
+        let mut at = 0;
+        while at + 0x20 <= meta.len() && !layout.over {
+            let (offset, size) = (le64(&meta, at + 8), le64(&meta, at + 0x10));
+            if offset
+                .checked_add(size)
+                .is_some_and(|end| end <= len - files)
+            {
+                self.extent(data + files + offset, size, layout);
+            }
+            at += 0x20 + (le32(&meta, at + 0x1C) as usize).next_multiple_of(4);
+        }
+    }
+}
+
 /// The AES-CTR sections of the NCA `entry` holds, each under its title key
-/// and its counter at its first byte: none when the keys do not open it, or
-/// what is not an NCA.
+/// and its counter at its first byte, their file systems in `layout`: none
+/// when the keys do not open it, or what is not an NCA.
 fn nca_pieces(
     file: &File,
     entry: &Pfs0Entry,
     keys: &Keys,
     tickets: &HashMap<[u8; 16], [u8; 16]>,
+    layout: &mut Layout,
 ) -> Vec<Piece> {
     if !entry.name.ends_with(".nca") || entry.size < HEADER_ENCRYPTED_SIZE as u64 {
         return Vec::new();
@@ -196,6 +378,25 @@ fn nca_pieces(
         let mut iv = [0; 16];
         iv[..8].copy_from_slice(&section.crypto_counter[..8]);
         iv[8..].copy_from_slice(&(offset / 16).to_be_bytes());
+        // a whole section under one counter; a BKTR section's file system
+        // is its base game's, patched
+        if let Some(i) = (section.crypto_type == 3)
+            .then(|| {
+                parsed.section_tables.iter().position(|table| {
+                    table.offset == offset && table.end_offset.checked_sub(offset) == Some(len)
+                })
+            })
+            .flatten()
+        {
+            let fs = nca::fs_header_offset(i);
+            Plain {
+                file,
+                start: entry.offset + offset,
+                len,
+                crypt: Crypt::new(&section.crypto_key, &iv),
+            }
+            .walk(&header[fs..fs + 0x200], layout);
+        }
         pieces.push(Piece {
             start: entry.offset + offset,
             len,
@@ -206,40 +407,44 @@ fn nca_pieces(
     pieces
 }
 
-/// The dump of `size` bytes tiled: `pieces`, sorted and apart, and raw
-/// between them, cut at `bounds`.
-fn tile(size: u64, bounds: &[u64], pieces: Vec<Piece>) -> Vec<Piece> {
-    let mut tiled = Vec::new();
-    let mut at = 0;
-    let raw = |tiled: &mut Vec<Piece>, from: u64, to: u64| {
-        let mut from = from;
-        // the bounds are sorted: each one past `from` comes after the last
-        for &bound in bounds.iter().filter(|&&bound| bound < to) {
-            if bound <= from {
-                continue;
+/// The dump of `size` bytes tiled: `pieces`, sorted and apart, raw between
+/// them, all cut at `bounds` and around `layout`'s files, not cut apart past
+/// `max` areas. A cut of a piece keeps its key, its counter moved on to
+/// where the cut starts.
+fn tile(size: u64, bounds: &[u64], pieces: &[Piece], layout: Layout, max: usize) -> Vec<Piece> {
+    let mut bounds = bounds.to_vec();
+    bounds.extend(layout.bounds);
+    bounds.extend(
+        pieces
+            .iter()
+            .flat_map(|piece| [piece.start, piece.start + piece.len]),
+    );
+    bounds.sort_unstable();
+    let mut extents = layout.extents;
+    extents.sort_unstable();
+    cuts(size, &bounds, &extents, max)
+        .into_iter()
+        .map(|cut| {
+            // the piece the cut lies in: the bounds hold every piece's ends
+            let i = pieces.partition_point(|piece| piece.start <= cut.start);
+            let ctr = pieces[..i]
+                .last()
+                .filter(|piece| cut.start < piece.start + piece.len)
+                .and_then(|piece| {
+                    let (key, iv) = piece.ctr?;
+                    let blocks = u128::from((cut.start - piece.start) / 16);
+                    Some((
+                        key,
+                        (u128::from_be_bytes(iv).wrapping_add(blocks)).to_be_bytes(),
+                    ))
+                });
+            Piece {
+                start: cut.start,
+                len: cut.len,
+                ctr,
             }
-            tiled.push(Piece {
-                start: from,
-                len: bound - from,
-                ctr: None,
-            });
-            from = bound;
-        }
-        if from < to {
-            tiled.push(Piece {
-                start: from,
-                len: to - from,
-                ctr: None,
-            });
-        }
-    };
-    for piece in pieces {
-        raw(&mut tiled, at, piece.start);
-        at = piece.start + piece.len;
-        tiled.push(piece);
-    }
-    raw(&mut tiled, at, size);
-    tiled
+        })
+        .collect()
 }
 
 /// Where a card's data ends, from its header: what a trimmed dump keeps.
@@ -312,6 +517,8 @@ pub(super) fn encode(
             .flat_map(|entry| [entry.offset, entry.offset + entry.size]),
     );
     let mut pieces = Vec::new();
+    let name = file_name(input);
+    let mut layout = Layout::new(area_budget(&name));
     if let Some(keys) = &options.switch_keys {
         let mut tickets = HashMap::new();
         for entry in entries.iter().filter(|entry| entry.name.ends_with(".tik")) {
@@ -327,14 +534,11 @@ pub(super) fn encode(
             if entry.offset < end {
                 continue;
             }
-            pieces.extend(nca_pieces(&file, entry, &keys.0, &tickets));
+            pieces.extend(nca_pieces(&file, entry, &keys.0, &tickets, &mut layout));
             end = entry.offset + entry.size;
         }
     }
-    bounds.sort_unstable();
-    let tiled = tile(size, &bounds, pieces);
-
-    let name = file_name(input);
+    let tiled = tile(size, &bounds, &pieces, layout, area_budget(&name));
 
     (|| {
         let mut encoder = Encoder::new(part, options, store)?;
@@ -469,7 +673,9 @@ mod tests {
         let tiled = tile(
             100,
             &[0, 10, 50, 90],
-            vec![piece(20, 10, true), piece(30, 5, true)],
+            &[piece(20, 10, true), piece(30, 5, true)],
+            Layout::new(usize::MAX),
+            usize::MAX,
         );
         assert_eq!(
             tiled,
@@ -483,5 +689,87 @@ mod tests {
                 piece(90, 10, false),
             ]
         );
+    }
+
+    /// The NSP at `path` tiled, as the writer tiles it, with the
+    /// synthetic keys.
+    fn tiled(path: &Path, max: usize) -> Vec<Piece> {
+        let (size, pieces, layout) = walked(path, max);
+        tile(size, &[], &pieces, layout, max)
+    }
+
+    /// The NSP at `path` walked, as the writer walks it: its size, its
+    /// pieces and their layout, past `max` extents none.
+    fn walked(path: &Path, max: usize) -> (u64, Vec<Piece>, Layout) {
+        let file = File::open(path).unwrap();
+        let entries = Pfs0Reader::new(std::io::BufReader::new(&file))
+            .unwrap()
+            .entries;
+        let keys = Keys::from_str(test_support::switch::KEYS, false).unwrap();
+        let mut layout = Layout::new(max);
+        let pieces: Vec<Piece> = entries
+            .iter()
+            .flat_map(|entry| nca_pieces(&file, entry, &keys, &HashMap::new(), &mut layout))
+            .collect();
+        (file.metadata().unwrap().len(), pieces, layout)
+    }
+
+    #[test]
+    fn a_section_is_cut_at_its_files_each_cut_counting_on() {
+        let noise = |len: usize, seed: u8| -> Vec<u8> {
+            (0..len)
+                .map(|i| (i as u8).wrapping_mul(31) ^ seed)
+                .collect()
+        };
+        let (main, npdm) = (noise(0x1234, 1), noise(0x81, 2));
+        let (a, b) = (noise(0x2345, 3), noise(0x10001, 4));
+        let program = test_support::switch::program_nsp(
+            &[("main", &main), ("main.npdm", &npdm)],
+            &[("a.bin", &a), ("b.bin", &b)],
+        );
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("game.nsp");
+        std::fs::write(&path, &program.img).unwrap();
+
+        let cut = tiled(&path, usize::MAX);
+        let mut at = 0;
+        for piece in &cut {
+            assert_eq!(piece.start, at);
+            at += piece.len;
+        }
+        assert_eq!(at, program.img.len() as u64);
+        // each file starts an area of its own, decrypted, on its grid
+        for &(start, len) in &program.files {
+            let piece = cut
+                .iter()
+                .find(|piece| piece.start <= start as u64 && (start as u64) < piece.start + 16)
+                .unwrap_or_else(|| panic!("no area at {start:#x}"));
+            assert!(
+                piece.ctr.is_some() && piece.len >= (len as u64).saturating_sub(16),
+                "{start:#x}"
+            );
+        }
+        // each cut decrypts where it lies: the files read back
+        let mut plain = program.img.clone();
+        for piece in cut.iter().filter(|piece| piece.ctr.is_some()) {
+            let (key, iv) = piece.ctr.unwrap();
+            let range = piece.start as usize..(piece.start + piece.len) as usize;
+            Crypt::new(&key, &iv).crypt(0, &mut plain[range]);
+        }
+        for (&(start, len), file) in program.files.iter().zip([&main, &npdm, &a, &b]) {
+            assert!(
+                plain[start..start + len] == file[..],
+                "the file at {start:#x}"
+            );
+        }
+
+        // more areas than the metadata holds: cut at the bounds alone
+        let bounded = tiled(&path, 4);
+        assert!(bounded.len() < cut.len());
+        assert_eq!(bounded.iter().map(|piece| piece.len).sum::<u64>(), at);
+        // more files than that: the walk keeps none of them
+        let (_, _, layout) = walked(&path, 3);
+        assert!(layout.over && layout.extents.is_empty());
+        assert_eq!(walked(&path, 4).2.extents.len(), 4);
     }
 }
