@@ -289,3 +289,72 @@ pub fn generate(
     }
     finish(plan, source, target, output)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `plan` written as a delta of `target` against `source`, checked
+    /// against it, and its bytes.
+    fn delta(plan: Plan, source: &[u8], target: &[u8]) -> Vec<u8> {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, t, out) = (
+            dir.path().join("s"),
+            dir.path().join("t"),
+            dir.path().join("d"),
+        );
+        std::fs::write(&s, source).unwrap();
+        std::fs::write(&t, target).unwrap();
+        let (s, t) = (File::open(s).unwrap(), File::open(t).unwrap());
+        finish(plan, s, t, &out).unwrap();
+        std::fs::read(out).unwrap()
+    }
+
+    #[test]
+    fn past_the_extent_bound_a_plan_falls_back_to_literals() {
+        // a fill per byte, alternating, so that no two spans join
+        let len = MAX_EXTENTS + 10;
+        let target: Vec<u8> = (0..len).map(|i| (i % 2) as u8).collect();
+        let mut plan = Plan::default();
+        for (i, &byte) in target.iter().enumerate() {
+            plan.write(i as u64, 1, Origin::Fill(byte));
+        }
+        assert!(plan.spans.len() < 16);
+        assert_eq!(plan.spans.first_key_value(), Some((&0, &Origin::Literal)));
+        // still the target, now about its size
+        let bytes = delta(plan, b"", &target);
+        assert!(bytes.len() < len + 1024);
+    }
+
+    #[test]
+    fn generating_from_or_to_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (empty, data) = (dir.path().join("empty"), dir.path().join("data"));
+        std::fs::write(&empty, b"").unwrap();
+        std::fs::write(&data, vec![7u8; 100]).unwrap();
+        for (source, target) in [(&empty, &data), (&data, &empty), (&empty, &empty)] {
+            let out = dir.path().join("out");
+            let _ = std::fs::remove_file(&out);
+            generate(source, target, &out, &mut |_| {}).unwrap();
+            // a 64-byte header, then for a target one fill record of 10
+            let len = std::fs::read(&out).unwrap().len();
+            let want = if target == &data { 64 + 10 } else { 64 };
+            assert_eq!(len, want, "{source:?} -> {target:?}");
+        }
+    }
+
+    #[test]
+    fn a_target_past_the_expansion_limit_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, target) = (dir.path().join("s"), dir.path().join("t"));
+        std::fs::write(&source, b"").unwrap();
+        // sparse: past the limit without writing it
+        File::create(&target)
+            .unwrap()
+            .set_len(output_limit(0) + 1)
+            .unwrap();
+        let out = dir.path().join("out");
+        assert!(generate(&source, &target, &out, &mut |_| {}).is_err());
+        assert!(!out.exists());
+    }
+}

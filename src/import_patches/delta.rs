@@ -173,10 +173,10 @@ pub(super) async fn refresh(
             }
         }
     }
-    let tmp = create_tmp_directory(connection).await?;
-    let input = create_tmp_directory_in(tmp.path()).await?;
-    let mut current = source(connection, bar, rom, input.path()).await?;
-    let mut previous = None;
+    // A delta already on disk stays valid until its patch or an earlier one
+    // is replaced, which deleted it above; replay only up to the last one
+    // missing, the earlier targets still being its source.
+    let mut chain = Vec::new();
     for patch in patches {
         let parent = find_romfile_by_id(connection, patch.romfile_id)
             .await
@@ -185,6 +185,21 @@ pub(super) async fn refresh(
         if is_recipe(&parent.path) {
             continue;
         }
+        let stored = match companion(connection, &patch).await {
+            Some(file) => file.as_common(connection).await?.path.try_exists()?,
+            None => false,
+        };
+        chain.push((patch, parent, stored));
+    }
+    let Some(last) = chain.iter().rposition(|(.., stored)| !stored) else {
+        return Ok(());
+    };
+    chain.truncate(last + 1);
+    let tmp = create_tmp_directory(connection).await?;
+    let input = create_tmp_directory_in(tmp.path()).await?;
+    let mut current = source(connection, bar, rom, input.path()).await?;
+    let mut previous = None;
+    for (patch, parent, stored) in chain {
         let scratch = create_tmp_directory_in(tmp.path()).await?;
         let (delta, target) = match convert(bar, &current, &parent.path, scratch.path()).await {
             Ok(delta) => delta,
@@ -218,7 +233,9 @@ pub(super) async fn refresh(
             Err(error) => return Err(error),
         };
         // A filename collision here need not prevent the next conversion.
-        if let Err(error) = store(connection, bar, &patch, &parent, &delta, system_id).await {
+        if !stored
+            && let Err(error) = store(connection, bar, &patch, &parent, &delta, system_id).await
+        {
             print_warning(
                 bar,
                 &format!("Could not store delta for {parent}: {error:#}"),

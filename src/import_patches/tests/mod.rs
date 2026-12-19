@@ -13,6 +13,7 @@ mod test_bps;
 mod test_bps_by_rom_id;
 mod test_bps_ips;
 mod test_delta_chd;
+mod test_delta_refresh_keeps_stored;
 mod test_delta_replacement;
 mod test_delta_retry;
 mod test_ips;
