@@ -16,6 +16,7 @@
 
 ## Features
 
+- Optional file index (SPEC §6.3) for DS, 3DS, Vita and Switch. `Reader::tree` uses it when present, with `has_file_index` and `indexed_tree` for direct access. Attaching and detaching preserve it (#522)
 - A Switch NCA's decrypted section is cut by its file system, an ExeFS's or a logo's PFS0 or a RomFS: chunks for each file and each stretch between them and around its hash levels in one `ctr` area, so that a file's chunks are those it makes anywhere else; an update's patched RomFS is one area, as before; on a pair of sister versions a card's ORE is 0.03-0.1% larger and the second version's share of a store the same (#497)
 - Area kind `sha256-blocks`: hashes recomputed on read, the SHA-256 of each 4 KiB block of the logical stream `period` bytes before the area, which takes no records; a reader reading the blocks in order hashes them as they pass, so a decode reads them once; SPEC.md §7, §8 and §8.11 say so, with a conformance vector and a hostile one (#496)
 - A plaintext 3DS card is cut by its file systems, chunks for each ExeFS and RomFS file and each stretch between them and around each partition's headers and hash levels, so that a file's chunks are those it makes anywhere else, and each RomFS's level 2 hashes are a `sha256-blocks` area when the card's are right; an encrypted partition stays encrypted; on a test library a card's ORE is 0.8-1.2% smaller, and a sister version's share of a store 6 MiB where it was 11 MiB (#496)

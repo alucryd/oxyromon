@@ -57,6 +57,14 @@ impl Seek for View<'_> {
     }
 }
 
+pub(crate) fn pfs_metadata(path: &str) -> bool {
+    let mut parts = path.split('/');
+    parts.next() == Some("app")
+        && parts
+            .nth(1)
+            .is_some_and(|p| p.eq_ignore_ascii_case("sce_pfs"))
+}
+
 impl Reader {
     /// The files of the PS Vita game card's game partition, `gro0`, a
     /// directory before what it holds, in directory order: none for an ORE
@@ -108,13 +116,7 @@ impl Reader {
         let mut dirs = HashSet::new();
         for file in files {
             // the PFS's metadata, which a decrypted game has none of
-            let mut parts = file.path.split('/');
-            if decrypted
-                && parts.next() == Some("app")
-                && parts
-                    .nth(1)
-                    .is_some_and(|part| part.eq_ignore_ascii_case("sce_pfs"))
-            {
+            if decrypted && pfs_metadata(&file.path) {
                 continue;
             }
             // shortcut: an empty directory has no file to be found by, and is
@@ -141,6 +143,7 @@ impl Reader {
                         .map(|&(at, len)| (start + at, len))
                         .collect(),
                     valid: file.valid,
+                    digest: None,
                 },
             });
         }
@@ -157,30 +160,24 @@ impl Reader {
         offset: u64,
         buf: &mut [u8],
     ) -> Result<()> {
-        let decrypted = self.decrypted();
-        self.set_decrypted(true);
-        let result = (|| {
-            let mut at = offset;
-            let mut buf = &mut buf[..];
-            let mut base = 0;
-            for &(start, len) in extents {
-                if buf.is_empty() || at >= valid {
-                    break;
-                }
-                let len = len.min(valid - base);
-                if at < base + len {
-                    let take = (base + len - at).min(buf.len() as u64) as usize;
-                    self.read_at(start + at - base, &mut buf[..take])?;
-                    buf = &mut buf[take..];
-                    at += take as u64;
-                }
-                base += len;
+        let mut at = offset;
+        let mut buf = &mut buf[..];
+        let mut base = 0;
+        for &(start, len) in extents {
+            if buf.is_empty() || at >= valid {
+                break;
             }
-            // past what its clusters hold
-            buf.fill(0);
-            Ok(())
-        })();
-        self.set_decrypted(decrypted);
-        result
+            let len = len.min(valid - base);
+            if at < base + len {
+                let take = (base + len - at).min(buf.len() as u64) as usize;
+                self.read_tree_range(start + (at - base), &mut buf[..take])?;
+                buf = &mut buf[take..];
+                at += take as u64;
+            }
+            base += len;
+        }
+        // past what its clusters hold
+        buf.fill(0);
+        Ok(())
     }
 }

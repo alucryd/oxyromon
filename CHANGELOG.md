@@ -2,6 +2,7 @@
 
 ## Features
 
+- ORE can index files inside DS, plaintext 3DS, Vita and Switch images for emulators to read by path. Existing readers can still restore the original image (#522)
 - A Switch XCI or NSP converts to an ORE cut along its decrypted file systems, each ExeFS and RomFS file starting chunks of its own, so it is stored as the game's files, for alloys and file-level mods to build on; its size is the same within 0.1% (#497)
 - A DS card converts to an ORE cut at its files, each file and overlay starting chunks of its own, so a store shares them between a game's versions and the alloys built from it: four undubs add 20% less to a store of their bases, and a test library's store of 90 cards is 1.0% smaller, for standalone OREs 0.7% larger
 - `import-patches` automatically keeps a verified FLUX delta (`.flux`) beside each BPS, IPS or xdelta3 patch it can apply. `alloyrs` converts those patches and builds recipes that patch a whole image or individual files (#504)

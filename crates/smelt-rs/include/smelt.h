@@ -451,6 +451,9 @@ enum smelt_err smelt_ticket(const struct smelt_ingot *ingot, uint8_t *buf, size_
 /**
  * The files and directories an emulator mounts, read with no key:
  *
+ * - An ORE's optional file index, including DS files, 3DS ExeFS and
+ *   RomFS, and decrypted Switch files under their NCA names. A damaged
+ *   index fails tree access, while the byte view remains available.
  * - A Wii U title's own, decrypted, as an emulator mounts an unpacked
  *   title: `code`, `content` and `meta` and what they hold, from the
  *   contents of an eShop title, or a disc's game partition, that the ORE

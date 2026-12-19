@@ -210,12 +210,29 @@ fn a_vita_card_lists_and_reads_its_game_partition_s_files() {
         [
             "app".to_string(),
             title.clone(),
-            format!("{title}/sce_sys"),
             format!("{title}/sce_pfs"),
+            format!("{title}/sce_sys"),
             "license".to_string(),
             "license/app".to_string(),
             format!("license/{title}"),
         ]
+    );
+    unsafe { smelt_close(ingot) };
+}
+
+#[test]
+fn indexed_ds_files_and_a_bad_tree_checksum() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ore-rs/spec/vectors");
+    let ingot = open(&dir.join("files.ore"));
+    let (files, dirs) = through_smelt(ingot);
+    assert!(dirs.contains(&"data/voice".to_string()));
+    assert!(files.contains(&("data/voice/en".to_string(), b"hello".to_vec())));
+    unsafe { smelt_close(ingot) };
+    let ingot = open(&dir.join("files-bad-crc.ore"));
+    let mut count = 0;
+    assert_eq!(
+        unsafe { smelt_tree_count(ingot, &mut count) },
+        SmeltErr::SmeltErrCorrupt
     );
     unsafe { smelt_close(ingot) };
 }

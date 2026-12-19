@@ -29,6 +29,11 @@ Unpublished, and its ABI unstable, until ORE's specification is.
   name (`store.index`, `store.index.copy`, `segment-000001.ores`) in the
   nearest `.ore-store` up from the ORE, as the frontend finds it; without
   it, a thin ORE is `SMELT_ERR_MISSING_STORE`.
+- **The file tree** through `smelt_tree_count`, `smelt_tree_at` and
+  `smelt_tree_read` includes the optional index of DS, 3DS, Vita and Switch
+  images. The first tree call loads the index. Clones share that listing.
+  An invalid index fails tree calls independently of image reads. Unindexed
+  Wii U and Vita images still use their native filesystems.
 - **The drive view**, for a CD: `smelt_track_count` and `smelt_track_at`,
   each track's number, mode, LBA, the pregap its file holds, its length,
   and where its file lies in the byte view; `smelt_read_sectors`, whole

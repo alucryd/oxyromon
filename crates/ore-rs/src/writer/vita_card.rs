@@ -222,6 +222,13 @@ pub(super) fn encode(
     }
 
     (|| {
+        if cuts
+            .listing
+            .vita(files, tiled.iter().any(|a| a.2.is_some()))
+            .is_none()
+        {
+            cuts.listing.discard()
+        }
         let mut encoder = Encoder::new(part, options, store)?;
         encoder.set_codec(options.codec)?;
         let mut hashes = Hashes::default();
@@ -329,6 +336,7 @@ pub(super) fn encode(
             identity,
             provenance,
         };
+        encoder.file_index = cuts.listing.encode(&meta.media)?;
         Ok(Stats {
             input_size: size,
             output_size: encoder.finish(meta, options, logical_hash)?,

@@ -136,6 +136,26 @@ Set `PREFER_FORMAT` to `ORE` to convert games as they are imported, or [`convert
 
 Importing a CD ORE needs every track it holds to match the DAT; when its cue sheet is not the DAT's, import the DAT's, and it goes into the ORE in its place, its metadata alone written again.
 
+## Reading files inside an image
+
+New OREs can include a compressed file index. An emulator can list paths and
+read parts of a file without unpacking the game or parsing its filesystem.
+Exporting or checking the image still uses the original bytes.
+
+| Image | Files in the index |
+| --- | --- |
+| DS and DSi-enhanced | `data/`, `overlay/` and system files such as `arm9.bin` |
+| Plaintext 3DS | The game partition's `exefs/` and `romfs/` |
+| PS Vita | The game partition, including `app/` and `license/`. A fully decrypted game omits its PFS metadata. |
+| Switch | Decrypted sections under each NCA's name. Patched RomFS sections that require a base game are omitted. |
+
+The writer skips the index if names are unsafe or the listing exceeds its
+limits. Indexed entries sort by UTF-8 path, with each directory before its
+children. Older readers can still reconstruct the image. Without an index,
+Wii U and Vita readers can still walk the native filesystem. If an index is
+damaged, tree access fails independently of image reads. Re-encoding from
+the original dump rebuilds the listing.
+
 ## Stores
 
 With `ORE_STORE` on for a system, `convert-roms --format ORE` puts its OREs' chunks in one store, `.ore-store` in the system's directory, and each game becomes a thin ORE naming its chunks there.

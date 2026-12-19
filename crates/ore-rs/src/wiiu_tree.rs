@@ -57,6 +57,7 @@ pub(crate) enum At {
     Extents {
         extents: Vec<(u64, u64)>,
         valid: u64,
+        digest: Option<[u8; 32]>,
     },
 }
 
@@ -138,10 +139,13 @@ impl Reader {
         parse(&bytes, &contents)
     }
 
-    /// The tree an emulator mounts: the Wii U title's
-    /// ([`Self::wiiu_tree`]), or the PS Vita game card's
-    /// ([`Self::vita_tree`]); none for an ORE of anything else.
+    /// The optional indexed tree, falling back to the native Wii U or
+    /// Vita filesystem when absent. Other unindexed images have no tree.
+    /// Paths and contents are claims. Verify files before relying on them.
     pub fn tree(&mut self) -> Result<Vec<TreeEntry>> {
+        if let Some(entries) = self.indexed_tree()? {
+            return Ok(entries);
+        }
         let tree = self.wiiu_tree()?;
         match tree.is_empty() {
             true => self.vita_tree(),
@@ -168,8 +172,20 @@ impl Reader {
                 start,
                 hashed,
             } => (*area, *start, *hashed),
-            At::Extents { extents, valid } => {
-                return self.read_extents(extents, *valid, offset, buf);
+            At::Extents {
+                extents,
+                valid,
+                digest,
+            } => {
+                self.read_extents(extents, *valid, offset, buf)?;
+                if offset == 0
+                    && buf.len() as u64 == entry.size
+                    && let Some(expected) = digest
+                    && blake3::hash(buf).as_bytes() != expected
+                {
+                    return Err(Error::Corrupt("indexed file BLAKE3 mismatch".into()));
+                }
+                return Ok(());
             }
             At::Dir => unreachable!("a directory is refused above"),
         };

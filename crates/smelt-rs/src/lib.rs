@@ -28,7 +28,7 @@ use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use ore_rs::{Error, Reader, Source, StoreFiles, Track, TrackMode, TreeEntry};
 
@@ -276,6 +276,8 @@ impl Drop for Callbacks {
 /// A sector's frame from 00:00:00, and the 10 bytes of Q its SBI gives it.
 type Replacement = (u64, [u8; 10]);
 
+type Tree = std::result::Result<Vec<(CString, TreeEntry)>, (SmeltErr, String)>;
+
 /// An open ORE.
 pub struct Ingot {
     reader: Reader,
@@ -286,9 +288,27 @@ pub struct Ingot {
     /// A title's or a set's files: each its name, and where it starts and
     /// how long it is in the byte view; none for what is neither.
     files: Vec<(CString, u64, u64)>,
-    /// A Wii U title's decrypted files, each its path, or why there are
-    /// none; empty for what is no Wii U title stored decrypted.
-    tree: std::result::Result<Vec<(CString, TreeEntry)>, (SmeltErr, String)>,
+    /// Share a listing between clones. An image-only caller never loads
+    /// the optional index.
+    tree: Arc<OnceLock<Tree>>,
+}
+
+fn paths(entries: Result<Vec<TreeEntry>, Error>) -> Tree {
+    entries
+        .and_then(|tree| {
+            tree.into_iter()
+                .map(|entry| {
+                    CString::new(entry.path.clone())
+                        .map(|path| (path, entry))
+                        .map_err(|_| Error::Corrupt("a path holding a NUL".into()))
+                })
+                .collect()
+        })
+        .map_err(|error| (code(&error), error.to_string()))
+}
+
+fn tree_for<'a>(tree: &'a OnceLock<Tree>, reader: &Reader) -> &'a Tree {
+    tree.get_or_init(|| paths(reader.indexed_tree().map(Option::unwrap_or_default)))
 }
 
 impl Ingot {
@@ -311,18 +331,10 @@ impl Ingot {
             })
             .map_err(|error| (code(&error), error.to_string()));
         let mut reader = reader;
-        let tree = reader
-            .tree()
-            .and_then(|tree| {
-                tree.into_iter()
-                    .map(|entry| {
-                        CString::new(entry.path.clone())
-                            .map(|path| (path, entry))
-                            .map_err(|_| Error::Corrupt("a path holding a NUL".into()))
-                    })
-                    .collect()
-            })
-            .map_err(|error| (code(&error), error.to_string()));
+        let tree = Arc::new(OnceLock::new());
+        if !reader.has_file_index() {
+            tree.get_or_init(|| paths(reader.tree()));
+        }
         Ok(Self {
             reader,
             tracks,
@@ -1016,6 +1028,9 @@ pub unsafe extern "C" fn smelt_ticket(
 
 /// The files and directories an emulator mounts, read with no key:
 ///
+/// - An ORE's optional file index, including DS files, 3DS ExeFS and
+///   RomFS, and decrypted Switch files under their NCA names. A damaged
+///   index fails tree access, while the byte view remains available.
 /// - A Wii U title's own, decrypted, as an emulator mounts an unpacked
 ///   title: `code`, `content` and `meta` and what they hold, from the
 ///   contents of an eShop title, or a disc's game partition, that the ORE
@@ -1038,7 +1053,7 @@ pub unsafe extern "C" fn smelt_tree_count(ingot: *const Ingot, out: *mut usize) 
         let (Some(ingot), false) = (unsafe { ingot.as_ref() }, out.is_null()) else {
             return fail(SmeltErrArgument, "a NULL argument");
         };
-        match &ingot.tree {
+        match tree_for(&ingot.tree, &ingot.reader) {
             Ok(tree) => {
                 unsafe { *out = tree.len() };
                 SmeltOk
@@ -1075,7 +1090,7 @@ pub unsafe extern "C" fn smelt_tree_at(
         if name_len.is_null() || size.is_null() || is_dir.is_null() {
             return fail(SmeltErrArgument, "a NULL argument");
         }
-        let tree = match &ingot.tree {
+        let tree = match tree_for(&ingot.tree, &ingot.reader) {
             Ok(tree) => tree,
             Err((code, error)) => return fail(*code, error.clone()),
         };
@@ -1112,7 +1127,7 @@ pub unsafe extern "C" fn smelt_tree_read(
         };
         // The tree and the reader borrowed apart, so no read copies its entry
         let Ingot { tree, reader, .. } = ingot;
-        let entry = match tree {
+        let entry = match tree_for(tree, reader) {
             Ok(tree) => match tree.get(i) {
                 Some((_, entry)) => entry,
                 None => return fail(SmeltErrRange, format!("entry {i} of {}", tree.len())),
