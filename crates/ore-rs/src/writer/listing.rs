@@ -27,14 +27,21 @@ impl Listing {
     }
 
     fn insert(&mut self, path: String, file: Option<FileData>) -> Option<()> {
-        if self.disabled || !safe(&path) || self.entries.len() >= MAX_ENTRIES {
+        // a duplicate is refused before it is charged, or replaces the first
+        if self.disabled
+            || !safe(&path)
+            || self.entries.len() >= MAX_ENTRIES
+            || self.entries.contains_key(&path)
+        {
             return None;
         }
         let n = 3 + path.len() + file.as_ref().map_or(0, |f| 20 + 16 * f.extents.len());
-        self.bytes = self.bytes.checked_add(n)?;
-        if self.bytes > MAX_BYTES || self.entries.insert(path, file).is_some() {
-            return None;
-        }
+        let bytes = self
+            .bytes
+            .checked_add(n)
+            .filter(|&bytes| bytes <= MAX_BYTES)?;
+        self.bytes = bytes;
+        self.entries.insert(path, file);
         Some(())
     }
 
@@ -227,6 +234,19 @@ pub(super) fn pack(bytes: &[u8]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_duplicate_is_refused_uncharged_and_keeps_the_first() {
+        let mut listing = Listing::default();
+        listing.file("a.bin".into(), 0x100, 0x10).unwrap();
+        let bytes = listing.bytes;
+        assert!(listing.file("a.bin".into(), 0x200, 0x20).is_none());
+        assert_eq!(listing.bytes, bytes);
+        let Some(Some(file)) = listing.entries.get("a.bin") else {
+            panic!("a.bin is a file");
+        };
+        assert_eq!(file.extents, [(0x100, 0x10)]);
+    }
 
     #[test]
     fn nested_romfs_and_invalid_parent() {
