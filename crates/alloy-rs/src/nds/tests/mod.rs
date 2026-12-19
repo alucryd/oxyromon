@@ -13,6 +13,7 @@ mod test_add_delete_take;
 mod test_arm9_footer;
 mod test_capacity;
 mod test_crafted_fnt;
+mod test_delta;
 mod test_latin_1;
 mod test_longer_file;
 mod test_no_ops;
@@ -68,7 +69,7 @@ fn files(img: &[u8]) -> BTreeMap<String, Vec<u8>> {
             Data::Input { offset, len, .. } => {
                 (path, img[offset as usize..(offset + len) as usize].to_vec())
             }
-            Data::Payload { .. } => unreachable!(),
+            Data::Payload { .. } | Data::Patched(_) => unreachable!(),
         })
         .collect()
 }

@@ -184,43 +184,15 @@ fn place(
 /// Whether `data` ends with the ARM9 footer, which the header's ARM9 size
 /// leaves out.
 fn ends_with_footer(sources: &mut Sources, data: &Data) -> Result<bool> {
-    let Some(at) = data.len().checked_sub(FOOTER_LEN) else {
-        return Ok(false);
-    };
-    let extent = match data_extent(data) {
-        Extent::Input { input, offset, .. } => Extent::Input {
-            input,
-            offset: offset + at,
-            len: 4,
-        },
-        Extent::Payload { file, .. } => Extent::Payload {
-            file,
-            offset: at,
-            len: 4,
-        },
-        _ => unreachable!("data is an input's or the payload's"),
-    };
-    let mut magic = Vec::new();
-    sources.stream(&[extent], |bytes| {
-        magic.extend_from_slice(bytes);
+    // the ARM9 binary is small: stream it whole, whatever made it
+    let mut tail = Vec::new();
+    sources.stream(&data.layout().extents, |bytes| {
+        tail.extend_from_slice(bytes);
+        let excess = tail.len().saturating_sub(FOOTER_LEN as usize);
+        tail.drain(..excess);
         Ok(())
     })?;
-    Ok(magic == FOOTER)
-}
-
-fn data_extent(data: &Data) -> Extent {
-    match data {
-        Data::Input { input, offset, len } => Extent::Input {
-            input: *input,
-            offset: *offset,
-            len: *len,
-        },
-        Data::Payload { file, len } => Extent::Payload {
-            file: file.clone(),
-            offset: 0,
-            len: *len,
-        },
-    }
+    Ok(tail.len() == FOOTER_LEN as usize && tail[..4] == FOOTER)
 }
 
 /// The files and overlays after the ops, their system files taken out.
@@ -294,12 +266,12 @@ fn parts(base: &Card, tree: &mut Tree) -> Result<Parts> {
 }
 
 /// The card `recipe` makes from `sources`, whose images are `lens` long.
-/// Nothing is hashed, so `progress` is never called.
+/// `progress` called with the bytes a delta hashes.
 pub fn layout(
     recipe: &Recipe,
     sources: &mut Sources,
     lens: &[u64],
-    _progress: &mut dyn FnMut(u64),
+    progress: &mut dyn FnMut(u64),
 ) -> Result<Layout> {
     let cards: Vec<Card> = (0..recipe.inputs.len())
         .map(|i| read_card(sources, i, lens[i]))
@@ -307,7 +279,15 @@ pub fn layout(
     let trees: Vec<Tree> = cards.iter().map(|card| card.tree.clone()).collect();
     let mut tree = trees[0]
         .clone()
-        .apply(recipe, &trees, |file| sources.payload_len(file))?;
+        .apply(recipe, &trees, |file, source| match source {
+            Some(data) => {
+                crate::delta::apply(sources, &data.layout(), file, progress).map(Data::Patched)
+            }
+            None => Ok(Data::Payload {
+                file: file.to_owned(),
+                len: sources.payload_len(file)?,
+            }),
+        })?;
     let base = &cards[0];
     let Parts { system, files, fnt } = parts(base, &mut tree)?;
     let fat_len = 8 * files.len() as u64;
@@ -558,12 +538,12 @@ pub fn layout(
             let cursor = layout.len();
             layout.push(gap(&pieces[order[n - 1]], cursor));
         }
-        layout.push(match &pieces[p].content {
-            Content::Header => Extent::Bytes(header.clone()),
-            Content::Fnt(bytes) => Extent::Bytes(bytes.clone()),
-            Content::Fat(_) => Extent::Bytes(fat.clone()),
-            Content::Data(data) => data_extent(data),
-        });
+        match &pieces[p].content {
+            Content::Header => layout.push(Extent::Bytes(header.clone())),
+            Content::Fnt(bytes) => layout.push(Extent::Bytes(bytes.clone())),
+            Content::Fat(_) => layout.push(Extent::Bytes(fat.clone())),
+            Content::Data(data) => layout.append(data.layout()),
+        }
     }
     if let Some((at, len)) = final_gap {
         layout.push(Extent::Input {
