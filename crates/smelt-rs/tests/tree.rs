@@ -323,17 +323,21 @@ fn clones_share_an_index_loaded_once_and_not_on_open() {
 
 #[test]
 fn switch_files_without_the_optional_index() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ore-rs/spec/vectors/switch.ore");
-    let ingot = open(&path);
-    let (files, dirs) = through_smelt(ingot);
-    let root = "00112233445566778899aabbccddeeff.nca";
-    assert!(dirs.contains(&format!("{root}/romfs")));
-    assert_eq!(
-        files,
-        vec![
-            (format!("{root}/exefs/main"), b"program".to_vec()),
-            (format!("{root}/romfs/sound"), b"music".to_vec())
-        ]
-    );
-    unsafe { smelt_close(ingot) };
+    for vector in ["switch.ore", "switch-hashes.ore"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ore-rs/spec/vectors")
+            .join(vector);
+        let ingot = open(&path);
+        let (files, dirs) = through_smelt(ingot);
+        let root = "00112233445566778899aabbccddeeff.nca";
+        assert!(dirs.contains(&format!("{root}/romfs")));
+        assert_eq!(
+            files,
+            vec![
+                (format!("{root}/exefs/main"), b"program".to_vec()),
+                (format!("{root}/romfs/sound"), b"music".to_vec())
+            ]
+        );
+        unsafe { smelt_close(ingot) };
+    }
 }

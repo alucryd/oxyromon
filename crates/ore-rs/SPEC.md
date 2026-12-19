@@ -408,7 +408,8 @@ media = {
 area = {
   len:          uint,                     ; bytes of the logical stream it covers, > 0
   ? file:       text,                     ; the file it is, or part of, §10
-  kind:         "raw" / "wii-partition" / "cd-data" / "cd-audio" / "wiiu" / "repeat" / "ps3" / "ctr" / "vita-pfs" / "sha256-blocks" / "xts",
+  ? hash:       { len: uint, pad: bool, block: uint, source: uint },  ; §8.13
+  kind:         "raw" / "wii-partition" / "cd-data" / "cd-audio" / "wiiu" / "repeat" / "ps3" / "ctr" / "vita-pfs" / "sha256-blocks" / "xts" / "sha256-ctr",
   ? wiiu:       { ? outer: layer, ? pieces: [ { len: uint, layer: layer, offset: uint } ] },
   ? codec:      codec name,               ; what its groups were meant for, informational
   ? frame:      uint,                     ; a CD track's first sector, frames from 00:00:00
@@ -417,7 +418,7 @@ area = {
   records:      uint,                     ; the index records it takes
   ? sectors:    bytes,                    ; a CD data track's sector map, §8.4
   ? title_key:  bytes(16) / bytes(32),    ; 32 only for `xts` (§8.12), 16 for all other keys
-  ? iv:         bytes(16),                ; a `ctr` region's counter, §8.9, or a `vita-pfs` file's mask, §8.10
+  ? iv:         bytes(16),                ; a `ctr` or `sha256-ctr` counter, §8.9, or a `vita-pfs` file's mask, §8.10
   ? keyreq:     text,                     ; a `ctr` region's key by name, not carried, §8.9
   ? exceptions: [ { block: uint, hashes: bytes(1024) } ],   ; a Wii partition's, §8.5
 }
@@ -463,12 +464,14 @@ and its bytes of logical stream are made from it as its kind says:
 | `vita-pfs` | `len` bytes | the stored stream encrypted sector by sector as a PS Vita game's file (§8.10) |
 | `xts` | 3,072 bytes | a Switch NCA header encrypted in six AES-128-XTS sectors (§8.12) |
 | `sha256-blocks` | none | the SHA-256 of 4 KiB blocks of the logical stream before it (§8.11) |
+| `sha256-ctr` | none | encrypted SHA-256 digests of stored plaintext blocks (§8.13) |
 
 A reader MUST refuse an area missing what its kind needs: `cd-data` its
 `sectors` and `frame`, `cd-audio` its `frame`, `wii-partition` its
 `title_key`, `wiiu` its `wiiu`, `repeat` its `period`, `ps3` its
 `title_key`, `xts` its `title_key`, `ctr` its `iv` and one of `keyreq` and `title_key`,
-`vita-pfs` its `iv` and `title_key`, `sha256-blocks` its `period` — and one carrying what its kind must
+`vita-pfs` its `iv` and `title_key`, `sha256-blocks` its `period`,
+`sha256-ctr` its `hash`, `iv` and `title_key` — and one carrying what its kind must
 not: a `ctr` area carrying both `keyreq` and `title_key`, a `vita-pfs`
 area carrying `keyreq`.
 
@@ -659,8 +662,8 @@ the SHA-256 of the logical stream's bytes `start − period + 4096i` to
 `start − period + 4096i + 4095`, read from what comes before. `len` MUST
 be a multiple of 32, `period` at most `start` and at least
 `len / 32 × 4096`, so that every block ends before the area, and the area
-takes no records. The blocks MUST NOT overlap another `sha256-blocks` area
-or a `repeat`, nor the blocks another `sha256-blocks` area hashes: a hash
+takes no records. The blocks MUST NOT overlap any `sha256-blocks`, `sha256-ctr`
+or `repeat` area, nor the blocks any other area hashes: a hash
 is of stored bytes, and a block makes one hash, so that what one read
 costs is bounded, whatever the metadata says. A writer whose
 input's hashes are not those stores them as `raw`.
@@ -695,6 +698,34 @@ headers to find ordinary CTR sections stored decrypted, then the last
 hash region's PFS0 or RomFS. File paths and plaintext extents follow
 §6.3. The header itself is never an indexed file extent. A patched
 RomFS that needs its base game is omitted.
+
+### 8.13 `sha256-ctr`
+
+A Switch NCA section can store its files and regenerate the table that
+hashes them. This kind is valid only on platform `switch`, classes 96 and
+97. It takes no records, no `period` and no `keyreq`. Both `title_key` and
+`iv` are 16 bytes. Only this kind may carry `hash`.
+
+`hash.source` is an absolute byte offset in the logical image. The range
+of `hash.len` bytes there MUST be nonempty and lie entirely in the `ctr`
+area immediately following the table in logical order. That area MUST
+carry the same key and continue the counter, its IV equal to the table's
+IV plus `len / 16` modulo 2^128, big endian. The source may start after a
+gap within that area. No two hash sources may overlap (§8.11).
+
+Split the source's **stored plaintext** from its first byte into blocks
+of `hash.block` bytes, a power of two from 512 through 1,048,576 inclusive.
+For a short final block, append zeros up to the block size if `hash.pad`
+is true (IVFC) or hash the short block as is if false (HierarchicalSha256).
+Concatenate each block's SHA-256 digest in order. The table's `len` MUST
+equal `32 × ceil(hash.len / hash.block)`. Encrypt the digests as in §8.9
+using the table's key and IV to obtain the logical bytes. A reader MUST
+refuse any violation of these constraints at open.
+
+A writer takes the block size from the FS header, using the data level's
+log2 size for IVFC. It MUST check every digest against the decrypted dump
+before omitting the table. On mismatch it stores the original table.
+Upper hash levels and alignment bytes remain stored in either case.
 
 ## 9. Generators
 
@@ -778,8 +809,8 @@ holding no directory, or that another file of the same output takes.
 | 33 | `cd-mixed` | a CD with audio tracks | `cd` | `cd-data`, `cd-audio` |
 | 48 | `gd-rom` | a GD-ROM: a CD's single-density area and its high-density area | `gd-rom` | `cd-data`, `cd-audio` |
 | 64 | `dvd-2048` | a disc image of 2,048-byte sectors, or a Wii U disc's of 32 KiB | `gamecube`, `wii`, `ps2`, `ps3`, `psp`, `wiiu`, `xbox`, `xbox360` | `raw`, `wii-partition`, `wiiu`, `repeat`, `ps3` |
-| 96 | `gamecard` | a game card's dump, as its DAT lists it: a PS Vita card whole, its image, or its image behind a PSV or VCI header; a Switch card's XCI | `vita`, `switch` | `raw`, `ctr`, `xts`, `vita-pfs` |
-| 97 | `cdn-title` | an eShop title as its CDN delivers it: a Wii U NUS folder, or a Switch NSP, its CDN files in one PFS0 | `wiiu`, `switch` | `raw`, `wiiu`, `ctr`, `xts` |
+| 96 | `gamecard` | a game card's dump, as its DAT lists it: a PS Vita card whole, its image, or its image behind a PSV or VCI header; a Switch card's XCI | `vita`, `switch` | `raw`, `ctr`, `xts`, `sha256-ctr`, `vita-pfs` |
+| 97 | `cdn-title` | an eShop title as its CDN delivers it: a Wii U NUS folder, or a Switch NSP, its CDN files in one PFS0 | `wiiu`, `switch` | `raw`, `wiiu`, `ctr`, `xts`, `sha256-ctr` |
 | 98 | `psn-package` | a PlayStation Network entry as its CDN delivers it: a PKG, its licence beside it when there is one | `ps3` | `raw`, `ctr` |
 
 The class tells a reader what an emulator is handed: sectors of 2,352 bytes
@@ -977,6 +1008,10 @@ empty. In `files-bad-crc.ore` the indexed view alone fails its CRC.
 the ASCII bytes `program` and `romfs/sound` with `music`.
 `hostile/xts-key.ore` shortens the header key to 31 bytes, and
 `hostile/xts-iv.ore` gives the header area an `iv`.
+
+`switch-hashes.ore` holds the same files with computed PFS0 and IVFC
+tables. The `hostile/hash-*.ore` vectors cover zero and oversized blocks,
+a source crossing an area boundary, a different key and chained tables.
 
 ## Appendix A: the GameCube and Wii padding generator
 

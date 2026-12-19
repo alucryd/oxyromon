@@ -187,6 +187,7 @@ pub(super) fn encode_package(
                     decrypted += span;
                 }
                 areas.push(Area {
+                    hash: None,
                     iv: match kind {
                         AreaKind::Ctr => Some(header.as_ref().unwrap().iv.to_vec()),
                         _ => None,

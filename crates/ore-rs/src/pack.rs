@@ -284,6 +284,11 @@ impl Cache {
         }))
     }
 
+    /// The bytes it may hold.
+    pub fn budget(&self) -> usize {
+        self.budget
+    }
+
     /// The group this id, decoded: the one held if there is one, else
     /// what `decode` makes. A group another thread is decoding is
     /// waited for, not decoded a second time. Bytes decoded across a

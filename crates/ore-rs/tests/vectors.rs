@@ -107,7 +107,18 @@ fn read(path: &Path, files: &[(String, u64, String)], out: &Path) -> ore_rs::Res
 
 /// What ore-rs refuses each hostile vector with, so each is refused for
 /// the reason the manifest names: other readers word theirs their own way.
-const REFUSALS: [(&str, &str); 25] = [
+const REFUSALS: [(&str, &str); 30] = [
+    ("hash-zero.ore", "invalid Switch hash area"),
+    ("hash-huge.ore", "invalid Switch hash area"),
+    (
+        "hash-cross.ore",
+        "Switch hash source outside its ctr stream",
+    ),
+    ("hash-key.ore", "Switch hash source outside its ctr stream"),
+    (
+        "hash-chain.ore",
+        "Switch hash source outside its ctr stream",
+    ),
     ("xts-key.ore", "invalid Switch XTS header area"),
     ("xts-iv.ore", "invalid Switch XTS header area"),
     ("area-kind.ore", "unknown variant `rax`"),
@@ -310,28 +321,49 @@ mod write {
         }
     }
 
+    fn entry<'a>(map: &'a mut ciborium::Value, key: &str) -> &'a mut ciborium::Value {
+        let map = map.as_map_mut().unwrap();
+        &mut map
+            .iter_mut()
+            .find(|(k, _)| k.as_text() == Some(key))
+            .unwrap()
+            .1
+    }
+
     // Omit the optional file index to exercise native tree access too.
-    fn switch_vectors(v: &mut Vectors, tmp: &Path) {
-        use test_support::switch::{KEYS, program_nsp};
-        let nsp = program_nsp(&[("main", b"program")], &[("sound", b"music")]);
+    fn switch_vector(
+        v: &mut Vectors,
+        tmp: &Path,
+        path: &str,
+        description: &str,
+        img: &[u8],
+    ) -> Vec<u8> {
+        use test_support::switch::KEYS;
         let input = tmp.join("Vector.nsp");
-        std::fs::write(&input, &nsp.img).unwrap();
+        std::fs::write(&input, img).unwrap();
         let options = Options {
             switch_keys: Some(ore_rs::SwitchKeys::parse(KEYS, false).unwrap().into()),
             ..Default::default()
         };
-        let path = "switch.ore";
         v.compress(&input, path, &options, &[]);
         let mut bytes = relaid(&std::fs::read(v.dir.join(path)).unwrap(), |_| {}, |_| {});
         bytes[12..16].fill(0);
         std::fs::write(v.dir.join(path), &bytes).unwrap();
-        v.ok(
-            path,
+        v.ok(path, description, img, &image("Vector.nsp", img));
+
+        bytes
+    }
+
+    fn switch_vectors(v: &mut Vectors, tmp: &Path) {
+        use test_support::switch::program_nsp;
+        let nsp = program_nsp(&[("main", b"program")], &[("sound", b"music")]);
+        let bytes = switch_vector(
+            v,
+            tmp,
+            "switch.ore",
             "class 97, Switch XTS header and CTR sections without an index",
             &nsp.img,
-            &image("Vector.nsp", &nsp.img),
         );
-
         let short = relaid(
             &bytes,
             |_| {},
@@ -375,6 +407,62 @@ mod write {
         let path = "hostile/xts-iv.ore";
         std::fs::write(v.dir.join(path), with_iv).unwrap();
         v.refuse(path, "XTS header carrying an IV");
+    }
+
+    fn switch_hash_vectors(v: &mut Vectors, tmp: &Path) {
+        use ciborium::Value;
+        use test_support::switch::hashed_program_nsp;
+        let nsp = hashed_program_nsp(&[("main", b"program")], &[("sound", b"music")]);
+        let bytes = switch_vector(
+            v,
+            tmp,
+            "switch-hashes.ore",
+            "Switch PFS0 and IVFC hashes under CTR",
+            &nsp.img,
+        );
+
+        for (name, why) in [
+            ("zero", "a zero block size"),
+            ("huge", "a 2^63 byte block"),
+            ("cross", "source crossing the end of the ctr area"),
+            ("key", "source encrypted under another key"),
+            ("chain", "a table hashing a computed IVFC level"),
+        ] {
+            let hostile = relaid(
+                &bytes,
+                |_| {},
+                |meta| {
+                    let mut value: Value = ciborium::from_reader(meta.as_slice()).unwrap();
+                    let areas = entry(entry(&mut value, "media"), "areas")
+                        .as_array_mut()
+                        .unwrap();
+                    // Container, header, PFS0 hashes and data, upper IVFC,
+                    // computed IVFC and data.
+                    let start = |a: &mut Value| {
+                        u64::try_from(entry(a, "start").as_integer().unwrap()).unwrap()
+                    };
+                    let end = start(&mut areas[4]);
+                    let next = start(&mut areas[5]);
+                    let hash = entry(&mut areas[2], "hash");
+                    match name {
+                        "zero" => *entry(hash, "block") = 0.into(),
+                        "huge" => *entry(hash, "block") = (1u64 << 63).into(),
+                        "cross" => *entry(hash, "source") = (end - 1).into(),
+                        "key" => *entry(&mut areas[3], "title_key") = Value::Bytes(vec![1; 16]),
+                        "chain" => {
+                            *entry(hash, "source") = next.into();
+                            *entry(hash, "len") = 32.into();
+                        }
+                        _ => unreachable!(),
+                    }
+                    meta.clear();
+                    ciborium::into_writer(&value, meta).unwrap();
+                },
+            );
+            let path = format!("hostile/hash-{name}.ore");
+            std::fs::write(v.dir.join(&path), hostile).unwrap();
+            v.refuse(&path, why);
+        }
     }
 
     fn file_index_vectors(v: &mut Vectors, tmp: &Path) {
@@ -1420,17 +1508,6 @@ mod write {
                 |_| {},
                 |meta| {
                     let mut value: ciborium::Value = ciborium::from_reader(&meta[..]).unwrap();
-                    fn entry<'a>(
-                        map: &'a mut ciborium::Value,
-                        key: &str,
-                    ) -> &'a mut ciborium::Value {
-                        let map = map.as_map_mut().unwrap();
-                        &mut map
-                            .iter_mut()
-                            .find(|(k, _)| k.as_text() == Some(key))
-                            .unwrap()
-                            .1
-                    }
                     let areas = entry(entry(&mut value, "media"), "areas")
                         .as_array_mut()
                         .unwrap();
@@ -1492,6 +1569,7 @@ mod write {
         v.refuse(path, "two sha256-blocks areas hashing the same block");
 
         switch_vectors(&mut v, tmp);
+        switch_hash_vectors(&mut v, tmp);
         let mut manifest = v.lines.join("\n");
         manifest.push('\n');
         std::fs::write(dir.join("manifest.tsv"), manifest).unwrap();

@@ -454,6 +454,9 @@ pub struct Area {
     /// A CD track's file, as the cue sheet names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// Source of a Switch section's computed hash table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<HashSource>,
     pub kind: AreaKind,
     /// A Wii U region's encryption, its bytes stored decrypted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -574,6 +577,23 @@ pub enum AreaKind {
     /// disc from `period` bytes before, 32 bytes a block, as a 3DS RomFS's
     /// level 2 hashes its level 3.
     Sha256Blocks,
+    /// SHA-256 of plaintext blocks, encrypted with the section's CTR stream.
+    Sha256Ctr,
+}
+
+/// The plaintext range hashed by a Switch NCA hash level.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct HashSource {
+    pub len: u64,
+    pub pad: bool,
+    pub block: u64,
+    pub source: u64,
+}
+
+impl HashSource {
+    pub fn valid_block(block: u64) -> bool {
+        block.is_power_of_two() && (512..=1 << 20).contains(&block)
+    }
 }
 
 /// The block a `sha256-blocks` area hashes each of.
@@ -710,6 +730,12 @@ mod canonical {
             frame: Some(45_000),
             start: 0,
             keyreq: Some("ps3-pkg-retail".into()),
+            hash: Some(HashSource {
+                len: 1,
+                pad: true,
+                block: 512,
+                source: 0,
+            }),
             period: Some(WIIU_SECTOR * 4),
             records: 4,
             sectors: Some(vec![0x01; 8]),
@@ -769,6 +795,7 @@ mod canonical {
                     AreaKind::Xts,
                     AreaKind::VitaPfs,
                     AreaKind::Sha256Blocks,
+                    AreaKind::Sha256Ctr,
                 ]
                 .into_iter()
                 .map(area)

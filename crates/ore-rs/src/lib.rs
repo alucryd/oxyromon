@@ -18,13 +18,17 @@
 //!
 //! ```no_run
 //! use std::path::Path;
-//! use ore_rs::Options;
+//! let ore = Path::new("game.ore");
 //!
-//! let (iso, ore) = (Path::new("game.iso"), Path::new("game.ore"));
+//! # #[cfg(feature = "write")]
+//! # {
+//! use ore_rs::Options;
+//! let iso = Path::new("game.iso");
 //!
 //! // A Wii disc needs the Wii common key, which ships with nothing here
 //! let keys = ore_rs::load_keys(Path::new("keys.bin")).unwrap();
 //! ore_rs::compress(iso, ore, &Options::default(), &keys, &mut |_| {}).unwrap();
+//! # }
 //! ore_rs::decompress(ore, Path::new("out.iso"), &mut |_| {}).unwrap();
 //! ```
 //!
