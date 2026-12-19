@@ -107,7 +107,9 @@ fn read(path: &Path, files: &[(String, u64, String)], out: &Path) -> ore_rs::Res
 
 /// What ore-rs refuses each hostile vector with, so each is refused for
 /// the reason the manifest names: other readers word theirs their own way.
-const REFUSALS: [(&str, &str); 23] = [
+const REFUSALS: [(&str, &str); 25] = [
+    ("xts-key.ore", "invalid Switch XTS header area"),
+    ("xts-iv.ore", "invalid Switch XTS header area"),
     ("area-kind.ore", "unknown variant `rax`"),
     ("hostile/class.ore", "disagree on the media class"),
     (
@@ -306,6 +308,73 @@ mod write {
             std::fs::create_dir_all(ore.parent().unwrap()).unwrap();
             ore_rs::compress(input, &ore, options, keys, &mut |_| {}).unwrap();
         }
+    }
+
+    // Omit the optional file index to exercise native tree access too.
+    fn switch_vectors(v: &mut Vectors, tmp: &Path) {
+        use test_support::switch::{KEYS, program_nsp};
+        let nsp = program_nsp(&[("main", b"program")], &[("sound", b"music")]);
+        let input = tmp.join("Vector.nsp");
+        std::fs::write(&input, &nsp.img).unwrap();
+        let options = Options {
+            switch_keys: Some(ore_rs::SwitchKeys::parse(KEYS, false).unwrap().into()),
+            ..Default::default()
+        };
+        let path = "switch.ore";
+        v.compress(&input, path, &options, &[]);
+        let mut bytes = relaid(&std::fs::read(v.dir.join(path)).unwrap(), |_| {}, |_| {});
+        bytes[12..16].fill(0);
+        std::fs::write(v.dir.join(path), &bytes).unwrap();
+        v.ok(
+            path,
+            "class 97, Switch XTS header and CTR sections without an index",
+            &nsp.img,
+            &image("Vector.nsp", &nsp.img),
+        );
+
+        let short = relaid(
+            &bytes,
+            |_| {},
+            |meta| {
+                let field = b"title_key\x58\x20";
+                let last =
+                    meta.windows(field.len()).position(|s| s == field).unwrap() + field.len() - 1;
+                meta[last] = 31;
+                meta.remove(last + 32);
+            },
+        );
+        let path = "hostile/xts-key.ore";
+        std::fs::create_dir_all(v.dir.join("hostile")).unwrap();
+        std::fs::write(v.dir.join(path), short).unwrap();
+        v.refuse(path, "XTS header with a 31-byte key");
+
+        let with_iv = relaid(
+            &bytes,
+            |_| {},
+            |meta| {
+                use ciborium::Value;
+                fn add_iv(value: &mut Value) -> bool {
+                    match value {
+                        Value::Map(map)
+                            if map.iter().any(|(k, _)| k.as_text() == Some("title_key")) =>
+                        {
+                            map.push((Value::Text("iv".into()), Value::Bytes(vec![0; 16])));
+                            true
+                        }
+                        Value::Map(map) => map.iter_mut().any(|(_, v)| add_iv(v)),
+                        Value::Array(items) => items.iter_mut().any(add_iv),
+                        _ => false,
+                    }
+                }
+                let mut value: Value = ciborium::from_reader(meta.as_slice()).unwrap();
+                assert!(add_iv(&mut value));
+                meta.clear();
+                ciborium::into_writer(&value, &mut *meta).unwrap();
+            },
+        );
+        let path = "hostile/xts-iv.ore";
+        std::fs::write(v.dir.join(path), with_iv).unwrap();
+        v.refuse(path, "XTS header carrying an IV");
     }
 
     fn file_index_vectors(v: &mut Vectors, tmp: &Path) {
@@ -1422,6 +1491,7 @@ mod write {
         std::fs::write(dir.join(path), overlap).unwrap();
         v.refuse(path, "two sha256-blocks areas hashing the same block");
 
+        switch_vectors(&mut v, tmp);
         let mut manifest = v.lines.join("\n");
         manifest.push('\n');
         std::fs::write(dir.join("manifest.tsv"), manifest).unwrap();

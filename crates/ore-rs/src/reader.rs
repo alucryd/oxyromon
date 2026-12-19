@@ -773,6 +773,16 @@ impl Reader {
             {
                 return Err(corrupt("a PS3 region of partial sectors"));
             }
+            if area.kind == AreaKind::Xts
+                && (meta.media.platform != "switch"
+                    || !matches!(meta.media.class, MEDIA_GAMECARD | MEDIA_CDN_TITLE)
+                    || area.len != crate::xts::HEADER as u64
+                    || area.title_key.as_ref().is_none_or(|key| key.len() != 32)
+                    || area.iv.is_some()
+                    || area.keyreq.is_some())
+            {
+                return Err(corrupt("invalid Switch XTS header area"));
+            }
             // A ctr region needs the IV its counter starts from and its
             // key: the one it carries, a Switch NCA's title key, or else
             // the one it names, a constant of the format, which the reader
@@ -828,6 +838,7 @@ impl Reader {
                 | AreaKind::Wiiu
                 | AreaKind::Ps3
                 | AreaKind::Ctr
+                | AreaKind::Xts
                 | AreaKind::VitaPfs => area.len,
                 AreaKind::Repeat | AreaKind::Sha256Blocks => 0,
                 AreaKind::CdData => map.as_ref().unwrap().stored_len(),
@@ -846,6 +857,7 @@ impl Reader {
                     | AreaKind::Wiiu
                     | AreaKind::Repeat
                     | AreaKind::Ctr
+                    | AreaKind::Xts
                     | AreaKind::Sha256Blocks,
                     _,
                 ) => None,
@@ -1083,12 +1095,9 @@ impl Reader {
         })
     }
 
-    /// Read a PS3 disc's encrypted regions as they are stored, decrypted
-    /// with the disc key the ORE carries, rather than encrypted back: the
-    /// disc as a decrypted ISO, which an emulator reads with no key and no
-    /// AES. A PS Vita card's game files read decrypted alike. A disc written without its key stores its regions as served and
-    /// reads encrypted, as does every other ORE. The identity
-    /// hashes are the encrypted disc's, which this view no longer matches.
+    /// Expose stored plaintext for PS3 disc regions, Vita PFS files and
+    /// Switch XTS headers and CTR sections. Raw ranges stay as supplied.
+    /// Identity hashes always describe the original encrypted image.
     pub fn set_decrypted(&mut self, decrypted: bool) {
         self.decrypted = decrypted;
     }
@@ -1560,6 +1569,24 @@ impl Reader {
                 AreaKind::CdData => self.read_sectors(index, within, &mut buf[..length])?,
                 AreaKind::Ps3 => self.read_ps3(index, within, &mut buf[..length])?,
                 AreaKind::VitaPfs => self.read_vita_pfs(index, within, &mut buf[..length])?,
+                AreaKind::Xts if self.decrypted => {
+                    self.read_stored(index, within, &mut buf[..length])?
+                }
+                AreaKind::Xts => {
+                    let mut header = [0; crate::xts::HEADER];
+                    self.read_stored(index, 0, &mut header)?;
+                    let key = self.meta.media.areas[index]
+                        .title_key
+                        .as_deref()
+                        .and_then(|k| k.try_into().ok())
+                        .ok_or_else(|| corrupt("invalid Switch XTS header area"))?;
+                    crate::xts::encrypt(&mut header, key);
+                    let from = within as usize;
+                    buf[..length].copy_from_slice(&header[from..from + length]);
+                }
+                AreaKind::Ctr if self.decrypted && self.platform() == "switch" => {
+                    self.read_stored(index, within, &mut buf[..length])?
+                }
                 AreaKind::Ctr => {
                     // stored decrypted, encrypted back as it is read: the
                     // counter follows from the IV and the offset, so a read
@@ -1949,6 +1976,7 @@ impl Reader {
             | AreaKind::Repeat
             | AreaKind::Ps3
             | AreaKind::Ctr
+            | AreaKind::Xts
             | AreaKind::VitaPfs
             | AreaKind::Sha256Blocks => 0,
         }
@@ -2230,6 +2258,7 @@ impl Reader {
             | AreaKind::Wiiu
             | AreaKind::Ps3
             | AreaKind::Ctr
+            | AreaKind::Xts
             | AreaKind::VitaPfs => self.guess_stored(index, within, &mut seen, &mut out),
             AreaKind::CdData => {
                 let map = self.areas[index]

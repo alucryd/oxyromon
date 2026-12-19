@@ -50,7 +50,7 @@ crate to. In short:
 ## Reading files inside an image
 
 `Reader::tree()` lists the optional [file index](SPEC.md#63-optional-file-index)
-or walks the native Wii U or Vita filesystem if the index is absent.
+or walks the native Wii U, Vita or Switch filesystem if the index is absent.
 Use `Reader::has_file_index()` to check the flag without I/O and
 `Reader::indexed_tree()` to request only that view. A damaged listing
 returns an error independently of `read_at`. Each directory precedes its
@@ -65,6 +65,10 @@ for file in reader.tree()?.iter().filter(|file| !file.dir) {
 # Ok(())
 # }
 ```
+
+`Reader::switch_tree()` walks an NSP or XCI independently of the index.
+It lists ordinary CTR sections under the NCA filename, skipping NCAs
+without a plaintext header and patched sections requiring a base game.
 
 Files from decrypted Switch sections and Vita PFS read as stored plaintext.
 Index paths are untrusted. Compare with the native filesystem when identity
@@ -192,11 +196,13 @@ told among them by what the disc's encrypted EBOOT.BIN decrypts to; the ORE
 keeps it to encrypt them back. Without it, they are stored as they are:
 still bit-exact, but encrypted data compresses to nothing.
 
-A Switch game card's or eShop title's NCAs are stored with their AES-CTR
-sections decrypted when `Options::switch_keys` holds a `prod.keys`, and the
-`title.keys` beside it for an NSP without its tickets; the ORE keeps each
-section's title key to encrypt it back. Without them, or with the wrong ones,
-it is stored as it is, still bit-exact.
+With `Options::switch_keys`, the writer stores readable Switch NCA
+headers and CTR sections decrypted. **Keep the ORE private.** Its
+metadata carries the user's 32-byte `header_key` and section keys,
+even for thin objects. Readers that predate the `xts` area kind will
+refuse objects that use it. `Reader::set_decrypted(true)` exposes these
+headers and sections as stored. The default view restores the dump
+byte for byte. Opaque areas are unchanged in both views.
 
 ## Scope
 

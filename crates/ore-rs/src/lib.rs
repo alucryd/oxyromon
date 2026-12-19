@@ -88,6 +88,7 @@ mod store;
 #[cfg(feature = "write")]
 #[path = "switch/lib.rs"]
 mod switch;
+mod switch_tree;
 mod vag;
 mod video;
 // The PS Vita game card specifics, shared with psv-rs: `src/vita` is a copy
@@ -98,6 +99,7 @@ mod vita;
 // A PS Vita game's files' encryption, which the reader puts back
 mod vita_pfs;
 mod vita_tree;
+mod xts;
 // The Wii U disc specifics, shared with wux-rs: `src/wiiu` is a copy of the
 // wiiu crate's source, GPL-3.0-or-later, which only writing needs
 #[allow(dead_code, unused_imports)]

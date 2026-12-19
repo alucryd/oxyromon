@@ -117,7 +117,7 @@ fn switch_tree_survives_attachment_and_detachment() {
     let main: Vec<u8> = (0..10000).map(|i| i as u8).collect();
     let program = switch::program_nsp(
         &[("a", b"xyz"), ("main", &main)],
-        &[("sound", b"words"), ("empty", b"")],
+        &[("audio/en/sound", b"words"), ("empty", b"")],
     );
     let mut opaque = encode(root, "opaque.nsp", &program.img, &Options::default());
     assert!(opaque.tree().unwrap().is_empty());
@@ -126,10 +126,14 @@ fn switch_tree_survives_attachment_and_detachment() {
         ..Default::default()
     };
     let mut reader = encode(root, "game.nsp", &program.img, &options);
+    assert_eq!(
+        reader.switch_tree().unwrap(),
+        reader.indexed_tree().unwrap().unwrap()
+    );
     let expected = BTreeMap::from([
         ("exefs/a", b"xyz".to_vec()),
         ("exefs/main", main),
-        ("romfs/sound", b"words".to_vec()),
+        ("romfs/audio/en/sound", b"words".to_vec()),
         ("romfs/empty", vec![]),
     ])
     .into_iter()
@@ -144,6 +148,10 @@ fn switch_tree_survives_attachment_and_detachment() {
     ore_rs::detach(&thin, &standalone, &options, &mut |_| {}).unwrap();
     for path in [thin, standalone] {
         let mut reader = Reader::open(&path).unwrap();
+        assert_eq!(
+            reader.switch_tree().unwrap(),
+            reader.indexed_tree().unwrap().unwrap()
+        );
         assert_eq!(files(&mut reader), expected);
         let mut back = vec![0; program.img.len()];
         reader.read_at(0, &mut back).unwrap();
@@ -166,7 +174,7 @@ fn list_one_hundred_thousand_files() {
         switch_keys: Some(SwitchKeys::parse(switch::KEYS, false).unwrap().into()),
         ..Default::default()
     };
-    let reader = encode(dir.path(), "many.nsp", &program.img, &options);
+    let mut reader = encode(dir.path(), "many.nsp", &program.img, &options);
     let bytes = std::fs::read(dir.path().join("many.ore")).unwrap();
     let get = |i| u64::from_be_bytes(bytes[i..i + 8].try_into().unwrap()) as usize;
     let start = get(48) + get(56);
@@ -175,6 +183,7 @@ fn list_one_hundred_thousand_files() {
     let entries = reader.indexed_tree().unwrap().unwrap();
     let elapsed = now.elapsed();
     assert_eq!(entries.len(), 100_004);
+    assert_eq!(reader.switch_tree().unwrap(), entries);
     eprintln!(
         "{} entries, {} plain bytes, {} stored bytes, {elapsed:?} to list",
         entries.len(),
@@ -193,8 +202,9 @@ fn unsafe_names_drop_only_the_index() {
     for name in ["..", "bad/path", "other\\folder", "main"] {
         let program =
             switch::program_nsp(&[("main", b"first"), (name, b"second")], &[("a", b"data")]);
-        let reader = encode(dir.path(), "unsafe.nsp", &program.img, &options);
+        let mut reader = encode(dir.path(), "unsafe.nsp", &program.img, &options);
         assert!(!reader.has_file_index(), "{name}");
+        assert!(reader.switch_tree().is_err());
     }
 }
 
@@ -211,15 +221,21 @@ fn two_ncas_keep_separate_paths_for_the_same_name() {
         let strings = u32::from_le_bytes(img[8..12].try_into().unwrap()) as usize;
         0x10 + 0x18 + strings
     };
-    let card = switch::xci(
-        &[
-            ("a.nca", &a.img[nca(&a.img)..]),
-            ("b.nca", &b.img[nca(&b.img)..]),
-        ],
-        false,
-    );
-    let mut reader = encode(dir.path(), "merged.xci", &card, &options);
-    let tree = files(&mut reader);
-    assert_eq!(tree["a.nca/exefs/main"], b"first");
-    assert_eq!(tree["b.nca/exefs/main"], b"second");
+    for key_area in [true, false] {
+        let card = switch::xci(
+            &[
+                ("a.nca", &a.img[nca(&a.img)..]),
+                ("b.nca", &b.img[nca(&b.img)..]),
+            ],
+            key_area,
+        );
+        let mut reader = encode(dir.path(), "merged.xci", &card, &options);
+        assert_eq!(
+            reader.switch_tree().unwrap(),
+            reader.indexed_tree().unwrap().unwrap()
+        );
+        let tree = files(&mut reader);
+        assert_eq!(tree["a.nca/exefs/main"], b"first");
+        assert_eq!(tree["b.nca/exefs/main"], b"second");
+    }
 }

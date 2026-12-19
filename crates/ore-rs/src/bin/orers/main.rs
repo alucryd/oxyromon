@@ -20,7 +20,8 @@ fn cli() -> Command {
              orers ships none. A Wii U NUS folder's contents are decrypted with its ticket, and kept as they\n\
              are without one; its ticket is written back beside them. A PS3 disc is decrypted with its\n\
              disc key, as a .dkey holds it, and kept as it is without. A Switch XCI's or NSP's NCAs are\n\
-             decrypted with the Switch keys, and kept as they are without.\n\n\
+             decrypted with the Switch keys and kept as they are without. Keep the ORE private. It can hold\n\
+             the console-wide header key and title keys, even when thin.\n\n\
              A CD is given as its cue sheet, its tracks a file each; an SBI of the cue sheet's name beside it\n\
              is kept, and written back beside the cue sheet with the tracks.\n\n\
              A thin ORE finds its store as the nearest .ore-store up from its folder: keep the store in the\n\

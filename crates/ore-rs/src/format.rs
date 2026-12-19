@@ -483,7 +483,7 @@ pub struct Area {
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub sectors: Option<Vec<u8>>,
     /// A Wii partition's title key, a PS3 region's disc key, or a PS Vita
-    /// game's data key.
+    /// game's data key, or a Switch NCA's 32-byte header key.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub title_key: Option<Vec<u8>>,
     /// A partition's hash blocks recomputing does not give back.
@@ -562,8 +562,10 @@ pub enum AreaKind {
     Ps3,
     /// A region stored decrypted and encrypted back on read, one
     /// AES-128-CTR stream: the counter at offset *o* the area's `iv` plus
-    /// *o*/16, and the key its `keyreq` names, never carried.
+    /// *o*/16, and a carried or named key.
     Ctr,
+    /// A Switch NCA header, encrypted in six AES-XTS sectors.
+    Xts,
     /// A PS Vita game's file, stored decrypted: each 32 KiB sector
     /// AES-128-CBC under its `title_key`, the game's data key, IV the
     /// sector's offset in the file XORed with its `iv`, the file's mask.
@@ -764,6 +766,7 @@ mod canonical {
                     AreaKind::Repeat,
                     AreaKind::Ps3,
                     AreaKind::Ctr,
+                    AreaKind::Xts,
                     AreaKind::VitaPfs,
                     AreaKind::Sha256Blocks,
                 ]
