@@ -34,7 +34,7 @@ oxyromon import-patches Translation.toml
 
 This moves the recipe and the files in its folder into the collection.
 For a web upload, put `Translation.toml` and `Translation/` at the root of one ZIP, select the base ROM in **Import patch** and upload the ZIP.
-The command also accepts this ZIP and leaves it in place. The uncompressed total is limited to 4 GiB.
+The command also accepts this ZIP and leaves it in place. The uncompressed total is limited to 4 GiB, and its entries to 65,536.
 
 The files follow the recipe when the base ROM is sorted or renamed, and are purged with the recipe.
 Numbered recipes have separate folders, for example `Game.toml1.files/` beside `Game.toml1`.

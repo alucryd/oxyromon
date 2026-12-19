@@ -97,15 +97,28 @@ fn inspect(root: &Path) -> Result<Vec<PathBuf>> {
 /// What a recipe ZIP may extract to, in all.
 const MAX_UNPACKED: u64 = 4 << 30;
 
+/// The entries a recipe ZIP may hold: each becomes a file and a database
+/// row, which a byte cap alone does not bound.
+const MAX_ENTRIES: usize = 65_536;
+
 /// Extract into a fresh private directory. Never restore links, permissions
 /// or paths outside the single recipe and its folder.
 pub fn unpack(archive: &Path, directory: &Path) -> Result<PathBuf> {
-    unpack_within(archive, directory, MAX_UNPACKED)
+    unpack_within(archive, directory, MAX_UNPACKED, MAX_ENTRIES)
 }
 
-/// [`unpack`], extracting at most `limit` bytes.
-pub(crate) fn unpack_within(archive: &Path, directory: &Path, limit: u64) -> Result<PathBuf> {
+/// [`unpack`], extracting at most `limit` bytes from at most `max_entries`
+/// entries.
+pub(crate) fn unpack_within(
+    archive: &Path,
+    directory: &Path,
+    limit: u64,
+    max_entries: usize,
+) -> Result<PathBuf> {
     let mut zip = zip::ZipArchive::new(File::open(archive)?)?;
+    if zip.len() > max_entries {
+        bail!("Recipe ZIP holds more than {max_entries} entries");
+    }
     let mut recipe = None;
     let mut entries = Vec::new();
     for i in 0..zip.len() {
@@ -146,6 +159,65 @@ pub(crate) fn unpack_within(archive: &Path, directory: &Path, limit: u64) -> Res
             .context("Recipe ZIP exceeds 4 GiB")?;
     }
     Ok(directory.join(recipe))
+}
+
+/// [`validate`] for a destination: refuse links at every level, and what
+/// lies at `target`, or where a folder it needs goes, unless the import
+/// removes it: `from` itself, moved in place, or files of the recipe's
+/// `previous` payload, a whole folder of them included.
+fn clear(root: &Path, target: &Path, from: &Path, previous: &BTreeMap<PathBuf, i64>) -> Result<()> {
+    for dir in target
+        .ancestors()
+        .skip(1)
+        .take_while(|dir| dir.starts_with(root))
+    {
+        let metadata = match fs::symlink_metadata(dir) {
+            Ok(metadata) => metadata,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if metadata.is_symlink() {
+            bail!("Link in recipe payload: {}", dir.display());
+        }
+        if !metadata.is_dir() && (dir == root || !previous.contains_key(dir)) {
+            bail!("Not a payload directory: {}", dir.display());
+        }
+    }
+    let metadata = match fs::symlink_metadata(target) {
+        Ok(metadata) => metadata,
+        // nothing there, or a managed file where its folder goes
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if metadata.is_file() && (target == from || previous.contains_key(target)) {
+        return Ok(());
+    }
+    if metadata.is_dir() {
+        for entry in walkdir::WalkDir::new(target) {
+            let entry = entry?;
+            if !entry.file_type().is_dir()
+                && !(entry.file_type().is_file() && previous.contains_key(entry.path()))
+            {
+                bail!("{} already exists", target.display());
+            }
+        }
+        return Ok(());
+    }
+    bail!("{} already exists", target.display())
 }
 
 #[derive(Default)]
@@ -190,15 +262,9 @@ impl Import {
         check_references(recipe)?;
         if let Some(source) = &recipe.payload {
             for relative in inspect(source)? {
-                validate(&root, &relative)?;
                 let target = root.join(&relative);
                 let from = source.join(&relative);
-                if target.try_exists()?
-                    && (!target.is_file()
-                        || (target != from && !plan.previous.contains_key(&target)))
-                {
-                    bail!("{} already exists", target.display());
-                }
+                clear(&root, &target, &from, &plan.previous)?;
                 for dir in from
                     .ancestors()
                     .skip(1)
@@ -219,12 +285,44 @@ impl Import {
         parent: i64,
         system: i64,
     ) -> Result<()> {
-        let mut stale = Vec::new();
+        let mut stale = BTreeSet::new();
         for (path, id) in self.previous {
             if !self.moves.contains_key(&path) && path.is_file() {
-                stale.push(path);
+                stale.insert(path);
             }
             delete_romfile_by_id(connection, id).await;
+        }
+        // a stale file where a move's folder goes, or beneath where a move
+        // goes, is removed first, so the move finds its way clear
+        let mut blocking = BTreeSet::new();
+        for target in self.moves.keys() {
+            blocking.extend(
+                target
+                    .ancestors()
+                    .skip(1)
+                    .filter(|dir| stale.contains(*dir))
+                    .map(Path::to_path_buf),
+            );
+        }
+        blocking.extend(
+            stale
+                .iter()
+                .filter(|path| {
+                    path.ancestors()
+                        .skip(1)
+                        .any(|dir| self.moves.contains_key(dir))
+                })
+                .cloned(),
+        );
+        if !blocking.is_empty() {
+            let kept = get_kept_directories(connection).await?;
+            for path in &blocking {
+                stale.remove(path);
+                remove_file(bar, path, true).await?;
+                if let Some(directory) = path.parent() {
+                    remove_empty_directories(directory, &kept).await?;
+                }
+            }
         }
         for (target, source) in self.moves {
             rename_file(bar, &source, &target, true).await?;

@@ -294,56 +294,80 @@ async fn render(
     Ok(())
 }
 
+/// Check the payload recipes of the selected `roms`, each rebuilt and its
+/// output checked against its pin: a recipe that fails is reported and the
+/// others still checked. Returns how many failed.
 pub async fn check_payloads(
     connection: &mut SqliteConnection,
     bar: &ProgressBar,
     system: &System,
     roms: &[Rom],
-) -> Result<()> {
-    let patches = find_patch_romfiles_by_system_id(connection, system.id).await;
-    for patch in &patches {
-        if patch.romfile_type == RomfileType::Patch as i64 || !is_recipe(Path::new(&patch.path)) {
-            continue;
-        }
-        let path = patch.as_common(connection).await?.path;
-        let mut recipe = open_recipe(&path)?;
-        if !roms.iter().any(|rom| {
-            rom.sha1
-                .as_deref()
-                .is_some_and(|sha1| sha1.eq_ignore_ascii_case(&recipe.inputs[0].sha1))
-        }) {
-            continue;
-        }
-        payload::use_stored(&mut recipe, &path)?;
-        let children = patches
-            .iter()
-            .filter(|file| file.parent_id == Some(patch.id));
-        let mut has_files = false;
-        let root = payload::folder(&path);
-        for child in children {
-            has_files = true;
-            let file = child.as_common(connection).await?;
-            payload::validate(&root, file.path.strip_prefix(&root)?)?;
-            if !file.path.is_file() || file.path.metadata()?.len() != child.size as u64 {
-                bail!("Missing or changed payload file: {}", file.path.display());
-            }
-        }
-        if !has_files {
-            continue;
-        }
-        let inputs = find_inputs(connection, &recipe).await?;
-        let tmp = create_tmp_directory(connection).await?;
-        render(
-            connection,
-            bar,
-            &recipe,
-            &inputs,
-            tmp.path(),
-            &tmp.path().join("check"),
-        )
-        .await?;
+) -> Result<usize> {
+    // the selected ROMs' recipes, by their links, so that no other recipe
+    // is opened
+    let mut selected = std::collections::HashSet::new();
+    for rom in roms {
+        selected.extend(
+            find_patches_by_rom_id(connection, rom.id)
+                .await
+                .into_iter()
+                .map(|link| link.romfile_id),
+        );
     }
-    Ok(())
+    let patches = find_patch_romfiles_by_system_id(connection, system.id).await;
+    let mut failed = 0;
+    for patch in &patches {
+        if patch.romfile_type == RomfileType::Patch as i64
+            || !selected.contains(&patch.id)
+            || !is_recipe(Path::new(&patch.path))
+        {
+            continue;
+        }
+        if let Err(error) = check_payload(connection, bar, patch, &patches).await {
+            failed += 1;
+            print_error(bar, &format!("{error:#}"));
+        }
+    }
+    Ok(failed)
+}
+
+/// Check the recipe `patch`, its payload files among `patches`.
+async fn check_payload(
+    connection: &mut SqliteConnection,
+    bar: &ProgressBar,
+    patch: &Romfile,
+    patches: &[Romfile],
+) -> Result<()> {
+    let path = patch.as_common(connection).await?.path;
+    let mut recipe = open_recipe(&path)?;
+    payload::use_stored(&mut recipe, &path)?;
+    let root = payload::folder(&path);
+    let mut has_files = false;
+    for child in patches
+        .iter()
+        .filter(|file| file.parent_id == Some(patch.id))
+    {
+        has_files = true;
+        let file = child.as_common(connection).await?;
+        payload::validate(&root, file.path.strip_prefix(&root)?)?;
+        if !file.path.is_file() || file.path.metadata()?.len() != child.size as u64 {
+            bail!("Missing or changed payload file: {}", file.path.display());
+        }
+    }
+    if !has_files {
+        return Ok(());
+    }
+    let inputs = find_inputs(connection, &recipe).await?;
+    let tmp = create_tmp_directory(connection).await?;
+    render(
+        connection,
+        bar,
+        &recipe,
+        &inputs,
+        tmp.path(),
+        &tmp.path().join("check"),
+    )
+    .await
 }
 
 /// Builds `recipe` from `inputs` and imports it into `system` as `output`.

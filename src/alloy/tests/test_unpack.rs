@@ -25,15 +25,20 @@ fn test() {
     archive(&path, false);
     // up to the limit, every byte extracted
     let out = dir.path().join("exact");
-    let recipe = payload::unpack_within(&path, &out, total).unwrap();
+    let recipe = payload::unpack_within(&path, &out, total, 2).unwrap();
     assert_eq!(recipe, out.join("Undub.toml"));
     assert_eq!(
         std::fs::read(out.join("Undub/voice.bin")).unwrap(),
         [2; 900]
     );
     // a byte past it, refused rather than cut short
-    let error = payload::unpack_within(&path, &dir.path().join("over"), total - 1).unwrap_err();
+    let error = payload::unpack_within(&path, &dir.path().join("over"), total - 1, 2).unwrap_err();
     assert!(error.to_string().contains("exceeds"), "{error}");
+    // an entry more than allowed, refused before any is extracted
+    let out = dir.path().join("many");
+    let error = payload::unpack_within(&path, &out, total, 1).unwrap_err();
+    assert!(error.to_string().contains("entries"), "{error}");
+    assert!(!out.exists());
 }
 
 #[test]
