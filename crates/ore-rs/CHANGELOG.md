@@ -2,6 +2,7 @@
 
 ## Changes
 
+- Documented the metadata cost of Vita PFS files and Switch CTR sections. The shared-key benchmark found enough headroom to keep the current ORE encoding (#523)
 - The DS, 3DS, Vita and Switch writers restart chunking at exact file extent boundaries inside an area. Files keep the same records when moved, even across read windows. The writer bounds the offset list independently of the metadata budget. Existing readers and stores work unchanged (#521)
 - `recount` takes a `progress: &mut dyn FnMut(u64)`, called once for every ORE whose header it reads beneath the store's parent, the unreadable ones included: what it adds up to is only known at the last, so a caller showing the walk counts it up without a length, where it was silent
 - `index_stamp` tells which version of a store's index is on disk, by its length, mtime and inode, without reading it, so a caller can keep what it derived from an index, an ORE's sizes above all, until the index changes
