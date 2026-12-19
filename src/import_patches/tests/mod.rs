@@ -6,6 +6,13 @@ mod test_alloy;
 mod test_alloy_changed;
 mod test_alloy_missing_input;
 mod test_alloy_payload;
+mod test_alloy_payload_check;
+mod test_alloy_payload_invalid;
+mod test_alloy_payload_numbered;
+mod test_alloy_payload_replace;
+mod test_alloy_payload_reshape;
+mod test_alloy_payload_sort;
+mod test_alloy_payload_zip;
 mod test_alloy_rebuilt;
 mod test_alloy_unknown_builder;
 mod test_alloy_unpinned;
@@ -23,7 +30,7 @@ mod test_non_utf8_patch_name;
 mod test_records_system;
 mod test_xdelta;
 
-pub use crate::alloy::tests::{alloy_env, recipe, sha1_hex, write_recipe};
+pub use crate::alloy::tests::{alloy_env, bundle, payload_recipe, recipe, sha1_hex, write_recipe};
 
 /// Where the alloy's output file is, or would be: its ROM's file's path.
 pub async fn built_path(env: &mut crate::test_support::TestEnv) -> Option<std::path::PathBuf> {
@@ -54,4 +61,12 @@ fn check_deltas(
         assert_eq!(delta.romfile_type, RomfileType::Patch as i64);
         assert!(env.rom_directory.join(&delta.path).is_file());
     }
+}
+
+fn write_payload(path: &Path) -> PathBuf {
+    let root = path.with_extension("");
+    std::fs::create_dir_all(root.join("sound")).unwrap();
+    let file = root.join("sound/voice.bin");
+    std::fs::write(&file, [2; 900]).unwrap();
+    file
 }

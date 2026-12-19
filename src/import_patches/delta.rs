@@ -167,7 +167,11 @@ pub(super) async fn refresh(
     // the replacement cannot be decoded.
     if let Some(index) = replaced {
         for patch in patches.iter().filter(|p| p.index >= index) {
-            if let Some(file) = companion(connection, patch).await {
+            // Recipe children are payload files, never derived deltas.
+            let parent = find_romfile_by_id(connection, patch.romfile_id).await;
+            if !is_recipe(Path::new(&parent.path))
+                && let Some(file) = companion(connection, patch).await
+            {
                 let old = file.as_common(connection).await?;
                 if old.path.try_exists()? {
                     old.delete(bar, true).await?;

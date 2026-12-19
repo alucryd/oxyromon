@@ -21,7 +21,25 @@ Importing the recipe again after its game's file is gone builds it again. Anothe
 
 - **A pinned output.** The recipe's `[output]` gives the SHA-1 and size of what it builds, as the `alloyrs` CLI prints them. Builders are versioned and a recipe names its version, so the same inputs always give the same bytes.
 - **A builder it has.** 3DS cards have `ctr` 1, which needs decrypted cards, as No-Intro's decrypted DAT lists them, and DS cards have `ntr` 1.
-- **No files of its own.** A recipe that carries files, in a folder of its name beside it, is refused for now.
+
+## Recipes with files
+
+Put the files used by `add`, `replace`, `delta` and `image` in a folder beside the recipe.
+For example, `file = "sound/voice.bin"` in `Translation.toml` reads `Translation/sound/voice.bin`.
+Use relative paths with forward slashes. Keep links and unrelated files out of the folder.
+
+```sh
+oxyromon import-patches Translation.toml
+```
+
+This moves the recipe and the files in its folder into the collection.
+For a web upload, put `Translation.toml` and `Translation/` at the root of one ZIP, select the base ROM in **Import patch** and upload the ZIP.
+The command also accepts this ZIP and leaves it in place. The uncompressed total is limited to 4 GiB, and its entries to 65,536.
+
+The files follow the recipe when the base ROM is sorted or renamed, and are purged with the recipe.
+Numbered recipes have separate folders, for example `Game.toml1.files/` beside `Game.toml1`.
+Reimporting identical TOML uses the stored files. Use `--force` to replace them.
+When checking the base ROM, `check-roms` rebuilds the recipe in the temporary directory and compares the result with its pinned output. This needs the recipe’s inputs and space for the rebuilt game.
 
 ## 3DS files
 
@@ -38,11 +56,11 @@ from = 1
 The builder preserves the base card's code compression flag and copies the executable byte for byte.
 Choose a replacement with the same compression as the base.
 ExeFS has no subfolders and holds up to ten files with names of one to eight printable ASCII bytes.
-The standalone [alloyrs CLI](https://github.com/alucryd/oxyromon/tree/develop/crates/alloy-rs) can also `replace` or `add` files from a recipe's payload.
+Use `replace` or `add` to supply files from the recipe's payload.
 
 ## Patching an image or file with alloyrs
 
-Use the standalone `alloyrs` command for recipes that carry FLUX deltas (`.flux`).
+Use the standalone [alloyrs CLI](https://github.com/alucryd/oxyromon/tree/develop/crates/alloy-rs) to make FLUX deltas (`.flux`).
 For a recipe named `Translation.toml`, convert a BPS, IPS or xdelta3 patch
 into the adjacent `Translation/` folder. Give `-s` the exact file the patch
 was made for.

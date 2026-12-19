@@ -1,3 +1,4 @@
+use super::alloy::{is_recipe, payload};
 use super::common::*;
 use super::config::*;
 use super::database::*;
@@ -1198,18 +1199,43 @@ async fn sort_game<'a>(
                     .to_str()
                     .unwrap();
                 let new_patch_romfile_path = new_romfile_path.with_extension(patch_extension);
-                romfile_moves.push((patch_romfile, new_patch_romfile_path));
-                // a delta deleted by hand is left behind: importing its
-                // patch again stores it beside the patch's new place
-                for delta in find_romfiles_by_parent_id(connection, patch.romfile_id).await {
-                    if delta.romfile_type == RomfileType::Patch as i64
-                        && let Some(file) = romfiles_by_id.get(&delta.id)
-                        && let Some(ext) = Path::new(&file.path).extension()
-                        && file.as_common(connection).await?.path.is_file()
-                    {
-                        romfile_moves.push((file, new_romfile_path.with_extension(ext)));
+                let patch_path = patch_romfile.as_common(connection).await?.path;
+                for child in find_romfiles_by_parent_id(connection, patch.romfile_id).await {
+                    if child.romfile_type != RomfileType::Patch as i64 {
+                        continue;
                     }
+                    let Some(file) = romfiles_by_id.get(&child.id) else {
+                        continue;
+                    };
+                    let source = file.as_common(connection).await?.path;
+                    let target = if is_recipe(&patch_path) {
+                        let root = payload::folder(&new_patch_romfile_path);
+                        let old_root = payload::folder(&patch_path);
+                        let relative = source.strip_prefix(&old_root)?;
+                        payload::validate(&old_root, relative)?;
+                        payload::validate(&root, relative)?;
+                        let target = root.join(relative);
+                        if !source.is_file() || target.try_exists()? {
+                            bail!(
+                                "Cannot move recipe payload {} to {}",
+                                source.display(),
+                                target.display()
+                            );
+                        }
+                        target
+                    } else {
+                        // A delta deleted by hand can be regenerated later.
+                        let Some(ext) = source.extension() else {
+                            continue;
+                        };
+                        if !source.is_file() {
+                            continue;
+                        }
+                        new_romfile_path.with_extension(ext)
+                    };
+                    romfile_moves.push((file, target));
                 }
+                romfile_moves.push((patch_romfile, new_patch_romfile_path));
             }
             romfile_moves.push((romfile, new_romfile_path));
         }

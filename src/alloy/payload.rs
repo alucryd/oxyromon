@@ -1,0 +1,362 @@
+//! An alloy's files are patch children, like FLUX companions. Their paths
+//! relative to the payload folder survive a rename of the base ROM.
+use super::*;
+use alloy::Op;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Read;
+
+pub fn folder(recipe: &Path) -> PathBuf {
+    // All a ROM's patches have the same stem. Reserve the plain stem for
+    // the first and give each numbered recipe its own folder.
+    if recipe
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(TOML_EXTENSION))
+    {
+        recipe.with_extension("")
+    } else {
+        recipe.with_added_extension("files")
+    }
+}
+
+fn files(recipe: &Recipe) -> BTreeSet<&str> {
+    let mut names = BTreeSet::new();
+    for op in &recipe.ops {
+        match op {
+            Op::Add { file, .. }
+            | Op::Replace { file, .. }
+            | Op::Delta { file, .. }
+            | Op::Image { file } => {
+                names.insert(file.as_str());
+            }
+            Op::Take { .. } | Op::Delete { .. } => {}
+        }
+    }
+    names
+}
+
+/// The parser checks relative paths. Refuse links at every level, including
+/// the root, before moving anything (a relative link could change meaning).
+pub fn validate(root: &Path, relative: &Path) -> Result<()> {
+    let target = root.join(relative);
+    for path in target.ancestors().take_while(|path| path.starts_with(root)) {
+        if path.is_symlink() {
+            bail!("Link in recipe payload: {}", path.display());
+        }
+        if path != target && path.try_exists()? && !path.is_dir() {
+            bail!("Not a payload directory: {}", path.display());
+        }
+    }
+    Ok(())
+}
+
+/// A stored recipe may have a numbered folder. Never pick up the first
+/// recipe's files just because both recipes have the same stem.
+pub fn use_stored(recipe: &mut Recipe, path: &Path) -> Result<()> {
+    let root = folder(path);
+    recipe.payload = root.is_dir().then_some(root);
+    check_references(recipe)
+}
+
+fn check_references(recipe: &Recipe) -> Result<()> {
+    let sources = alloy::Sources {
+        inputs: vec![],
+        payload: recipe.payload.clone(),
+    };
+    for name in files(recipe) {
+        let root = recipe
+            .payload
+            .as_ref()
+            .context("Missing recipe payload folder")?;
+        validate(root, Path::new(name))?;
+        if !root.join(name).is_file() {
+            bail!("Missing recipe payload file \"{name}\"");
+        }
+        sources.payload_len(name)?;
+    }
+    Ok(())
+}
+
+fn inspect(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    for entry in walkdir::WalkDir::new(root).follow_root_links(false) {
+        let entry = entry?;
+        if entry.file_type().is_dir() {
+            continue;
+        }
+        if !entry.file_type().is_file() {
+            bail!("Not a regular payload file: {}", entry.path().display());
+        }
+        let relative = entry.path().strip_prefix(root)?;
+        relative.to_str().context("Non-UTF-8 payload path")?;
+        paths.push(relative.to_owned());
+    }
+    Ok(paths)
+}
+
+/// What a recipe ZIP may extract to, in all.
+const MAX_UNPACKED: u64 = 4 << 30;
+
+/// The entries a recipe ZIP may hold: each becomes a file and a database
+/// row, which a byte cap alone does not bound.
+const MAX_ENTRIES: usize = 65_536;
+
+/// Extract into a fresh private directory. Never restore links, permissions
+/// or paths outside the single recipe and its folder.
+pub fn unpack(archive: &Path, directory: &Path) -> Result<PathBuf> {
+    unpack_within(archive, directory, MAX_UNPACKED, MAX_ENTRIES)
+}
+
+/// [`unpack`], extracting at most `limit` bytes from at most `max_entries`
+/// entries.
+pub(crate) fn unpack_within(
+    archive: &Path,
+    directory: &Path,
+    limit: u64,
+    max_entries: usize,
+) -> Result<PathBuf> {
+    let mut zip = zip::ZipArchive::new(File::open(archive)?)?;
+    if zip.len() > max_entries {
+        bail!("Recipe ZIP holds more than {max_entries} entries");
+    }
+    let mut recipe = None;
+    let mut entries = Vec::new();
+    for i in 0..zip.len() {
+        let entry = zip.by_index(i)?;
+        let name = entry.name()?;
+        if entry.is_symlink() || name.contains(['\\', ':']) || name.split('/').any(|p| p == "..") {
+            bail!("Unsafe recipe ZIP entry: {name}");
+        }
+        let path = entry.enclosed_name().context("Unsafe recipe ZIP path")?;
+        if entry.is_file()
+            && path.parent() == Some(Path::new(""))
+            && crate::wux::has_extension(&path, TOML_EXTENSION)
+        {
+            if recipe.is_some() {
+                bail!("Multiple recipes in ZIP");
+            }
+            recipe = Some(path.clone());
+        }
+        entries.push(path);
+    }
+    let recipe = recipe.context("Expected a recipe at the root of the ZIP")?;
+    let root = recipe.with_extension("");
+    let mut remaining = limit;
+    for (i, path) in entries.into_iter().enumerate() {
+        if path != recipe && !path.starts_with(&root) {
+            bail!("Unexpected recipe ZIP entry: {}", path.display());
+        }
+        let entry = zip.by_index(i)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let target = directory.join(path);
+        fs::create_dir_all(target.parent().context("Missing ZIP parent")?)?;
+        let mut output = File::create_new(target)?;
+        let written = std::io::copy(&mut entry.take(remaining + 1), &mut output)?;
+        remaining = remaining
+            .checked_sub(written)
+            .context("Recipe ZIP exceeds 4 GiB")?;
+    }
+    Ok(directory.join(recipe))
+}
+
+/// [`validate`] for a destination: refuse links at every level, and what
+/// lies at `target`, or where a folder it needs goes, unless the import
+/// removes it: `from` itself, moved in place, or files of the recipe's
+/// `previous` payload, a whole folder of them included.
+fn clear(root: &Path, target: &Path, from: &Path, previous: &BTreeMap<PathBuf, i64>) -> Result<()> {
+    for dir in target
+        .ancestors()
+        .skip(1)
+        .take_while(|dir| dir.starts_with(root))
+    {
+        let metadata = match fs::symlink_metadata(dir) {
+            Ok(metadata) => metadata,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if metadata.is_symlink() {
+            bail!("Link in recipe payload: {}", dir.display());
+        }
+        if !metadata.is_dir() && (dir == root || !previous.contains_key(dir)) {
+            bail!("Not a payload directory: {}", dir.display());
+        }
+    }
+    let metadata = match fs::symlink_metadata(target) {
+        Ok(metadata) => metadata,
+        // nothing there, or a managed file where its folder goes
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if metadata.is_file() && (target == from || previous.contains_key(target)) {
+        return Ok(());
+    }
+    if metadata.is_dir() {
+        for entry in walkdir::WalkDir::new(target) {
+            let entry = entry?;
+            if !entry.file_type().is_dir()
+                && !(entry.file_type().is_file() && previous.contains_key(entry.path()))
+            {
+                bail!("{} already exists", target.display());
+            }
+        }
+        return Ok(());
+    }
+    bail!("{} already exists", target.display())
+}
+
+#[derive(Default)]
+pub struct Import {
+    // Key both by destination to distinguish replacements from stale files.
+    moves: BTreeMap<PathBuf, PathBuf>,
+    previous: BTreeMap<PathBuf, i64>,
+    source_directories: BTreeSet<PathBuf>,
+}
+
+impl Import {
+    /// Check the entire folder and all destinations before moving the TOML.
+    pub async fn prepare(
+        connection: &mut SqliteConnection,
+        recipe: Option<&Recipe>,
+        destination: &Path,
+        existing: Option<(&crate::model::Patch, &CommonRomfile)>,
+    ) -> Result<Self> {
+        let mut plan = Self::default();
+        if destination.try_exists()? && existing.is_none_or(|(_, old)| old.path != destination) {
+            bail!("{} already exists", destination.display());
+        }
+        if let Some((patch, old)) = existing
+            && (recipe.is_some() || is_recipe(&old.path))
+        {
+            for child in find_romfiles_by_parent_id(connection, patch.romfile_id).await {
+                if child.romfile_type != RomfileType::Patch as i64 {
+                    continue;
+                }
+                let file = child.as_common(connection).await?;
+                if is_recipe(&old.path) {
+                    let root = folder(&old.path);
+                    validate(&root, file.path.strip_prefix(&root)?)?;
+                }
+                plan.previous.insert(file.path, child.id);
+            }
+        }
+        let Some(recipe) = recipe else {
+            return Ok(plan);
+        };
+        let root = folder(destination);
+        check_references(recipe)?;
+        if let Some(source) = &recipe.payload {
+            for relative in inspect(source)? {
+                let target = root.join(&relative);
+                let from = source.join(&relative);
+                clear(&root, &target, &from, &plan.previous)?;
+                for dir in from
+                    .ancestors()
+                    .skip(1)
+                    .take_while(|dir| dir.starts_with(source))
+                {
+                    plan.source_directories.insert(dir.to_owned());
+                }
+                plan.moves.insert(target, from);
+            }
+        }
+        Ok(plan)
+    }
+
+    pub async fn store(
+        self,
+        connection: &mut SqliteConnection,
+        bar: &ProgressBar,
+        parent: i64,
+        system: i64,
+    ) -> Result<()> {
+        let mut stale = BTreeSet::new();
+        for (path, id) in self.previous {
+            if !self.moves.contains_key(&path) && path.is_file() {
+                stale.insert(path);
+            }
+            delete_romfile_by_id(connection, id).await;
+        }
+        // a stale file where a move's folder goes, or beneath where a move
+        // goes, is removed first, so the move finds its way clear
+        let mut blocking = BTreeSet::new();
+        for target in self.moves.keys() {
+            blocking.extend(
+                target
+                    .ancestors()
+                    .skip(1)
+                    .filter(|dir| stale.contains(*dir))
+                    .map(Path::to_path_buf),
+            );
+        }
+        blocking.extend(
+            stale
+                .iter()
+                .filter(|path| {
+                    path.ancestors()
+                        .skip(1)
+                        .any(|dir| self.moves.contains_key(dir))
+                })
+                .cloned(),
+        );
+        if !blocking.is_empty() {
+            let kept = get_kept_directories(connection).await?;
+            for path in &blocking {
+                stale.remove(path);
+                remove_file(bar, path, true).await?;
+                if let Some(directory) = path.parent() {
+                    remove_empty_directories(directory, &kept).await?;
+                }
+            }
+        }
+        for (target, source) in self.moves {
+            // a folder where the file goes held only managed files, now
+            // gone, and folders: those left empty go too, deepest first,
+            // and one that is not, filled meanwhile, fails the import
+            if target.is_dir() {
+                for entry in walkdir::WalkDir::new(&target).contents_first(true) {
+                    let entry = entry?;
+                    if entry.file_type().is_dir() {
+                        fs::remove_dir(entry.path()).with_context(|| {
+                            format!("Failed to delete \"{}\"", entry.path().display())
+                        })?;
+                    }
+                }
+            }
+            rename_file(bar, &source, &target, true).await?;
+            let id = CommonRomfile::from_path(&target)?
+                .create(connection, bar, RomfileType::Patch, Some(system))
+                .await?;
+            update_romfile_parent(connection, id, Some(parent)).await;
+        }
+        if !stale.is_empty() {
+            let kept = get_kept_directories(connection).await?;
+            for path in stale {
+                remove_file(bar, &path, true).await?;
+                if let Some(directory) = path.parent() {
+                    remove_empty_directories(directory, &kept).await?;
+                }
+            }
+        }
+        // Only empty directories beneath the original payload, deepest first.
+        for directory in self.source_directories.into_iter().rev() {
+            let _ = tokio::fs::remove_dir(directory).await;
+        }
+        Ok(())
+    }
+}

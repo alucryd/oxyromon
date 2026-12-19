@@ -122,6 +122,8 @@ async fn check_system(
         &games.iter().map(|game| game.id).collect::<Vec<i64>>(),
     )
     .await;
+    let payloads_failed =
+        crate::alloy::check_payloads(connection, progress_bar, system, &roms).await?;
     let romfiles = find_romfiles_by_ids(
         connection,
         roms.iter()
@@ -316,6 +318,9 @@ async fn check_system(
 
     commit_transaction(transaction).await;
 
+    if payloads_failed > 0 {
+        bail!("{payloads_failed} alloy recipes failed their check");
+    }
     Ok(())
 }
 
