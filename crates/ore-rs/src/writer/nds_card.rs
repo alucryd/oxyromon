@@ -8,16 +8,13 @@
 //! card's ARM9i and ARM7i binaries get theirs too. What lies past the card's
 //! end is cut no further.
 
+use super::ctr_card::le32;
 use super::vita_card::cuts;
 use super::*;
 
 /// What the allocation table may take, past which the files are not cut:
 /// 16 MiB, room for every one of the 65,536 IDs an FNT numbers.
 const MAX_FAT: u64 = 16 << 20;
-
-fn le32(bytes: &[u8], at: usize) -> u64 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()).into()
-}
 
 /// The banner's length by its version, the first two bytes.
 fn banner_len(version: u16) -> u64 {

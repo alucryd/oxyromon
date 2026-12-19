@@ -358,7 +358,9 @@ pub fn program_nsp(exefs: &[(&str, &[u8])], romfs: &[(&str, &[u8])]) -> Program 
                     (0x48, u64le(pfs.len())),
                 ],
             ),
-            // RomFS, HierarchicalIntegrity: a level of hashes, then the RomFS
+            // RomFS, HierarchicalIntegrity: a level of hashes, then the
+            // RomFS; MaxLayers 3 counts the master hash too, as a retail
+            // NCA's 7 are its master hash and 6 levels
             section(
                 romfs_at as u64,
                 romfs_plain,

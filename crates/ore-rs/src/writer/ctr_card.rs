@@ -17,16 +17,16 @@ use super::*;
 const UNIT: u64 = 0x200;
 
 /// What a RomFS's file metadata may take, past which its files are not cut.
-const MAX_META: u64 = 64 << 20;
+pub(super) const MAX_META: u64 = 64 << 20;
 
 /// The bytes of level 3 checked against their hashes at a time.
 const CHECK_WINDOW: u64 = 4 << 20;
 
-fn le32(bytes: &[u8], at: usize) -> u64 {
+pub(super) fn le32(bytes: &[u8], at: usize) -> u64 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()).into()
 }
 
-fn le64(bytes: &[u8], at: usize) -> u64 {
+pub(super) fn le64(bytes: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
 }
 

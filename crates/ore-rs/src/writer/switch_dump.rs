@@ -19,6 +19,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 
+use super::ctr_card::{MAX_META, le32, le64};
 use super::vita_card::cuts;
 use super::*;
 use crate::ps3::pkg::Crypt;
@@ -146,18 +147,6 @@ impl Seek for Member<'_> {
     }
 }
 
-/// What a RomFS's file metadata, or a PFS0's header, may take, past which
-/// its files are not cut.
-const MAX_META: u64 = 64 << 20;
-
-fn le32(bytes: &[u8], at: usize) -> u64 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()).into()
-}
-
-fn le64(bytes: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
-}
-
 /// Where the dump's sections are cut, and their files' extents as
 /// `(offset, length)`, in the dump, on their sections' 16-byte grid.
 #[derive(Default)]
@@ -195,8 +184,8 @@ impl Plain<'_> {
     }
 
     /// A file of `len` bytes at `at`, within the section, both its ends
-    /// moved back to its 16-byte grid: files sharing a block, as a PFS0's
-    /// may, each start an area of their own.
+    /// moved back to its 16-byte grid: files sharing a block each start an
+    /// area of their own, but for one lying within a single block.
     fn extent(&self, at: u64, len: u64, layout: &mut Layout) {
         if let Some(end) = at.checked_add(len).filter(|&end| end <= self.len) {
             let (start, end) = (at / 16 * 16, end / 16 * 16);
@@ -220,7 +209,9 @@ impl Plain<'_> {
                     .map(|k| (le64(fs, 0x30 + 16 * k), le64(fs, 0x38 + 16 * k)))
                     .collect()
             }
-            // HierarchicalIntegrity: IVFC levels of hashes, then the data
+            // HierarchicalIntegrity: IVFC levels of hashes, then the data.
+            // MaxLayers counts the master hash, which the header holds:
+            // a retail NCA's 7 are 6 levels, the 6th the data
             3 => {
                 let count = le32(fs, 0x14) as usize;
                 if fs[8..12] != *b"IVFC" || !(2..=7).contains(&count) {
@@ -368,10 +359,9 @@ fn nca_pieces(
         // is its base game's, patched
         if let Some(i) = (section.crypto_type == 3)
             .then(|| {
-                parsed
-                    .section_tables
-                    .iter()
-                    .position(|table| table.offset == offset && table.end_offset - offset == len)
+                parsed.section_tables.iter().position(|table| {
+                    table.offset == offset && table.end_offset.checked_sub(offset) == Some(len)
+                })
             })
             .flatten()
         {
@@ -726,7 +716,7 @@ mod tests {
                 .find(|piece| piece.start <= start as u64 && (start as u64) < piece.start + 16)
                 .unwrap_or_else(|| panic!("no area at {start:#x}"));
             assert!(
-                piece.ctr.is_some() && piece.len >= len as u64 - 16,
+                piece.ctr.is_some() && piece.len >= (len as u64).saturating_sub(16),
                 "{start:#x}"
             );
         }
