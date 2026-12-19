@@ -91,3 +91,4 @@ vector	hostile/sha256-overlap.ore	refuse	-	-	two sha256-blocks areas hashing the
 vector	switch.ore	ok	5712	f62397edf35d63aa70bf500ea0f0f99855593e8079a8b43f008692a0f5d11134	class 97, Switch XTS header and CTR sections without an index
 file	switch.ore	Vector.nsp	5712	15dca8c345a4529f2b659fe48c6d0dec3e1c2c9d
 vector	hostile/xts-key.ore	refuse	-	-	XTS header with a 31-byte key
+vector	hostile/xts-iv.ore	refuse	-	-	XTS header carrying an IV

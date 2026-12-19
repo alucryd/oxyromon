@@ -69,6 +69,7 @@ for file in reader.tree()?.iter().filter(|file| !file.dir) {
 `Reader::switch_tree()` walks an NSP or XCI independently of the index.
 It lists ordinary CTR sections under the NCA filename, skipping NCAs
 without a plaintext header and patched sections requiring a base game.
+
 Files from decrypted Switch sections and Vita PFS read as stored plaintext.
 Index paths are untrusted. Compare with the native filesystem when identity
 matters and check destination paths before extraction.

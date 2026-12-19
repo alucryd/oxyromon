@@ -107,8 +107,9 @@ fn read(path: &Path, files: &[(String, u64, String)], out: &Path) -> ore_rs::Res
 
 /// What ore-rs refuses each hostile vector with, so each is refused for
 /// the reason the manifest names: other readers word theirs their own way.
-const REFUSALS: [(&str, &str); 24] = [
+const REFUSALS: [(&str, &str); 25] = [
     ("xts-key.ore", "invalid Switch XTS header area"),
+    ("xts-iv.ore", "invalid Switch XTS header area"),
     ("area-kind.ore", "unknown variant `rax`"),
     ("hostile/class.ore", "disagree on the media class"),
     (
@@ -346,6 +347,34 @@ mod write {
         std::fs::create_dir_all(v.dir.join("hostile")).unwrap();
         std::fs::write(v.dir.join(path), short).unwrap();
         v.refuse(path, "XTS header with a 31-byte key");
+
+        let with_iv = relaid(
+            &bytes,
+            |_| {},
+            |meta| {
+                use ciborium::Value;
+                fn add_iv(value: &mut Value) -> bool {
+                    match value {
+                        Value::Map(map)
+                            if map.iter().any(|(k, _)| k.as_text() == Some("title_key")) =>
+                        {
+                            map.push((Value::Text("iv".into()), Value::Bytes(vec![0; 16])));
+                            true
+                        }
+                        Value::Map(map) => map.iter_mut().any(|(_, v)| add_iv(v)),
+                        Value::Array(items) => items.iter_mut().any(add_iv),
+                        _ => false,
+                    }
+                }
+                let mut value: Value = ciborium::from_reader(meta.as_slice()).unwrap();
+                assert!(add_iv(&mut value));
+                meta.clear();
+                ciborium::into_writer(&value, &mut *meta).unwrap();
+            },
+        );
+        let path = "hostile/xts-iv.ore";
+        std::fs::write(v.dir.join(path), with_iv).unwrap();
+        v.refuse(path, "XTS header carrying an IV");
     }
 
     fn file_index_vectors(v: &mut Vectors, tmp: &Path) {

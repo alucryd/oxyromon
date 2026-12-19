@@ -975,7 +975,8 @@ empty. In `files-bad-crc.ore` the indexed view alone fails its CRC.
 `switch.ore` holds an NSP with no file index. Its NCA
 `00112233445566778899aabbccddeeff.nca` contains `exefs/main` with
 the ASCII bytes `program` and `romfs/sound` with `music`.
-`hostile/xts-key.ore` shortens the header key to 31 bytes.
+`hostile/xts-key.ore` shortens the header key to 31 bytes, and
+`hostile/xts-iv.ore` gives the header area an `iv`.
 
 ## Appendix A: the GameCube and Wii padding generator
 

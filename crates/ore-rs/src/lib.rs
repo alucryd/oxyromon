@@ -88,6 +88,7 @@ mod store;
 #[cfg(feature = "write")]
 #[path = "switch/lib.rs"]
 mod switch;
+mod switch_tree;
 mod vag;
 mod video;
 // The PS Vita game card specifics, shared with psv-rs: `src/vita` is a copy
@@ -96,7 +97,6 @@ mod video;
 #[path = "vita/lib.rs"]
 mod vita;
 // A PS Vita game's files' encryption, which the reader puts back
-mod switch_tree;
 mod vita_pfs;
 mod vita_tree;
 mod xts;
