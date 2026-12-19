@@ -18,9 +18,6 @@ const UNIT: u64 = 0x200;
 /// What a RomFS's file metadata may take, past which its files are not cut.
 pub(super) const MAX_META: u64 = 64 << 20;
 
-/// The bytes of level 3 checked against their hashes at a time.
-const CHECK_WINDOW: u64 = 4 << 20;
-
 pub(super) fn le32(bytes: &[u8], at: usize) -> u64 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()).into()
 }
@@ -37,7 +34,7 @@ struct Layout<'a> {
 }
 
 /// `len` bytes of the card at `at`, none when they lie past its end.
-fn read(iso: &mut Iso, at: u64, len: u64) -> Result<Option<Vec<u8>>> {
+fn read(iso: &mut dyn Source, at: u64, len: u64) -> Result<Option<Vec<u8>>> {
     if at.checked_add(len).is_none_or(|end| end > iso.size()) {
         return Ok(None);
     }
@@ -47,7 +44,7 @@ fn read(iso: &mut Iso, at: u64, len: u64) -> Result<Option<Vec<u8>>> {
 }
 
 /// The only separate areas a card needs are its regenerated hash levels.
-pub(super) fn plans(iso: &mut Iso, size: u64, cuts: &mut FileCuts) -> Result<Vec<Plan>> {
+pub(super) fn plans(iso: &mut dyn Source, size: u64, cuts: &mut FileCuts) -> Result<Vec<Plan>> {
     let mut layout = Layout {
         cuts,
         game: false,
@@ -82,7 +79,7 @@ pub(super) fn plans(iso: &mut Iso, size: u64, cuts: &mut FileCuts) -> Result<Vec
 
 /// The NCCH partition at `start`, `len` long: its ExeFS and RomFS, when it
 /// is plaintext.
-fn partition(iso: &mut Iso, start: u64, len: u64, layout: &mut Layout) -> Result<()> {
+fn partition(iso: &mut dyn Source, start: u64, len: u64, layout: &mut Layout) -> Result<()> {
     let Some(ncch) = read(iso, start, UNIT)? else {
         return Ok(());
     };
@@ -105,7 +102,7 @@ fn partition(iso: &mut Iso, start: u64, len: u64, layout: &mut Layout) -> Result
 }
 
 /// The ExeFS at `start`, `len` long: its header of ten files, then them.
-fn exefs(iso: &mut Iso, start: u64, len: u64, layout: &mut Layout) -> Result<()> {
+fn exefs(iso: &mut dyn Source, start: u64, len: u64, layout: &mut Layout) -> Result<()> {
     layout.cuts.extent(start, len);
     layout.cuts.bound(start + UNIT);
     let Some(header) = read(iso, start, UNIT)? else {
@@ -139,7 +136,7 @@ fn exefs(iso: &mut Iso, start: u64, len: u64, layout: &mut Layout) -> Result<()>
 /// The RomFS at `start`, `len` long: its IVFC header and master hash, its
 /// level 3, the files, then levels 1 and 2, each on a 4 KiB block from the
 /// RomFS's start.
-fn romfs(iso: &mut Iso, start: u64, len: u64, layout: &mut Layout) -> Result<()> {
+fn romfs(iso: &mut dyn Source, start: u64, len: u64, layout: &mut Layout) -> Result<()> {
     layout.cuts.extent(start, len);
     let Some(ivfc) = read(iso, start, 0x60)? else {
         return Ok(());
@@ -169,7 +166,8 @@ fn romfs(iso: &mut Iso, start: u64, len: u64, layout: &mut Layout) -> Result<()>
         files(iso, l3, l3_len, layout)?;
     }
     // a hash for each block of level 3, which all end before level 2
-    if l2_len > 0 && l2_len == l3_len.div_ceil(SHA256_BLOCK) * 32 && check(iso, l3, l2, l2_len)? {
+    // checked as the encoder reads level 3, by `Verify`
+    if l2_len > 0 && l2_len == l3_len.div_ceil(SHA256_BLOCK) * 32 {
         layout.hashes.push((l2, l2_len, l2 - l3));
     }
     Ok(())
@@ -177,7 +175,7 @@ fn romfs(iso: &mut Iso, start: u64, len: u64, layout: &mut Layout) -> Result<()>
 
 /// The files of the RomFS level 3 at `l3`, `len` long, from its file
 /// metadata, each entry 0x20 bytes then its name, on 4 bytes.
-fn files(iso: &mut Iso, l3: u64, len: u64, layout: &mut Layout) -> Result<()> {
+fn files(iso: &mut dyn Source, l3: u64, len: u64, layout: &mut Layout) -> Result<()> {
     let Some(header) = read(iso, l3, 0x28)? else {
         return Ok(());
     };
@@ -231,26 +229,119 @@ fn files(iso: &mut Iso, l3: u64, len: u64, layout: &mut Layout) -> Result<()> {
     Ok(())
 }
 
-/// Whether the level 2 hashes at `l2`, `len` long, are the SHA-256 of
-/// each 4 KiB block of the level 3 at `l3`.
-fn check(iso: &mut Iso, l3: u64, l2: u64, len: u64) -> Result<bool> {
-    let Some(hashes) = read(iso, l2, len)? else {
-        return Ok(false);
-    };
-    let mut buf = vec![0; CHECK_WINDOW as usize];
-    let per_window = (CHECK_WINDOW / SHA256_BLOCK * 32) as usize;
-    for (i, expected) in hashes.chunks(per_window).enumerate() {
-        let buf = &mut buf[..expected.len() / 32 * SHA256_BLOCK as usize];
-        iso.read_at(l3 + i as u64 * CHECK_WINDOW, buf)?;
-        if !buf
+/// Each level 2 to be recomputed, checked against its level 3 as the
+/// encoder reads the card, in order, so that the card is read once: a
+/// level 2 whose hashes are wrong is stored as it is.
+pub(super) struct Verify {
+    levels: Vec<Level>,
+}
+
+struct Level {
+    /// Where level 3 starts, and level 2.
+    source: u64,
+    l2: u64,
+    blocks: u64,
+    /// The blocks checked so far, every one right.
+    checked: u64,
+    right: bool,
+    /// What has been read of the block being read.
+    pending: Vec<u8>,
+    /// Level 2's hashes, read ahead from block `from`.
+    expected: Vec<u8>,
+    from: u64,
+}
+
+/// Level 2's hashes read ahead at a time, at least: those of 4 MiB of
+/// level 3.
+const AHEAD: u64 = 1024;
+
+impl Verify {
+    pub(super) fn new(plans: &[Plan]) -> Self {
+        let levels = plans
+            .iter()
+            .filter(|plan| plan.kind == AreaKind::Sha256Blocks)
+            .map(|plan| Level {
+                source: plan.start - plan.period.expect("a recomputed level has its period"),
+                l2: plan.start,
+                blocks: plan.len / 32,
+                checked: 0,
+                right: true,
+                pending: Vec::new(),
+                expected: Vec::new(),
+                from: 0,
+            })
+            .collect();
+        Self { levels }
+    }
+
+    /// Take `buf`, the card's bytes at `at`, the card read in order.
+    pub(super) fn feed(&mut self, iso: &mut dyn Source, at: u64, buf: &[u8]) -> Result<()> {
+        for level in &mut self.levels {
+            level.feed(iso, at, buf)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the level 2 at `start` holds the hashes of its level 3.
+    pub(super) fn right(&self, start: u64) -> bool {
+        self.levels
+            .iter()
+            .any(|level| level.l2 == start && level.right && level.checked == level.blocks)
+    }
+}
+
+impl Level {
+    fn feed(&mut self, iso: &mut dyn Source, at: u64, buf: &[u8]) -> Result<()> {
+        let end = self.source + self.blocks * SHA256_BLOCK;
+        let next = self.source + self.checked * SHA256_BLOCK + self.pending.len() as u64;
+        let until = at + buf.len() as u64;
+        if !self.right || next >= end || until <= next {
+            return Ok(());
+        }
+        if at > next {
+            // bytes of level 3 went by unread: nothing vouches for them
+            self.right = false;
+            return Ok(());
+        }
+        let mut bytes = &buf[(next - at) as usize..(until.min(end) - at) as usize];
+        if !self.pending.is_empty() {
+            let n = bytes.len().min(SHA256_BLOCK as usize - self.pending.len());
+            self.pending.extend_from_slice(&bytes[..n]);
+            bytes = &bytes[n..];
+            if self.pending.len() < SHA256_BLOCK as usize {
+                return Ok(());
+            }
+            let block = std::mem::take(&mut self.pending);
+            self.check(iso, &block)?;
+        }
+        let whole = bytes.len() / SHA256_BLOCK as usize * SHA256_BLOCK as usize;
+        if whole > 0 {
+            self.check(iso, &bytes[..whole])?;
+        }
+        self.pending.extend_from_slice(&bytes[whole..]);
+        Ok(())
+    }
+
+    /// Check `blocks`, whole blocks from the next to check.
+    fn check(&mut self, iso: &mut dyn Source, blocks: &[u8]) -> Result<()> {
+        let first = self.checked;
+        let count = blocks.len() as u64 / SHA256_BLOCK;
+        let loaded = self.expected.len() as u64 / 32;
+        if first < self.from || first + count > self.from + loaded {
+            let len = count.max(AHEAD).min(self.blocks - first);
+            self.expected.resize((len * 32) as usize, 0);
+            iso.read_at(self.l2 + first * 32, &mut self.expected)?;
+            self.from = first;
+        }
+        let at = ((first - self.from) * 32) as usize;
+        let expected = &self.expected[at..at + (count * 32) as usize];
+        self.right &= blocks
             .par_chunks(SHA256_BLOCK as usize)
             .zip(expected.par_chunks(32))
-            .all(|(block, hash)| Sha256::digest(block)[..] == *hash)
-        {
-            return Ok(false);
-        }
+            .all(|(block, hash)| Sha256::digest(block)[..] == *hash);
+        self.checked += count;
+        Ok(())
     }
-    Ok(true)
 }
 
 #[cfg(test)]
@@ -301,18 +392,6 @@ mod tests {
         );
         assert!(hashed[0].start - hashed[0].period.unwrap() < card.files[0].1 as u64);
 
-        // a hash wrong: level 2 taken as it is
-        let mut img = card.img.clone();
-        img[card.level2.0 + 40] ^= 1;
-        std::fs::write(&path, &img).unwrap();
-        let plans = super::plans(
-            &mut Iso::open(&path).unwrap(),
-            size,
-            &mut FileCuts::default(),
-        )
-        .unwrap();
-        assert!(plans.iter().all(|plan| plan.kind == AreaKind::Raw));
-
         // NoCrypto clear: only the partition boundaries remain
         let mut img = card.img.clone();
         img[ctr::PARTITION + 0x18F] = 0;
@@ -323,5 +402,68 @@ mod tests {
         cuts.sort();
         let end = ctr::PARTITION as u64 + le32(&img, 0x124) * UNIT;
         assert_eq!(cuts.inside(0, size), [ctr::PARTITION as u64, end]);
+    }
+
+    #[test]
+    fn level_2_is_checked_across_reads_of_any_size() {
+        let card = ctr::card(&[(".code", vec![1; 0x900])], &[("a.bin", vec![3; 0x12345])]);
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("card.3ds");
+        let (l2, _) = card.level2;
+        for (piece, wrong) in [(1000, false), (4096, false), (1 << 20, false), (1000, true)] {
+            let mut img = card.img.clone();
+            if wrong {
+                img[l2 + 33] ^= 1;
+            }
+            std::fs::write(&path, &img).unwrap();
+            let mut iso = Iso::open(&path).unwrap();
+            let size = img.len() as u64;
+            let plans = plans(&mut iso, size, &mut FileCuts::default()).unwrap();
+            let mut verify = Verify::new(&plans);
+            for (i, bytes) in img.chunks(piece).enumerate() {
+                verify.feed(&mut iso, (i * piece) as u64, bytes).unwrap();
+            }
+            assert_eq!(verify.right(l2 as u64), !wrong, "{piece} {wrong}");
+        }
+        // a read skipped: not vouched for
+        std::fs::write(&path, &card.img).unwrap();
+        let mut iso = Iso::open(&path).unwrap();
+        let plans = plans(&mut iso, card.img.len() as u64, &mut FileCuts::default()).unwrap();
+        let mut verify = Verify::new(&plans);
+        let (head, tail) = card.img.split_at(card.files[0].1 + 1);
+        verify.feed(&mut iso, 0, &head[..head.len() - 1]).unwrap();
+        verify.feed(&mut iso, head.len() as u64, tail).unwrap();
+        assert!(!verify.right(l2 as u64));
+    }
+
+    #[test]
+    fn a_level_2_is_recomputed_only_when_its_hashes_are_right() {
+        let card = ctr::card(
+            &[(".code", vec![1; 0x900])],
+            &[("a.bin", vec![3; 0x2345]), ("b.bin", vec![4; 0x10001])],
+        );
+        let dir = tempfile::TempDir::new().unwrap();
+        let (l2, len) = card.level2;
+        // right, then a hash wrong, first, within, and the last, which
+        // hashes level 3's short tail
+        for wrong in [None, Some(0), Some(40), Some(len - 1)] {
+            let mut img = card.img.clone();
+            if let Some(at) = wrong {
+                img[l2 + at] ^= 1;
+            }
+            let input = dir.path().join("card.3ds");
+            std::fs::write(&input, &img).unwrap();
+            let ore = dir.path().join("card.ore");
+            crate::compress(&input, &ore, &Default::default(), &[], &mut |_| {}).unwrap();
+            let mut reader = crate::Reader::open(&ore).unwrap();
+            assert_eq!(
+                reader.has_area_kind(AreaKind::Sha256Blocks),
+                wrong.is_none(),
+                "{wrong:?}"
+            );
+            let mut back = vec![0; img.len()];
+            reader.read_at(0, &mut back).unwrap();
+            assert!(back == img, "{wrong:?}");
+        }
     }
 }

@@ -140,7 +140,7 @@ pub use store::{StoreStats, store_stats};
 pub use wiiu_tree::TreeEntry;
 #[cfg(feature = "write")]
 pub use writer::{
-    CARTRIDGE_PLATFORMS, FLOPPY_PLATFORMS, Options, StoreBatch, SwitchKeys, VitaKeys, attach,
-    cartridge_header_matches, compress, compress_to_store, default_codec, detach, is_psn_folder,
-    is_title_folder, replace_cue,
+    CARTRIDGE_PLATFORMS, Check, FLOPPY_PLATFORMS, Options, StoreBatch, SwitchKeys, VitaKeys,
+    attach, cartridge_header_matches, compress, compress_to_store, default_codec, detach,
+    is_psn_folder, is_title_folder, replace_cue,
 };

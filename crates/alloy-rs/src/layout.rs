@@ -186,6 +186,95 @@ impl Sources<'_> {
     }
 }
 
+/// A layout read in place, from its sources, as the image it describes:
+/// for a writer that takes any seekable reader, so that the image is never
+/// written out. Only what is read is read, and nothing its size is held.
+pub struct Image<'a> {
+    layout: &'a Layout,
+    /// Where each extent starts in the image.
+    starts: Vec<u64>,
+    sources: Sources<'a>,
+    len: u64,
+    at: u64,
+}
+
+impl<'a> Image<'a> {
+    pub fn new(layout: &'a Layout, sources: Sources<'a>) -> Self {
+        let starts = layout
+            .extents
+            .iter()
+            .scan(0, |at, extent| {
+                let start = *at;
+                *at += extent.len();
+                Some(start)
+            })
+            .collect();
+        Self {
+            layout,
+            starts,
+            sources,
+            len: layout.len(),
+            at: 0,
+        }
+    }
+
+    /// Fill `buf` from `offset`, failing past the end of the image.
+    pub fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
+        if offset + buf.len() as u64 > self.len {
+            return Err(Error::Io(std::io::ErrorKind::UnexpectedEof.into()));
+        }
+        let mut done = 0;
+        while done < buf.len() {
+            let at = offset + done as u64;
+            let i = self.starts.partition_point(|&start| start <= at) - 1;
+            let within = at - self.starts[i];
+            let extent = &self.layout.extents[i];
+            let n = ((extent.len() - within) as usize).min(buf.len() - done);
+            let out = &mut buf[done..done + n];
+            match extent {
+                Extent::Bytes(bytes) => {
+                    out.copy_from_slice(&bytes[within as usize..within as usize + n])
+                }
+                Extent::Fill { byte, .. } => out.fill(*byte),
+                Extent::Input { input, offset, .. } => {
+                    self.sources.read_input(*input, offset + within, out)?
+                }
+                Extent::Payload { file, offset, .. } => {
+                    let mut source = self.sources.payload_file(file)?;
+                    source.seek(SeekFrom::Start(offset + within))?;
+                    source.read_exact(out)?;
+                }
+            }
+            done += n;
+        }
+        Ok(())
+    }
+}
+
+impl Read for Image<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = (self.len.saturating_sub(self.at)).min(buf.len() as u64) as usize;
+        self.read_at(self.at, &mut buf[..n])
+            .map_err(std::io::Error::other)?;
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for Image<'_> {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        let at = match pos {
+            SeekFrom::Start(at) => Some(at),
+            SeekFrom::End(delta) => self.len.checked_add_signed(delta),
+            SeekFrom::Current(delta) => self.at.checked_add_signed(delta),
+        };
+        self.at = at.ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "seek before the start")
+        })?;
+        Ok(self.at)
+    }
+}
+
 /// The written image's size and hashes, as a DAT lists them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hashes {
@@ -336,6 +425,52 @@ mod tests {
         assert_eq!(std::fs::read(&output).unwrap(), b"cdeyz!--");
         assert_eq!((hashes.size, written), (8, 8));
         assert!(!dir.path().join("out.part").exists());
+    }
+
+    #[test]
+    fn an_image_reads_as_its_layout_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("p"), b"xyz").unwrap();
+        let sources = || Sources {
+            inputs: vec![Box::new(std::io::Cursor::new(b"abcdef".to_vec()))],
+            payload: Some(dir.path().to_path_buf()),
+        };
+        let layout = Layout {
+            extents: vec![
+                Extent::Input {
+                    input: 0,
+                    offset: 2,
+                    len: 3,
+                },
+                Extent::Payload {
+                    file: "p".into(),
+                    offset: 1,
+                    len: 2,
+                },
+                Extent::Bytes(b"!".to_vec()),
+                Extent::Fill { byte: b'-', len: 2 },
+            ],
+        };
+        let output = dir.path().join("out");
+        write(&layout, &mut sources(), &output, &|_| Ok(()), &mut |_| {}).unwrap();
+        let written = std::fs::read(&output).unwrap();
+
+        let mut image = Image::new(&layout, sources());
+        let mut all = Vec::new();
+        image.read_to_end(&mut all).unwrap();
+        assert_eq!(all, written);
+        // every range, across extents' edges, from any position
+        for from in 0..written.len() {
+            for to in from..=written.len() {
+                let mut buf = vec![0; to - from];
+                image.seek(SeekFrom::Start(from as u64)).unwrap();
+                image.read_exact(&mut buf).unwrap();
+                assert_eq!(buf, written[from..to]);
+            }
+        }
+        assert_eq!(image.seek(SeekFrom::End(0)).unwrap(), 8);
+        assert_eq!(image.read(&mut [0; 4]).unwrap(), 0);
+        assert!(image.read_at(7, &mut [0; 2]).is_err());
     }
 
     fn one_byte() -> (Layout, Sources<'static>) {

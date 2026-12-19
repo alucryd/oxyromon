@@ -2,6 +2,7 @@
 
 ## Changes
 
+- A 3DS card's level 2 hashes are checked against level 3 as the card is encoded, where a pass before the encode read level 3 first: a card is read once, about 0.9 GiB less on a 1 GiB card, and a level 2 that fails is stored as `raw`, as before (#507)
 - Switch OREs can rebuild verified PFS0 and RomFS hash tables on read. Files using this feature require a reader that supports `sha256-ctr` (#520)
 - Hash tables stay regenerated one level deep. The levels above were 0.0023% of the hashed data on real 3DS cards and XCIs, and regenerating them would make a cold read hash up to a whole Switch section. SPEC.md §8.13 records the limit (#524)
 - Documented the metadata cost of Vita PFS files and Switch CTR sections. The shared-key benchmark found enough headroom to keep the current ORE encoding (#523)
@@ -19,6 +20,7 @@
 
 ## Features
 
+- `StoreBatch::compress_source` writes a disc image or cartridge ROM into a store from any seekable reader instead of a file, as an alloy built from its inputs, and a `Check` callback judges its size, CRC-32 and SHA-1 before the thin ORE is finished: on Layton undubs this removes a 1 GiB temporary image and a 1 GiB read, for the same thin ORE and store growth (#507)
 - Switch NCA headers stored decrypted in `xts` areas with the user’s header key. `Reader::switch_tree` walks NSP and XCI files without an index. `set_decrypted` exposes plaintext headers and CTR sections. Older readers refuse the new area kind (#519)
 - Optional file index (SPEC §6.3) for DS, 3DS, Vita and Switch. `Reader::tree` uses it when present, with `has_file_index` and `indexed_tree` for direct access. Attaching and detaching preserve it (#522)
 - A Switch NCA's decrypted section is cut by its file system, an ExeFS's or a logo's PFS0 or a RomFS: chunks for each file and each stretch between them and around its hash levels in one `ctr` area, so that a file's chunks are those it makes anywhere else; an update's patched RomFS is one area, as before; on a pair of sister versions a card's ORE is 0.03-0.1% larger and the second version's share of a store the same (#497)
