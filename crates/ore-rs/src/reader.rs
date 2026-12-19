@@ -123,6 +123,9 @@ pub const READ_AHEAD_OFF: u32 = u32::MAX;
 /// follows the blocks read, never the size an area claims.
 const HASH_PAGE: u64 = 256;
 
+/// A full page's bytes: its hashes and their made flags.
+const HASH_PAGE_BYTES: usize = HASH_PAGE as usize * 33;
+
 /// The hashes kept: by hash area and page, a page's hashes, 32
 /// bytes a block, and which are made.
 type Hashed = HashMap<(usize, u64), (Vec<u8>, Vec<bool>)>;
@@ -1803,12 +1806,18 @@ impl Reader {
         }
     }
 
-    /// Keep the hashes of the blocks from `first` of hash area `index`.
+    /// Keep the hashes of the blocks from `first` of hash area `index`,
+    /// within the cache's budget: a page dropped is hashed again.
     fn keep_hashes(&self, index: usize, first: u64, digests: &[[u8; 32]]) {
         let blocks = self.areas[index].len / 32;
+        let pages = (self.cache.budget() / HASH_PAGE_BYTES).max(1);
         let mut hashed = self.hashed.lock().unwrap();
         for (block, digest) in (first..).zip(digests) {
             let page = block / HASH_PAGE;
+            if hashed.len() >= pages && !hashed.contains_key(&(index, page)) {
+                let any = *hashed.keys().next().unwrap();
+                hashed.remove(&any);
+            }
             let (hashes, made) = hashed.entry((index, page)).or_insert_with(|| {
                 // a page no larger than the area: a hash of one block, 32 bytes
                 let len = HASH_PAGE.min(blocks - page * HASH_PAGE) as usize;
@@ -2692,6 +2701,25 @@ mod tests {
         fallback.read_at(0, &mut back).unwrap();
         assert!(back == img);
         assert!(computed < stored);
+    }
+
+    #[test]
+    fn kept_hashes_stay_within_the_cache_budget() {
+        let card = ctr::card(&[(".code", vec![1; 0x800])], &[("a.bin", vec![2; 4 << 20])]);
+        let dir = tempfile::TempDir::new().unwrap();
+        let input = dir.path().join("card.3ds");
+        std::fs::write(&input, &card.img).unwrap();
+        let ore = dir.path().join("card.ore");
+        crate::compress(&input, &ore, &Default::default(), &[], &mut |_| {}).unwrap();
+
+        // a budget of one page, and an area of four
+        let mut reader = Reader::open_with(&ore, HASH_PAGE_BYTES).unwrap();
+        let (level2, len) = card.level2;
+        assert!(len as u64 / 32 > 3 * HASH_PAGE);
+        let mut hashes = vec![0; len];
+        reader.read_at(level2 as u64, &mut hashes).unwrap();
+        assert!(hashes == card.img[level2..level2 + len]);
+        assert_eq!(reader.hashed.lock().unwrap().len(), 1);
     }
 
     #[test]
