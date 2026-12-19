@@ -10,9 +10,8 @@
 //! changes the size, never the bytes.
 //!
 //! A decrypted section is cut by its file system, an ExeFS's or a logo's
-//! PFS0 or a RomFS: an area for each file, and one for each stretch between
-//! them and around its hash levels, each still a `ctr` area, its counter
-//! where it starts, so that a file's first chunk starts with the file, as it
+//! PFS0 or a RomFS. File boundaries restart chunking at the exact byte
+//! while the section's counter continues, so a file chunks as it
 //! does in the game's other copies. An update's patched RomFS, which only
 //! reads over its base game's, is cut no further.
 
@@ -20,7 +19,6 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 
 use super::ctr_card::{MAX_META, le32, le64};
-use super::vita_card::cuts;
 use super::*;
 use crate::ps3::pkg::Crypt;
 use crate::switch::error::Error as SwitchError;
@@ -28,9 +26,6 @@ use crate::switch::keys::Keys;
 use crate::switch::nca::{self, HEADER_ENCRYPTED_SIZE, NcaHeader};
 use crate::switch::pfs0::{Pfs0Entry, Pfs0Reader};
 use crate::switch::{ticket, xci};
-
-/// How much of an area is read at a time.
-const SWITCH_WINDOW: u64 = 4 << 20;
 
 /// The user's Switch keys: `prod.keys`, and the title keys of `title.keys`
 /// for an NSP whose tickets are missing.
@@ -109,14 +104,8 @@ pub(super) fn dump(input: &Path) -> Option<Dump> {
     }
 }
 
-/// A stretch of the dump: raw, or an NCA section stored decrypted under
-/// `(key, iv)`, its counter at its first byte.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Piece {
-    start: u64,
-    len: u64,
-    ctr: Option<([u8; 16], [u8; 16])>,
-}
+/// A section's start, length, key and initial counter.
+type Section = (u64, u64, ([u8; 16], [u8; 16]));
 
 /// An NCA within the dump, read as a file of its own.
 struct Member<'a> {
@@ -147,28 +136,6 @@ impl Seek for Member<'_> {
     }
 }
 
-/// Where the dump's sections are cut, and their files' extents as
-/// `(offset, length)`, in the dump, on their sections' 16-byte grid: none
-/// once more than `max`, more than the metadata holds, are found, so a
-/// dump of millions of tiny files costs no more memory than its areas may.
-struct Layout {
-    bounds: Vec<u64>,
-    extents: Vec<(u64, u64)>,
-    max: usize,
-    over: bool,
-}
-
-impl Layout {
-    fn new(max: usize) -> Self {
-        Self {
-            bounds: Vec::new(),
-            extents: Vec::new(),
-            max,
-            over: false,
-        }
-    }
-}
-
 /// An NCA section read decrypted: `len` bytes of the dump at `start`, under
 /// `crypt`.
 struct Plain<'a> {
@@ -190,34 +157,15 @@ impl Plain<'_> {
         Some(buf)
     }
 
-    /// A bound at `at`, within the section, on its 16-byte grid.
-    fn bound(&self, at: u64, layout: &mut Layout) {
+    fn bound(&self, at: u64, layout: &mut FileCuts) {
         if at < self.len {
-            layout.bounds.push(self.start + at / 16 * 16);
-        }
-    }
-
-    /// A file of `len` bytes at `at`, within the section, both its ends
-    /// moved back to its 16-byte grid: files sharing a block each start an
-    /// area of their own, but for one lying within a single block.
-    fn extent(&self, at: u64, len: u64, layout: &mut Layout) {
-        if let Some(end) = at.checked_add(len).filter(|&end| end <= self.len) {
-            let (start, end) = (at / 16 * 16, end / 16 * 16);
-            if start < end && !layout.over {
-                // past the budget the files are not cut apart: drop them
-                if layout.extents.len() >= layout.max {
-                    layout.over = true;
-                    layout.extents = Vec::new();
-                    return;
-                }
-                layout.extents.push((self.start + start, end - start));
-            }
+            layout.bound(self.start + at);
         }
     }
 
     /// The section's file system, which its FS header `fs` describes: its
     /// hash levels, then the PFS0 or RomFS the last one holds.
-    fn walk(&self, fs: &[u8], layout: &mut Layout) {
+    fn walk(&self, fs: &[u8], layout: &mut FileCuts) {
         let regions: Vec<(u64, u64)> = match fs[3] {
             // HierarchicalSha256: a hash table, then the data
             2 => {
@@ -259,7 +207,7 @@ impl Plain<'_> {
     }
 
     /// The PFS0 at `data`, `len` long: its header, then its files.
-    fn pfs0(&self, data: u64, len: u64, layout: &mut Layout) {
+    fn pfs0(&self, data: u64, len: u64, layout: &mut FileCuts) {
         let Some(head) = self.read(data, 0x10) else {
             return;
         };
@@ -278,14 +226,14 @@ impl Plain<'_> {
             }
             let (at, size) = (le64(entry, 0), le64(entry, 8));
             if at.checked_add(size).is_some_and(|end| end <= len - header) {
-                self.extent(data + header + at, size, layout);
+                layout.extent(self.start + data + header + at, size);
             }
         }
     }
 
     /// The RomFS at `data`, `len` long: its header, then its files from its
     /// file metadata, each entry 0x20 bytes then its name, on 4 bytes.
-    fn romfs(&self, data: u64, len: u64, layout: &mut Layout) {
+    fn romfs(&self, data: u64, len: u64, layout: &mut FileCuts) {
         let Some(header) = self.read(data, 0x50) else {
             return;
         };
@@ -312,7 +260,7 @@ impl Plain<'_> {
                 .checked_add(size)
                 .is_some_and(|end| end <= len - files)
             {
-                self.extent(data + files + offset, size, layout);
+                layout.extent(self.start + data + files + offset, size);
             }
             at += 0x20 + (le32(&meta, at + 0x1C) as usize).next_multiple_of(4);
         }
@@ -327,8 +275,8 @@ fn nca_pieces(
     entry: &Pfs0Entry,
     keys: &Keys,
     tickets: &HashMap<[u8; 16], [u8; 16]>,
-    layout: &mut Layout,
-) -> Vec<Piece> {
+    layout: &mut FileCuts,
+) -> Vec<Section> {
     if !entry.name.ends_with(".nca") || entry.size < HEADER_ENCRYPTED_SIZE as u64 {
         return Vec::new();
     }
@@ -358,7 +306,7 @@ fn nca_pieces(
         return Vec::new();
     };
     sections.sort_by_key(|section| section.offset);
-    let mut pieces: Vec<Piece> = Vec::new();
+    let mut pieces: Vec<Section> = Vec::new();
     let mut end = HEADER_ENCRYPTED_SIZE as u64;
     for section in sections {
         let (Ok(offset), Ok(len)) = (u64::try_from(section.offset), u64::try_from(section.size))
@@ -380,7 +328,7 @@ fn nca_pieces(
         iv[8..].copy_from_slice(&(offset / 16).to_be_bytes());
         // a whole section under one counter; a BKTR section's file system
         // is its base game's, patched
-        if let Some(i) = (section.crypto_type == 3)
+        if let Some(i) = (section.crypto_type == 3 && !layout.over)
             .then(|| {
                 parsed.section_tables.iter().position(|table| {
                     table.offset == offset && table.end_offset.checked_sub(offset) == Some(len)
@@ -397,54 +345,10 @@ fn nca_pieces(
             }
             .walk(&header[fs..fs + 0x200], layout);
         }
-        pieces.push(Piece {
-            start: entry.offset + offset,
-            len,
-            ctr: Some((section.crypto_key, iv)),
-        });
+        pieces.push((entry.offset + offset, len, (section.crypto_key, iv)));
         end = offset + len;
     }
     pieces
-}
-
-/// The dump of `size` bytes tiled: `pieces`, sorted and apart, raw between
-/// them, all cut at `bounds` and around `layout`'s files, not cut apart past
-/// `max` areas. A cut of a piece keeps its key, its counter moved on to
-/// where the cut starts.
-fn tile(size: u64, bounds: &[u64], pieces: &[Piece], layout: Layout, max: usize) -> Vec<Piece> {
-    let mut bounds = bounds.to_vec();
-    bounds.extend(layout.bounds);
-    bounds.extend(
-        pieces
-            .iter()
-            .flat_map(|piece| [piece.start, piece.start + piece.len]),
-    );
-    bounds.sort_unstable();
-    let mut extents = layout.extents;
-    extents.sort_unstable();
-    cuts(size, &bounds, &extents, max)
-        .into_iter()
-        .map(|cut| {
-            // the piece the cut lies in: the bounds hold every piece's ends
-            let i = pieces.partition_point(|piece| piece.start <= cut.start);
-            let ctr = pieces[..i]
-                .last()
-                .filter(|piece| cut.start < piece.start + piece.len)
-                .and_then(|piece| {
-                    let (key, iv) = piece.ctr?;
-                    let blocks = u128::from((cut.start - piece.start) / 16);
-                    Some((
-                        key,
-                        (u128::from_be_bytes(iv).wrapping_add(blocks)).to_be_bytes(),
-                    ))
-                });
-            Piece {
-                start: cut.start,
-                len: cut.len,
-                ctr,
-            }
-        })
-        .collect()
 }
 
 /// Where a card's data ends, from its header: what a trimmed dump keeps.
@@ -470,20 +374,21 @@ pub(super) fn encode(
     // The containers: their NCAs and tickets, and where a card's partitions
     // start and its data ends
     let mut entries = Vec::new();
-    let mut bounds = Vec::new();
+    let mut layout = FileCuts::default();
     let mut trimmed = None;
     match dump {
         Dump::Card => {
             let base = xci::card_offset(&mut reader)?;
             let root = xci::root_offset(&mut reader, base)?;
-            bounds.extend([base, root]);
+            layout.bound(base);
+            layout.bound(root);
             for partition in xci::read_hfs0(&mut reader, root)? {
-                bounds.push(partition.offset);
+                layout.bound(partition.offset);
                 entries.extend(xci::read_hfs0(&mut reader, partition.offset)?);
             }
             let end = valid_data_end(&file, base)?;
             if end < size {
-                bounds.push(end);
+                layout.bound(end);
                 trimmed = Some(end);
             }
         }
@@ -510,15 +415,12 @@ pub(super) fn encode(
         )));
     }
 
-    // each member its own areas, so that one NCA chunks alike in any container
-    bounds.extend(
-        entries
-            .iter()
-            .flat_map(|entry| [entry.offset, entry.offset + entry.size]),
-    );
+    // A member chunks alike in any container.
+    for entry in &entries {
+        layout.extent(entry.offset, entry.size);
+    }
     let mut pieces = Vec::new();
     let name = file_name(input);
-    let mut layout = Layout::new(area_budget(&name));
     if let Some(keys) = &options.switch_keys {
         let mut tickets = HashMap::new();
         for entry in entries.iter().filter(|entry| entry.name.ends_with(".tik")) {
@@ -538,7 +440,8 @@ pub(super) fn encode(
             end = entry.offset + entry.size;
         }
     }
-    let tiled = tile(size, &bounds, &pieces, layout, area_budget(&name));
+    layout.sort();
+    let tiled = file_cuts::tile(size, pieces);
 
     (|| {
         let mut encoder = Encoder::new(part, options, store)?;
@@ -547,48 +450,46 @@ pub(super) fn encode(
         let mut trimmed_hashes = trimmed.map(|_| Hashes::default());
         let mut areas = Vec::new();
         let mut decrypted = 0;
-        let mut buf = vec![0; SWITCH_WINDOW as usize];
-        for piece in &tiled {
+        let mut buf = vec![0; WINDOW as usize];
+        for (start, len, ctr) in tiled {
             let records = encoder.records;
-            let crypt = piece.ctr.map(|(key, iv)| Crypt::new(&key, &iv));
-            let mut segmenter = Segmenter::without_padding(piece.start);
-            let mut at = 0;
-            while at < piece.len {
-                let length = (piece.len - at).min(SWITCH_WINDOW) as usize;
-                let buf = &mut buf[..length];
-                let from = piece.start + at;
-                io::read_exact_at(&file, buf, from)?;
-                hashes.update(buf);
-                if let (Some(end), Some(trimmed)) = (trimmed, &mut trimmed_hashes) {
-                    let keep = end.saturating_sub(from).min(length as u64) as usize;
-                    trimmed.update(&buf[..keep]);
-                }
-                if let Some(crypt) = &crypt {
-                    crypt.crypt(at, buf);
-                }
-                segmenter.feed(buf, at, None, &mut |run| encoder.push(run));
-                encoder.flush(false)?;
-                progress(length as u64);
-                at += length as u64;
-            }
-            segmenter.finish(&mut |run| encoder.push(run));
+            let crypt = ctr.map(|(key, iv)| Crypt::new(&key, &iv));
+            layout.write(
+                start,
+                len,
+                &mut encoder,
+                &mut buf,
+                |from, buf| {
+                    io::read_exact_at(&file, buf, from)?;
+                    hashes.update(buf);
+                    if let (Some(end), Some(trimmed)) = (trimmed, &mut trimmed_hashes) {
+                        let keep = end.saturating_sub(from).min(buf.len() as u64) as usize;
+                        trimmed.update(&buf[..keep]);
+                    }
+                    if let Some(crypt) = &crypt {
+                        crypt.crypt(from - start, buf);
+                    }
+                    Ok(())
+                },
+                progress,
+            )?;
             if crypt.is_some() {
-                decrypted += piece.len;
+                decrypted += len;
             }
             areas.push(Area {
-                iv: piece.ctr.map(|(_, iv)| iv.to_vec()),
-                len: piece.len,
+                iv: ctr.map(|(_, iv)| iv.to_vec()),
+                len,
                 file: Some(name.clone()),
-                kind: match piece.ctr {
+                kind: match ctr {
                     Some(_) => AreaKind::Ctr,
                     None => AreaKind::Raw,
                 },
                 frame: None,
-                start: piece.start,
+                start,
                 keyreq: None,
                 records: encoder.records - records,
                 sectors: None,
-                title_key: piece.ctr.map(|(key, _)| key.to_vec()),
+                title_key: ctr.map(|(key, _)| key.to_vec()),
                 codec: None,
                 exceptions: Vec::new(),
                 wiiu: None,
@@ -660,54 +561,14 @@ pub(super) fn encode(
 mod tests {
     use super::*;
 
-    fn piece(start: u64, len: u64, ctr: bool) -> Piece {
-        Piece {
-            start,
-            len,
-            ctr: ctr.then_some(([1; 16], [2; 16])),
-        }
-    }
-
-    #[test]
-    fn the_dump_is_tiled_around_its_sections_and_cut_at_its_bounds() {
-        let tiled = tile(
-            100,
-            &[0, 10, 50, 90],
-            &[piece(20, 10, true), piece(30, 5, true)],
-            Layout::new(usize::MAX),
-            usize::MAX,
-        );
-        assert_eq!(
-            tiled,
-            [
-                piece(0, 10, false),
-                piece(10, 10, false),
-                piece(20, 10, true),
-                piece(30, 5, true),
-                piece(35, 15, false),
-                piece(50, 40, false),
-                piece(90, 10, false),
-            ]
-        );
-    }
-
-    /// The NSP at `path` tiled, as the writer tiles it, with the
-    /// synthetic keys.
-    fn tiled(path: &Path, max: usize) -> Vec<Piece> {
-        let (size, pieces, layout) = walked(path, max);
-        tile(size, &[], &pieces, layout, max)
-    }
-
-    /// The NSP at `path` walked, as the writer walks it: its size, its
-    /// pieces and their layout, past `max` extents none.
-    fn walked(path: &Path, max: usize) -> (u64, Vec<Piece>, Layout) {
+    fn walked(path: &Path) -> (u64, Vec<Section>, FileCuts) {
         let file = File::open(path).unwrap();
         let entries = Pfs0Reader::new(std::io::BufReader::new(&file))
             .unwrap()
             .entries;
         let keys = Keys::from_str(test_support::switch::KEYS, false).unwrap();
-        let mut layout = Layout::new(max);
-        let pieces: Vec<Piece> = entries
+        let mut layout = FileCuts::default();
+        let pieces: Vec<Section> = entries
             .iter()
             .flat_map(|entry| nca_pieces(&file, entry, &keys, &HashMap::new(), &mut layout))
             .collect();
@@ -715,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn a_section_is_cut_at_its_files_each_cut_counting_on() {
+    fn files_are_cut_within_each_section() {
         let noise = |len: usize, seed: u8| -> Vec<u8> {
             (0..len)
                 .map(|i| (i as u8).wrapping_mul(31) ^ seed)
@@ -731,30 +592,17 @@ mod tests {
         let path = dir.path().join("game.nsp");
         std::fs::write(&path, &program.img).unwrap();
 
-        let cut = tiled(&path, usize::MAX);
-        let mut at = 0;
-        for piece in &cut {
-            assert_eq!(piece.start, at);
-            at += piece.len;
-        }
-        assert_eq!(at, program.img.len() as u64);
-        // each file starts an area of its own, decrypted, on its grid
+        let (size, sections, mut cuts) = walked(&path);
+        cuts.sort();
+        assert_eq!(sections.len(), 2);
+        let ends = cuts.inside(0, size);
         for &(start, len) in &program.files {
-            let piece = cut
-                .iter()
-                .find(|piece| piece.start <= start as u64 && (start as u64) < piece.start + 16)
-                .unwrap_or_else(|| panic!("no area at {start:#x}"));
-            assert!(
-                piece.ctr.is_some() && piece.len >= (len as u64).saturating_sub(16),
-                "{start:#x}"
-            );
+            assert!(ends.contains(&(start as u64)));
+            assert!(ends.contains(&((start + len) as u64)));
         }
-        // each cut decrypts where it lies: the files read back
         let mut plain = program.img.clone();
-        for piece in cut.iter().filter(|piece| piece.ctr.is_some()) {
-            let (key, iv) = piece.ctr.unwrap();
-            let range = piece.start as usize..(piece.start + piece.len) as usize;
-            Crypt::new(&key, &iv).crypt(0, &mut plain[range]);
+        for (start, len, (key, iv)) in sections {
+            Crypt::new(&key, &iv).crypt(0, &mut plain[start as usize..(start + len) as usize]);
         }
         for (&(start, len), file) in program.files.iter().zip([&main, &npdm, &a, &b]) {
             assert!(
@@ -762,14 +610,81 @@ mod tests {
                 "the file at {start:#x}"
             );
         }
+    }
 
-        // more areas than the metadata holds: cut at the bounds alone
-        let bounded = tiled(&path, 4);
-        assert!(bounded.len() < cut.len());
-        assert_eq!(bounded.iter().map(|piece| piece.len).sum::<u64>(), at);
-        // more files than that: the walk keeps none of them
-        let (_, _, layout) = walked(&path, 3);
-        assert!(layout.over && layout.extents.is_empty());
-        assert_eq!(walked(&path, 4).2.extents.len(), 4);
+    /// The store ids and lengths covering exactly one plaintext file.
+    fn file_records(ore: &Path, (start, len): (usize, usize)) -> Vec<(Option<i64>, u64)> {
+        let bytes = std::fs::read(ore).unwrap();
+        let header = Header::read(bytes[..HEADER_LEN].try_into().unwrap()).unwrap();
+        let mut index = Cursor::new(&bytes[header.index_offset as usize..]);
+        let mut records = Vec::new();
+        let mut at = 0;
+        let mut id = 0;
+        while at < start + len {
+            let kind = index.u8().unwrap();
+            let n = index.uvarint().unwrap();
+            if kind == KIND_STORE {
+                id += unzigzag(index.uvarint().unwrap());
+            } else {
+                assert_eq!(kind, KIND_ZERO);
+            }
+            if at >= start {
+                if records.is_empty() {
+                    assert_eq!(at, start);
+                }
+                records.push(((kind == KIND_STORE).then_some(id), n));
+            }
+            at += n as usize;
+        }
+        assert_eq!(at, start + len);
+        assert!(!records.is_empty());
+        records
+    }
+
+    #[test]
+    fn moving_files_within_a_counter_block_keeps_their_store_records() {
+        use test_support::switch::{KEYS, program_nsp};
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join(".ore-store");
+        crate::create_store(&store, &Default::default()).unwrap();
+        let options = Options {
+            switch_keys: Some(Arc::new(SwitchKeys::parse(KEYS, false).unwrap())),
+            ..Default::default()
+        };
+        let mut data: Vec<u8> = (0..WINDOW + 2 * BLOCK)
+            .map(|i| (i ^ (i >> 9)) as u8)
+            .collect();
+        // This zero run starts on a file-relative block boundary and
+        // straddles the writer's first read window.
+        data[(WINDOW - BLOCK) as usize..(WINDOW + BLOCK) as usize].fill(0);
+        let shifted = |prefix: usize| {
+            let program = program_nsp(
+                &[("a", &vec![1; prefix]), ("b", b"xyz"), ("c", &data)],
+                &[("d", b"end")],
+            );
+            let input = dir.path().join("game.nsp");
+            let ore = dir.path().join(format!("{prefix}.ore"));
+            std::fs::write(&input, &program.img).unwrap();
+            let mut progress = 0;
+            compress_to_store(&input, &ore, &store, &options, &[], &mut |n| progress += n).unwrap();
+            assert_eq!(progress, program.img.len() as u64);
+            let mut reader = Reader::open(&ore).unwrap();
+            let mut back = vec![0; program.img.len()];
+            reader.read_at(0, &mut back).unwrap();
+            assert!(back == program.img);
+            let start = program.files[1].0;
+            for at in [start + WINDOW as usize - 13, start - 1, start + 2] {
+                let mut buf = [0; 31];
+                reader.read_at(at as u64, &mut buf).unwrap();
+                assert_eq!(buf, program.img[at..at + buf.len()]);
+            }
+            let tiny = file_records(&ore, program.files[1]);
+            assert!(matches!(tiny.as_slice(), [(Some(_), 3)]));
+            let large = file_records(&ore, program.files[2]);
+            assert!(large.len() > 2);
+            assert!(large.contains(&(None, 2 * BLOCK)));
+            (tiny, large)
+        };
+        assert_eq!(shifted(1), shifted(8));
     }
 }

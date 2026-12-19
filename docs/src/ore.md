@@ -142,6 +142,15 @@ With `ORE_STORE` on for a system, `convert-roms --format ORE` puts its OREs' chu
 A chunk that regional versions, revisions or a game's discs share is stored once, with Reed-Solomon parity that [`check-roms`](commands/check-roms.md) repairs from.
 On the Game Boy libraries this was 11-34% under their 7z files, against about the same as 7z an ORE a game.
 
+On DS, plaintext 3DS, PS Vita and decrypted Switch file systems, the writer starts fresh chunks at both ends of each file extent.
+A file can move when a translation grows or an alloy replaces a neighbouring file and still share its chunks with the original.
+Even two Switch files sharing a 16-byte encryption block get separate chunks.
+They can still compress together in one group.
+
+The writer only needs separate areas where the image is rebuilt differently, such as a 3DS hash table or a decrypted Vita PFS file.
+This leaves room for more files in the same metadata budget.
+The writer limits the list of boundaries to 32 MiB per dump. If the list would grow larger, it skips those cuts and still preserves the original bytes.
+
 ISOs and cartridge ROMs, loose or in an archive, are written straight into the store, compressed once.
 A game is checked and its original replaced once its batch is committed: the whole run's with `ORE_STORE_BATCH` at `run`, each game's with `game`, which writes far more as the store's last segment is copied each time.
 A run that fails before leaves the originals and the database as they were.

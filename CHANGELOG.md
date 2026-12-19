@@ -33,6 +33,7 @@
 
 ## Improvements
 
+- ORE uses less metadata for DS, 3DS, Vita and Switch games with many files. A store can reuse unchanged Switch files even when their position within an encryption block changes (#521)
 - A 3DS card converts to an ORE cut along its file systems, each file starting chunks of its own, and its RomFS hashes recomputed on read rather than stored: 0.8-1.2% smaller a card, and a test library's store of 44 cards 31.2 GB where it was 31.7 GB, its dedup 13.6 GB where it was 13.2 GB (#496)
 - `import-dats --into` renames a custom game: a game of the supplement with the same ROM set as one of the system's custom games, by hash and size whatever the game's and ROMs' names, takes its place, its files are matched to it and its patches follow, and an import that would skip the new game, a parent it names missing say, is refused
 - The web and desktop UIs' settings edit ORE's: `ORE_STORE`, `ORE_STORE_BATCH`, `ORE_STORE_PARITY`, `ORE_PROFILE` and `ORE_COMPRESSION_ALGORITHM`, through new `setOreStoreBatch`, `setOreStoreParity`, `setOreProfile` and `setOreCompressionAlgorithm` GraphQL mutations

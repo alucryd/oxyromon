@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! A 3DS game card cut by its file systems, plaintext as No-Intro's
-//! decrypted DAT lists it: an area for each ExeFS and RomFS file, and one
+//! decrypted DAT lists it: chunks for each ExeFS and RomFS file, and
 //! for each stretch between them and around each partition's headers and
 //! hash levels, so that a file's first chunk starts with the file, as it
 //! does in the game's other copies. A RomFS's level 2, the SHA-256 of each
@@ -10,7 +10,6 @@
 
 use sha2::{Digest, Sha256};
 
-use super::vita_card::cuts;
 use super::*;
 
 /// A media unit, which the NCSD and NCCH headers count in.
@@ -30,12 +29,9 @@ pub(super) fn le64(bytes: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
 }
 
-/// Where the card is cut, its files' extents as `(offset, length)`, and
-/// its level 2 hashes that check, as `(start, length, period)`.
-#[derive(Default)]
-struct Layout {
-    bounds: Vec<u64>,
-    extents: Vec<(u64, u64)>,
+/// File cuts and checked level 2 hashes as (start, length, period).
+struct Layout<'a> {
+    cuts: &'a mut FileCuts,
     hashes: Vec<(u64, u64, u64)>,
 }
 
@@ -49,10 +45,12 @@ fn read(iso: &mut Iso, at: u64, len: u64) -> Result<Option<Vec<u8>>> {
     Ok(Some(buf))
 }
 
-/// The areas of the 3DS card `iso`, of `size` bytes, its NCSD header
-/// checked by the caller, its files not cut apart past `max` areas.
-pub(super) fn plans(iso: &mut Iso, size: u64, max: usize) -> Result<Vec<Plan>> {
-    let mut layout = Layout::default();
+/// The only separate areas a card needs are its regenerated hash levels.
+pub(super) fn plans(iso: &mut Iso, size: u64, cuts: &mut FileCuts) -> Result<Vec<Plan>> {
+    let mut layout = Layout {
+        cuts,
+        hashes: Vec::new(),
+    };
     let Some(header) = read(iso, 0, UNIT)? else {
         return Ok(vec![raw(0, size)]);
     };
@@ -61,27 +59,19 @@ pub(super) fn plans(iso: &mut Iso, size: u64, max: usize) -> Result<Vec<Plan>> {
         let len = le32(&header, 0x124 + 8 * i) * UNIT;
         // a trimmed card ends with its last partition
         if len > 0 && start + len <= size {
-            layout.bounds.extend([start, start + len]);
+            layout.cuts.extent(start, len);
             partition(iso, start, len, &mut layout)?;
         }
     }
-    layout.bounds.sort_unstable();
-    layout.extents.sort_unstable();
-    Ok(cuts(size, &layout.bounds, &layout.extents, max)
+    Ok(file_cuts::tile(size, layout.hashes)
         .into_iter()
-        .map(|cut| {
-            match layout
-                .hashes
-                .iter()
-                .find(|&&(start, len, _)| start == cut.start && len == cut.len)
-            {
-                Some(&(start, len, period)) => Plan {
-                    kind: AreaKind::Sha256Blocks,
-                    period: Some(period),
-                    ..raw(start, len)
-                },
-                None => raw(cut.start, cut.len),
-            }
+        .map(|(start, len, period)| match period {
+            Some(period) => Plan {
+                kind: AreaKind::Sha256Blocks,
+                period: Some(period),
+                ..raw(start, len)
+            },
+            None => raw(start, len),
         })
         .collect())
 }
@@ -112,7 +102,8 @@ fn partition(iso: &mut Iso, start: u64, len: u64, layout: &mut Layout) -> Result
 
 /// The ExeFS at `start`, `len` long: its header of ten files, then them.
 fn exefs(iso: &mut Iso, start: u64, len: u64, layout: &mut Layout) -> Result<()> {
-    layout.bounds.extend([start, start + UNIT, start + len]);
+    layout.cuts.extent(start, len);
+    layout.cuts.bound(start + UNIT);
     let Some(header) = read(iso, start, UNIT)? else {
         return Ok(());
     };
@@ -120,7 +111,7 @@ fn exefs(iso: &mut Iso, start: u64, len: u64, layout: &mut Layout) -> Result<()>
         let at = start + UNIT + le32(entry, 8);
         let size = le32(entry, 12);
         if size > 0 && at + size <= start + len {
-            layout.extents.push((at, size));
+            layout.cuts.extent(at, size);
         }
     }
     Ok(())
@@ -130,7 +121,7 @@ fn exefs(iso: &mut Iso, start: u64, len: u64, layout: &mut Layout) -> Result<()>
 /// level 3, the files, then levels 1 and 2, each on a 4 KiB block from the
 /// RomFS's start.
 fn romfs(iso: &mut Iso, start: u64, len: u64, layout: &mut Layout) -> Result<()> {
-    layout.bounds.extend([start, start + len]);
+    layout.cuts.extent(start, len);
     let Some(ivfc) = read(iso, start, 0x60)? else {
         return Ok(());
     };
@@ -152,10 +143,12 @@ fn romfs(iso: &mut Iso, start: u64, len: u64, layout: &mut Layout) -> Result<()>
     }
     let (l3, l3_len) = (start + level3, levels[2].0);
     let (l2, l2_len) = (start + level2, levels[1].0);
-    layout
-        .bounds
-        .extend([l3, l3 + l3_len, start + level1, l2, l2 + l2_len]);
-    files(iso, l3, l3_len, layout)?;
+    layout.cuts.extent(l3, l3_len);
+    layout.cuts.bound(start + level1);
+    layout.cuts.extent(l2, l2_len);
+    if !layout.cuts.over {
+        files(iso, l3, l3_len, layout)?;
+    }
     // a hash for each block of level 3, which all end before level 2
     if l2_len > 0 && l2_len == l3_len.div_ceil(SHA256_BLOCK) * 32 && check(iso, l3, l2, l2_len)? {
         layout.hashes.push((l2, l2_len, l2 - l3));
@@ -181,7 +174,7 @@ fn files(iso: &mut Iso, l3: u64, len: u64, layout: &mut Layout) -> Result<()> {
         return Ok(());
     };
     let mut at = 0;
-    while at + 0x20 <= meta.len() {
+    while at + 0x20 <= meta.len() && !layout.cuts.over {
         let offset = le64(&meta, at + 8);
         let size = le64(&meta, at + 0x10);
         if let Some(end) = data
@@ -189,7 +182,7 @@ fn files(iso: &mut Iso, l3: u64, len: u64, layout: &mut Layout) -> Result<()> {
             .and_then(|start| start.checked_add(size))
             .filter(|&end| size > 0 && end <= len)
         {
-            layout.extents.push((l3 + end - size, size));
+            layout.cuts.extent(l3 + end - size, size);
         }
         at += 0x20 + (le32(&meta, at + 0x1C) as usize).next_multiple_of(4);
     }
@@ -234,7 +227,9 @@ mod tests {
         let path = dir.path().join("card.3ds");
         std::fs::write(&path, &card.img).unwrap();
         let size = card.img.len() as u64;
-        let plans = plans(&mut Iso::open(&path).unwrap(), size, usize::MAX).unwrap();
+        let mut cuts = FileCuts::default();
+        let plans = plans(&mut Iso::open(&path).unwrap(), size, &mut cuts).unwrap();
+        cuts.sort();
         // tiling the card
         let mut at = 0;
         for plan in &plans {
@@ -242,11 +237,10 @@ mod tests {
             at += plan.len;
         }
         assert_eq!(at, size);
-        // each file an area
+        // each file has both cuts within the raw area
+        let ends = cuts.inside(0, size);
         let starts = |start: usize, len: usize| {
-            plans
-                .iter()
-                .any(|plan| plan.start == start as u64 && plan.len == len as u64)
+            ends.contains(&(start as u64)) && ends.contains(&((start + len) as u64))
         };
         for &(_, start, len) in &card.files {
             assert!(starts(start, len), "a RomFS file at {start:#x}");
@@ -269,30 +263,23 @@ mod tests {
         let mut img = card.img.clone();
         img[card.level2.0 + 40] ^= 1;
         std::fs::write(&path, &img).unwrap();
-        let plans = super::plans(&mut Iso::open(&path).unwrap(), size, usize::MAX).unwrap();
+        let plans = super::plans(
+            &mut Iso::open(&path).unwrap(),
+            size,
+            &mut FileCuts::default(),
+        )
+        .unwrap();
         assert!(plans.iter().all(|plan| plan.kind == AreaKind::Raw));
 
-        // encrypted, NoCrypto clear: the partition one area, as it is
+        // NoCrypto clear: only the partition boundaries remain
         let mut img = card.img.clone();
         img[ctr::PARTITION + 0x18F] = 0;
         std::fs::write(&path, &img).unwrap();
-        let plans = super::plans(&mut Iso::open(&path).unwrap(), size, usize::MAX).unwrap();
+        let mut cuts = FileCuts::default();
+        let plans = super::plans(&mut Iso::open(&path).unwrap(), size, &mut cuts).unwrap();
+        assert_eq!(plans.len(), 1);
+        cuts.sort();
         let end = ctr::PARTITION as u64 + le32(&img, 0x124) * UNIT;
-        let cuts: Vec<_> = plans
-            .iter()
-            .map(|plan| (plan.start, plan.len, plan.kind))
-            .collect();
-        assert_eq!(
-            cuts,
-            [
-                (0, ctr::PARTITION as u64, AreaKind::Raw),
-                (
-                    ctr::PARTITION as u64,
-                    end - ctr::PARTITION as u64,
-                    AreaKind::Raw
-                ),
-                (end, size - end, AreaKind::Raw),
-            ]
-        );
+        assert_eq!(cuts.inside(0, size), [ctr::PARTITION as u64, end]);
     }
 }

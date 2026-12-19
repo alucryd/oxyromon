@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! A PS Vita game card's dump written as an ORE, as its DAT lists it: the
 //! whole card as a BlackFin dumper writes it, its image alone, or its image
-//! behind a PSV or VCI header. The dump is cut by the card's exFAT, an area
-//! for each extent of each file and one for each stretch between them, so
+//! behind a PSV or VCI header. The dump is cut by the card's exFAT, with chunks
+//! for each extent of each file and for each stretch between them, so
 //! that a file's first chunk starts with the file, as it does in the
 //! game's other copies, its NoNpDrm folder's and its package's. With the
 //! PS Vita keys and a header holding the card's secret, the game's files
@@ -18,9 +18,6 @@ use crate::vita_pfs::{self, SECTOR};
 
 /// A PSV or VCI header's size.
 const HEADER: u64 = 512;
-
-/// How much of an area is read at a time.
-const CARD_WINDOW: u64 = 4 << 20;
 
 /// The card model's error: a card that is not one is corrupt.
 fn card_error(error: std::io::Error) -> Error {
@@ -46,13 +43,6 @@ pub(super) fn card_offset(input: &Path) -> Option<u64> {
     }
 }
 
-/// An area as planned: where it starts, how long it is, whether a file's.
-pub(super) struct Cut {
-    pub(super) start: u64,
-    pub(super) len: u64,
-    file: bool,
-}
-
 /// The bytes of `file`, of the exFAT starting at `start`: its extents, then
 /// zeros past its valid bytes.
 fn read_file(iso: &mut Iso, start: u64, file: &exfat::File) -> Result<Vec<u8>> {
@@ -71,7 +61,7 @@ const MAX_DB: u64 = 64 << 20;
 
 /// Each decrypted file's mask and length, by where the file starts in the
 /// dump.
-type Masks = HashMap<u64, ([u8; 16], u64)>;
+type Masks = Vec<(u64, u64, [u8; 16])>;
 
 /// The game's data key, and each of its files' masks by where the file
 /// starts in the dump, if `header`, the dump's first 512 bytes, holds the
@@ -120,7 +110,7 @@ fn decryption(
     let Some(pfs) = Pfs::open(keys, key, &files_db, &unicv_db)? else {
         return Ok(None);
     };
-    let mut masks = HashMap::new();
+    let mut masks = Vec::new();
     for (start, file) in files {
         let Some(path) = file.path.strip_prefix(title) else {
             // One PFS database cannot vouch for a second title in the tree.
@@ -138,67 +128,17 @@ fn decryption(
         let mut first = vec![0; file.size.min(SECTOR) as usize];
         iso.read_at(start + file.extents[0].0, &mut first)?;
         match pfs.mask(path, file.size, &first) {
-            Some(mask) => masks.insert(start + file.extents[0].0, (mask, file.size)),
+            Some(mask) => masks.push((start + file.extents[0].0, file.size, mask)),
             None => return Ok(None),
         };
     }
     Ok(Some((pfs.key(), masks)))
 }
 
-/// The dump of `size` bytes cut at `bounds`, sorted, and around `extents`,
-/// the files' as `(offset, length)` sorted by offset: an extent another
-/// overlaps is cut to what it adds. More than `max` cuts, more than the
-/// metadata holds, and it is cut at its bounds alone.
-pub(super) fn cuts(size: u64, bounds: &[u64], extents: &[(u64, u64)], max: usize) -> Vec<Cut> {
-    let cuts = cut_at(size, bounds, extents);
-    match cuts.len() > max {
-        true => cut_at(size, bounds, &[]),
-        false => cuts,
-    }
-}
-
-fn cut_at(size: u64, bounds: &[u64], extents: &[(u64, u64)]) -> Vec<Cut> {
-    let mut cuts = Vec::new();
-    let mut at = 0;
-    // what lies between the files, cut at the bounds within it
-    let between = |cuts: &mut Vec<Cut>, from: u64, to: u64| {
-        let mut from = from;
-        // the bounds are sorted: each one past `from` comes after the last
-        for &bound in bounds.iter().filter(|&&bound| bound < to) {
-            if bound <= from {
-                continue;
-            }
-            cuts.push(Cut {
-                start: from,
-                len: bound - from,
-                file: false,
-            });
-            from = bound;
-        }
-        if from < to {
-            cuts.push(Cut {
-                start: from,
-                len: to - from,
-                file: false,
-            });
-        }
-    };
-    for &(offset, len) in extents {
-        let end = offset + len;
-        if end <= at {
-            continue;
-        }
-        let start = offset.max(at);
-        between(&mut cuts, at, start);
-        cuts.push(Cut {
-            start,
-            len: end - start,
-            file: true,
-        });
-        at = end;
-    }
-    between(&mut cuts, at, size);
-    cuts
+/// The areas a dump named `name` may be cut into, each a few dozen bytes of
+/// metadata and its name: half the metadata a reader opens, for them all.
+fn area_budget(name: &str) -> usize {
+    (META_MAX / 2) as usize / (64 + name.len())
 }
 
 /// Write the PS Vita game card dump at `input` to `part`.
@@ -223,22 +163,25 @@ pub(super) fn encode(
             header.size
         )));
     }
-    let mut extents = Vec::new();
+    let mut cuts = FileCuts::default();
+    let mut file_bytes = 0u64;
     let mut files = Vec::new();
     let mut reader = BufReader::new(File::open(input)?);
     for partition in header.exfat_partitions() {
         let start = offset + partition.offset;
         for file in exfat::files(&mut reader, start, partition.size).map_err(card_error)? {
-            extents.extend(file.extents.iter().map(|&(at, len)| (start + at, len)));
+            for &(at, len) in &file.extents {
+                cuts.extent(start + at, len);
+                file_bytes += len;
+            }
             if partition.code == card::GAME_RO {
                 files.push((start, file));
             }
         }
     }
-    extents.sort_unstable();
     let mut first = vec![0; offset as usize];
     iso.read_at(0, &mut first)?;
-    let (key, masks) = match &options.vita_keys {
+    let (key, mut masks) = match &options.vita_keys {
         Some(keys) => match decryption(&mut iso, keys, &first, &files) {
             // PFS databases that don't parse are as good as none: stored as-is
             Err(Error::Corrupt(_)) => Default::default(),
@@ -253,21 +196,25 @@ pub(super) fn encode(
         .min()
         .unwrap_or(image_end);
     let name = file_name(input);
-    let cuts = cuts(
-        size,
-        &[offset, first_partition, image_end],
-        &extents,
-        area_budget(&name),
-    );
-    // each decrypted file an area of its own, from its start to its end, or
-    // the game is stored as the card holds it: never in part
-    let masks = match masks.iter().all(|(&start, &(_, len))| {
-        cuts.iter()
-            .any(|cut| cut.file && cut.start == start && cut.len == len)
-    }) {
-        true => masks,
-        false => Masks::default(),
-    };
+    for at in [offset, first_partition, image_end] {
+        cuts.bound(at);
+    }
+    cuts.sort();
+    // A PFS file needs its own area. Never split a sector at another
+    // extent's boundary, or store only part of the game decrypted.
+    let budget = area_budget(&name);
+    if cuts.over
+        || masks.len() > budget
+        || masks
+            .iter()
+            .any(|&(start, len, _)| !cuts.inside(start, start + len).is_empty())
+    {
+        masks.clear();
+    }
+    let mut tiled = file_cuts::tile(size, masks);
+    if tiled.len() > budget {
+        tiled = vec![(0, size, None)];
+    }
 
     (|| {
         let mut encoder = Encoder::new(part, options, store)?;
@@ -276,52 +223,41 @@ pub(super) fn encode(
         // a PSV or VCI dump's image, which the PSVgameSD DAT lists
         let mut image = (offset > 0).then(Hashes::default);
         let mut areas = Vec::new();
-        let mut files = 0;
         let mut decrypted = 0;
-        let mut buf = vec![0; CARD_WINDOW as usize];
-        for cut in &cuts {
+        let mut buf = vec![0; WINDOW as usize];
+        for (start, len, mask) in tiled {
             let records = encoder.records;
-            // a file only from its start: a cut of it is not decrypted
-            let mask = masks
-                .get(&cut.start)
-                .filter(|_| cut.file)
-                .map(|(mask, _)| mask);
-            let mut segmenter = Segmenter::without_padding(cut.start);
-            let mut at = 0;
-            while at < cut.len {
-                let length = (cut.len - at).min(CARD_WINDOW) as usize;
-                let buf = &mut buf[..length];
-                let from = cut.start + at;
-                iso.read_at(from, buf)?;
-                hashes.update(buf);
-                if let Some(image) = &mut image {
-                    let start = offset.saturating_sub(from).min(length as u64) as usize;
-                    let end = image_end.saturating_sub(from).min(length as u64) as usize;
-                    if start < end {
-                        image.update(&buf[start..end]);
+            cuts.write(
+                start,
+                len,
+                &mut encoder,
+                &mut buf,
+                |from, buf| {
+                    iso.read_at(from, buf)?;
+                    hashes.update(buf);
+                    if let Some(image) = &mut image {
+                        let start = offset.saturating_sub(from).min(buf.len() as u64) as usize;
+                        let end = image_end.saturating_sub(from).min(buf.len() as u64) as usize;
+                        if start < end {
+                            image.update(&buf[start..end]);
+                        }
                     }
-                }
-                // a window is whole sectors but at the file's end: no
-                // check is needed, decrypting and encrypting back being
-                // one cipher's two ways
-                if let Some(mask) = mask {
-                    vita_pfs::decrypt(&key, mask, at / SECTOR, buf);
-                }
-                segmenter.feed(buf, at, None, &mut |run| encoder.push(run));
-                encoder.flush(false)?;
-                progress(length as u64);
-                at += length as u64;
-            }
-            segmenter.finish(&mut |run| encoder.push(run));
-            if cut.file {
-                files += cut.len;
-            }
+                    // a window is whole sectors but at the file's end: no
+                    // check is needed, decrypting and encrypting back being
+                    // one cipher's two ways
+                    if let Some(mask) = &mask {
+                        vita_pfs::decrypt(&key, mask, (from - start) / SECTOR, buf);
+                    }
+                    Ok(())
+                },
+                progress,
+            )?;
             if mask.is_some() {
-                decrypted += cut.len;
+                decrypted += len;
             }
             areas.push(Area {
                 iv: mask.map(|mask| mask.to_vec()),
-                len: cut.len,
+                len,
                 // the dump comes back under its name, a .psv, .vci or .img
                 file: Some(name.clone()),
                 kind: match mask {
@@ -329,7 +265,7 @@ pub(super) fn encode(
                     None => AreaKind::Raw,
                 },
                 frame: None,
-                start: cut.start,
+                start,
                 keyreq: None,
                 records: encoder.records - records,
                 sectors: None,
@@ -365,7 +301,7 @@ pub(super) fn encode(
         if let Some(image) = image {
             identity.extend(views("image", image));
         }
-        let mut ledger = vec![step("vita-files", Some(files))];
+        let mut ledger = vec![step("vita-files", Some(file_bytes))];
         let mut provenance = placeholder_provenance(options.codec);
         if decrypted > 0 {
             ledger.push(step("vita-decrypt", Some(decrypted)));
@@ -393,54 +329,4 @@ pub(super) fn encode(
             output_size: encoder.finish(meta, options, logical_hash)?,
         })
     })()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_dump_is_cut_around_its_files_and_at_its_bounds() {
-        let cuts: Vec<(u64, u64, bool)> = cuts(
-            100,
-            &[10, 20, 90],
-            &[(30, 10), (35, 10), (50, 5)],
-            usize::MAX,
-        )
-        .iter()
-        .map(|cut| (cut.start, cut.len, cut.file))
-        .collect();
-        assert_eq!(
-            cuts,
-            [
-                (0, 10, false),
-                (10, 10, false),
-                (20, 10, false),
-                (30, 10, true),
-                // the overlapping extent, cut to what it adds
-                (40, 5, true),
-                (45, 5, false),
-                (50, 5, true),
-                (55, 35, false),
-                (90, 10, false),
-            ]
-        );
-        // a bound at 0 or at the end cuts nothing
-        assert_eq!(cuts_of(10, &[0, 10], &[]), [(0, 10, false)]);
-        // more cuts than the metadata holds: the files are not cut apart
-        assert_eq!(
-            super::cuts(100, &[50], &[(10, 5), (30, 5)], 4)
-                .iter()
-                .map(|cut| (cut.start, cut.len))
-                .collect::<Vec<_>>(),
-            [(0, 50), (50, 50)]
-        );
-    }
-
-    fn cuts_of(size: u64, bounds: &[u64], extents: &[(u64, u64)]) -> Vec<(u64, u64, bool)> {
-        cuts(size, bounds, extents, usize::MAX)
-            .iter()
-            .map(|cut| (cut.start, cut.len, cut.file))
-            .collect()
-    }
 }

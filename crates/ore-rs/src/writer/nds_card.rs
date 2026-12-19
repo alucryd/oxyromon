@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! A DS game card cut by its files: an area for each region the header
+//! A DS game card cut by its files: chunks for each region the header
 //! points at, the ARM9 and ARM7 binaries, their overlay tables, the file
 //! name and allocation tables and the banner, for each file the allocation
-//! table lists, overlays included, and one for each stretch between them,
+//! table lists, overlays included, and for each stretch between them,
 //! so that a file's first chunk starts with the file, as it does in the
 //! game's other copies and in what an alloy builds from it. A DSi-enhanced
 //! card's ARM9i and ARM7i binaries get theirs too. What lies past the card's
 //! end is cut no further.
 
 use super::ctr_card::le32;
-use super::vita_card::cuts;
 use super::*;
 
 /// What the allocation table may take, past which the files are not cut:
@@ -26,11 +25,10 @@ fn banner_len(version: u16) -> u64 {
     }
 }
 
-/// The areas of the DS card `iso`, of `size` bytes, its files not cut
-/// apart past `max` areas.
-pub(super) fn plans(iso: &mut Iso, size: u64, max: usize) -> Result<Vec<Plan>> {
+/// Record the DS card's file and system boundaries.
+pub(super) fn cuts(iso: &mut Iso, size: u64, cuts: &mut FileCuts) -> Result<()> {
     if size < 0x1000 {
-        return Ok(vec![raw(0, size)]);
+        return Ok(());
     }
     let mut header = [0; 0x1000];
     iso.read_at(0, &mut header)?;
@@ -39,40 +37,31 @@ pub(super) fn plans(iso: &mut Iso, size: u64, max: usize) -> Result<Vec<Plan>> {
         at.checked_add(len)
             .is_some_and(|end| len > 0 && end <= size)
     };
-    let mut bounds = vec![le32(&header, 0x84).min(size), le32(&header, 0x80).min(size)];
-    let mut extents = Vec::new();
-    let mut region = |at: u64, len: u64, extents: &mut Vec<(u64, u64)>| {
+    cuts.bound(le32(&header, 0x84).min(size));
+    cuts.bound(le32(&header, 0x80).min(size));
+    let mut region = |at: u64, len: u64| {
         if within(at, len) {
-            bounds.extend([at, at + len]);
-            extents.push((at, len));
+            cuts.extent(at, len);
         }
     };
     // ARM9, ARM7, FNT, FAT, and the overlay tables
     for entry in [0x20, 0x30] {
-        region(
-            le32(&header, entry),
-            le32(&header, entry + 0xC),
-            &mut extents,
-        );
+        region(le32(&header, entry), le32(&header, entry + 0xC));
     }
     for entry in [0x40, 0x48, 0x50, 0x58] {
-        region(le32(&header, entry), le32(&header, entry + 4), &mut extents);
+        region(le32(&header, entry), le32(&header, entry + 4));
     }
     let banner = le32(&header, 0x68);
     if banner > 0 && within(banner, 2) {
         let mut version = [0; 2];
         iso.read_at(banner, &mut version)?;
-        region(
-            banner,
-            banner_len(u16::from_le_bytes(version)),
-            &mut extents,
-        );
+        region(banner, banner_len(u16::from_le_bytes(version)));
     }
     // a DSi-enhanced card's ARM9i and ARM7i, and where its DSi area ends
     if header[0x12] & 2 != 0 {
-        region(le32(&header, 0x1C0), le32(&header, 0x1CC), &mut extents);
-        region(le32(&header, 0x1D0), le32(&header, 0x1DC), &mut extents);
-        bounds.push(le32(&header, 0x210).min(size));
+        region(le32(&header, 0x1C0), le32(&header, 0x1CC));
+        region(le32(&header, 0x1D0), le32(&header, 0x1DC));
+        cuts.bound(le32(&header, 0x210).min(size));
     }
     let (fat, fat_len) = (le32(&header, 0x48), le32(&header, 0x4C));
     if within(fat, fat_len) && fat_len <= MAX_FAT {
@@ -81,18 +70,11 @@ pub(super) fn plans(iso: &mut Iso, size: u64, max: usize) -> Result<Vec<Plan>> {
         for entry in table.as_chunks::<8>().0 {
             let (start, end) = (le32(entry, 0), le32(entry, 4));
             if end > start && end <= size {
-                extents.push((start, end - start));
+                cuts.extent(start, end - start);
             }
         }
     }
-    bounds.sort_unstable();
-    bounds.dedup();
-    extents.sort_unstable();
-    extents.dedup();
-    Ok(cuts(size, &bounds, &extents, max)
-        .into_iter()
-        .map(|cut| raw(cut.start, cut.len))
-        .collect())
+    Ok(())
 }
 
 #[cfg(test)]
@@ -100,6 +82,15 @@ mod tests {
     use test_support::nds;
 
     use super::*;
+
+    fn boundaries(path: &Path) -> Vec<u64> {
+        let mut iso = Iso::open(path).unwrap();
+        let size = iso.size();
+        let mut files = FileCuts::default();
+        cuts(&mut iso, size, &mut files).unwrap();
+        files.sort();
+        files.inside(0, size).to_vec()
+    }
 
     #[test]
     fn the_card_is_cut_at_its_files() {
@@ -112,22 +103,9 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("card.nds");
         std::fs::write(&path, &img).unwrap();
-        let size = img.len() as u64;
-        let plans = plans(&mut Iso::open(&path).unwrap(), size, usize::MAX).unwrap();
-        // tiling the card
-        let mut at = 0;
-        for plan in &plans {
-            assert_eq!(plan.start, at);
-            assert_eq!(plan.kind, AreaKind::Raw);
-            at += plan.len;
-        }
-        assert_eq!(at, size);
-        let starts = |start: u64, len: u64| {
-            plans
-                .iter()
-                .any(|plan| plan.start == start && plan.len == len)
-        };
-        // each file and overlay an area, from the FAT
+        let ends = boundaries(&path);
+        let starts = |start: u64, len: u64| ends.contains(&start) && ends.contains(&(start + len));
+        // each file and overlay cut, from the FAT
         let (fat, fat_len) = (le32(&img, 0x48) as usize, le32(&img, 0x4C) as usize);
         let mut cut = 0;
         for entry in img[fat..fat + fat_len].as_chunks::<8>().0 {
@@ -151,20 +129,14 @@ mod tests {
         ] {
             assert!(starts(at, len), "a region at {at:#x}");
         }
-        // the padding past the used size an area of its own
-        assert!(plans.iter().any(|plan| plan.start == le32(&img, 0x80)));
+        // the padding past the used size
+        assert!(ends.contains(&le32(&img, 0x80)));
 
         // a header pointing past the card cuts nothing there
         let mut img = img;
         img[0x4C..0x50].copy_from_slice(&u32::MAX.to_le_bytes());
         std::fs::write(&path, &img).unwrap();
-        let plans = super::plans(&mut Iso::open(&path).unwrap(), size, usize::MAX).unwrap();
-        assert_eq!(plans.iter().map(|plan| plan.len).sum::<u64>(), size);
-        assert!(
-            !plans
-                .iter()
-                .any(|plan| plan.start == fat as u64 && plan.len == fat_len as u64)
-        );
+        assert!(!boundaries(&path).contains(&(fat as u64 + fat_len as u64)));
     }
 
     #[test]
@@ -183,17 +155,47 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("card.nds");
         std::fs::write(&path, &img).unwrap();
-        let size = img.len() as u64;
-        let plans = plans(&mut Iso::open(&path).unwrap(), size, usize::MAX).unwrap();
-        assert_eq!(plans.iter().map(|plan| plan.len).sum::<u64>(), size);
-        let starts = |start: u64, len: u64| {
-            plans
-                .iter()
-                .any(|plan| plan.start == start && plan.len == len)
-        };
+        let ends = boundaries(&path);
+        let starts = |start: u64, len: u64| ends.contains(&start) && ends.contains(&(start + len));
         assert!(starts(used, 0x100), "ARM9i");
         assert!(starts(used + 0x100, 0x80), "ARM7i");
         assert!(starts(used + 0x180, 0x280), "up to the DSi area's end");
-        assert!(plans.iter().any(|plan| plan.start == used + 0x400));
+        assert!(ends.contains(&(used + 0x400)));
+    }
+
+    #[test]
+    fn a_full_fat_keeps_every_cut_in_one_area() {
+        // 65,536 one-byte files separated by one-byte gaps. The old
+        // area budget could not describe even the files and gaps alone.
+        let count = 1 << 16;
+        let fat = 0x1000;
+        let data = fat + 8 * count;
+        let mut img = vec![0u8; data + count * 2];
+        img[0x48..0x4c].copy_from_slice(&(fat as u32).to_le_bytes());
+        img[0x4c..0x50].copy_from_slice(&((count * 8) as u32).to_le_bytes());
+        for i in 0..count {
+            let at = fat + i * 8;
+            let file = (data + i * 2) as u32;
+            img[at..at + 4].copy_from_slice(&file.to_le_bytes());
+            img[at + 4..at + 8].copy_from_slice(&(file + 1).to_le_bytes());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("card.nds");
+        let ore = dir.path().join("card.ore");
+        std::fs::write(&input, &img).unwrap();
+        let options = Options {
+            platform: Some("nds"),
+            ..Default::default()
+        };
+        compress(&input, &ore, &options, &[], &mut |_| {}).unwrap();
+        let bytes = std::fs::read(&ore).unwrap();
+        let header = Header::read(bytes[..HEADER_LEN].try_into().unwrap()).unwrap();
+        assert!(header.chunk_count as usize >= 2 * count);
+        let at = header.meta_offset as usize;
+        let meta: Meta = from_cbor(&bytes[at..at + header.meta_len as usize]).unwrap();
+        assert_eq!(meta.media.areas.len(), 1);
+        let mut back = vec![0; img.len()];
+        Reader::open(&ore).unwrap().read_at(0, &mut back).unwrap();
+        assert!(back == img);
     }
 }
