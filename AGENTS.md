@@ -237,7 +237,12 @@ CLI `alloyrs`, but is unpublished, package `oxyromon-alloy`, library `alloy`,
 `alloy` being taken on crates.io (`cargo test -p oxyromon-alloy`). Its
 builders are versioned, `src/<platform>/v<N>.rs`, and a released version is
 frozen: a change to what one writes is a new version beside it, since
-recipes pin a version and the hash of what it gives.
+recipes pin a version and the hash of what it gives. Like `smelt-rs`, it is
+an exception to **Standalone**: its `convert` feature, which its default `cli`
+feature enables, depends on `xdelta-rs` and `xps-rs` to trace xdelta3, BPS
+and IPS patches into FLUX deltas. Without it, the library, what reads and
+applies recipes and FLUX, depends on no crate of this repository, and
+oxyromon builds it with `convert` for `import-patches`.
 
 ### Embedded Crates
 
