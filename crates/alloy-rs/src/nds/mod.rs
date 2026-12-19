@@ -260,6 +260,10 @@ fn read_fnt(fnt: &[u8], fat: &[(u64, u64)], input: usize, tree: &mut Tree) -> Re
             }
         }
     }
+    // the builder numbers only named files: an unnamed one would be lost
+    if let Some(id) = (first_file as usize..fat.len()).find(|&id| !named[id]) {
+        return Err(Error::Unsupported(format!("FAT entry {id}, unnamed")));
+    }
     Ok(first_file)
 }
 

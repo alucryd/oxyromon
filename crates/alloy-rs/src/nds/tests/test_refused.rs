@@ -50,4 +50,24 @@ fn what_v1_can_t_build_is_refused() {
         build(&[&resign(no_fat)], "", None),
         Err(Error::Unsupported(_))
     ));
+
+    // snd/jp's subtable emptied leaves its file's FAT entry unnamed
+    let mut unnamed = card(0, FILES, 0xFF, false);
+    let fnt = le32(&unnamed, 0x40) as usize;
+    let jp = fnt + le32(&unnamed, fnt + 24) as usize;
+    unnamed[jp] = 0;
+    assert!(matches!(
+        build(&[&unnamed], "", None),
+        Err(Error::Unsupported(_))
+    ));
+    // a card left without files would have no FAT, which no card is read with
+    let base = card(0, FILES, 0xFF, false);
+    let ops: String = ["b.bin", "A.bin", "_c.bin", "empty", "snd/"]
+        .iter()
+        .map(|path| format!("[[ops]]\ndelete = \"data/{path}\"\n"))
+        .collect();
+    assert!(matches!(
+        build(&[&base], &ops, None),
+        Err(Error::Unsupported(_))
+    ));
 }

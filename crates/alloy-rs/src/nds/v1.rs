@@ -290,6 +290,11 @@ pub fn layout(
         })?;
     let base = &cards[0];
     let Parts { system, files, fnt } = parts(base, &mut tree)?;
+    if files.is_empty() {
+        return Err(Error::Unsupported(
+            "a card without files or overlays".into(),
+        ));
+    }
     let fat_len = 8 * files.len() as u64;
 
     let mut pieces: Vec<Piece> = Vec::new();
