@@ -98,3 +98,21 @@ pub fn write_recipe(env: &TestEnv, text: &str) -> std::path::PathBuf {
     std::fs::write(&path, text).unwrap();
     path
 }
+
+pub fn payload_recipe(inputs: &str, output: &str) -> String {
+    recipe(inputs, output).replace(
+        "take = \"romfs/voice.bin\"\nfrom = 1",
+        "replace = \"romfs/voice.bin\"\nfile = \"sound/voice.bin\"",
+    )
+}
+
+pub fn bundle(path: &Path, text: &str, name: &str) {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("Undub.toml", options).unwrap();
+    zip.write_all(text.as_bytes()).unwrap();
+    zip.start_file(name, options).unwrap();
+    zip.write_all(&[2; 900]).unwrap();
+    zip.finish().unwrap();
+}

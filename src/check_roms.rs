@@ -122,6 +122,7 @@ async fn check_system(
         &games.iter().map(|game| game.id).collect::<Vec<i64>>(),
     )
     .await;
+    crate::alloy::check_payloads(connection, progress_bar, system, &roms).await?;
     let romfiles = find_romfiles_by_ids(
         connection,
         roms.iter()

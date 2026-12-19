@@ -1,9 +1,9 @@
-use super::alloy::{imported_recipes, warn_unbuildable};
+use super::alloy::{imported_recipes, is_recipe, payload, warn_unbuildable};
 use super::common::*;
 use super::config::*;
 use super::database::*;
 use super::mimetype::WUA_EXTENSION;
-use super::model::Romfile;
+use super::model::{Romfile, RomfileType};
 use super::ore::recount_store;
 use super::progress::*;
 use super::prompt::*;
@@ -164,6 +164,32 @@ async fn purge_romfiles(
 ) -> Result<()> {
     print_subheader(progress_bar, &format!("Processing {} ROM files", label));
 
+    // A folder named Trash inside a recipe says nothing about whether
+    // the recipe itself is trashed. Select the payload by its parent.
+    let mut romfiles = romfiles;
+    let selected: HashSet<_> = romfiles.iter().map(|file| file.id).collect();
+    romfiles.retain(|file| {
+        file.romfile_type != RomfileType::Patch as i64
+            || file.parent_id.is_none_or(|id| selected.contains(&id))
+    });
+    let mut children = Vec::new();
+    for parent in &romfiles {
+        if parent.romfile_type != RomfileType::Romfile as i64 || !is_recipe(Path::new(&parent.path))
+        {
+            continue;
+        }
+        let root = payload::folder(&parent.as_common(connection).await?.path);
+        for child in find_romfiles_by_parent_id(connection, parent.id).await {
+            if child.romfile_type == RomfileType::Patch as i64 {
+                let path = child.as_common(connection).await?.path;
+                payload::validate(&root, path.strip_prefix(&root)?)?;
+                if !selected.contains(&child.id) {
+                    children.push(child);
+                }
+            }
+        }
+    }
+    romfiles.extend(children);
     let mut count = 0;
 
     if !romfiles.is_empty() {

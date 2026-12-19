@@ -14,7 +14,7 @@ If the ROM is missing or conversion fails, the original patch stays imported.
 Import the same patch again after adding the ROM to retry. Replacing a patch
 with `--force` invalidates its delta and those of later patches in the chain.
 
-It also imports [alloy](../alloys.md) recipes, `.toml` files, on the ROM of their first input, which they name, and builds the game each makes.
+It also imports [alloy](../alloys.md) recipes, either as `.toml` files or [ZIPs with their payload folders](../alloys.md#recipes-with-files), on the ROM of their first input, which they name, and builds the game each makes.
 
 ```text
 {{#include help/import-patches.txt}}

@@ -484,9 +484,10 @@ async fn upload_patch(State(state): State<AppState>, mut multipart: Multipart) -
 
     let sse_tx = state.sse_tx.clone();
     let pool = state.pool.clone();
-    let patch_path = directory.path().join(&filename);
 
     tokio::spawn(async move {
+        // Keep the upload directory alive until the queued import finishes.
+        let patch_path = directory.path().join(&filename);
         let progress_bar = ProgressBar::hidden();
 
         sse_send(

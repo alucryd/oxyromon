@@ -99,7 +99,7 @@ pub async fn main(
 pub async fn parse_patch<P: AsRef<Path>>(path: &P) -> Result<Option<PatchType>> {
     // TOML has no magic bytes to find it by; a stored recipe is numbered
     // after the base's other patches, as .toml1
-    if is_recipe(path.as_ref()) {
+    if is_recipe(path.as_ref()) || crate::wux::has_extension(path.as_ref(), ZIP_EXTENSION) {
         return Ok(Some(PatchType::Alloy));
     }
     let mimetype = get_mimetype(path).await?;
@@ -119,7 +119,14 @@ pub async fn import_patch<P: AsRef<Path>>(
     rom_id: Option<i64>,
 ) -> Result<()> {
     if *patch_format == PatchType::Alloy {
-        return import_alloy(connection, progress_bar, patch_path, name, force, rom_id).await;
+        let mut path = patch_path.as_ref().to_owned();
+        let directory;
+        if crate::wux::has_extension(&path, ZIP_EXTENSION) {
+            directory = create_tmp_directory(connection).await?;
+            let root = directory.path().to_owned();
+            path = tokio::task::spawn_blocking(move || payload::unpack(&path, &root)).await??;
+        }
+        return import_alloy(connection, progress_bar, &path, name, force, rom_id).await;
     }
     // When the target ROM is known it is used directly; otherwise the
     // interactive prompts pick it.
@@ -133,8 +140,8 @@ pub async fn import_patch<P: AsRef<Path>>(
                 progress_bar,
                 patch_path,
                 patch_format,
-                name,
-                force,
+                None,
+                Options { name, force },
                 &rom,
             )
             .await
@@ -163,8 +170,8 @@ pub async fn import_patch<P: AsRef<Path>>(
                 progress_bar,
                 patch_path,
                 patch_format,
-                name,
-                force,
+                None,
+                Options { name, force },
                 rom,
             )
             .await
@@ -185,7 +192,7 @@ async fn import_alloy<P: AsRef<Path>>(
     force: bool,
     rom_id: Option<i64>,
 ) -> Result<()> {
-    let recipe = open_recipe(patch_path.as_ref())?;
+    let mut recipe = open_recipe(patch_path.as_ref())?;
     let inputs = find_inputs(connection, &recipe).await?;
     let base = &inputs[0];
     if let Some(rom_id) = rom_id {
@@ -207,8 +214,8 @@ async fn import_alloy<P: AsRef<Path>>(
         progress_bar,
         patch_path,
         &PatchType::Alloy,
-        name,
-        force,
+        Some(&mut recipe),
+        Options { name, force },
         base,
     )
     .await?
@@ -243,13 +250,18 @@ async fn import_alloy<P: AsRef<Path>>(
     build(connection, progress_bar, &recipe, &inputs, &output, &system).await
 }
 
+struct Options {
+    name: bool,
+    force: bool,
+}
+
 async fn do_import_patch<P: AsRef<Path>>(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     patch_path: &P,
     patch_format: &PatchType,
-    name: bool,
-    force: bool,
+    mut recipe: Option<&mut alloy::Recipe>,
+    Options { name, force }: Options,
     rom: &Rom,
 ) -> Result<bool> {
     let patch_name = match name {
@@ -284,6 +296,25 @@ async fn do_import_patch<P: AsRef<Path>>(
     .to_string();
 
     let existing_patches = find_patches_by_rom_id(connection, rom.id).await;
+    // Stored recipes are named after the ROM, which need not be the
+    // patch name. Rebuilding one in place must never move it to a new slot.
+    if let Some(recipe) = recipe.as_mut() {
+        let path = patch_path.as_ref().canonicalize()?;
+        for patch in &existing_patches {
+            let stored = find_romfile_by_id(connection, patch.romfile_id)
+                .await
+                .as_common(connection)
+                .await?;
+            if stored
+                .path
+                .canonicalize()
+                .is_ok_and(|stored| stored == path)
+            {
+                payload::use_stored(recipe, &stored.path)?;
+                return Ok(true);
+            }
+        }
+    }
     let existing = existing_patches
         .iter()
         .find(|patch| patch.name == patch_name);
@@ -301,54 +332,85 @@ async fn do_import_patch<P: AsRef<Path>>(
     };
     romfile_path = romfile_path.join(&rom.name).with_extension(extension);
 
-    if let Some(patch) = existing {
-        if force {
-            CommonRomfile::from_path(patch_path)?
-                .rename(progress_bar, &romfile_path, false)
-                .await?
-                .update(connection, progress_bar, patch.romfile_id)
-                .await?;
-        } else {
-            print_skip(progress_bar, "Name already exists, skipping patch");
-            // the patch kept is this one when their bytes are the same
-            let kept = find_romfile_by_id(connection, patch.romfile_id)
-                .await
-                .as_common(connection)
-                .await?;
-            let same = matches!(
-                (std::fs::read(&kept.path), std::fs::read(patch_path)),
-                (Ok(kept), Ok(new)) if kept == new
-            );
-            // Retry an earlier conversion that lacked its source.
-            if !same || *patch_format == PatchType::Alloy {
-                return Ok(same);
-            }
-            if let Some(child) = delta::companion(connection, patch).await
-                && child.as_common(connection).await?.path.is_file()
-            {
-                return Ok(true);
-            }
+    if let Some(patch) = existing
+        && !force
+    {
+        print_skip(progress_bar, "Name already exists, skipping patch");
+        // the patch kept is this one when their bytes are the same
+        let kept = find_romfile_by_id(connection, patch.romfile_id)
+            .await
+            .as_common(connection)
+            .await?;
+        let same = matches!(
+            (std::fs::read(&kept.path), std::fs::read(patch_path)),
+            (Ok(kept), Ok(new)) if kept == new
+        );
+        // Retry an earlier conversion that lacked its source.
+        if !same {
+            return Ok(false);
+        }
+        if let Some(recipe) = recipe {
+            // A duplicate rebuilds from the collection's files, never
+            // another payload supplied with identical TOML.
+            payload::use_stored(recipe, &kept.path)?;
+            return Ok(true);
+        }
+        if let Some(child) = delta::companion(connection, patch).await
+            && child.as_common(connection).await?.path.is_file()
+        {
+            return Ok(true);
         }
     } else {
-        let mut transaction = begin_transaction(connection).await;
-        let romfile_id = CommonRomfile::from_path(patch_path)?
-            .rename(progress_bar, &romfile_path, false)
-            .await?
-            .create(
-                &mut transaction,
-                progress_bar,
-                RomfileType::Romfile,
-                Some(system.id),
+        let mut transaction = begin_immediate_transaction(connection).await;
+        let old = if let Some(patch) = existing {
+            Some(
+                find_romfile_by_id(&mut transaction, patch.romfile_id)
+                    .await
+                    .as_common(&mut transaction)
+                    .await?,
             )
-            .await?;
-        create_patch(
+        } else {
+            None
+        };
+        let payload = payload::Import::prepare(
             &mut transaction,
-            &patch_name,
-            existing_patches.len() as i64,
-            rom.id,
-            romfile_id,
+            recipe.as_deref(),
+            &romfile_path,
+            existing.zip(old.as_ref()),
         )
-        .await;
+        .await?;
+        let stored = CommonRomfile::from_path(patch_path)?
+            .rename(progress_bar, &romfile_path, false)
+            .await?;
+        let romfile_id = if let Some(patch) = existing {
+            stored
+                .update(&mut transaction, progress_bar, patch.romfile_id)
+                .await?;
+            patch.romfile_id
+        } else {
+            let id = stored
+                .create(
+                    &mut transaction,
+                    progress_bar,
+                    RomfileType::Romfile,
+                    Some(system.id),
+                )
+                .await?;
+            create_patch(&mut transaction, &patch_name, index, rom.id, id).await;
+            id
+        };
+        payload
+            .store(&mut transaction, progress_bar, romfile_id, system.id)
+            .await?;
+        if let Some(recipe) = recipe.as_mut() {
+            payload::use_stored(recipe, &romfile_path)?;
+        }
+        if let Some(old) = old
+            && old.path != stored.path
+            && old.path.is_file()
+        {
+            old.delete(progress_bar, true).await?;
+        }
         commit_transaction(transaction).await;
     }
 

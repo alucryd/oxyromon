@@ -3,6 +3,8 @@
 //! of its first input's ROM, its output as a custom game of that ROM's
 //! system, built at once when every input is in the collection.
 
+pub mod payload;
+
 use super::archive::*;
 use super::common::*;
 use super::database::*;
@@ -34,16 +36,20 @@ pub fn is_recipe(path: &Path) -> bool {
         .is_some_and(|index| index.iter().all(u8::is_ascii_digit))
 }
 
-/// A recipe oxyromon can import: it pins its output, carries no files, and
+/// A recipe oxyromon can import: it pins its output and
 /// asks for a builder this oxyromon has.
 pub fn open_recipe(path: &Path) -> Result<Recipe> {
     let recipe = Recipe::open(path)
         .with_context(|| format!("Failed to read recipe \"{}\"", path.display()))?;
-    if recipe.payload.is_some() {
-        bail!(
-            "Recipe \"{}\" carries files, which oxyromon does not import yet",
-            recipe.name
-        );
+    for name in [
+        recipe.name.as_str(),
+        path.file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default(),
+    ] {
+        if name.is_empty() || matches!(name, "." | "..") || name.contains(['/', '\\', ':']) {
+            bail!("Invalid recipe name: {name}");
+        }
     }
     match &recipe.output {
         Some(output) if output.size.is_some() => {}
@@ -151,7 +157,8 @@ pub async fn create_output(
 pub async fn imported_recipes(connection: &mut SqliteConnection) -> Vec<(String, Vec<String>)> {
     let mut recipes = Vec::new();
     for romfile in find_romfiles(connection).await {
-        if !is_recipe(Path::new(&romfile.path)) {
+        if romfile.romfile_type == RomfileType::Patch as i64 || !is_recipe(Path::new(&romfile.path))
+        {
             continue;
         }
         let Ok(common) = romfile.as_common(connection).await else {
@@ -204,16 +211,16 @@ enum Source {
     Ore(PathBuf),
 }
 
-/// Builds `recipe` from `inputs` and imports it into `system` as `output`.
-pub async fn build(
+/// Build and verify without changing the collection. check-roms uses the
+/// pinned output to detect even a same-size edit to a payload file.
+async fn render(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     recipe: &Recipe,
     inputs: &[Rom],
-    output: &Rom,
-    system: &System,
+    tmp_directory: &Path,
+    output: &Path,
 ) -> Result<()> {
-    let tmp_directory = create_tmp_directory(connection).await?;
     let mut sources = Vec::new();
     for (i, rom) in inputs.iter().enumerate() {
         let romfile = find_romfile_by_id(connection, rom.romfile_id.unwrap())
@@ -236,7 +243,7 @@ pub async fn build(
                     .next()
                     .with_context(|| format!("\"{}\" is not in its archive", rom.name))?;
                 // a folder each, as two archives may hold files of one name
-                let directory = tmp_directory.path().join(i.to_string());
+                let directory = tmp_directory.join(i.to_string());
                 create_directory(progress_bar, &directory, true).await?;
                 Source::File(archive.to_common(progress_bar, &directory).await?.path)
             }
@@ -245,14 +252,12 @@ pub async fn build(
     }
 
     print_action(progress_bar, &format!("Building \"{}\"", recipe.name));
-    // named as its ROM, its extension what import-roms goes by
-    let output = tmp_directory.path().join(&output.name);
     let length = recipe
         .output
         .as_ref()
         .and_then(|output| output.size)
         .unwrap_or(0);
-    let (recipe_, output_) = (recipe.clone(), output.clone());
+    let (recipe_, output_) = (recipe.clone(), output.to_owned());
     run_blocking(progress_bar, length, move |progress| {
         let mut lens = Vec::new();
         let mut readers: Vec<Box<dyn alloy::layout::ReadSeek>> = Vec::new();
@@ -273,7 +278,7 @@ pub async fn build(
         }
         let mut sources = alloy::Sources {
             inputs: readers,
-            payload: None,
+            payload: recipe_.payload.clone(),
         };
         let layout = alloy::layout(&recipe_, &mut sources, &lens, &mut |_| {})?;
         alloy::layout::write(
@@ -286,7 +291,81 @@ pub async fn build(
     })
     .await
     .with_context(|| format!("Failed to build \"{}\"", recipe.name))?;
+    Ok(())
+}
 
+pub async fn check_payloads(
+    connection: &mut SqliteConnection,
+    bar: &ProgressBar,
+    system: &System,
+    roms: &[Rom],
+) -> Result<()> {
+    let patches = find_patch_romfiles_by_system_id(connection, system.id).await;
+    for patch in &patches {
+        if patch.romfile_type == RomfileType::Patch as i64 || !is_recipe(Path::new(&patch.path)) {
+            continue;
+        }
+        let path = patch.as_common(connection).await?.path;
+        let mut recipe = open_recipe(&path)?;
+        if !roms.iter().any(|rom| {
+            rom.sha1
+                .as_deref()
+                .is_some_and(|sha1| sha1.eq_ignore_ascii_case(&recipe.inputs[0].sha1))
+        }) {
+            continue;
+        }
+        payload::use_stored(&mut recipe, &path)?;
+        let children = patches
+            .iter()
+            .filter(|file| file.parent_id == Some(patch.id));
+        let mut has_files = false;
+        let root = payload::folder(&path);
+        for child in children {
+            has_files = true;
+            let file = child.as_common(connection).await?;
+            payload::validate(&root, file.path.strip_prefix(&root)?)?;
+            if !file.path.is_file() || file.path.metadata()?.len() != child.size as u64 {
+                bail!("Missing or changed payload file: {}", file.path.display());
+            }
+        }
+        if !has_files {
+            continue;
+        }
+        let inputs = find_inputs(connection, &recipe).await?;
+        let tmp = create_tmp_directory(connection).await?;
+        render(
+            connection,
+            bar,
+            &recipe,
+            &inputs,
+            tmp.path(),
+            &tmp.path().join("check"),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Builds `recipe` from `inputs` and imports it into `system` as `output`.
+pub async fn build(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    recipe: &Recipe,
+    inputs: &[Rom],
+    output: &Rom,
+    system: &System,
+) -> Result<()> {
+    let tmp_directory = create_tmp_directory(connection).await?;
+    let output = tmp_directory.path().join(&output.name);
+    render(
+        connection,
+        progress_bar,
+        recipe,
+        inputs,
+        tmp_directory.path(),
+        &output,
+    )
+    .await?;
     import_rom(
         connection,
         progress_bar,

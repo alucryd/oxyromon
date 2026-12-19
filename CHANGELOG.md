@@ -3,6 +3,7 @@
 ## Features
 
 - `import-patches` automatically keeps a verified FLUX delta (`.flux`) beside each BPS, IPS or xdelta3 patch it can apply. `alloyrs` converts those patches and builds recipes that patch a whole image or individual files (#504)
+- `import-patches` imports alloy recipes with their files, loose or together in a ZIP. The web UI accepts the ZIP, `sort-roms` and `purge-roms` keep the files with their recipe, and `check-roms` verifies the pinned output (#511)
 - DS alloy recipes build with the `ntr` 1 builder: system files, overlays and NitroFS files are taken, replaced, added or deleted, the FNT, FAT and header rebuilt, every file kept where the base card has it; a recipe without ops gives back each of the 86 retail cards it was tried on byte for byte, DSi-enhanced ones only unchanged (#506)
 - 3DS alloy recipes can take or delete ExeFS files, including `exefs/.code`, alongside RomFS edits. The builder keeps the base card's code compression flag (#503)
 - `import-patches` imports alloy recipes, a `.toml` from the [oxyromon-alloys](https://github.com/alucryd/oxyromon-alloys) repository, on the ROM of their first input, found by SHA-1 with every other input, and builds the game each makes as a custom game of that system, checked against the recipe's pinned output, reading OREs in place; `export-roms --patch` leaves recipes out, and `purge-roms` warns when an input it removes leaves a recipe unbuildable (#502)
