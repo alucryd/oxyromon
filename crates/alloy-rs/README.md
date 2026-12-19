@@ -81,6 +81,7 @@ edit to an old one, so a recipe's `[output]` holds.
 | Platform | Builder | Builds |
 | --- | --- | --- |
 | `3ds` | `ctr` 1 | decrypted cards with the game partition's RomFS and ExeFS, their hashes and the NCCH offsets and sizes. The other partitions and signatures keep their original bytes |
+| `nds` | `ntr` 1 | cards with their FNT, FAT and header rebuilt, their binaries, overlays, banner and files where the base has them. DSi-enhanced cards only unchanged |
 
 Use the names on the card under `exefs/`, including the dot in `exefs/.code`.
 For example, to replace the executable with a payload named `code.bin`, use this op.
@@ -100,6 +101,22 @@ Otherwise it copies the original ExeFS intact.
 
 `ctr` 1 lays a RomFS out as Nintendo's tools do: a recipe without ops gives
 back the retail cards it was tried on byte for byte.
+
+### DS cards
+
+`ntr` 1 names the files as ndstool extracts them: `arm9.bin`, footer
+included, `arm7.bin`, `y9.bin`, `y7.bin`, `banner.bin`,
+`overlay/overlay_NNNN.bin` by file ID, and NitroFS under `data/`. Names that
+are not ASCII read as Latin-1, one character per byte. The system files and
+overlays can be replaced, never added or deleted.
+
+Retail cards differ in their padding and alignment, so `ntr` 1 lays a card
+out as its base is: every region in the base's order, a file in its data's
+old place or its path's, new files last. A region as long as the one it
+replaces keeps the bytes after it; any other goes on the next 512 bytes. The
+FNT is always rebuilt, each folder's files then its folders, by name, ASCII
+letters lower-cased: every retail card's FNT is that one. A recipe without
+ops gives back the retail cards it was tried on byte for byte.
 
 A builder gives a [`Layout`](src/layout.rs): the image as ranges of its inputs
 and of the recipe's files, and the bytes no input has. Written out, it is the

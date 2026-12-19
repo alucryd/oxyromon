@@ -20,7 +20,7 @@ Importing the recipe again after its game's file is gone builds it again. Anothe
 ## What oxyROMon imports
 
 - **A pinned output.** The recipe's `[output]` gives the SHA-1 and size of what it builds, as the `alloyrs` CLI prints them. Builders are versioned and a recipe names its version, so the same inputs always give the same bytes.
-- **A builder it has.** Only 3DS cards have one for now, `ctr` 1, which needs decrypted cards, as No-Intro's decrypted DAT lists them.
+- **A builder it has.** 3DS cards have `ctr` 1, which needs decrypted cards, as No-Intro's decrypted DAT lists them, and DS cards have `ntr` 1.
 - **No files of its own.** A recipe that carries files, in a folder of its name beside it, is refused for now.
 
 ## 3DS files
@@ -71,6 +71,32 @@ must match the script in the image after applying `fix.flux`.
 Each delta checks the size and SHA-1 of both its source and its result.
 
 Build the recipe with `alloyrs -s Game.3ds Translation.toml`.
+
+## DS files
+
+The `ntr` builder names a card's files as ndstool extracts them: `arm9.bin`, `arm7.bin`, the overlay tables `y9.bin` and `y7.bin`, `banner.bin`, each overlay as `overlay/overlay_NNNN.bin` by its file ID, and the game's files under `data/`.
+`arm9.bin` includes the 12-byte footer that follows the ARM9 binary on most cards.
+For example, these ops take the executable and a folder of voices from the second input, and drop the European text the Japanese executable never reads.
+
+```toml
+[[ops]]
+take = "arm9.bin"
+from = 1
+
+[[ops]]
+take = "data/sound/jp/"
+from = 1
+to = "data/sound/en/"
+
+[[ops]]
+delete = "data/text/fr/"
+```
+
+The system files and overlays can be replaced but never added or deleted. Files under `data/` can be added, deleted and renamed freely.
+The builder rebuilds the file name table and the file allocation table, and keeps every file where the base card has it, so only what follows a file that grew moves.
+A recipe without ops gives back each of the 86 retail cards it was tried on byte for byte.
+A DSi-enhanced card is only rebuilt unchanged, since the builder does not sign its DSi area again.
+File names that are not ASCII, Shift-JIS on Japanese cards, are written as Latin-1 escapes, one character per byte, such as `"data/\u0082\u0091140_bg.arc"`.
 
 ## Removing an input
 

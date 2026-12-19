@@ -3,7 +3,7 @@ name = "test-support"
 version = "0.0.0"
 edition.workspace = true
 rust-version.workspace = true
-description = "Synthetic discs and titles for the format crates' tests: GameCube and Wii discs under one feature, Wii U discs and NUS titles under another, PlayStation 3 discs and their IRDs under a third, PlayStation Vita game cards under a fourth, Nintendo Switch titles under a fifth, NUP containers under a sixth, 3DS game cards under a seventh"
+description = "Synthetic discs and titles for the format crates' tests: GameCube and Wii discs under one feature, Wii U discs and NUS titles under another, PlayStation 3 discs and their IRDs under a third, PlayStation Vita game cards under a fourth, Nintendo Switch titles under a fifth, NUP containers under a sixth, 3DS game cards under a seventh, DS cards under an eighth"
 # The gcwii family ports Dolphin's junk generator and Wii hashing, GPL-2.0
 # or later; the wiiu family is that crate's disc model, GPL-3.0 or later
 license = "GPL-2.0-or-later AND GPL-3.0-or-later"
@@ -26,6 +26,8 @@ zstd = { workspace = true, optional = true }
 [features]
 # The synthetic 3DS game card, as ore-rs is tested on it
 ctr = ["dep:sha2"]
+# The synthetic DS card, as alloy-rs is tested on it
+nds = []
 # The synthetic GameCube and Wii discs, as rvz-rs, wbfs-rs and ore-rs are
 # tested on them
 gcwii = ["dep:sha1"]
