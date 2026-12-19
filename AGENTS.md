@@ -207,7 +207,9 @@ an ORE a disc. Every crate follows these, and a new one must too:
   options only.
 - **Tests** check against the reference implementation, by known-answer
   vectors or by running the upstream tool, and skip rather than fail when it is
-  missing. Slow ones are `#[ignore]`d.
+  missing. Slow ones are `#[ignore]`d. Unit tests stay inline, in a
+  `#[cfg(test)] mod tests { … }` at the bottom of their module: the
+  `src/<module>/tests/` layout above is oxyromon's own.
 - **Manifests** take `edition`, `rust-version` and `repository` from
   `[workspace.package]` and shared dependencies from
   `[workspace.dependencies]`. They carry no `[profile]`: only the root's
