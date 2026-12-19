@@ -617,4 +617,43 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn the_fnt_matches_one_written_by_hand() {
+        let data = |offset| Data::Input {
+            input: 0,
+            offset,
+            len: 1,
+        };
+        let tree = Tree {
+            files: [
+                ("data/b", data(0)),
+                ("data/A", data(1)),
+                ("data/d/x", data(2)),
+            ]
+            .into_iter()
+            .map(|(path, data)| (path.to_string(), data))
+            .collect(),
+            dirs: ["data", "data/c", "data/d"].map(String::from).into(),
+        };
+        let (bytes, files) = fnt(&tree, 2).unwrap();
+        #[rustfmt::skip]
+        let want: &[u8] = &[
+            // root: subtable at 24, first file 2, 3 folders
+            24, 0, 0, 0, 2, 0, 3, 0,
+            // c: subtable at 37, first file 4, parent the root
+            37, 0, 0, 0, 4, 0, 0x00, 0xF0,
+            // d: subtable at 38, first file 4, parent the root
+            38, 0, 0, 0, 4, 0, 0x00, 0xF0,
+            // root: its files, then its folders, `A` before `b`
+            1, b'A', 1, b'b', 0x81, b'c', 0x01, 0xF0, 0x81, b'd', 0x02, 0xF0, 0,
+            // c: empty
+            0,
+            // d
+            1, b'x', 0,
+        ];
+        assert_eq!(bytes, want);
+        let paths: Vec<&str> = files.iter().map(|(path, _)| *path).collect();
+        assert_eq!(paths, ["data/A", "data/b", "data/d/x"]);
+    }
 }

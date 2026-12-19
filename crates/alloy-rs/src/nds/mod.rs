@@ -42,6 +42,8 @@ const SIGNATURE_LEN: u64 = 0x88;
 const MAX_CAPACITY: u8 = 15;
 /// Past this, a table is taken as garbage.
 const MAX_TABLE: u64 = 16 << 20;
+/// The bytes of all a card's paths, far past any retail card's.
+const MAX_PATHS: usize = 64 << 20;
 
 pub(crate) fn le16(bytes: &[u8], at: usize) -> u64 {
     u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()).into()
@@ -102,6 +104,11 @@ pub(crate) fn name_bytes(name: &str) -> Result<Vec<u8>> {
         .map(|c| u8::try_from(u32::from(c)).ok())
         .collect::<Option<_>>()
         .ok_or_else(|| Error::Unsupported(format!("\"{name}\": past Latin-1")))?;
+    if bytes.contains(&0) {
+        return Err(Error::Unsupported(format!(
+            "\"{name}\": a NUL in an FNT name"
+        )));
+    }
     if !(1..=127).contains(&bytes.len()) {
         return Err(Error::Unsupported(format!(
             "\"{name}\": an FNT name holds 1 to 127 bytes"
@@ -192,6 +199,10 @@ fn read_fnt(fnt: &[u8], fat: &[(u64, u64)], input: usize, tree: &mut Tree) -> Re
     let (_, first_file) = entry(0)?;
     tree.dirs.insert(DATA_DIR.into());
     let mut seen = BTreeSet::from([0]);
+    // a crafted FNT can point folders at the same names and FAT IDs, or nest
+    // long names deep: each file ID is named once, and the paths are bounded
+    let mut named = vec![false; fat.len()];
+    let mut budget = MAX_PATHS;
     let mut stack = vec![(0, DATA_DIR.to_string())];
     while let Some((id, path)) = stack.pop() {
         let (mut at, mut file) = entry(id)?;
@@ -207,6 +218,9 @@ fn read_fnt(fnt: &[u8], fat: &[(u64, u64)], input: usize, tree: &mut Tree) -> Re
                 .ok_or_else(|| corrupt("FNT name past its end"))?;
             at += len;
             let child = format!("{path}/{}", name(bytes)?);
+            budget = budget
+                .checked_sub(child.len())
+                .ok_or_else(|| corrupt("FNT paths past 64 MiB"))?;
             if tree.dirs.contains(&child) || tree.files.contains_key(&child) {
                 return Err(corrupt(format!("\"{child}\" twice")));
             }
@@ -231,6 +245,9 @@ fn read_fnt(fnt: &[u8], fat: &[(u64, u64)], input: usize, tree: &mut Tree) -> Re
                 let &(start, end) = fat
                     .get(file as usize)
                     .ok_or_else(|| corrupt(format!("\"{child}\": no FAT entry")))?;
+                if std::mem::replace(&mut named[file as usize], true) {
+                    return Err(corrupt(format!("\"{child}\": a file ID named twice")));
+                }
                 tree.files.insert(
                     child,
                     Data::Input {
