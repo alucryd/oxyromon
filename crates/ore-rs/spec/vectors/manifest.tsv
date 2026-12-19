@@ -92,3 +92,10 @@ vector	switch.ore	ok	5712	f62397edf35d63aa70bf500ea0f0f99855593e8079a8b43f008692
 file	switch.ore	Vector.nsp	5712	15dca8c345a4529f2b659fe48c6d0dec3e1c2c9d
 vector	hostile/xts-key.ore	refuse	-	-	XTS header with a 31-byte key
 vector	hostile/xts-iv.ore	refuse	-	-	XTS header carrying an IV
+vector	switch-hashes.ore	ok	6224	0713d525d93327424c8da60cff8705814803d7ad9f7ed7df2c224b07cdf68502	Switch PFS0 and IVFC hashes under CTR
+file	switch-hashes.ore	Vector.nsp	6224	e31766e9e31b80af6771673afdb97f7a204a0267
+vector	hostile/hash-zero.ore	refuse	-	-	a zero block size
+vector	hostile/hash-huge.ore	refuse	-	-	a 2^63 byte block
+vector	hostile/hash-cross.ore	refuse	-	-	source crossing the end of the ctr area
+vector	hostile/hash-key.ore	refuse	-	-	source encrypted under another key
+vector	hostile/hash-chain.ore	refuse	-	-	a table hashing a computed IVFC level

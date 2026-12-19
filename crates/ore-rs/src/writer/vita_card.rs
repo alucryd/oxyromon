@@ -268,6 +268,7 @@ pub(super) fn encode(
                 decrypted += len;
             }
             areas.push(Area {
+                hash: None,
                 iv: mask.map(|mask| mask.to_vec()),
                 len,
                 // the dump comes back under its name, a .psv, .vci or .img

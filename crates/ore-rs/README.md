@@ -201,8 +201,12 @@ headers and CTR sections decrypted. **Keep the ORE private.** Its
 metadata carries the user's 32-byte `header_key` and section keys,
 even for thin objects. Readers that predate the `xts` area kind will
 refuse objects that use it. `Reader::set_decrypted(true)` exposes these
-headers and sections as stored. The default view restores the dump
+headers and sections in plaintext. The default view restores the dump
 byte for byte. Opaque areas are unchanged in both views.
+
+Verified PFS0 and RomFS data hashes are recomputed from plaintext blocks
+on read. These objects require a reader supporting `sha256-ctr` (§8.13).
+Upper IVFC levels and tables that fail verification stay stored.
 
 ## Scope
 

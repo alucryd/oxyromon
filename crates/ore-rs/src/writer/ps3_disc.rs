@@ -127,6 +127,7 @@ pub(super) fn encode(
                 decrypted += len;
             }
             areas.push(Area {
+                hash: None,
                 iv: None,
                 len,
                 file: None,

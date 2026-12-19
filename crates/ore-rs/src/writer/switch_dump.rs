@@ -107,6 +107,7 @@ pub(super) fn dump(input: &Path) -> Option<Dump> {
 enum Transform {
     Header([u8; 32]),
     Ctr([u8; 16], [u8; 16]),
+    Hash([u8; 16], [u8; 16], HashSource),
 }
 
 type Section = (u64, u64, Transform);
@@ -170,13 +171,13 @@ impl Plain<'_> {
 
     /// The section's file system, which its FS header `fs` describes: its
     /// hash levels, then the PFS0 or RomFS the last one holds.
-    fn walk(&self, fs: &[u8], layout: &mut FileCuts) {
+    fn walk(&self, fs: &[u8], layout: &mut FileCuts) -> Option<(u64, u64, HashSource)> {
         let regions: Vec<(u64, u64)> = match fs[3] {
             // HierarchicalSha256: a hash table, then the data
             2 => {
                 let count = le32(fs, 0x2C) as usize;
                 if !(1..=5).contains(&count) {
-                    return;
+                    return None;
                 }
                 (0..count)
                     .map(|k| (le64(fs, 0x30 + 16 * k), le64(fs, 0x38 + 16 * k)))
@@ -188,21 +189,21 @@ impl Plain<'_> {
             3 => {
                 let count = le32(fs, 0x14) as usize;
                 if fs[8..12] != *b"IVFC" || !(2..=7).contains(&count) {
-                    return;
+                    return None;
                 }
                 (0..count - 1)
                     .map(|k| (le64(fs, 0x18 + 0x18 * k), le64(fs, 0x20 + 0x18 * k)))
                     .collect()
             }
-            _ => return,
+            _ => return None,
         };
         for &(at, len) in &regions {
             self.bound(at, layout);
             self.bound(at.saturating_add(len), layout);
         }
-        let &(data, len) = regions.last().unwrap();
+        let &(data, len) = regions.last()?;
         if data.checked_add(len).is_none_or(|end| end > self.len) {
-            return;
+            return None;
         }
         if let Some((nca, _)) = self.root.split_once('/')
             && layout.listing.parent(nca).is_none()
@@ -214,6 +215,47 @@ impl Plain<'_> {
             1 => self.pfs0(data, len, layout),
             _ => {}
         }
+
+        // The last table alone hashes stored data. Earlier levels and
+        // any alignment bytes following the digests stay stored.
+        let [.., (table, table_len), _] = regions.as_slice() else {
+            return None;
+        };
+        let pad = fs[3] == 3;
+        let block = if pad {
+            1u64.checked_shl(le32(fs, 0x28 + 0x18 * (regions.len() - 1)) as u32)?
+        } else {
+            le32(fs, 0x28)
+        };
+        if !HashSource::valid_block(block) || len == 0 || !table.is_multiple_of(16) {
+            return None;
+        }
+        let bytes = len.div_ceil(block) * 32;
+        if bytes > *table_len || table.checked_add(*table_len)? > data {
+            return None;
+        }
+        let mut at = 0;
+        while at < len {
+            let input = self.read(data + at, (len - at).min(WINDOW))?;
+            let expected = self.read(
+                table + at / block * 32,
+                (input.len() as u64).div_ceil(block) * 32,
+            )?;
+            if crate::reader::digests(&input, block as usize, pad).as_flattened() != expected {
+                return None;
+            }
+            at += input.len() as u64;
+        }
+        Some((
+            *table,
+            bytes,
+            HashSource {
+                source: self.start + data,
+                len,
+                block,
+                pad,
+            },
+        ))
     }
 
     /// The PFS0 at `data`, `len` long: its header, then its files.
@@ -400,6 +442,7 @@ fn nca_pieces(
         iv[8..].copy_from_slice(&(offset / 16).to_be_bytes());
         // a whole section under one counter; a BKTR section's file system
         // is its base game's, patched
+        let mut hashes = None;
         if let Some(i) = (section.crypto_type == 3 && !layout.over)
             .then(|| {
                 parsed.section_tables.iter().position(|table| {
@@ -420,7 +463,7 @@ fn nca_pieces(
             {
                 layout.listing.discard();
             }
-            Plain {
+            hashes = Plain {
                 root: format!("{}/{folder}", entry.name),
                 file,
                 start: entry.offset + offset,
@@ -429,11 +472,18 @@ fn nca_pieces(
             }
             .walk(&header[fs..fs + 0x200], layout);
         }
-        pieces.push((
-            entry.offset + offset,
-            len,
-            Transform::Ctr(section.crypto_key, iv),
-        ));
+        let start = entry.offset + offset;
+        let counter = |at: u64| (u128::from_be_bytes(iv) + u128::from(at / 16)).to_be_bytes();
+        let key = section.crypto_key;
+        let mut from = 0;
+        if let Some((at, bytes, source)) = hashes {
+            if at > 0 {
+                pieces.push((start, at, Transform::Ctr(key, iv)));
+            }
+            pieces.push((start + at, bytes, Transform::Hash(key, counter(at), source)));
+            from = at + bytes;
+        }
+        pieces.push((start + from, len - from, Transform::Ctr(key, counter(from))));
         end = offset + len;
     }
     pieces
@@ -541,8 +591,18 @@ pub(super) fn encode(
         let mut buf = vec![0; WINDOW as usize];
         for (start, len, transform) in tiled {
             let records = encoder.records;
+            let mut hash = None;
             let (kind, title_key, iv, crypt) = match transform {
                 Some(Transform::Header(key)) => (AreaKind::Xts, Some(key.to_vec()), None, None),
+                Some(Transform::Hash(key, iv, source)) => {
+                    hash = Some(source);
+                    (
+                        AreaKind::Sha256Ctr,
+                        Some(key.to_vec()),
+                        Some(iv.to_vec()),
+                        None,
+                    )
+                }
                 Some(Transform::Ctr(key, iv)) => (
                     AreaKind::Ctr,
                     Some(key.to_vec()),
@@ -551,32 +611,39 @@ pub(super) fn encode(
                 ),
                 None => (AreaKind::Raw, None, None, None),
             };
-            layout.write(
-                start,
-                len,
-                &mut encoder,
-                &mut buf,
-                |from, buf| {
-                    io::read_exact_at(&file, buf, from)?;
-                    hashes.update(buf);
-                    if let (Some(end), Some(trimmed)) = (trimmed, &mut trimmed_hashes) {
-                        let keep = end.saturating_sub(from).min(buf.len() as u64) as usize;
-                        trimmed.update(&buf[..keep]);
-                    }
-                    if let Some(Transform::Header(key)) = transform {
-                        // The whole header fits in one FileCuts window.
-                        nca::decrypt_header_bytes(&key, buf);
-                    } else if let Some(crypt) = &crypt {
-                        crypt.crypt(from - start, buf);
-                    }
-                    Ok(())
-                },
-                progress,
-            )?;
+            let mut read = |from: u64, buf: &mut [u8]| -> Result<()> {
+                io::read_exact_at(&file, buf, from)?;
+                hashes.update(buf);
+                if let (Some(end), Some(trimmed)) = (trimmed, &mut trimmed_hashes) {
+                    let keep = end.saturating_sub(from).min(buf.len() as u64) as usize;
+                    trimmed.update(&buf[..keep]);
+                }
+                if let Some(Transform::Header(key)) = transform {
+                    // The whole header fits in one FileCuts window.
+                    nca::decrypt_header_bytes(&key, buf);
+                } else if let Some(crypt) = &crypt {
+                    crypt.crypt(from - start, buf);
+                }
+                Ok(())
+            };
+            if hash.is_some() {
+                // Count the original ciphertext in both identities, but
+                // emit no records for this area.
+                let mut at = 0;
+                while at < len {
+                    let n = (len - at).min(WINDOW);
+                    read(start + at, &mut buf[..n as usize])?;
+                    progress(n);
+                    at += n;
+                }
+            } else {
+                layout.write(start, len, &mut encoder, &mut buf, read, progress)?;
+            }
             if transform.is_some() {
                 decrypted += len;
             }
             areas.push(Area {
+                hash,
                 iv,
                 len,
                 file: Some(name.clone()),

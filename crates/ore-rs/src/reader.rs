@@ -123,25 +123,33 @@ pub const READ_AHEAD_OFF: u32 = u32::MAX;
 /// follows the blocks read, never the size an area claims.
 const HASH_PAGE: u64 = 256;
 
-/// The hashes kept: by `sha256-blocks` area and page, a page's hashes, 32
+/// The hashes kept: by hash area and page, a page's hashes, 32
 /// bytes a block, and which are made.
 type Hashed = HashMap<(usize, u64), (Vec<u8>, Vec<bool>)>;
 
-/// The kept hash of `block` of the `sha256-blocks` area `index`, if made.
+/// The kept hash of `block` of hash area `index`, if made.
 fn kept(hashed: &Hashed, index: usize, block: u64) -> Option<&[u8]> {
     let (hashes, made) = hashed.get(&(index, block / HASH_PAGE))?;
     let at = (block % HASH_PAGE) as usize;
     made[at].then(|| &hashes[at * 32..at * 32 + 32])
 }
 
-/// The blocks a `sha256-blocks` read hashes at a time: 1 MiB of them.
-const SHA256_BATCH: u64 = 256;
+/// Source bytes hashed at a time on a cache miss.
+const SHA256_BATCH: u64 = 1 << 20;
 
-/// The SHA-256 of each 4 KiB block of `blocks`, whole blocks.
-fn digests(blocks: &[u8]) -> Vec<[u8; 32]> {
+/// SHA-256 of each block, including a short or zero-padded tail.
+pub(super) fn digests(blocks: &[u8], block: usize, pad: bool) -> Vec<[u8; 32]> {
     blocks
-        .par_chunks(SHA256_BLOCK as usize)
-        .map(|block| Sha256::digest(block).into())
+        .par_chunks(block)
+        .map(|bytes| {
+            if pad && bytes.len() < block {
+                let mut padded = vec![0; block];
+                padded[..bytes.len()].copy_from_slice(bytes);
+                Sha256::digest(&padded).into()
+            } else {
+                Sha256::digest(bytes).into()
+            }
+        })
         .collect()
 }
 
@@ -439,14 +447,13 @@ pub struct Reader {
     /// The PS Vita sectors last encrypted: their area, where they start,
     /// their bytes.
     vita: Option<(usize, u64, Vec<u8>)>,
-    /// The `sha256-blocks` areas, by the span of the blocks they hash,
+    /// The hash areas, by the span of the blocks they hash,
     /// sorted, none overlapping: its start and end, and the area.
     hash_areas: Vec<(u64, u64, usize)>,
     /// Their blocks' hashes the reads made so far, shared with the clones,
     /// whichever read the blocks.
     hashed: Arc<Mutex<Hashed>>,
-    /// Whether a PS3 disc's regions read as they are stored, decrypted,
-    /// rather than encrypted back: [`Reader::set_decrypted`].
+    /// Whether to expose plaintext where supported by [`Reader::set_decrypted`].
     decrypted: bool,
 }
 
@@ -783,6 +790,31 @@ impl Reader {
             {
                 return Err(corrupt("invalid Switch XTS header area"));
             }
+            if area.kind == AreaKind::Sha256Ctr {
+                let hash = area
+                    .hash
+                    .ok_or_else(|| corrupt("missing Switch hash source"))?;
+                if meta.media.platform != "switch"
+                    || !matches!(meta.media.class, MEDIA_GAMECARD | MEDIA_CDN_TITLE)
+                    || area.records != 0
+                    || area.period.is_some()
+                    || area.keyreq.is_some()
+                    || area.iv.as_ref().is_none_or(|iv| iv.len() != 16)
+                    || area.title_key.as_ref().is_none_or(|key| key.len() != 16)
+                    || !HashSource::valid_block(hash.block)
+                    || hash.len == 0
+                    || hash.len.div_ceil(hash.block) * 32 != area.len
+                    || hash.source < area.start + area.len
+                    || hash
+                        .source
+                        .checked_add(hash.len)
+                        .is_none_or(|end| end > header.logical_size)
+                {
+                    return Err(corrupt("invalid Switch hash area"));
+                }
+            } else if area.hash.is_some() {
+                return Err(corrupt("unexpected hash source"));
+            }
             // A ctr region needs the IV its counter starts from and its
             // key: the one it carries, a Switch NCA's title key, or else
             // the one it names, a constant of the format, which the reader
@@ -805,7 +837,7 @@ impl Reader {
                         iv.as_slice().try_into().unwrap(),
                     )))
                 }
-                (AreaKind::Ctr, Some(iv), None, Some(key)) => {
+                (AreaKind::Ctr | AreaKind::Sha256Ctr, Some(iv), None, Some(key)) => {
                     let key: &[u8; 16] = key
                         .as_slice()
                         .try_into()
@@ -840,7 +872,7 @@ impl Reader {
                 | AreaKind::Ctr
                 | AreaKind::Xts
                 | AreaKind::VitaPfs => area.len,
-                AreaKind::Repeat | AreaKind::Sha256Blocks => 0,
+                AreaKind::Repeat | AreaKind::Sha256Blocks | AreaKind::Sha256Ctr => 0,
                 AreaKind::CdData => map.as_ref().unwrap().stored_len(),
                 AreaKind::WiiPartition => {
                     if !area.len.is_multiple_of(BLOCK_TOTAL_SIZE) {
@@ -858,7 +890,8 @@ impl Reader {
                     | AreaKind::Repeat
                     | AreaKind::Ctr
                     | AreaKind::Xts
-                    | AreaKind::Sha256Blocks,
+                    | AreaKind::Sha256Blocks
+                    | AreaKind::Sha256Ctr,
                     _,
                 ) => None,
                 (AreaKind::WiiPartition | AreaKind::Ps3 | AreaKind::VitaPfs, Some(key)) => Some(
@@ -957,32 +990,51 @@ impl Reader {
         // A hash area hashes stored bytes only: through another one, or a
         // repeat of one, metadata could make a read's cost grow without
         // bound. The areas tile, so sorted by start they end in order too.
-        let mut computed: Vec<(u64, u64)> = areas
+        let computed: Vec<_> = by_start
             .iter()
-            .filter(|area| matches!(area.kind, AreaKind::Sha256Blocks | AreaKind::Repeat))
+            .map(|&i| &areas[i])
+            .filter(|area| {
+                matches!(
+                    area.kind,
+                    AreaKind::Sha256Blocks | AreaKind::Sha256Ctr | AreaKind::Repeat
+                )
+            })
             .map(|area| (area.start, area.start + area.len))
             .collect();
-        computed.sort_unstable();
-        for area in areas
-            .iter()
-            .filter(|area| area.kind == AreaKind::Sha256Blocks)
-        {
-            let from = area.start - area.period;
-            let to = from + area.len / 32 * SHA256_BLOCK;
+        let mut hash_areas = Vec::new();
+        for (pos, &i) in by_start.iter().enumerate() {
+            let area = &areas[i];
+            let (from, to) = if let Some(hash) = meta.media.areas[i].hash {
+                // One following stored area, continuing the same CTR stream.
+                let next = by_start.get(pos + 1).map(|&j| &meta.media.areas[j]);
+                let table = &meta.media.areas[i];
+                let iv = |a: &Area| {
+                    a.iv.as_deref()
+                        .and_then(|v| v.try_into().ok())
+                        .map(u128::from_be_bytes)
+                };
+                if !next.is_some_and(|a| {
+                    a.kind == AreaKind::Ctr
+                        && a.title_key == table.title_key
+                        && iv(a) == iv(table).map(|v| v.wrapping_add(u128::from(area.len / 16)))
+                        && hash.source + hash.len <= a.start + a.len
+                }) {
+                    return Err(corrupt("Switch hash source outside its ctr stream"));
+                }
+                (hash.source, hash.source + hash.len)
+            } else if area.kind == AreaKind::Sha256Blocks {
+                let from = area.start - area.period;
+                (from, from + area.len / 32 * SHA256_BLOCK)
+            } else {
+                continue;
+            };
             let next = computed.partition_point(|&(_, end)| end <= from);
             if computed.get(next).is_some_and(|&(start, _)| start < to) {
                 return Err(corrupt("hashes of hashes or of a repeat"));
             }
+            hash_areas.push((from, to, i));
         }
-        // Nor do two hash the same block: one read then makes one hash a
-        // block, and finds the areas it feeds by a search
-        let mut hash_areas: Vec<(u64, u64, usize)> = (0..areas.len())
-            .filter(|&i| areas[i].kind == AreaKind::Sha256Blocks)
-            .map(|i| {
-                let from = areas[i].start - areas[i].period;
-                (from, from + areas[i].len / 32 * SHA256_BLOCK, i)
-            })
-            .collect();
+        // Nor do two hash the same block.
         hash_areas.sort_unstable();
         if hash_areas.windows(2).any(|pair| pair[1].0 < pair[0].1) {
             return Err(corrupt("blocks two hash areas hash"));
@@ -1545,7 +1597,7 @@ impl Reader {
         }
         let ahead = self.ahead.watch(offset, buf.len() as u64);
         self.read_from(offset, buf)?;
-        self.hash_ahead(offset, buf);
+        self.hash_ahead(offset, buf, false);
         if ahead {
             self.prefetch(offset + buf.len() as u64);
         }
@@ -1561,7 +1613,7 @@ impl Reader {
                 .partition_point(|&i| self.areas[i].start + self.areas[i].len <= offset)];
             let area = &self.areas[index];
             let within = offset - area.start;
-            let length = buf.len().min((area.len - within) as usize);
+            let length = (buf.len() as u64).min(area.len - within) as usize;
             match area.kind {
                 AreaKind::Raw | AreaKind::CdAudio => {
                     self.read_stored(index, within, &mut buf[..length])?
@@ -1584,17 +1636,14 @@ impl Reader {
                     let from = within as usize;
                     buf[..length].copy_from_slice(&header[from..from + length]);
                 }
-                AreaKind::Ctr if self.decrypted && self.platform() == "switch" => {
-                    self.read_stored(index, within, &mut buf[..length])?
-                }
                 AreaKind::Ctr => {
-                    // stored decrypted, encrypted back as it is read: the
-                    // counter follows from the IV and the offset, so a read
-                    // may start anywhere
                     self.read_stored(index, within, &mut buf[..length])?;
-                    match &self.areas[index].ctr {
-                        Some(crypt) => crypt.crypt(within, &mut buf[..length]),
-                        None => return Err(corrupt("a ctr region without its key")),
+                    self.hash_ahead(offset, &buf[..length], true);
+                    if !(self.decrypted && self.platform() == "switch") {
+                        match &self.areas[index].ctr {
+                            Some(crypt) => crypt.crypt(within, &mut buf[..length]),
+                            None => return Err(corrupt("a ctr region without its key")),
+                        }
                     }
                 }
                 AreaKind::Wiiu => {
@@ -1624,40 +1673,8 @@ impl Reader {
                     offset += length as u64;
                     continue;
                 }
-                AreaKind::Sha256Blocks => {
-                    // Each 32 bytes the hash of a block before the area:
-                    // made by a read of the block if one was, else read
-                    // and hashed now, a batch at a time, never from this
-                    // area nor another computed one, checked at open
-                    let source = area.start - area.period;
-                    let first = within / 32;
-                    let last = (within + length as u64).div_ceil(32);
-                    let mut hashes = vec![0; ((last - first) * 32) as usize];
-                    let mut missing = Vec::new();
-                    {
-                        let hashed = self.hashed.lock().unwrap();
-                        for block in first..last {
-                            let to = (block - first) as usize * 32;
-                            match kept(&hashed, index, block) {
-                                Some(hash) => hashes[to..to + 32].copy_from_slice(hash),
-                                None => missing.push(block),
-                            }
-                        }
-                    }
-                    for run in missing.chunk_by(|a, b| *b == a + 1) {
-                        for batch in run.chunks(SHA256_BATCH as usize) {
-                            let mut blocks = vec![0; batch.len() * SHA256_BLOCK as usize];
-                            self.read_from(source + batch[0] * SHA256_BLOCK, &mut blocks)?;
-                            let digests = digests(&blocks);
-                            for (block, digest) in batch.iter().zip(&digests) {
-                                let at = (block - first) as usize * 32;
-                                hashes[at..at + 32].copy_from_slice(digest);
-                            }
-                            self.keep_hashes(index, batch[0], &digests);
-                        }
-                    }
-                    let from = (within % 32) as usize;
-                    buf[..length].copy_from_slice(&hashes[from..from + length]);
+                AreaKind::Sha256Blocks | AreaKind::Sha256Ctr => {
+                    self.read_hashes(index, within, &mut buf[..length])?;
                 }
                 AreaKind::WiiPartition => {
                     let group = within / GROUP_TOTAL_SIZE;
@@ -1680,33 +1697,113 @@ impl Reader {
         Ok(())
     }
 
-    /// Hash the whole blocks of `buf`, read at `offset`, that a
-    /// `sha256-blocks` area hashes and no read made yet: a decode's readers,
-    /// each reading slices of the disc, then find the area made between
-    /// them, but for the blocks across their slices' edges.
-    fn hash_ahead(&self, offset: u64, buf: &[u8]) {
+    /// Cache plaintext digests. Only the requested slice of a Switch
+    /// table gets encrypted, after copying from the shared cache.
+    fn read_hashes(&mut self, index: usize, within: u64, buf: &mut [u8]) -> Result<()> {
+        let area = &self.areas[index];
+        let length = buf.len();
+        let hash = self.meta.media.areas[index].hash;
+        let HashSource {
+            source,
+            len,
+            block,
+            pad,
+        } = hash.unwrap_or_else(|| HashSource {
+            source: area.start - area.period,
+            len: area.len / 32 * SHA256_BLOCK,
+            block: SHA256_BLOCK,
+            pad: false,
+        });
+        // A Switch source lies wholly within the following stored
+        // ctr area. Bypass the image view, which encrypts it.
+        let stored = hash.map(|_| {
+            let pos = self
+                .by_start
+                .partition_point(|&i| self.areas[i].start <= source);
+            self.by_start[pos - 1]
+        });
+        let first = within / 32;
+        let last = (within + length as u64).div_ceil(32);
+        let mut hashes = vec![0; ((last - first) * 32) as usize];
+        let mut missing = Vec::new();
+        {
+            let hashed = self.hashed.lock().unwrap();
+            for block in first..last {
+                let to = (block - first) as usize * 32;
+                match kept(&hashed, index, block) {
+                    Some(hash) => hashes[to..to + 32].copy_from_slice(hash),
+                    None => missing.push(block),
+                }
+            }
+        }
+        for run in missing.chunk_by(|a, b| *b == a + 1) {
+            for batch in run.chunks((SHA256_BATCH / block) as usize) {
+                let at = batch[0] * block;
+                let mut blocks = vec![0; (len - at).min(batch.len() as u64 * block) as usize];
+                if let Some(i) = stored {
+                    self.read_stored(i, source - self.areas[i].start + at, &mut blocks)?;
+                } else {
+                    self.read_from(source + at, &mut blocks)?;
+                }
+                let digests = digests(&blocks, block as usize, pad);
+                for (block, digest) in batch.iter().zip(&digests) {
+                    let at = (block - first) as usize * 32;
+                    hashes[at..at + 32].copy_from_slice(digest);
+                }
+                self.keep_hashes(index, batch[0], &digests);
+            }
+        }
+        let from = (within % 32) as usize;
+        buf.copy_from_slice(&hashes[from..from + length]);
+        if !self.decrypted
+            && let Some(crypt) = &self.areas[index].ctr
+        {
+            crypt.crypt(within, buf);
+        }
+        Ok(())
+    }
+
+    /// Retain complete source blocks' digests across readers. Switch
+    /// sources feed this before CTR encryption, 3DS after the logical read.
+    fn hash_ahead(&self, offset: u64, buf: &[u8], plaintext_ctr: bool) {
         let end = offset + buf.len() as u64;
         let from = self.hash_areas.partition_point(|&(_, to, _)| to <= offset);
         for &(source, to, index) in &self.hash_areas[from..] {
             if source >= end {
                 break;
             }
-            let first = offset.saturating_sub(source).div_ceil(SHA256_BLOCK);
-            let last = (end.min(to) - source) / SHA256_BLOCK;
+            let hash = self.meta.media.areas[index].hash;
+            if hash.is_some() != plaintext_ctr {
+                continue;
+            }
+            let size = hash.map_or(SHA256_BLOCK, |h| h.block);
+            let first = offset.saturating_sub(source).div_ceil(size);
+            let last = if end >= to {
+                (to - source).div_ceil(size)
+            } else {
+                (end - source) / size
+            };
             if first >= last || {
                 let hashed = self.hashed.lock().unwrap();
                 (first..last).all(|block| kept(&hashed, index, block).is_some())
             } {
                 continue;
             }
-            let at = (source + first * SHA256_BLOCK - offset) as usize;
-            let len = ((last - first) * SHA256_BLOCK) as usize;
-            self.keep_hashes(index, first, &digests(&buf[at..at + len]));
+            let at = (source + first * size - offset) as usize;
+            let len = ((last - first) * size).min(to - source - first * size) as usize;
+            self.keep_hashes(
+                index,
+                first,
+                &digests(
+                    &buf[at..at + len],
+                    size as usize,
+                    hash.is_some_and(|h| h.pad),
+                ),
+            );
         }
     }
 
-    /// Keep the hashes of the blocks from `first` of the `sha256-blocks`
-    /// area `index`.
+    /// Keep the hashes of the blocks from `first` of hash area `index`.
     fn keep_hashes(&self, index: usize, first: u64, digests: &[[u8; 32]]) {
         let blocks = self.areas[index].len / 32;
         let mut hashed = self.hashed.lock().unwrap();
@@ -1978,7 +2075,8 @@ impl Reader {
             | AreaKind::Ctr
             | AreaKind::Xts
             | AreaKind::VitaPfs
-            | AreaKind::Sha256Blocks => 0,
+            | AreaKind::Sha256Blocks
+            | AreaKind::Sha256Ctr => 0,
         }
     }
 
@@ -2283,7 +2381,7 @@ impl Reader {
                 let group = within / GROUP_TOTAL_SIZE;
                 self.guess_stored(index, group * GROUP_DATA_SIZE, &mut seen, &mut out);
             }
-            AreaKind::Repeat | AreaKind::Sha256Blocks => {}
+            AreaKind::Repeat | AreaKind::Sha256Blocks | AreaKind::Sha256Ctr => {}
         }
         out
     }
@@ -2532,6 +2630,69 @@ mod tests {
     use test_support::ctr;
 
     use super::*;
+
+    #[test]
+    fn switch_hashes_share_plaintext_across_views_and_fall_back_on_mismatch() {
+        use test_support::switch::{KEYS, hashed_program_nsp};
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("game.nsp");
+        let ore = dir.path().join("game.ore");
+        let options = crate::Options {
+            switch_keys: Some(crate::SwitchKeys::parse(KEYS, false).unwrap().into()),
+            ..Default::default()
+        };
+        // Enough blocks for more than one hash page and writer window.
+        let mut data = vec![0; (8 << 20) + 71];
+        blake3::Hasher::new().finalize_xof().fill(&mut data);
+        let mut img = hashed_program_nsp(&[("main", b"exe")], &[("sound", &data)]).img;
+        let encode = |img: &[u8]| {
+            std::fs::write(&input, img).unwrap();
+            let mut progress = 0;
+            let stats =
+                crate::compress(&input, &ore, &options, &[], &mut |n| progress += n).unwrap();
+            assert_eq!(progress, img.len() as u64);
+            (Reader::open(&ore).unwrap(), stats.output_size)
+        };
+        let (mut reader, computed) = encode(&img);
+        assert_eq!(reader.hash_areas.len(), 2);
+        let mut plain = reader.try_clone().unwrap();
+        plain.set_decrypted(true);
+        assert_eq!(
+            reader.switch_tree().unwrap(),
+            reader.indexed_tree().unwrap().unwrap()
+        );
+        for (i, (source, end, index)) in reader.hash_areas.clone().into_iter().enumerate() {
+            let hash = reader.meta.media.areas[index].hash.unwrap();
+            assert_eq!((hash.block, hash.pad), [(4096, false), (16384, true)][i]);
+            let (start, len) = (reader.areas[index].start, reader.areas[index].len);
+            let mut buf = vec![0; (end - source) as usize];
+            // Warm the cache from a ciphertext read, including the tail.
+            reader.read_at(source, &mut buf).unwrap();
+            assert!(buf == img[source as usize..end as usize]);
+            assert!(kept(&plain.hashed.lock().unwrap(), index, len / 32 - 1).is_some());
+            plain.read_at(source, &mut buf).unwrap();
+            if hash.pad {
+                buf.resize(buf.len().next_multiple_of(hash.block as usize), 0);
+            }
+            let mut table = vec![0; len as usize];
+            plain.read_at(start, &mut table).unwrap();
+            for (bytes, digest) in buf.chunks(hash.block as usize).zip(table.chunks(32)) {
+                assert_eq!(digest, &Sha256::digest(bytes)[..]);
+            }
+            // A cold read starts mid-digest and ends in the next area.
+            let mut cold = Reader::open(&ore).unwrap();
+            let mut slice = vec![0; len as usize + 1];
+            cold.read_at(start + 7, &mut slice).unwrap();
+            assert_eq!(slice, img[start as usize + 7..(start + len) as usize + 8]);
+            img[(start + len - 1) as usize] ^= 1;
+        }
+        let (mut fallback, stored) = encode(&img);
+        assert!(fallback.hash_areas.is_empty());
+        let mut back = vec![0; img.len()];
+        fallback.read_at(0, &mut back).unwrap();
+        assert!(back == img);
+        assert!(computed < stored);
+    }
 
     #[test]
     fn clones_reading_slices_make_the_hashes_between_them() {

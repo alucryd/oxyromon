@@ -152,7 +152,8 @@ Exporting or checking the image still uses the original bytes.
 The writer skips the index if names are unsafe or the listing exceeds its
 limits. Indexed entries sort by UTF-8 path, with each directory before its
 children. Readers can ignore the index, but they must support the image's
-area kinds, including `xts` for decrypted Switch headers. Without an index,
+area kinds, including `xts` for decrypted Switch headers and `sha256-ctr`
+for regenerated hash tables. Without an index,
 the reader can walk Wii U and Vita filesystems and [Switch](switch.md#formats)
 NCAs whose headers and sections were stored decrypted. Each NCA has its own
 directory containing `exefs/`, `logo/`, `pfs0/` or `romfs/`. Older Switch
@@ -172,7 +173,7 @@ Even two Switch files sharing a 16-byte encryption block get separate chunks.
 They can still compress together in one group.
 
 The writer only needs separate areas where the image is rebuilt differently, such as a 3DS hash table or a decrypted Vita PFS file.
-Each decrypted Vita file needs its own mask. A Switch section stores one initial counter and advances it across file boundaries.
+Each decrypted Vita file needs its own mask. A Switch section keeps its counter continuous across hash tables and file boundaries.
 All areas share the ORE's 16 MiB [metadata budget](https://github.com/alucryd/oxyromon/tree/develop/crates/ore-rs/bench/params).
 If a Vita game needs more areas than the writer allows, it keeps the game encrypted so the original card can still be restored.
 The writer limits the list of boundaries to 32 MiB per dump. If the list would grow larger, it skips those cuts and still preserves the original bytes.

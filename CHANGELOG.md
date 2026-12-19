@@ -2,6 +2,7 @@
 
 ## Features
 
+- Switch OREs can rebuild verified PFS0 and RomFS hash tables on read. Files using this feature require a reader that supports `sha256-ctr` (#520)
 - Switch OREs with decrypted NCA headers expose files even without an index. They carry the console-wide header key and require a reader supporting XTS (#519)
 - ORE can index files inside DS, plaintext 3DS, Vita and Switch images for emulators to read by path. Existing readers can still restore the original image (#522)
 - A Switch XCI or NSP converts to an ORE cut along its decrypted file systems, each ExeFS and RomFS file starting chunks of its own, so it is stored as the game's files, for alloys and file-level mods to build on; its size is the same within 0.1% (#497)

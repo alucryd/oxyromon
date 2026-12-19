@@ -1142,6 +1142,7 @@ fn encode(
                 | AreaKind::Repeat
                 | AreaKind::Ps3
                 | AreaKind::Ctr
+                | AreaKind::Sha256Ctr
                 | AreaKind::Xts
                 | AreaKind::VitaPfs => {
                     unreachable!("a disc image's plan has no CD track, Wii U nor PS3 region")
@@ -1149,6 +1150,7 @@ fn encode(
             }
             exception_count += exceptions.len() as u64;
             areas.push(Area {
+                hash: None,
                 iv: None,
                 len: plan.len,
                 // A ROM comes back under its name
@@ -1537,6 +1539,7 @@ fn encode_set(
         } = hashes;
         identity.extend(file_identity(&name, crc32, md5, sha1));
         areas.push(Area {
+            hash: None,
             iv: None,
             len,
             file: Some(name),
@@ -1732,6 +1735,7 @@ fn encode_cd(
             } = hashes;
             identity.extend(file_identity(&name, crc32, md5, sha1));
             areas.push(Area {
+                hash: None,
                 iv: None,
                 len,
                 file: Some(name),

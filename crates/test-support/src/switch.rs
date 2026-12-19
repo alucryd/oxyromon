@@ -389,15 +389,70 @@ pub struct Program {
 /// holding `exefs`, and its RomFS, behind a level of IVFC hashes, `romfs`,
 /// both sections encrypted under its key area's title key.
 pub fn program_nsp(exefs: &[(&str, &[u8])], romfs: &[(&str, &[u8])]) -> Program {
-    const HASHES: usize = 0x200;
+    program(exefs, romfs, false)
+}
+
+/// A program with real PFS0 hashes and a padded IVFC data level. The
+/// preceding IVFC level stays stored.
+pub fn hashed_program_nsp(exefs: &[(&str, &[u8])], romfs: &[(&str, &[u8])]) -> Program {
+    program(exefs, romfs, true)
+}
+
+fn program(exefs: &[(&str, &[u8])], romfs: &[(&str, &[u8])], hashed: bool) -> Program {
+    fn table(data: &[u8], block: usize, pad: bool) -> Vec<u8> {
+        let mut hashes = Vec::new();
+        for bytes in data.chunks(block) {
+            let mut input = bytes.to_vec();
+            if pad {
+                input.resize(block, 0);
+            }
+            hashes.extend_from_slice(&Sha256::digest(input));
+        }
+        hashes
+    }
     let u32le = |value: usize| (value as u32).to_le_bytes().to_vec();
     let u64le = |value: usize| (value as u64).to_le_bytes().to_vec();
     let pfs = pfs0(exefs, true);
-    let mut exefs_plain = vec![0u8; HASHES];
+    let mut exefs_plain = if hashed {
+        table(&pfs, 0x1000, false)
+    } else {
+        vec![0; 32]
+    };
+    let pfs_table = exefs_plain.len();
+    let pfs_data = pfs_table.next_multiple_of(0x200);
+    exefs_plain.resize(pfs_data, 0);
     exefs_plain.extend_from_slice(&pfs);
     exefs_plain.resize(exefs_plain.len().next_multiple_of(0x200), 0);
     let (rom, rom_starts) = romfs_of(romfs);
-    let mut romfs_plain = vec![0u8; HASHES];
+    let mut romfs_plain = if hashed {
+        table(&rom, 0x4000, true)
+    } else {
+        vec![0; 32]
+    };
+    let rom_table = romfs_plain.len();
+    let mut levels = vec![(0x2, vec![0, 3]), (0x8, b"IVFC".to_vec()), (0x18, u64le(0))];
+    let level = if hashed {
+        let mut upper = table(&romfs_plain, 0x4000, true);
+        levels.extend([(0x20, u64le(upper.len())), (0x28, u32le(14))]);
+        upper.resize(upper.len().next_multiple_of(0x200), 0);
+        levels.push((0x30, u64le(upper.len())));
+        upper.extend(romfs_plain);
+        romfs_plain = upper;
+        0x30
+    } else {
+        0x18
+    };
+    let rom_data = romfs_plain.len().next_multiple_of(0x200);
+    romfs_plain.resize(rom_data, 0);
+    levels.extend([
+        (0x14, u32le(if hashed { 4 } else { 3 })),
+        (level + 8, u64le(rom_table)),
+        (level + 0x18, u64le(rom_data)),
+        (level + 0x20, u64le(rom.len())),
+    ]);
+    if hashed {
+        levels.extend([(level + 0x10, u32le(14)), (level + 0x28, u32le(14))]);
+    }
     romfs_plain.extend_from_slice(&rom);
     romfs_plain.resize(romfs_plain.len().next_multiple_of(0x200), 0);
     let romfs_at = 0xC00 + exefs_plain.len();
@@ -414,43 +469,28 @@ pub fn program_nsp(exefs: &[(&str, &[u8])], romfs: &[(&str, &[u8])]) -> Program 
                 3,
                 vec![
                     (0x2, vec![1, 2]),
+                    (0x28, u32le(if hashed { 0x1000 } else { 0 })),
                     (0x2C, u32le(2)),
                     (0x30, u64le(0)),
-                    (0x38, u64le(0x20)),
-                    (0x40, u64le(HASHES)),
+                    (0x38, u64le(pfs_table)),
+                    (0x40, u64le(pfs_data)),
                     (0x48, u64le(pfs.len())),
                 ],
             ),
-            // RomFS, HierarchicalIntegrity: a level of hashes, then the
-            // RomFS; MaxLayers 3 counts the master hash too, as a retail
-            // NCA's 7 are its master hash and 6 levels
-            section(
-                romfs_at as u64,
-                romfs_plain,
-                3,
-                vec![
-                    (0x2, vec![0, 3]),
-                    (0x8, b"IVFC".to_vec()),
-                    (0x14, u32le(3)),
-                    (0x18, u64le(0)),
-                    (0x20, u64le(0x20)),
-                    (0x30, u64le(HASHES)),
-                    (0x38, u64le(rom.len())),
-                ],
-            ),
+            section(romfs_at as u64, romfs_plain, 3, levels),
         ],
     );
     let img = pfs0(&[("00112233445566778899aabbccddeeff.nca", &nca)], false);
     let nca_at = img.len() - nca.len();
     let exefs_files = pfs.len() - exefs.iter().map(|(_, bytes)| bytes.len()).sum::<usize>();
-    let mut at = nca_at + 0xC00 + HASHES + exefs_files;
+    let mut at = nca_at + 0xC00 + pfs_data + exefs_files;
     let mut files = vec![];
     for (_, bytes) in exefs {
         files.push((at, bytes.len()));
         at += bytes.len();
     }
     for ((_, bytes), start) in romfs.iter().zip(rom_starts) {
-        files.push((nca_at + romfs_at + HASHES + start, bytes.len()));
+        files.push((nca_at + romfs_at + rom_data + start, bytes.len()));
     }
     Program { img, files }
 }

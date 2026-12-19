@@ -83,6 +83,7 @@ fn model(input: &Path, output: &Path) {
         )
         .unwrap();
         areas.push(Area {
+            hash: None,
             iv: mask.map(|m| m.to_vec()),
             len,
             file: Some("Synthetic Vita Title (World).vci".into()),

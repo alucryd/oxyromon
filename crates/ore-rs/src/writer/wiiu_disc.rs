@@ -64,6 +64,7 @@ struct Disc<'a, 'b> {
 
 fn area(kind: AreaKind, start: u64, len: u64, records: u64) -> Area {
     Area {
+        hash: None,
         iv: None,
         len,
         file: None,

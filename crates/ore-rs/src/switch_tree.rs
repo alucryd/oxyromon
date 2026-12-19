@@ -199,9 +199,6 @@ impl<'a> Walk<'a> {
                 continue;
             }
             let section = member.part(start, end - start)?;
-            if !self.sections.contains(section.start, section.len) {
-                continue;
-            }
             let level = match fs[3] {
                 2 => match word(fs, 0x2c) {
                     n @ 1..=5 => 0x30 + 16 * (n as usize - 1),
@@ -220,7 +217,11 @@ impl<'a> Walk<'a> {
                 (1, _, _) => "pfs0",
                 _ => continue,
             };
+            // A computed table can precede the stored file system.
             let data = section.region(fs, level)?;
+            if !self.sections.contains(data.start, data.len) {
+                continue;
+            }
             if !listed {
                 self.add(nca.to_owned(), None)?;
                 listed = true;
