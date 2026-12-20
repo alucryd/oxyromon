@@ -2268,6 +2268,7 @@ async fn import_cia(
         cia::extract_files_from_cia(progress_bar, &romfile.path, &tmp_directory.path()).await?;
 
     let mut invalid_match_results: Vec<MatchResult> = vec![];
+    let mut duplicate_match_results: Vec<MatchResult> = vec![];
     for (cia_info, extracted_path) in cia_infos.iter().zip(extracted_files) {
         print_action(
             progress_bar,
@@ -2312,13 +2313,19 @@ async fn import_cia(
             )
             .await?;
 
-            if match_result.state == MatchState::Valid {
-                new_system_ids.insert(match_result.system.as_ref().unwrap().id);
-                new_game_ids.insert(match_result.game.as_ref().unwrap().id);
-                match_results_cia_infos.push((match_result, cia_info));
-                break;
-            } else if match_result.state == MatchState::Invalid {
-                invalid_match_results.push(match_result);
+            match match_result.state {
+                MatchState::Valid => {
+                    new_system_ids.insert(match_result.system.as_ref().unwrap().id);
+                    new_game_ids.insert(match_result.game.as_ref().unwrap().id);
+                    match_results_cia_infos.push((match_result, cia_info));
+                    break;
+                }
+                MatchState::Duplicate => {
+                    duplicate_match_results.push(match_result);
+                    break;
+                }
+                MatchState::Invalid => invalid_match_results.push(match_result),
+                MatchState::Skipped => break,
             }
         }
         extracted_romfile.delete(progress_bar, true).await?;
@@ -2361,17 +2368,15 @@ async fn import_cia(
         }
     }
 
-    if match_results_cia_infos
-        .iter()
-        .all(|(match_result, _)| match_result.state == MatchState::Duplicate)
-    {
+    // every file of it already imported
+    if !duplicate_match_results.is_empty() && duplicate_match_results.len() == cia_infos.len() {
         trash_or_delete_romfile(
             connection,
             progress_bar,
             &romfile,
             trash,
             delete,
-            &match_results_cia_infos.first().unwrap().0,
+            &duplicate_match_results[0],
         )
         .await?;
     } else if !invalid_match_results.is_empty() {

@@ -69,6 +69,7 @@
 
 ## Fixes
 
+- `import-roms` no longer panics on a CIA whose files are all imported already, which it now trashes or deletes as a duplicate when asked, nor on a CIA no DAT lists; a content already imported is reported once rather than once per hash algorithm
 - Fixed a spurious `Not a TMD` warning and incorrect completion after importing a 3DS CIA when the DAT lists multiple versions of the title. A missing content keeps the title partial until imported separately, even when the DAT renames it (#541)
 - CIA conversion preserves each content's ID for decryption even when the DAT swaps filenames. ORE conversion now counts the ticket in progress and checks large NCCH hash ranges in bounded chunks (#540)
 - Opening a PS Vita card bounds the memory used to read its exFAT directories and file table (#512)
