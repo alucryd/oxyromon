@@ -4,18 +4,15 @@ use crate::test_support::{RecordingTerm, TestEnv, snapshot};
 #[tokio::test]
 async fn newest_tmd_inside_a_cia_determines_completion() {
     let mut env = TestEnv::new().await;
-    // The fixture's TMD lists 7926fc67. Only the older version needs
-    // 00000000, so the CIA alone should complete the title.
+    // The DAT calls the current content 00000000. Its TMD ID happens
+    // to be the DAT name of an older, unrelated content.
     let dat = env.fixture("Test System (20231024) (CIA).dat").await;
-    let xml = std::fs::read_to_string(&dat)
-        .unwrap()
-        .replace("00000000", "7926fc67")
-        .replace(
-            "</game>",
-            r#"<rom name="tmd.1" size="4660" crc="12345678"/>
-            <rom name="00000000" size="1024" crc="87654321"/>
+    let xml = std::fs::read_to_string(&dat).unwrap().replace(
+        "</game>",
+        r#"<rom name="tmd.1" size="4660" crc="12345678"/>
+            <rom name="7926fc67" size="1024" crc="87654321"/>
         </game>"#,
-        );
+    );
     std::fs::write(&dat, xml).unwrap();
     env.run(&["import-dats", dat.to_str().unwrap()])
         .await

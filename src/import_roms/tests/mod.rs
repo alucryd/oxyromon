@@ -5,6 +5,7 @@ pub use super::*;
 pub(crate) mod merged_fixture;
 mod test_cia;
 mod test_cia_multi_version;
+mod test_cia_multi_version_missing;
 mod test_cso;
 mod test_gb_ore;
 mod test_headered_prefer_format_converts_on_import;

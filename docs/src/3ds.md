@@ -18,7 +18,7 @@ A plaintext card is cut along its file systems, each ExeFS and RomFS file starti
 
 No-Intro's eShop DATs list a title as its CDN folder: its contents, named after their IDs, and its `tmd`.
 A CIA is matched against them by the files it holds.
-When a DAT lists several versions, oxyromon reads the newest TMD directly from the CIA to determine which contents the title needs. Missing older versions do not count against completion.
+When a DAT lists several versions, oxyromon reads the newest TMD directly from the CIA to determine which contents the title needs. It checks which contents the CIA includes even when their DAT names differ from their IDs. Missing older versions do not count against completion.
 
 A title converts to an [ORE](ore.md), from its CDN folder or a CIA.
 A CIA is unpacked into its CDN folder first, its ticket kept beside the contents as `cetk`, and [`ORIGINAL`](commands/convert-roms.md) gives back the CDN folder, not the CIA.
