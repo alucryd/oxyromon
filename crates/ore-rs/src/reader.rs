@@ -2686,6 +2686,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn encrypted_romfs_rejects_invalid_hash_tables_at_open() {
+        use test_support::ctr_title;
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("card.3ds");
+        let ore = dir.path().join("card.ore");
+        let card = ctr::card(&[], &[("data", vec![3; 0x5000])]);
+        std::fs::write(&input, ctr_title::encrypt_card(&card.img)).unwrap();
+        let options = crate::Options {
+            ctr_keys: Some(crate::CtrKeys::parse(ctr_title::KEYS).unwrap().into()),
+            ..Default::default()
+        };
+        crate::compress(&input, &ore, &options, &[], &mut |_| {}).unwrap();
+        let original = std::fs::read(&ore).unwrap();
+        let valid = Reader::open(&ore).unwrap();
+        let mut header = Header::read(original[..HEADER_LEN].try_into().unwrap()).unwrap();
+        let mut check = |change: fn(&mut Area), expected: &str| {
+            let mut meta = valid.meta.clone();
+            let table = meta
+                .media
+                .areas
+                .iter_mut()
+                .find(|a| a.kind == AreaKind::Sha256Ctr)
+                .unwrap();
+            change(table);
+            // Keep the envelope valid so only the table check can reject it.
+            let bytes = to_cbor(&meta);
+            header.meta_crc = crc32c::crc32c(&bytes);
+            header.meta_len = bytes.len() as u32;
+            let mut forged = original[..header.meta_offset as usize].to_vec();
+            forged[..HEADER_LEN].copy_from_slice(&header.write());
+            forged.extend(bytes);
+            let path = dir.path().join("forged.ore");
+            std::fs::write(&path, forged).unwrap();
+            match Reader::open(&path) {
+                Err(Error::Corrupt(reason)) => assert_eq!(reason, expected),
+                Err(err) => panic!("unexpected error: {err}"),
+                Ok(_) => panic!("accepted malformed table, expected {expected}"),
+            }
+        };
+        let stream = "3DS hash source outside its RomFS stream";
+        check(|a| a.iv.as_mut().unwrap()[15] ^= 1, stream);
+        check(|a| a.title_key.as_mut().unwrap()[0] ^= 1, stream);
+        check(|a| a.hash.as_mut().unwrap().source = 0, stream);
+        check(|a| a.hash.as_mut().unwrap().source = a.start, stream);
+
+        let invalid = "invalid 3DS hash area";
+        check(|a| a.hash.as_mut().unwrap().pad = true, invalid);
+        check(|a| a.hash.as_mut().unwrap().len -= 1, invalid);
+        check(
+            |a| {
+                // Preserve the digest count and 4 KiB alignment.
+                let hash = a.hash.as_mut().unwrap();
+                hash.block /= 2;
+                hash.len /= 2;
+            },
+            invalid,
+        );
+    }
+
+    #[test]
     fn switch_hashes_share_plaintext_across_views_and_fall_back_on_mismatch() {
         use test_support::switch::{KEYS, hashed_program_nsp};
         let dir = tempfile::tempdir().unwrap();
