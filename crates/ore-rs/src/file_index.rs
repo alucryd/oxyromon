@@ -39,6 +39,7 @@ impl Ranges {
                 matches!(
                     (media.platform.as_str(), area.kind),
                     ("nds" | "dsi" | "3ds", AreaKind::Raw)
+                        | ("3ds", AreaKind::Ncch)
                         | ("switch", AreaKind::Ctr)
                         | ("vita", AreaKind::Raw | AreaKind::VitaPfs)
                 )

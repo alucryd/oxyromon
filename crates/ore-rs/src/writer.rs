@@ -52,10 +52,9 @@ pub struct Options {
     /// title's data key and each file's mask carried; without them, or
     /// without the header, its files are stored as they are.
     pub vita_keys: Option<std::sync::Arc<VitaKeys>>,
-    /// The 3DS keys an eShop title's contents are decrypted with, the
-    /// title key from its ticket and its NCCHs' keys: its contents stored
-    /// decrypted, the keys that encrypt them back carried; without them,
-    /// or without its ticket, its contents are stored as they are.
+    /// Keys for storing 3DS card partitions and eShop contents decrypted.
+    /// An eShop title also needs its ticket. The ORE carries the keys to
+    /// restore the encrypted bytes. Unopened partitions stay as supplied.
     pub ctr_keys: Option<std::sync::Arc<CtrKeys>>,
     /// Original CDN filename to restored DAT filename for a 3DS title.
     /// Content IDs for decryption always come from the original names.
@@ -122,7 +121,7 @@ struct Plan {
     /// Its chunks' codec, when not the ORE's: a PlayStation 2 DVD's audio,
     /// cut in fixed chunks.
     codec: Option<Codec>,
-    /// A `sha256-blocks` area's period.
+    /// Distance back to level 3 for a 3DS hash table.
     period: Option<u64>,
     /// An `ncch` area's layers: a 3DS card's encrypted partition.
     ncch: Option<Wiiu>,
@@ -1160,7 +1159,7 @@ fn encode_image(
     // padding generated
     let sony = matches!(platform, "ps2" | "psp");
     let padded = matches!(platform, "gamecube" | "wii");
-    let mut verify = ctr_card::Verify::new(&plans);
+    let mut verify = ctr_card::Verify::new(&plans)?;
     (|| {
         let mut encoder = Encoder::new(part, options, store)?;
         let mut areas = Vec::new();
@@ -1171,11 +1170,10 @@ fn encode_image(
             let mut exceptions = Vec::new();
             encoder.set_codec(plan.codec.unwrap_or(options.codec))?;
             // a 3DS level 2 whose hashes are wrong is stored as it is
-            let (kind, period) = if plan.kind == AreaKind::Sha256Blocks && !verify.right(plan.start)
-            {
-                (AreaKind::Raw, None)
-            } else {
-                (plan.kind, plan.period)
+            let kind = match plan.kind {
+                AreaKind::Sha256Blocks if !verify.right(plan.start) => AreaKind::Raw,
+                AreaKind::Sha256Ctr if !verify.right(plan.start) => AreaKind::Ncch,
+                kind => kind,
             };
             match kind {
                 AreaKind::Raw if plan.codec.is_some() => {
@@ -1283,12 +1281,12 @@ fn encode_image(
                             // no chain around the pieces: nothing before is read
                             layers.decrypt(&span, &[0; 16], &mut raw);
                             buf.copy_from_slice(&raw[at..at + buf.len()]);
-                            Ok(())
+                            verify.feed(&mut *iso, from, buf)
                         },
                         progress,
                     )?;
                 }
-                AreaKind::Sha256Blocks => {
+                AreaKind::Sha256Blocks | AreaKind::Sha256Ctr => {
                     // recomputed on read: read for the identity alone
                     let mut buf = vec![0; WINDOW as usize];
                     let mut at = 0;
@@ -1307,14 +1305,13 @@ fn encode_image(
                 | AreaKind::Repeat
                 | AreaKind::Ps3
                 | AreaKind::Ctr
-                | AreaKind::Sha256Ctr
                 | AreaKind::Xts
                 | AreaKind::VitaPfs => {
                     unreachable!("a disc image's plan has no CD track, Wii U nor PS3 region")
                 }
             }
             exception_count += exceptions.len() as u64;
-            areas.push(Area {
+            let mut area = Area {
                 hash: None,
                 iv: None,
                 len: plan.len,
@@ -1331,8 +1328,21 @@ fn encode_image(
                 exceptions,
                 ncch: plan.ncch.clone(),
                 wiiu: None,
-                period,
-            });
+                period: plan.period.filter(|_| kind == AreaKind::Sha256Blocks),
+            };
+            if kind == AreaKind::Sha256Ctr {
+                let table = area.ncch.take().expect("the RomFS table's layers");
+                let layer = &table.pieces[0].layer;
+                area.iv = layer.iv.clone();
+                area.title_key = Some(layer.key.clone());
+                area.hash = Some(HashSource {
+                    source: plan.start - plan.period.expect("the distance to level 3"),
+                    len: plan.len / 32 * SHA256_BLOCK,
+                    block: SHA256_BLOCK,
+                    pad: false,
+                });
+            }
+            areas.push(area);
         }
 
         let Hashes {
@@ -1354,7 +1364,7 @@ fn encode_image(
         }
         let recomputed: u64 = areas
             .iter()
-            .filter(|area| area.kind == AreaKind::Sha256Blocks)
+            .filter(|area| matches!(area.kind, AreaKind::Sha256Blocks | AreaKind::Sha256Ctr))
             .map(|area| area.len)
             .sum();
         if recomputed > 0 {

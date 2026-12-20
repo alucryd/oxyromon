@@ -520,6 +520,15 @@ pub struct Piece {
     pub offset: u64,
 }
 
+impl Piece {
+    /// CTR counter at a byte offset relative to the start of this piece.
+    pub(crate) fn counter_at(&self, within: u64) -> Option<[u8; 16]> {
+        let iv = u128::from_be_bytes(self.layer.iv.as_deref()?.try_into().ok()?);
+        let blocks = (self.offset % 16 + within) / 16;
+        Some(iv.wrapping_add(u128::from(blocks)).to_be_bytes())
+    }
+}
+
 /// One AES-128 encryption: its key, how it chains, and the cluster or
 /// content index its IVs start from; or, a CTR piece of an `ncch` area,
 /// its key and counter.
@@ -596,7 +605,7 @@ pub enum AreaKind {
     Ncch,
 }
 
-/// The plaintext range hashed by a Switch NCA hash level.
+/// The plaintext range hashed by a Switch NCA or 3DS RomFS hash level.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct HashSource {
     pub len: u64,

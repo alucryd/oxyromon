@@ -704,25 +704,26 @@ fn load_keys<K>(
     }
 }
 
-/// Whether `source`, a 3DS card, has its game partition encrypted, its
-/// NCCH without NoCrypto: the keys are asked for only then.
+/// Ask for keys if any NCCH lacks NoCrypto, including manuals and updates.
 fn is_encrypted_ctr_card(source: &Path) -> bool {
     use std::io::{Read, Seek, SeekFrom};
-    let read = |at: u64, buf: &mut [u8]| -> std::io::Result<()> {
-        let mut file = std::fs::File::open(source)?;
-        file.seek(SeekFrom::Start(at))?;
-        file.read_exact(buf)
+    let Ok(mut file) = std::fs::File::open(source) else {
+        return false;
     };
     let mut ncsd = [0; 0x200];
-    let mut ncch = [0; 0x200];
-    read(0, &mut ncsd).is_ok()
-        && read(
-            u64::from(u32::from_le_bytes(ncsd[0x120..0x124].try_into().unwrap())) * 0x200,
-            &mut ncch,
-        )
-        .is_ok()
-        && ncch[0x100..0x104] == *b"NCCH"
-        && ncch[0x18F] & 4 == 0
+    if file.read_exact(&mut ncsd).is_err() || &ncsd[0x100..0x104] != b"NCSD" {
+        return false;
+    }
+    ncsd[0x120..0x160].as_chunks::<8>().0.iter().any(|entry| {
+        let [a, b, c, d, ..] = *entry;
+        let at = u64::from(u32::from_le_bytes([a, b, c, d])) * 0x200;
+        let mut ncch = [0; 0x200];
+        entry[4..] != [0; 4]
+            && file.seek(SeekFrom::Start(at)).is_ok()
+            && file.read_exact(&mut ncch).is_ok()
+            && &ncch[0x100..0x104] == b"NCCH"
+            && ncch[0x18F] & 4 == 0
+    })
 }
 
 /// Compress `source`, an ISO, a ROM or a cue sheet, into `destination_directory`,

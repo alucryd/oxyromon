@@ -325,6 +325,24 @@ fn an_encrypted_card_is_stored_decrypted_given_its_keys() {
             shared,
             "{keys:?}: {sizes:?}"
         );
+        let plain_sizes = Reader::open(&root.join("plain.ore")).unwrap().sizes();
+        assert_eq!(plain_sizes.own < plain_sizes.standalone / 4, shared);
+        let tree = reader.indexed_tree().unwrap();
+        assert_eq!(tree.is_some(), shared);
+        if let Some(tree) = tree {
+            for (path, expected) in [
+                ("exefs/.code", noise(0x5000, 1)),
+                ("exefs/icon", noise(0x36C0, 2)),
+                ("romfs/a.bin", noise(0x2345, 3)),
+                ("romfs/b.bin", noise(300 << 10, 4)),
+            ] {
+                let entry = tree.iter().find(|e| e.path == path).unwrap();
+                assert_eq!(entry.size, expected.len() as u64);
+                let mut bytes = vec![0; expected.len() - 7];
+                reader.read_tree(entry, 7, &mut bytes).unwrap();
+                assert!(bytes == expected[7..], "{path}");
+            }
+        }
         // in reads that end anywhere, across the layers' blocks
         let mut read = vec![0; encrypted.len()];
         for (i, buf) in read.chunks_mut(1000).enumerate() {
