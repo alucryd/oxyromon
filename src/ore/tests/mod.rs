@@ -6,5 +6,6 @@ mod test_cartridge_platform_3ds;
 mod test_cartridge_platform_n64dd;
 mod test_check_store_removes_an_unused_store;
 mod test_commit_batch_reports_unsealed_bytes;
+mod test_is_encrypted_ctr_card;
 mod test_store_savings_split;
 mod test_store_settings_base_system;

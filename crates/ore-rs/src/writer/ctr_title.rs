@@ -202,18 +202,19 @@ fn hash_region(
     Ok(hash.finalize().into())
 }
 
-/// The CTR pieces of the NCCH a content holds, `read` reading the content's
-/// bytes, `outer` its CDN chain: `None` when it is no NCCH, is stored plain
-/// already, or needs a seed, a fixed key or a key `keys` lack, or its
-/// hashes do not check out under them, its NCCH layer then kept as it is.
+/// The CTR pieces of the NCCH a content or a card's partition holds, `read`
+/// reading its bytes, `outer` a content's CDN chain: `None` when it is no
+/// NCCH, is stored plain already, or needs a seed, a fixed key or a key
+/// `keys` lack, or its hashes do not check out under them, its NCCH layer
+/// then kept as it is.
 fn ncch_pieces(
     read: &dyn Fn(u64, &mut [u8]) -> Result<()>,
     size: u64,
-    outer: &Layer,
+    outer: Option<&Layer>,
     keys: &CtrKeys,
 ) -> Result<Option<Vec<Piece>>> {
     let mut ncch = Wiiu {
-        outer: Some(outer.clone()),
+        outer: outer.cloned(),
         pieces: Vec::new(),
     };
     if size < 0x200 {
@@ -347,6 +348,25 @@ fn ncch_pieces(
     Ok(Some(ncch.pieces))
 }
 
+/// The layers of a 3DS card's encrypted NCCH partition, `len` bytes of
+/// `iso` at `start`, an `ncch` area's without a CDN chain: none when it is
+/// plaintext, or `keys` lack its keys or its hashes do not check out.
+pub(super) fn card_partition(
+    iso: &mut dyn Source,
+    start: u64,
+    len: u64,
+    keys: &CtrKeys,
+) -> Result<Option<Wiiu>> {
+    let iso = std::cell::RefCell::new(iso);
+    let read = |at: u64, buf: &mut [u8]| iso.borrow_mut().read_at(start + at, buf);
+    Ok(ncch_pieces(&read, len, None, keys)?
+        .filter(|pieces| !pieces.is_empty())
+        .map(|pieces| Wiiu {
+            outer: None,
+            pieces,
+        }))
+}
+
 /// Write the 3DS title in the CDN folder `input`, decrypted with `keys`,
 /// to `part`: its files end to end in name order, each content stored
 /// decrypted by its title key and its NCCH's keys if the folder holds its
@@ -478,7 +498,8 @@ pub(super) fn encode_title(
                 let outer = layer(LayerMode::Chain, key, content.index, len, &mut |at, iv| {
                     content_read(at, iv)
                 })?;
-                let pieces = ncch_pieces(&content_read, len, &outer, keys)?.unwrap_or_default();
+                let pieces =
+                    ncch_pieces(&content_read, len, Some(&outer), keys)?.unwrap_or_default();
                 disc.layered(
                     AreaKind::Ncch,
                     start,

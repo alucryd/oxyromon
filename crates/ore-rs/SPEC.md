@@ -467,7 +467,7 @@ and its bytes of logical stream are made from it as its kind says:
 | `xts` | 3,072 bytes | a Switch NCA header encrypted in six AES-128-XTS sectors (§8.12) |
 | `sha256-blocks` | none | the SHA-256 of 4 KiB blocks of the logical stream before it (§8.11) |
 | `sha256-ctr` | none | encrypted SHA-256 digests of stored plaintext blocks (§8.13) |
-| `ncch` | `len` bytes | a 3DS NCCH: the stored stream encrypted by its CTR regions, then its CDN chain (§8.14) |
+| `ncch` | `len` bytes | a 3DS NCCH: the stored stream encrypted by its CTR regions, then its CDN chain if any (§8.14) |
 
 A reader MUST refuse an area missing what its kind needs: `cd-data` its
 `sectors` and `frame`, `cd-audio` its `frame`, `wii-partition` its
@@ -739,12 +739,13 @@ top of a Switch table, the whole section.
 
 ### 8.14 `ncch`
 
-A 3DS NCCH, an eShop title's content, stored decrypted: the stored stream
-is its plaintext, and its logical bytes are that plaintext encrypted by
+A 3DS NCCH, an eShop title's content or a game card's partition, stored
+decrypted: the stored stream is its plaintext, and its logical bytes are that plaintext encrypted by
 its `ncch`, laid out as a `wiiu` area's layers are (§8.6), first each
 piece's, then the outer layer's. `len` is a multiple of 16.
 
-- The **outer** layer, if any, is the CDN's: AES-128-CBC of mode `chain`
+- The **outer** layer, if any, is the CDN's, and a card's partition has
+  none: AES-128-CBC of mode `chain`
   under the title key, from `iv(0)` of the content's `index`, its `ivs`
   as §8.6 gives them. No other mode is valid.
 - Each **piece** is one of the NCCH's own regions, or part of one, of mode
@@ -762,7 +763,8 @@ A writer derives each key with the console's key scrambler from the
 user's keys, and stores the NCCH's layer decrypted only when the NCCH's
 ExHeader hash and its ExeFS's and RomFS's superblock hashes check out
 under them; otherwise its pieces are left out and the NCCH is stored as
-the CDN's chain leaves it. Without the title key, the content is `raw`.
+the CDN's chain leaves it. Without the title key, the content is `raw`; a
+card's partition whose layer is not decrypted is `raw` too.
 A reader needs no key: each layer carries its own.
 
 ## 9. Generators
@@ -842,7 +844,7 @@ holding no directory, or that another file of the same output takes.
 | Id | Class | What | `platform` | Areas |
 | --- | --- | --- | --- | --- |
 | 16 | `rom-flat` | a file taken whole, as a DAT hashes it: a floppy's image, or a game's several | §11.1 | `raw` |
-| 17 | `rom-cartridge` | a cartridge's ROM, as its dump holds it, or a game's several | §11.1 | `raw`, and a 3DS card's `sha256-blocks` |
+| 17 | `rom-cartridge` | a cartridge's ROM, as its dump holds it, or a game's several | §11.1 | `raw`, and a 3DS card's `sha256-blocks` and `ncch` |
 | 32 | `cd-2352` | a CD of data tracks, 2,352-byte sectors | `cd` | `cd-data` |
 | 33 | `cd-mixed` | a CD with audio tracks | `cd` | `cd-data`, `cd-audio` |
 | 48 | `gd-rom` | a GD-ROM: a CD's single-density area and its high-density area | `gd-rom` | `cd-data`, `cd-audio` |

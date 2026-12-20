@@ -12,7 +12,7 @@ An ORE keeps a card's image whole, its unused space a run rather than data, and 
 
 - **3DS:** an ORE a game is 16.7% larger than 7z (13 test cards), and 22% smaller in one store; a test library's 44 take 31.3 GB of 76.2 GB in one store, 30.4% less than standalone.
 
-A plaintext card is cut along its file systems, each ExeFS and RomFS file starting chunks of its own, and the hashes its RomFS keeps of its files, about 0.8% of a card, are recomputed when the card is read rather than stored: an ORE of a test card is 0.8-1.2% smaller for it. Those hashes are checked as the card is written, in the same pass that stores it, so a card is read once, and a card whose hashes are wrong keeps them stored. An encrypted partition is kept as it is.
+A plaintext card is cut along its file systems, each ExeFS and RomFS file starting chunks of its own, and the hashes its RomFS keeps of its files, about 0.8% of a card, are recomputed when the card is read rather than stored: an ORE of a test card is 0.8-1.2% smaller for it. Those hashes are checked as the card is written, in the same pass that stores it, so a card is read once, and a card whose hashes are wrong keeps them stored. With your [keys](#keys) imported, an encrypted card's partitions are stored decrypted, each NCCH's ExeFS and RomFS under its own key, every hash checked first, and cut at their files as a plaintext card's are, so an encrypted card shares its files with the decrypted one in a store; the hashes its RomFS keeps are stored rather than recomputed. A partition that does not check out, or that uses a seed or a fixed key, and any partition without keys, is kept as it is. The ORE gives back the encrypted card byte for byte.
 
 ## eShop titles
 
