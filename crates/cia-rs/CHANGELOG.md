@@ -2,6 +2,7 @@
 
 ## Features
 
+- Added packing a title as the CDN serves it into a CIA, with `Title::from_cdn_folder` and `pack`, as make_cdn_cia does: its certificate chain taken from the certificates appended to its TMD and ticket, its contents found by ID or by size, a retail CIA's own files giving it back byte for byte but for its meta section, and a title without its ticket packed with a generic, unsigned one built from its title key and the XS certificate, `Ticket::Generic`; `ciars` packs a folder input (#290)
 - `Cia::parse_with_tmd` returns the original TMD bytes alongside the parsed CIA, including records for contents omitted from the archive (#541)
 
 # 0.1.0

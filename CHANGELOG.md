@@ -2,6 +2,7 @@
 
 ## Features
 
+- `export-roms -f CIA` packs a 3DS eShop title's CDN folder, loose, archived or in an ORE, into a CIA, given its ticket, and copies one imported as a CIA; a CIA's CDN folder keeps its ticket as the CDN serves it, its certificates appended, which packing needs, and a title without its ticket is packed with a generic, unsigned one, as GodMode9's "pirate legit" CIAs are, from the title key in your console's `encTitleKeys.bin` and the XS certificate in its `certs.db`, both taken by `import-keys` (#290)
 - 3DS eShop titles convert to ORE, from their CDN folder or a CIA, which is unpacked into its CDN folder first, and come back as the CDN folder, its ticket kept as `cetk`; with Azahar's `aes_keys.txt` imported, each content is stored decrypted, its NCCH's ExHeader, ExeFS and RomFS under their own keys, every hash checked first: a test library's contents took 48% of their size where they took 100%, and an update 0-4% of a store holding the one before (#290)
 - An alloy whose system keeps its ORE store, whose base is an ORE and which is a 3DS or DS card or a cartridge ROM is built straight into the store as a thin ORE, its image never written out: a 3DS undub writes about 9 MiB rather than 1 GiB, and adds only the chunks its inputs lack (#502)
 - Switch OREs can rebuild verified PFS0 and RomFS hash tables on read. Files using this feature require a reader that supports `sha256-ctr` (#520)

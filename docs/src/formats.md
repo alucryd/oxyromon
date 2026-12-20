@@ -19,7 +19,7 @@ Set `PREFER_FORMAT` and imported ROMs are converted to it as they come in.
 | [NUS folder](wii-u.md#nus) (Wii U)    |                  |         | ✔      | wux-rs                                                       |
 | GDI                                   |                  |         | ✔      | gdi-rs                                                       |
 | ISO (from CUE/BIN)                    |                  |         | ✔      |                                                              |
-| CIA                                   | ✔                |         |        | cia-rs                                                       |
+| [CIA](3ds.md#exporting-to-cia)        | ✔                |         | ✔      | cia-rs                                                       |
 | [JB folders](ps3.md) (PS3)            | ✔                | ✔       |        | ird-rs, from IRD files                                       |
 | [PSV, VCI](vita.md) (PS Vita)         | ✔                |         |        | psv-rs                                                       |
 | [NUP](switch.md#nup) (Switch, Switch 2) | ✔              |         |        | nup-rs                                                       |

@@ -45,6 +45,11 @@ They are merged by name into `3ds_keys.txt`, in the same format, a newer value r
 A key slot's key, `common0` to `common5` or the generator constant that is not 16 bytes is refused, and nothing is written.
 They decrypt [3DS eShop titles](3ds.md#eshop-titles) as they convert to ORE.
 
+A title's CDN folder rarely holds its ticket, which [exporting it to CIA](3ds.md#exporting-to-cia) needs.
+Your console's tickets give their title keys instead: GodMode9 builds an `encTitleKeys.bin` from the console's `1:/dbs/ticket.db`, and the XS certificate tickets are signed with sits in the `certs.db` beside it.
+Import both: `encTitleKeys.bin` is known by its layout, its keys merged by title into `3ds_title_keys.txt`, a newer one replacing an older one, and `certs.db` by the certificate, checked by its SHA-256.
+A `decTitleKeys.bin`, the same layout decrypted, is refused.
+
 ## PlayStation 3
 
 PS3 disc keys come from Redump's `.dkey` files, known by their extension, into `ps3_keys.txt`, one key per line, each kept once.

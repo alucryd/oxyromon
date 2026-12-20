@@ -16,11 +16,11 @@ use crate::error::{Error, Result};
 use crate::tmd;
 
 /// The one header size a CIA may declare.
-const HEADER_SIZE: u64 = 0x2020;
+pub(crate) const HEADER_SIZE: u64 = 0x2020;
 /// Sections start on a 64-byte boundary...
-const SECTION_ALIGNMENT: u64 = 64;
+pub(crate) const SECTION_ALIGNMENT: u64 = 64;
 /// ...and contents, relative to the content section, on a 16-byte one.
-const CONTENT_ALIGNMENT: u64 = 16;
+pub(crate) const CONTENT_ALIGNMENT: u64 = 16;
 /// The content-present bitarray covers every content index there is.
 const BITARRAY_SIZE: usize = 0x2000;
 
@@ -363,7 +363,18 @@ pub(crate) fn copy_range(
     Ok(at + size)
 }
 
-fn align(value: u64, alignment: u64) -> u64 {
+/// Create the `.part` file at `path` for writing, never through what was
+/// there: a leftover, or a symlink planted to have it overwrite another
+/// file, is removed, and the file then created exclusively.
+pub(crate) fn create_part(path: &Path) -> Result<File> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    Ok(File::options().write(true).create_new(true).open(path)?)
+}
+
+pub(crate) fn align(value: u64, alignment: u64) -> u64 {
     value.div_ceil(alignment) * alignment
 }
 
