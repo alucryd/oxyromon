@@ -4032,8 +4032,8 @@ async fn title_to_ore(
 
 /// Check a Wii U title's ORE, or a set's, against its `roms`, then point
 /// them at it and drop the rows of the files it was made from, `sources`, by
-/// romfile ID. The ORE's romfile ID and those files left over, with their
-/// `folder` once empty (a title's ticket, which no ROM names, stays), for
+/// romfile ID. The ORE's romfile ID and those files left over, with the
+/// title's ticket when the ORE holds it and their `folder` once empty, for
 /// the caller to delete once committed; or none when it failed its check.
 #[allow(clippy::too_many_arguments)]
 async fn persist_title(
@@ -4081,8 +4081,18 @@ async fn persist_title(
     for (romfile_id, _) in sources {
         delete_romfile_by_id(transaction, *romfile_id).await;
     }
+    let mut files: Vec<CommonRomfile> = sources.iter().map(|(_, source)| source.clone()).collect();
+    // the title's ticket, when no ROM names it, goes too once the ORE holds
+    // it, as extracting it writes it back; kept when the ORE was written without
+    if let Some(ticket) = folder.and_then(wux_rs::ticket_path)
+        && !files.iter().any(|file| file.path == ticket)
+        && ore_rs::Reader::inspect(&ore_romfile.romfile.path)
+            .is_ok_and(|reader| reader.ticket().is_some())
+    {
+        files.push(CommonRomfile::from_path(&ticket)?);
+    }
     let leftovers = Leftovers {
-        files: sources.iter().map(|(_, source)| source.clone()).collect(),
+        files,
         folder: folder.map(Path::to_path_buf),
         tree: None,
     };

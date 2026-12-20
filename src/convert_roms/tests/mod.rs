@@ -12,6 +12,7 @@ mod test_amiga_disks_to_ore;
 mod test_chd_children_to_ore_before_parents;
 mod test_chd_parents_to_chd_should_not_touch_parent;
 mod test_chd_parents_to_iso;
+mod test_cia_ore_round_trip_leaves_no_ticket;
 mod test_cia_ticket_name_collision;
 mod test_cia_to_ore_to_original;
 mod test_game_exact;
