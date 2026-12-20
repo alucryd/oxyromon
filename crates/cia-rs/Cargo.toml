@@ -1,6 +1,6 @@
 [package]
 name = "cia-rs"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 description = "CIA (CTR Importable Archive) reading and unpacking, interchangeable with ctrtool"

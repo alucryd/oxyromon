@@ -112,7 +112,10 @@ fn a_simple_cia_is_one_content_with_nothing_describing_it() {
             ..Sections::default()
         },
     );
-    let cia = parse(&data).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_cia(dir.path(), &data);
+    let (cia, metadata) = Cia::parse_with_tmd(&path, &mut |_| {}).unwrap();
+    assert!(metadata.is_none());
     assert_eq!(cia.format(), CiaFormat::Simple);
     assert_eq!(cia.title_id(), 0);
     assert_eq!(cia.title_version(), 0);
@@ -123,8 +126,6 @@ fn a_simple_cia_is_one_content_with_nothing_describing_it() {
     assert_eq!(cia.contents()[0].offset, 0x2040);
     assert_eq!(cia.section(Section::Footer), None);
 
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_cia(dir.path(), &data);
     let out = dir.path().join("out");
     let written = unpack(&path, &out, &UnpackOptions::default(), &mut |_| {}).unwrap();
     assert_eq!(written.len(), 1);
@@ -241,22 +242,29 @@ fn a_content_that_extends_past_the_container() {
 fn a_content_index_the_bitarray_leaves_out() {
     let first = vec![1u8; 16];
     let second = vec![2u8; 16];
+    let metadata = tmd(1, 1, &[rec(0xAA, 0, &first), rec(0xBB, 1, &second)]);
+    let mut padded = metadata.clone();
+    padded.extend_from_slice(&[0; 64]);
     let data = cia(
         0,
         &[0], // only content 0 present
         &Sections {
             tik: vec![9u8; 256],
-            tmd: tmd(1, 1, &[rec(0xAA, 0, &first), rec(0xBB, 1, &second)]),
+            tmd: padded,
             contents: vec![first.clone(), second],
             ..Sections::default()
         },
     );
-    let cia = parse(&data).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_cia(dir.path(), &data);
+    let mut consumed = 0;
+    let (cia, bytes) = Cia::parse_with_tmd(&path, &mut |n| consumed += n).unwrap();
+    let (offset, _) = cia.section(Section::TitleMetaData).unwrap();
+    assert_eq!(consumed, offset + metadata.len() as u64);
+    assert_eq!(bytes.unwrap(), metadata);
     assert_eq!(cia.contents().len(), 1);
     assert_eq!(cia.contents()[0].id, 0xAA);
 
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_cia(dir.path(), &data);
     let out = dir.path().join("out");
     let written = unpack(&path, &out, &UnpackOptions::default(), &mut |_| {}).unwrap();
     let contents: Vec<_> = written

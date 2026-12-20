@@ -82,7 +82,7 @@ chrono = { version = "0.4.45", default-features = false, features = [
     "clock",
 ] }
 chd-rs = { path = "crates/chd-rs", version = "0.1.1", default-features = false }
-cia-rs = { path = "crates/cia-rs", version = "0.1.0", default-features = false }
+cia-rs = { path = "crates/cia-rs", version = "0.1.1", default-features = false }
 clap.workspace = true
 crc32fast.workspace = true
 dialoguer = { version = "0.12.0", features = ["fuzzy-select"] }
