@@ -2,7 +2,7 @@ use super::*;
 use crate::test_support::TestEnv;
 
 #[tokio::test]
-async fn missing_content_with_a_different_dat_name_keeps_the_title_partial() {
+async fn separate_import_completes_a_cia_with_a_renamed_missing_content() {
     let mut env = TestEnv::new().await;
     // The TMD calls the content 7926fc67, the DAT calls it 00000000.
     let dat = env.fixture("Test System (20231024) (CIA).dat").await;
@@ -15,11 +15,7 @@ async fn missing_content_with_a_different_dat_name_keeps_the_title_partial() {
         .await
         .unwrap();
     let system = env.system().await;
-    let cia = env.fixture("Test Game (USA, Europe).cia").await;
-    // Leave the TMD intact but clear content zero in the CIA presence bitmap.
-    let mut bytes = std::fs::read(&cia).unwrap();
-    bytes[0x20] &= !0x80;
-    std::fs::write(&cia, bytes).unwrap();
+    let (cia, content) = cia_with_separate_content(&env).await;
 
     env.import_roms(&[&cia]).await;
 
@@ -28,4 +24,17 @@ async fn missing_content_with_a_different_dat_name_keeps_the_title_partial() {
     assert_eq!(roms[0].name, "tmd.2145");
     let games = find_games_by_system_id(&mut env.connection, system.id).await;
     assert_eq!(games[0].completion, Completion::Partial as i64);
+
+    // Import the actual member through the loose-file path. Its DAT name
+    // still differs from the ID in the CIA's TMD.
+    env.import_roms(&[&content]).await;
+    let roms = find_roms_with_romfile_by_system_id(&mut env.connection, system.id).await;
+    assert_eq!(roms.len(), 2);
+    assert_ne!(roms[0].romfile_id, roms[1].romfile_id);
+    let games = find_games_by_system_id(&mut env.connection, system.id).await;
+    assert_eq!(games[0].completion, Completion::Full as i64);
+
+    env.run(&["purge-roms"]).await.unwrap();
+    let games = find_games_by_system_id(&mut env.connection, system.id).await;
+    assert_eq!(games[0].completion, Completion::Full as i64);
 }

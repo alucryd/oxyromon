@@ -993,24 +993,37 @@ fn cia_content_names(
         }
         if rom.romfile_id == Some(romfile_id) {
             linked.entry(rom.size as u64).or_default().push(rom);
-        } else if is_content_name(&rom.name)
-            && let Ok(id) = u32::from_str_radix(&rom.name, 16)
-        {
-            separate.insert((id, rom.size as u64), rom);
+        } else if !matches!(rom.name.as_str(), "cetk" | "title.tik") && !rom.name.ends_with(".h3") {
+            separate.insert((rom.size as u64, rom.name.to_ascii_lowercase()), rom);
         }
     }
-    tmd.contents
-        .iter()
-        .map(|content| {
-            let rom = if packed.remove(&(content.index, content.id, content.size)) {
-                linked.get_mut(&content.size)?.pop()?
-            } else {
-                // A missing member can still be present separately under its CDN ID.
-                separate.remove(&(content.id, content.size))?
-            };
-            Some(rom.name.clone())
-        })
-        .collect()
+
+    // Reserve exact CDN names first. A renamed file must not take the
+    // only match for a later record of the same size.
+    let mut names = HashSet::new();
+    let mut renamed = HashMap::new();
+    for content in &tmd.contents {
+        let rom = if packed.remove(&(content.index, content.id, content.size)) {
+            linked.get_mut(&content.size)?.pop()?
+        } else if let Some(rom) = separate.remove(&(content.size, format!("{:08x}", content.id))) {
+            rom
+        } else {
+            *renamed.entry(content.size).or_insert(0usize) += 1;
+            continue;
+        };
+        names.insert(rom.name.clone());
+    }
+
+    // Import verified each loose file against its DAT hashes. If older
+    // versions have the same size too, require all remaining candidates
+    // to be present rather than guessing which one the TMD meant.
+    for ((size, _), rom) in separate {
+        if let Some(needed) = renamed.get_mut(&size) {
+            names.insert(rom.name.clone());
+            *needed = needed.saturating_sub(1);
+        }
+    }
+    renamed.values().all(|&needed| needed == 0).then_some(names)
 }
 
 /// Recompute the completion of a system's NUS titles whose DAT entry spans
