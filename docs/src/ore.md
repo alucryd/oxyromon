@@ -161,6 +161,14 @@ OREs with encrypted headers need an index to list files. If an index is
 damaged, tree access fails independently of image reads. Re-encoding from
 the original dump rebuilds the listing.
 
+When files move, the store can reuse their chunks. For example, reversing
+1,024 files in a synthetic Switch ExeFS added 6,519 bytes to a store that
+already held the original game. Small files can share a compression group,
+so the first read may decode more than one file. During sequential reads
+the reader limits how far it looks for the next group. See the
+[file reuse benchmarks](https://github.com/alucryd/oxyromon/tree/develop/crates/ore-rs/bench/reuse)
+for the costs of listing, reading and storing files.
+
 ## Stores
 
 With `ORE_STORE` on for a system, `convert-roms --format ORE` puts its OREs' chunks in one store, `.ore-store` in the system's directory, and each game becomes a thin ORE naming its chunks there.

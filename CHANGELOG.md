@@ -43,6 +43,7 @@
 
 ## Improvements
 
+- ORE read-ahead bounds the records it scans for the next compression group. Reading thousands of small files in order no longer scans the rest of a dense group for each file (#525)
 - Writing a 3DS card as an ORE reads it once: its RomFS level 2 hashes are checked as it is encoded, about 0.9 GiB less read on a 1 GiB card (#507)
 - ORE uses less metadata for DS, 3DS, Vita and Switch games with many files. A store can reuse unchanged Switch files even when their position within an encryption block changes (#521)
 - A 3DS card converts to an ORE cut along its file systems, each file starting chunks of its own, and its RomFS hashes recomputed on read rather than stored: 0.8-1.2% smaller a card, and a test library's store of 44 cards 31.2 GB where it was 31.7 GB, its dedup 13.6 GB where it was 13.2 GB (#496)

@@ -114,6 +114,11 @@ struct GroupAt {
 /// speed; four is the same comfort with memory to spare.
 pub const DEFAULT_READ_AHEAD: u32 = 4;
 
+/// Stop looking for the next group after this many records. Even a
+/// 4 MiB archive group holds only 512 ordinary 8 KiB chunks, but file
+/// cuts can pack tens of thousands of short records into one group.
+const READ_AHEAD_RECORDS: usize = 512;
+
 /// The read-ahead that keeps the ingot on one thread: reads plain and
 /// wakes no worker. The answer for a frontend whose read callbacks cannot
 /// answer a second thread, a VFS one day.
@@ -2484,12 +2489,20 @@ impl Reader {
         }
         // The starts begin at zero: the record `from` lies in is the one
         // before the first start past it, whatever it holds.
-        let mut record = area.starts.partition_point(|&start| start <= from) - 1;
+        let record = area.starts.partition_point(|&start| start <= from) - 1;
         // The groups this walk has passed, held, seen or not: a plane's
         // window counts the groups another plane already gave.
         let mut walked: Vec<(bool, u32)> = Vec::new();
-        while record < area.records.len() && walked.len() <= self.ahead.window {
-            let (store_side, group, fetch) = match &area.records[record] {
+        // Without a record limit each tiny sequential file read can
+        // rescan all remaining records in the group. Try again nearer
+        // the next group as the playhead advances.
+        let mut budget = READ_AHEAD_RECORDS;
+        for record in &area.records[record..] {
+            if budget == 0 || walked.len() > self.ahead.window {
+                break;
+            }
+            budget -= 1;
+            let (store_side, group, fetch) = match record {
                 Record::Chunk(id) => {
                     let group = self.chunks[*id as usize].group;
                     (false, group, Fetch::Own(group))
@@ -2500,20 +2513,16 @@ impl Reader {
                         break;
                     };
                     if chunk.group == NOWHERE {
-                        record += 1;
                         continue;
                     }
                     (true, chunk.group, Fetch::Store(id))
                 }
-                _ => {
-                    record += 1;
-                    continue;
-                }
+                _ => continue,
             };
-            record += 1;
             if walked.contains(&(store_side, group)) {
                 continue;
             }
+            budget = READ_AHEAD_RECORDS;
             walked.push((store_side, group));
             if seen.contains(&(store_side, group)) {
                 continue;
@@ -2706,6 +2715,34 @@ mod tests {
     use test_support::ctr;
 
     use super::*;
+
+    #[test]
+    fn read_ahead_stops_inside_a_dense_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("card.3ds");
+        let ore = dir.path().join("card.ore");
+        let names: Vec<_> = (0..1024).map(|i| format!("f{i}")).collect();
+        let mut files: Vec<_> = names
+            .iter()
+            .map(|name| (name.as_str(), vec![1; 16]))
+            .collect();
+        let mut data = vec![0; 2 << 20];
+        blake3::Hasher::new().finalize_xof().fill(&mut data);
+        files.push(("last", data));
+        let card = ctr::card(&[], &files);
+        std::fs::write(&input, card.img).unwrap();
+        let options = crate::Options {
+            platform: Some("3ds"),
+            codec: Codec::Zstd,
+            ..Default::default()
+        };
+        crate::compress(&input, &ore, &options, &[], &mut |_| {}).unwrap();
+        let reader = Reader::open(&ore).unwrap();
+        // One group contains all tiny files. Only a guess near the end
+        // of them should see through to the large file's other groups.
+        assert_eq!(reader.guess(card.files[0].1 as u64).len(), 1);
+        assert!(reader.guess(card.files[1023].1 as u64).len() > 1);
+    }
 
     #[test]
     fn encrypted_romfs_rejects_invalid_hash_tables_at_open() {
