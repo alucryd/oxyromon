@@ -19,6 +19,7 @@ mod test_per_system_rom_directory_inside;
 mod test_per_system_rom_directory_outside;
 mod test_search_term_title;
 mod test_sort_1g1r_catch_all;
+mod test_sort_1g1r_cia;
 mod test_sort_1g1r_clone_lists;
 mod test_sort_1g1r_disk_ores;
 mod test_sort_1g1r_infer_clones_parent_clone;

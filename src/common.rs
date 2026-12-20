@@ -555,7 +555,10 @@ impl CommonFile for CommonRomfile {
         // together. The discs of a game share one, named as their playlist is. An ORE is a
         // container as an archive is: a JB folder's or a NUS title's sits where its game's would
         let is_archive = extension.is_some_and(|ext| ARCHIVE_EXTENSIONS.contains(&ext));
-        let is_container = is_archive || extension == Some(ORE_EXTENSION);
+        // a CIA imported for a CDN title holds all its ROMs, named after its game as import names it
+        let is_title_cia = extension == Some(CIA_EXTENSION)
+            && !super::wux::has_extension(Path::new(&rom.name), CIA_EXTENSION);
+        let is_container = is_archive || extension == Some(ORE_EXTENSION) || is_title_cia;
         if (system.arcade && !is_archive)
             || (game.jbfolder && rom.parent_id.is_some() && !is_container)
             || (!is_container && is_nus_title(connection, game).await)
@@ -570,6 +573,7 @@ impl CommonFile for CommonRomfile {
                 GameSubfolders::Multiple => {
                     DISC_REGEX.is_match(&game.name)
                         || (!extension.is_some_and(|ext| NON_ORIGINAL_EXTENSIONS.contains(&ext))
+                            && !is_title_cia
                             && find_roms_by_game_id_no_parents(connection, game.id)
                                 .await
                                 .len()
@@ -610,7 +614,7 @@ impl CommonFile for CommonRomfile {
                     .to_string_lossy()
                     .into_owned()
             }
-            Some(ext) if NON_ORIGINAL_EXTENSIONS.contains(&ext) => {
+            Some(ext) if is_title_cia || NON_ORIGINAL_EXTENSIONS.contains(&ext) => {
                 if system.arcade && !ARCHIVE_EXTENSIONS.contains(&ext) {
                     format!("{}.{}", rom.name, ext)
                 } else {
