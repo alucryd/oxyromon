@@ -2,6 +2,7 @@
 
 ## Features
 
+- Emulators can request a decrypted view of 3DS cards and eShop titles stored decrypted in ORE. Original exports and identity hashes stay unchanged (#290)
 - When the imported keys decrypt a 3DS card's game partition and its NCCH hashes check out, ORE exposes its plaintext ExeFS and RomFS files by path. ORE regenerates verified RomFS level 2 hashes on read, saving about 0.8% of a card. These cards need a reader supporting `sha256-ctr` on 3DS (#543, #545, #546)
 - Encrypted 3DS cards convert to ORE stored decrypted, with Azahar's `aes_keys.txt` imported: each partition's ExeFS and RomFS decrypted under its own key, every hash checked first, and cut at its files as a decrypted card is, so a store shares its files with the decrypted card's; without keys, or when a hash fails, a partition is kept as it is, and the ORE gives back the encrypted card byte for byte (#543)
 - `export-roms -f CIA` packs a 3DS eShop title's CDN folder, loose, archived or in an ORE, into a CIA, given its ticket, and copies one imported as a CIA; a CIA's CDN folder keeps its ticket as the CDN serves it, its certificates appended, which packing needs, and a title without its ticket is packed with a generic, unsigned one, as GodMode9's "pirate legit" CIAs are, from the title key in your console's `encTitleKeys.bin` and the XS certificate in its `certs.db`, both taken by `import-keys` (#290)

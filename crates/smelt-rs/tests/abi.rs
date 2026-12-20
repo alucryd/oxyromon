@@ -402,6 +402,27 @@ fn a_ps3_disc_reads_decrypted_with_the_flag() {
         &mut |_| {},
     )
     .unwrap();
+    check_views(&ore, &disc.plain, &disc.iso, 98 * 2048);
+}
+
+#[test]
+fn a_3ds_card_reads_decrypted_with_the_flag() {
+    use test_support::{ctr, ctr_title};
+    let dir = TempDir::new().unwrap();
+    let card = ctr::card(&[(".code", vec![3; 0x900])], &[("data", vec![4; 0x5000])]);
+    let (plain, encrypted) = ctr_title::card_pair(&card.img);
+    let input = dir.path().join("game.3ds");
+    std::fs::write(&input, &encrypted).unwrap();
+    let ore = dir.path().join("game.ore");
+    let options = Options {
+        ctr_keys: Some(ore_rs::CtrKeys::parse(ctr_title::KEYS).unwrap().into()),
+        ..Default::default()
+    };
+    ore_rs::compress(&input, &ore, &options, &[], &mut |_| {}).unwrap();
+    check_views(&ore, &plain, &encrypted, ctr::PARTITION);
+}
+
+fn check_views(ore: &Path, plain: &[u8], encrypted: &[u8], offset: usize) {
     let read_all = |flags: u32| {
         let opts = OpenOptions {
             cache_bytes: 0,
@@ -411,10 +432,10 @@ fn a_ps3_disc_reads_decrypted_with_the_flag() {
         };
         let mut ingot = ptr::null_mut();
         assert_eq!(
-            unsafe { smelt_open(c(&ore).as_ptr(), &opts, &mut ingot) },
+            unsafe { smelt_open(c(ore).as_ptr(), &opts, &mut ingot) },
             SmeltErr::SmeltOk
         );
-        let mut back = vec![0u8; disc.iso.len()];
+        let mut back = vec![0u8; encrypted.len()];
         assert_eq!(
             unsafe { smelt_read(ingot, 0, back.as_mut_ptr(), back.len()) },
             SmeltErr::SmeltOk
@@ -424,14 +445,14 @@ fn a_ps3_disc_reads_decrypted_with_the_flag() {
         assert_eq!(unsafe { smelt_clone(ingot, &mut clone) }, SmeltErr::SmeltOk);
         let mut piece = vec![0u8; 4096];
         assert_eq!(
-            unsafe { smelt_read(clone, 98 * 2048, piece.as_mut_ptr(), piece.len()) },
+            unsafe { smelt_read(clone, offset as u64, piece.as_mut_ptr(), piece.len()) },
             SmeltErr::SmeltOk
         );
-        assert!(piece == back[98 * 2048..98 * 2048 + 4096]);
+        assert!(piece == back[offset..offset + 4096]);
         unsafe { smelt_close(clone) };
         unsafe { smelt_close(ingot) };
         back
     };
-    assert!(read_all(SMELT_OPEN_DECRYPTED) == disc.plain);
-    assert!(read_all(0) == disc.iso);
+    assert!(read_all(SMELT_OPEN_DECRYPTED) == plain);
+    assert!(read_all(0) == encrypted);
 }

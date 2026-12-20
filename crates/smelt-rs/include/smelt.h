@@ -31,7 +31,8 @@
 
 /**
  * Expose stored plaintext in the byte view for PS3 disc regions,
- * Vita PFS files, Switch NCA headers and Switch CTR sections.
+ * Vita PFS files, Switch NCA headers and CTR sections, and 3DS NCCHs.
+ * Decrypted NCCHs have NoCrypto set. Layers left encrypted stay encrypted.
  * Raw ranges and the original image's identity remain unchanged.
  */
 #define SMELT_OPEN_DECRYPTED 1

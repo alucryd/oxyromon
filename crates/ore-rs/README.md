@@ -70,7 +70,7 @@ for file in reader.tree()?.iter().filter(|file| !file.dir) {
 It lists ordinary CTR sections under the NCA filename, skipping NCAs
 without a plaintext header and patched sections requiring a base game.
 
-Files from decrypted Switch sections and Vita PFS read as stored plaintext.
+Files from decrypted 3DS partitions, Switch sections and Vita PFS read as stored plaintext.
 Index paths are untrusted. Compare with the native filesystem when identity
 matters and check destination paths before extraction.
 
@@ -195,6 +195,13 @@ its disc key, as an IRD's data1 gives it or Redump publishes it as a `.dkey`,
 told among them by what the disc's encrypted EBOOT.BIN decrypts to; the ORE
 keeps it to encrypt them back. Without it, they are stored as they are:
 still bit-exact, but encrypted data compresses to nothing.
+
+For 3DS cards and eShop titles, `Reader::set_decrypted(true)` exposes
+the NCCH layers stored decrypted by the writer. It sets `NoCrypto` in
+decrypted NCCH headers and returns plaintext RomFS hashes. If only the
+outer CDN layer was removed, the inner NCCH stays as supplied. Switch
+back with `set_decrypted(false)` for the original dump. Identity hashes
+describe that dump in either view.
 
 With `Options::switch_keys`, the writer stores readable Switch NCA
 headers and CTR sections decrypted. **Keep the ORE private.** Its

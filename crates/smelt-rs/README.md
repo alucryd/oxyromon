@@ -35,8 +35,10 @@ Unpublished, and its ABI unstable, until ORE's specification is.
   An invalid index fails tree calls independently of image reads. Unindexed
   Wii U and Vita images and Switch NCAs with plaintext headers use their
   native filesystems. Switch files are grouped under the NCA filename.
-  `SMELT_OPEN_DECRYPTED` also exposes stored plaintext NCA headers and
-  CTR sections through the byte view. Keep Switch OREs private, as they
+  `SMELT_OPEN_DECRYPTED` exposes stored plaintext in the byte view for
+  Switch NCA headers and CTR sections, 3DS card partitions and 3DS
+  eShop contents. Decrypted NCCH headers have `NoCrypto` set. Layers
+  the writer could not decrypt stay encrypted. Keep Switch OREs private, as they
   can carry the console-wide header key.
 - **The drive view**, for a CD: `smelt_track_count` and `smelt_track_at`,
   each track's number, mode, LBA, the pregap its file holds, its length,

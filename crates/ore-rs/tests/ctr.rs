@@ -224,6 +224,19 @@ fn an_eshop_title_whose_ncch_keys_are_wrong_keeps_that_layer() {
     );
     let (cdn, ore, size) = eshop(dir.path(), Some(&wrong), "Wrong");
     assert!(size > right * 2, "{size} with a wrong key, {right} right");
+    // Removing only the CDN layer exposes the original encrypted NCCH.
+    let mut reader = Reader::open(&ore).unwrap();
+    reader.set_decrypted(true);
+    let mut header = [0; 0x200];
+    let (_, start, _) = reader
+        .files()
+        .unwrap()
+        .into_iter()
+        .find(|(name, _, _)| name == "00000000")
+        .unwrap();
+    reader.read_at(start, &mut header).unwrap();
+    assert_eq!(&header[0x100..0x104], b"NCCH");
+    assert_eq!(header[0x18f] & 4, 0);
     let back = dir.path().join("back");
     ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
     assert!(folder(&back) == folder(&cdn));
@@ -349,8 +362,83 @@ fn an_encrypted_card_is_stored_decrypted_given_its_keys() {
             reader.read_at(i as u64 * 1000, buf).unwrap();
         }
         assert!(read == encrypted, "{keys:?}");
+        if !shared {
+            reader.set_decrypted(true);
+            reader.read_at(0, &mut read).unwrap();
+            assert!(read == encrypted);
+        }
         let back = dir.path().join("back.3ds");
         ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
         assert!(std::fs::read(&back).unwrap() == encrypted, "{keys:?}");
+    }
+}
+
+#[test]
+fn card_views_share_romfs_hashes_and_keep_the_original_identity() {
+    let dir = TempDir::new().unwrap();
+    let card = card(noise(0x2345, 3));
+    let (plain, encrypted) = ctr_title::card_pair(&card.img);
+    let input = write(dir.path(), "game.3ds", &encrypted);
+    let ore = dir.path().join("game.ore");
+    let options = Options {
+        ctr_keys: Some(CtrKeys::parse(ctr_title::KEYS).unwrap().into()),
+        ..Default::default()
+    };
+    ore_rs::compress(&input, &ore, &options, &[], &mut |_| {}).unwrap();
+    let mut reader = Reader::open(&ore).unwrap();
+    reader.set_decrypted(true);
+    let mut clone = reader.try_clone().unwrap();
+    let (l2, len) = card.level2;
+    // Cold reads across the flag and both ends of a regenerated table.
+    for (at, n) in [(ctr::PARTITION + 0x18f, 1), (l2 - 7, len + 32)] {
+        let mut bytes = vec![0; n];
+        clone.read_at(at as u64, &mut bytes).unwrap();
+        assert_eq!(bytes, plain[at..at + n]);
+    }
+    let sha1 = Sha1::digest(&encrypted);
+    assert!(
+        reader
+            .identity()
+            .any(|(view, algo, hash)| view == "logical" && algo == "sha-1" && hash == &sha1[..])
+    );
+    let mut bytes = vec![0; encrypted.len()];
+    for (decrypted, expected) in [(false, &encrypted), (true, &plain), (false, &encrypted)] {
+        reader.set_decrypted(decrypted);
+        reader.read_at(0, &mut bytes).unwrap();
+        assert!(bytes == *expected, "decrypted={decrypted}");
+    }
+}
+
+#[test]
+fn title_view_exposes_only_the_layers_that_were_decrypted() {
+    let dir = TempDir::new().unwrap();
+    let cdn = dir.path().join("title");
+    std::fs::create_dir(&cdn).unwrap();
+    let mut expected = ctr_title::title(&cdn);
+    for ncch in &mut expected {
+        ncch[0x18f] |= 4;
+    }
+    let ore = dir.path().join("title.ore");
+    let options = Options {
+        ctr_keys: Some(CtrKeys::parse(ctr_title::KEYS).unwrap().into()),
+        ..Default::default()
+    };
+    ore_rs::compress(&cdn, &ore, &options, &[], &mut |_| {}).unwrap();
+    let mut reader = Reader::open(&ore).unwrap();
+    for (name, start, len) in reader.files().unwrap() {
+        let original = std::fs::read(cdn.join(&name)).unwrap();
+        let plain = match name.as_str() {
+            "00000000" => &expected[0],
+            "00000001" => &expected[1],
+            _ => &original,
+        };
+        let mut bytes = vec![0; len as usize];
+        for (decrypted, want) in [(false, &original), (true, plain), (false, &original)] {
+            reader.set_decrypted(decrypted);
+            for (i, chunk) in bytes.chunks_mut(397).enumerate() {
+                reader.read_at(start + i as u64 * 397, chunk).unwrap();
+            }
+            assert!(bytes == *want, "{name} decrypted={decrypted}");
+        }
     }
 }

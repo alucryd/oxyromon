@@ -145,7 +145,7 @@ Exporting or checking the image still uses the original bytes.
 | Image | Files in the index |
 | --- | --- |
 | DS and DSi-enhanced | `data/`, `overlay/` and system files such as `arm9.bin` |
-| Plaintext 3DS | The game partition's `exefs/` and `romfs/` |
+| 3DS with a plaintext or decrypted game partition | The game partition's `exefs/` and `romfs/` |
 | PS Vita | The game partition, including `app/` and `license/`. A fully decrypted game omits its PFS metadata. |
 | Switch | Decrypted sections under each NCA's name. Patched RomFS sections that require a base game are omitted. |
 
