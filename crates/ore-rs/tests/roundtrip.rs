@@ -20,6 +20,8 @@ const OPTIONS: [Options; 3] = [
         platform: None,
         switch_keys: None,
         vita_keys: None,
+        ctr_keys: None,
+        ctr_names: None,
     },
     Options {
         profile: Profile::Archive,
@@ -27,6 +29,8 @@ const OPTIONS: [Options; 3] = [
         platform: None,
         switch_keys: None,
         vita_keys: None,
+        ctr_keys: None,
+        ctr_names: None,
     },
     Options {
         profile: Profile::Archive,
@@ -34,6 +38,8 @@ const OPTIONS: [Options; 3] = [
         platform: None,
         switch_keys: None,
         vita_keys: None,
+        ctr_keys: None,
+        ctr_names: None,
     },
 ];
 
@@ -142,6 +148,8 @@ fn a_sweep_of_the_disc_decodes_a_group_once() {
         platform: None,
         switch_keys: None,
         vita_keys: None,
+        ctr_keys: None,
+        ctr_names: None,
     };
     round_trip(dir.path(), &disc, &options, &[]);
     let mut reader = Reader::open(&dir.path().join("disc.ore")).unwrap();

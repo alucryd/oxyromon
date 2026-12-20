@@ -28,6 +28,8 @@ fn six_group_ore(dir: &Path) -> (PathBuf, Vec<u8>) {
         platform: None,
         switch_keys: None,
         vita_keys: None,
+        ctr_keys: None,
+        ctr_names: None,
     };
     ore_rs::compress(&iso, &ore, &options, &[], &mut |_| {}).unwrap();
     (ore, disc)
@@ -102,6 +104,8 @@ fn big_ore(dir: &Path) -> PathBuf {
         platform: None,
         switch_keys: None,
         vita_keys: None,
+        ctr_keys: None,
+        ctr_names: None,
     };
     ore_rs::compress(&iso, &ore, &options, &[], &mut |_| {}).unwrap();
     ore

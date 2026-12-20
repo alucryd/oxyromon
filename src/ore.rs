@@ -500,6 +500,7 @@ impl ToOre for IsoRomfile {
             size,
             None,
             None,
+            None,
             Vec::new(),
         )
         .await
@@ -526,6 +527,7 @@ impl IsoRomfile {
             compression_algorithm,
             profile,
             size,
+            None,
             None,
             sink,
             disc_keys,
@@ -556,6 +558,7 @@ impl CommonRomfile {
             profile,
             size,
             platform,
+            None,
             sink,
             Vec::new(),
         )
@@ -587,6 +590,7 @@ pub async fn rom_set_to_ore(
         profile,
         size,
         Some(platform),
+        None,
         sink,
         Vec::new(),
     )
@@ -671,27 +675,29 @@ pub fn cartridge_platform(system: &System) -> Option<&'static str> {
     })
 }
 
-/// The PS Vita keys a game card's files are decrypted with, imported by
-/// import-keys, or `None`, told why, without them all: its files then go in
-/// encrypted.
-fn load_vita_keys(progress_bar: &ProgressBar) -> Option<Arc<ore_rs::VitaKeys>> {
-    let path = match get_data_directory() {
-        Ok(directory) => directory.join(super::import_keys::VITA_KEYS_FILE),
-        Err(_) => return None,
-    };
+/// The keys `import-keys` keeps in `file`, loaded by `load`, or `None`, told
+/// why, without them: what they decrypt, `what`, then goes in encrypted.
+fn load_keys<K>(
+    progress_bar: &ProgressBar,
+    file: &str,
+    system: &str,
+    what: &str,
+    load: fn(&Path) -> ore_rs::Result<K>,
+) -> Option<Arc<K>> {
+    let path = get_data_directory().ok()?.join(file);
     if !path.is_file() {
         print_warning(
             progress_bar,
-            "No PS Vita keys imported, its files go in encrypted",
+            &format!("No {system} keys imported, {what} go in encrypted"),
         );
         return None;
     }
-    match ore_rs::VitaKeys::load(&path) {
+    match load(&path) {
         Ok(keys) => Some(Arc::new(keys)),
         Err(error) => {
             print_warning(
                 progress_bar,
-                &format!("Failed to read the PS Vita keys, its files go in encrypted: {error}"),
+                &format!("Failed to read the {system} keys, {what} go in encrypted: {error}"),
             );
             None
         }
@@ -710,6 +716,7 @@ async fn compress(
     profile: &OreProfile,
     size: u64,
     platform: Option<&'static str>,
+    ctr_names: Option<HashMap<String, String>>,
     sink: Option<&mut StoreSink>,
     disc_keys: Vec<ore_rs::Key>,
 ) -> Result<OreRomfile> {
@@ -771,7 +778,24 @@ async fn compress(
         vita_keys: match super::wux::has_extension(source, PSV_EXTENSION)
             || super::wux::has_extension(source, VCI_EXTENSION)
         {
-            true => load_vita_keys(progress_bar),
+            true => load_keys(
+                progress_bar,
+                super::import_keys::VITA_KEYS_FILE,
+                "PS Vita",
+                "its files",
+                ore_rs::VitaKeys::load,
+            ),
+            false => None,
+        },
+        ctr_names,
+        ctr_keys: match ore_rs::is_ctr_title_folder(source) {
+            true => load_keys(
+                progress_bar,
+                super::import_keys::N3DS_KEYS_FILE,
+                "3DS",
+                "its contents",
+                ore_rs::CtrKeys::load,
+            ),
             false => None,
         },
     };
@@ -835,6 +859,7 @@ async fn compress(
 pub async fn wiiu_to_ore(
     progress_bar: &ProgressBar,
     source: &Path,
+    ctr_names: Option<HashMap<String, String>>,
     destination_directory: &Path,
     compression_algorithm: &OreCompressionAlgorithm,
     profile: &OreProfile,
@@ -857,6 +882,7 @@ pub async fn wiiu_to_ore(
         profile,
         size,
         None,
+        ctr_names,
         sink,
         Vec::new(),
     )
@@ -889,6 +915,7 @@ pub async fn psn_to_ore(
         profile,
         size,
         None,
+        None,
         sink,
         Vec::new(),
     )
@@ -916,6 +943,7 @@ impl ToOre for CueBinRomfile {
             compression_algorithm,
             profile,
             size,
+            None,
             None,
             None,
             Vec::new(),

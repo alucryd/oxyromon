@@ -7,7 +7,7 @@ An ORE holds one of these:
 - **A disc:** a GameCube, Wii, Wii U, PlayStation 2, PlayStation 3, PSP, Xbox or Xbox 360 image, or a CD or Dreamcast GD-ROM with its cue sheet and tracks. A game on several discs has one ORE per disc.
 - **A cartridge or card:** its ROM, for every cartridge system [`convert-roms`](commands/convert-roms.md) lists, 3DS cards included, a [PS Vita](vita.md) game card's dump, and a [Switch](switch.md) game card's XCI or an NSP.
 - **A floppy:** an Amiga or Atari ST IPF, or a Famicom Disk System or 64DD disk.
-- **A download:** a Wii U eShop title, or a PlayStation Network package with its license when it has one.
+- **A download:** a Wii U or [3DS](3ds.md#eshop-titles) eShop title, or a PlayStation Network package with its license when it has one.
 
 A game of several ROMs or floppies is a single ORE, as an archive would hold them.
 

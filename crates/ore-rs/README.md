@@ -277,6 +277,8 @@ orers --compact --recompress GB/.ore-store  # and pack every group again, the sm
 | `--recompress` | with `--compact`, decode and pack every group again: the smallest store, for a read and a write of all of it |
 | `--keys FILE` | where the Wii common key is |
 | `--switch-keys FILE` | a Switch `prod.keys`, and the `title.keys` beside it if there is one |
+| `--vita-keys FILE` | PS Vita keys, as `name = hex` lines, to store a game card's files decrypted |
+| `--3ds-keys FILE` | 3DS keys, as Azahar's `aes_keys.txt`, to store an eShop title's contents decrypted |
 
 An ORE written from an ORE needs `-o`, so it lands beside its input rather
 than over it. A store given as input is checked and repaired, and fails if anything is

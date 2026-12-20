@@ -2,6 +2,7 @@
 
 ## Changes
 
+- `Options::ctr_names` lets callers choose restored 3DS filenames while keeping CDN content IDs for decryption. The writer checks NCCH hashes in 4 MiB windows and counts the ticket in progress and `Stats::input_size` (#540)
 - A 3DS card's level 2 hashes are checked against level 3 as the card is encoded, where a pass before the encode read level 3 first: a card is read once, about 0.9 GiB less on a 1 GiB card, and a level 2 that fails is stored as `raw`, as before (#507)
 - Switch OREs can rebuild verified PFS0 and RomFS hash tables on read. Files using this feature require a reader that supports `sha256-ctr` (#520)
 - Hash tables stay regenerated one level deep. The levels above were 0.0023% of the hashed data on real 3DS cards and XCIs, and regenerating them would make a cold read hash up to a whole Switch section. SPEC.md §8.13 records the limit (#524)
@@ -20,6 +21,7 @@
 
 ## Features
 
+- A 3DS eShop title's CDN folder, its contents, `tmd` and `cetk`, writes as a `cdn-title` ORE: given `CtrKeys` (`--3ds-keys` for `orers`, Azahar's `aes_keys.txt`), each content's title key is unwrapped from the ticket and its NCCH stored decrypted in an `ncch` area, the CBC layer of the Wii U's contents outside and AES-CTR pieces for the ExHeader, the ExeFS and the RomFS inside, the hashes of each checked before it is trusted; a layer that does not check, or a seed or fixed-key NCCH, stays encrypted. A layer takes an `iv` for CTR. Older readers refuse the new area kind; SPEC.md §8.14 says so (#290)
 - `codec_for` gives the codec an input of a platform takes by default, LZMA2 for a cartridge or a floppy but a 3DS card, Zstd for the rest, for a caller with no file for `default_codec` to look at; `default_codec` uses it (#539)
 - `StoreBatch::compress_source` writes a disc image or cartridge ROM into a store from any seekable reader instead of a file, as an alloy built from its inputs, and a `Check` callback judges its size, CRC-32 and SHA-1 before the thin ORE is finished: on Layton undubs this removes a 1 GiB temporary image and a 1 GiB read, for the same thin ORE and store growth (#507)
 - Switch NCA headers stored decrypted in `xts` areas with the user’s header key. `Reader::switch_tree` walks NSP and XCI files without an index. `set_decrypted` exposes plaintext headers and CTR sections. Older readers refuse the new area kind (#519)

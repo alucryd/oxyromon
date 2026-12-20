@@ -7,10 +7,10 @@
 
 use std::path::{Path, PathBuf};
 
-use ore_rs::{Options, Reader, StoreOptions};
+use ore_rs::{CtrKeys, Options, Reader, StoreOptions};
 use sha1::{Digest, Sha1};
 use tempfile::TempDir;
-use test_support::ctr;
+use test_support::{ctr, ctr_title};
 
 fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
     let path = dir.join(name);
@@ -89,4 +89,190 @@ fn a_file_chunks_alike_on_two_cards() {
     // the second owns its first file and next to nothing else
     let sizes = Reader::open(&root.join("b.ore")).unwrap().sizes();
     assert!(sizes.own < sizes.standalone / 4, "{sizes:?}");
+}
+
+/// Every file in `dir`, with its contents, sorted by name.
+fn folder(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, std::fs::read(&path).unwrap())
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// The synthetic eShop title's folder in `dir`, and an ORE of it written
+/// with `keys`: its size.
+fn eshop(dir: &Path, keys: Option<&str>, name: &str) -> (PathBuf, PathBuf, u64) {
+    eshop_with(dir, keys, name, |_| {})
+}
+
+/// An edit to an NCCH header.
+type Edit = fn(&mut [u8]);
+
+/// [`eshop`], `edit` applied to the first content's NCCH header.
+fn eshop_with(dir: &Path, keys: Option<&str>, name: &str, edit: Edit) -> (PathBuf, PathBuf, u64) {
+    let cdn = dir.join(name);
+    std::fs::create_dir(&cdn).unwrap();
+    ctr_title::title_with(&cdn, edit);
+    let options = Options {
+        ctr_keys: keys.map(|keys| std::sync::Arc::new(CtrKeys::parse(keys).unwrap())),
+        ..Options::default()
+    };
+    let ore = dir.join(format!("{name}.ore"));
+    ore_rs::compress(&cdn, &ore, &options, &[], &mut |_| {}).unwrap();
+    let size = std::fs::metadata(&ore).unwrap().len();
+    (cdn, ore, size)
+}
+
+#[test]
+fn an_eshop_title_is_stored_decrypted_and_comes_back_as_its_folder() {
+    let dir = TempDir::new().unwrap();
+    let (cdn, ore, decrypted) = eshop(dir.path(), Some(ctr_title::KEYS), "Title");
+    let reader = Reader::open(&ore).unwrap();
+    assert!(reader.is_title());
+    assert_eq!(reader.platform(), "3ds");
+    // Each file's hashes, the ticket's among them, as a DAT would list them
+    for (name, _) in folder(&cdn) {
+        assert!(
+            reader
+                .identity()
+                .any(|(view, algo, _)| view == name && algo == "sha-1")
+        );
+    }
+    let back = dir.path().join("back");
+    ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
+    assert!(folder(&back) == folder(&cdn));
+
+    // Its contents compress once both layers are off, and are noise until
+    let (_, _, kept) = eshop(dir.path(), None, "Kept");
+    assert!(decrypted * 3 < kept, "{decrypted} decrypted, {kept} kept");
+}
+
+#[test]
+fn dat_names_preserve_content_ids_and_the_ticket_counts_only_towards_input() {
+    let dir = TempDir::new().unwrap();
+    let (cdn, _, encrypted) = eshop(dir.path(), None, "Title");
+    let original = folder(&cdn);
+    let total: u64 = original.iter().map(|(_, bytes)| bytes.len() as u64).sum();
+    let ticket = cdn.join("cetk").metadata().unwrap().len();
+    for (first, second) in [("00000001", "00000000"), ("game.bin", "manual.bin")] {
+        let options = Options {
+            ctr_keys: Some(std::sync::Arc::new(
+                CtrKeys::parse(ctr_title::KEYS).unwrap(),
+            )),
+            ctr_names: Some(
+                [
+                    ("00000000".into(), first.into()),
+                    ("00000001".into(), second.into()),
+                ]
+                .into(),
+            ),
+            ..Options::default()
+        };
+        let ore = dir.path().join(format!("{first}.ore"));
+        let mut progress = 0;
+        let stats = ore_rs::compress(&cdn, &ore, &options, &[], &mut |n| progress += n).unwrap();
+        assert_eq!(progress, total);
+        assert_eq!(stats.input_size, total);
+        assert_eq!(Reader::open(&ore).unwrap().size(), total - ticket);
+        assert!(stats.output_size * 3 < encrypted);
+        let back = dir.path().join(first);
+        ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
+        let mut expected = original.clone();
+        for (name, _) in &mut expected {
+            if let Some(restored) = options.ctr_names.as_ref().unwrap().get(name) {
+                *name = restored.clone();
+            }
+        }
+        expected.sort();
+        assert!(folder(&back) == expected);
+    }
+    assert!(folder(&cdn) == original);
+}
+
+#[test]
+fn conflicting_dat_names_cannot_replace_contents_or_the_ticket() {
+    let dir = TempDir::new().unwrap();
+    let cdn = dir.path().join("Title");
+    std::fs::create_dir(&cdn).unwrap();
+    ctr_title::title(&cdn);
+    let ore = dir.path().join("Title.ore");
+    for name in ["00000001", "cetk", "../outside"] {
+        let options = Options {
+            ctr_names: Some([("00000000".into(), name.into())].into()),
+            ..Options::default()
+        };
+        assert!(ore_rs::compress(&cdn, &ore, &options, &[], &mut |_| {}).is_err());
+        assert!(!ore.exists());
+    }
+}
+
+#[test]
+fn an_eshop_title_whose_ncch_keys_are_wrong_keeps_that_layer() {
+    let dir = TempDir::new().unwrap();
+    let (_, _, right) = eshop(dir.path(), Some(ctr_title::KEYS), "Right");
+    // The first content's secondary keyslot wrong: its hashes do not check
+    // out, so its NCCH stays encrypted under the chain taken off
+    let wrong = ctr_title::KEYS.replace(
+        "slot0x25KeyX=25252525252525252525252525252525",
+        "slot0x25KeyX=52525252525252525252525252525252",
+    );
+    let (cdn, ore, size) = eshop(dir.path(), Some(&wrong), "Wrong");
+    assert!(size > right * 2, "{size} with a wrong key, {right} right");
+    let back = dir.path().join("back");
+    ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
+    assert!(folder(&back) == folder(&cdn));
+}
+
+#[test]
+fn an_eshop_title_whose_ncch_is_unsupported_or_malformed_keeps_that_layer() {
+    let dir = TempDir::new().unwrap();
+    let (_, _, right) = eshop(dir.path(), Some(ctr_title::KEYS), "Right");
+    let edits: [(&str, Edit); 7] = [
+        ("Seed", |header| header[0x18F] |= 0x20),
+        ("Fixed", |header| header[0x18F] |= 0x01),
+        ("Version 1", |header| header[0x112] = 1),
+        ("Keyslot", |header| header[0x18B] = 0x7F),
+        // A hash range must fit its own region, even inside the content.
+        ("ExeFS hash", |header| {
+            header[0x1A8..0x1AC].copy_from_slice(&0x40u32.to_le_bytes())
+        }),
+        ("RomFS hash", |header| header[0x1B4..0x1B8].fill(0)),
+        // its ExeFS past the content's end
+        ("ExeFS", |header| {
+            header[0x1A0..0x1A4].copy_from_slice(&0x00FF_FFFFu32.to_le_bytes())
+        }),
+    ];
+    for (name, edit) in edits {
+        let (cdn, ore, size) = eshop_with(dir.path(), Some(ctr_title::KEYS), name, edit);
+        assert!(size > right * 2, "{name}: {size}, {right} decrypted");
+        let back = dir.path().join(format!("{name} back"));
+        ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
+        assert!(folder(&back) == folder(&cdn), "{name}");
+    }
+}
+
+#[test]
+fn an_eshop_title_without_its_ticket_is_kept_as_it_is() {
+    let dir = TempDir::new().unwrap();
+    let cdn = dir.path().join("Title");
+    std::fs::create_dir(&cdn).unwrap();
+    ctr_title::title(&cdn);
+    std::fs::remove_file(cdn.join("cetk")).unwrap();
+    let options = Options {
+        ctr_keys: Some(std::sync::Arc::new(
+            CtrKeys::parse(ctr_title::KEYS).unwrap(),
+        )),
+        ..Options::default()
+    };
+    let ore = dir.path().join("Title.ore");
+    ore_rs::compress(&cdn, &ore, &options, &[], &mut |_| {}).unwrap();
+    let back = dir.path().join("back");
+    ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
+    assert!(folder(&back) == folder(&cdn));
 }

@@ -285,6 +285,7 @@ pub(super) fn encode(
                 title_key: mask.map(|_| key.to_vec()),
                 codec: None,
                 exceptions: Vec::new(),
+                ncch: None,
                 wiiu: None,
                 period: None,
             });

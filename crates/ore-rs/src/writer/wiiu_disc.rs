@@ -24,7 +24,7 @@ use crate::wiiu_crypt::{BLOCK as WIIU_BLOCK, Layers};
 const _: () = assert!(SECTOR == WIIU_SECTOR);
 
 /// How much of a region is read at a time, before its layers' blocks.
-const REGION_WINDOW: u64 = 4 << 20;
+pub(super) const REGION_WINDOW: u64 = 4 << 20;
 
 impl From<WiiuError> for Error {
     fn from(error: WiiuError) -> Self {
@@ -45,24 +45,24 @@ pub(super) fn is_wiiu(input: &Path) -> bool {
 }
 
 /// What a disc or a title reads from: its bytes at a logical offset.
-type Source<'a> = &'a dyn Fn(u64, &mut [u8]) -> Result<()>;
+pub(super) type Source<'a> = &'a dyn Fn(u64, &mut [u8]) -> Result<()>;
 
 /// The disc or title being written: what it reads from, the encoder, its
 /// hashes, its areas so far, and how much decrypting and repeats account
-/// for.
-struct Disc<'a, 'b> {
-    read: Source<'a>,
-    encoder: Encoder<'b>,
-    hashes: Hashes,
+/// for. A 3DS eShop title is written by it too.
+pub(super) struct Disc<'a, 'b> {
+    pub(super) read: Source<'a>,
+    pub(super) encoder: Encoder<'b>,
+    pub(super) hashes: Hashes,
     /// A title's file's own hashes, as its DAT lists them.
-    file: Hashes,
-    areas: Vec<Area>,
-    progress: &'a mut dyn FnMut(u64),
-    decrypted: u64,
-    repeated: u64,
+    pub(super) file: Hashes,
+    pub(super) areas: Vec<Area>,
+    pub(super) progress: &'a mut dyn FnMut(u64),
+    pub(super) decrypted: u64,
+    pub(super) repeated: u64,
 }
 
-fn area(kind: AreaKind, start: u64, len: u64, records: u64) -> Area {
+pub(super) fn area(kind: AreaKind, start: u64, len: u64, records: u64) -> Area {
     Area {
         hash: None,
         iv: None,
@@ -77,6 +77,7 @@ fn area(kind: AreaKind, start: u64, len: u64, records: u64) -> Area {
         title_key: None,
         codec: None,
         exceptions: Vec::new(),
+        ncch: None,
         wiiu: None,
         period: None,
     }
@@ -84,7 +85,7 @@ fn area(kind: AreaKind, start: u64, len: u64, records: u64) -> Area {
 
 impl Disc<'_, '_> {
     /// The disc's bytes from `start`, `len` of them, as they are.
-    fn raw(&mut self, start: u64, len: u64) -> Result<()> {
+    pub(super) fn raw(&mut self, start: u64, len: u64) -> Result<()> {
         if len == 0 {
             return Ok(());
         }
@@ -116,7 +117,23 @@ impl Disc<'_, '_> {
     /// A region from `start`, `len` bytes, encrypted as `wiiu` says: stored
     /// decrypted, each window checked to encrypt back to the disc's bytes.
     fn region(&mut self, start: u64, len: u64, wiiu: Wiiu) -> Result<()> {
-        let layers = Layers::new(&wiiu, len)?;
+        self.layered(AreaKind::Wiiu, start, len, wiiu)
+    }
+
+    /// A region of `kind`, `wiiu` or `ncch`, from `start`, `len` bytes,
+    /// encrypted as `layers` says: stored decrypted, each window checked
+    /// to encrypt back to the disc's bytes.
+    pub(super) fn layered(
+        &mut self,
+        kind: AreaKind,
+        start: u64,
+        len: u64,
+        wiiu: Wiiu,
+    ) -> Result<()> {
+        let layers = match kind {
+            AreaKind::Ncch => Layers::ncch(&wiiu, len)?,
+            _ => Layers::new(&wiiu, len)?,
+        };
         let records = self.encoder.records;
         let mut segmenter = Segmenter::without_padding(0);
         let mut from = 0;
@@ -136,7 +153,7 @@ impl Disc<'_, '_> {
             let window = (span.from - span.lo) as usize..(span.to - span.lo) as usize;
             if back[window.clone()] != disc[window.clone()] {
                 return Err(Error::Corrupt(format!(
-                    "the Wii U region at {start:#x} does not encrypt back"
+                    "the encrypted region at {start:#x} does not encrypt back"
                 )));
             }
             self.hashes.update(&disc[window.clone()]);
@@ -150,8 +167,11 @@ impl Disc<'_, '_> {
         }
         segmenter.finish(&mut |run| self.encoder.push(run));
         self.decrypted += len;
-        let mut region = area(AreaKind::Wiiu, start, len, self.encoder.records - records);
-        region.wiiu = Some(wiiu);
+        let mut region = area(kind, start, len, self.encoder.records - records);
+        match kind {
+            AreaKind::Ncch => region.ncch = Some(wiiu),
+            _ => region.wiiu = Some(wiiu),
+        }
         self.areas.push(region);
         Ok(())
     }
@@ -208,7 +228,7 @@ impl Disc<'_, '_> {
 
 /// One AES layer of `key`, its chain's IVs, if it chains, read with `iv_at`
 /// from the 16 bytes before each 64 KiB of it but the first.
-fn layer(
+pub(super) fn layer(
     mode: LayerMode,
     key: &Key,
     index: u16,
@@ -224,6 +244,7 @@ fn layer(
         }
     }
     Ok(Layer {
+        iv: None,
         mode,
         key: key.to_vec(),
         index,

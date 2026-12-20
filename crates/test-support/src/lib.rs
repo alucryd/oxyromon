@@ -10,6 +10,8 @@
 
 #[cfg(feature = "ctr")]
 pub mod ctr;
+#[cfg(feature = "ctr")]
+pub mod ctr_title;
 #[cfg(feature = "gcwii")]
 pub mod gcwii;
 #[cfg(feature = "nds")]

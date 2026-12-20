@@ -409,7 +409,8 @@ area = {
   len:          uint,                     ; bytes of the logical stream it covers, > 0
   ? file:       text,                     ; the file it is, or part of, §10
   ? hash:       { len: uint, pad: bool, block: uint, source: uint },  ; §8.13
-  kind:         "raw" / "wii-partition" / "cd-data" / "cd-audio" / "wiiu" / "repeat" / "ps3" / "ctr" / "vita-pfs" / "sha256-blocks" / "xts" / "sha256-ctr",
+  kind:         "raw" / "wii-partition" / "cd-data" / "cd-audio" / "wiiu" / "repeat" / "ps3" / "ctr" / "vita-pfs" / "sha256-blocks" / "xts" / "sha256-ctr" / "ncch",
+  ? ncch:       { ? outer: layer, ? pieces: [ { len: uint, layer: layer, offset: uint } ] },  ; §8.14
   ? wiiu:       { ? outer: layer, ? pieces: [ { len: uint, layer: layer, offset: uint } ] },
   ? codec:      codec name,               ; what its groups were meant for, informational
   ? frame:      uint,                     ; a CD track's first sector, frames from 00:00:00
@@ -423,8 +424,9 @@ area = {
   ? exceptions: [ { block: uint, hashes: bytes(1024) } ],   ; a Wii partition's, §8.5
 }
 
-layer = { ? ivs: bytes, key: bytes(16), mode: "chain" / "blocks" / "hashed",
-          index: uint (< 65536) }
+layer = { ? iv: bytes(16), ? ivs: bytes, key: bytes(16),
+          mode: "chain" / "blocks" / "hashed" / "ctr", index: uint (< 65536) }
+                                          ; `iv` and "ctr" for an `ncch` area's pieces only, §8.14
 
 step       = { id: text, ? bytes: uint, verified: bool }
 identity   = { algo: text, view: text, value: bytes }
@@ -438,7 +440,7 @@ input, and with what. A reader MUST NOT depend on either but to parse them;
 ore-rs's steps are `wii-decrypt`, `wii-hashes`, `gc-wii-filler-prng`, `zero`,
 `fill`, `mincdc-dedup`, `cd-sectors`, `wiiu-decrypt`, `wiiu-repeat`,
 `ps3-decrypt`, `psn-decrypt`, `vita-files`, `vita-decrypt`,
-`switch-decrypt` and `ctr-hashes`, each
+`switch-decrypt`, `ctr-hashes` and `ctr-decrypt`, each
 with the bytes it accounts for. `identity` is §10's.
 
 ## 8. Areas and how they read
@@ -465,13 +467,14 @@ and its bytes of logical stream are made from it as its kind says:
 | `xts` | 3,072 bytes | a Switch NCA header encrypted in six AES-128-XTS sectors (§8.12) |
 | `sha256-blocks` | none | the SHA-256 of 4 KiB blocks of the logical stream before it (§8.11) |
 | `sha256-ctr` | none | encrypted SHA-256 digests of stored plaintext blocks (§8.13) |
+| `ncch` | `len` bytes | a 3DS NCCH: the stored stream encrypted by its CTR regions, then its CDN chain (§8.14) |
 
 A reader MUST refuse an area missing what its kind needs: `cd-data` its
 `sectors` and `frame`, `cd-audio` its `frame`, `wii-partition` its
 `title_key`, `wiiu` its `wiiu`, `repeat` its `period`, `ps3` its
 `title_key`, `xts` its `title_key`, `ctr` its `iv` and one of `keyreq` and `title_key`,
 `vita-pfs` its `iv` and `title_key`, `sha256-blocks` its `period`,
-`sha256-ctr` its `hash`, `iv` and `title_key` — and one carrying what its kind must
+`sha256-ctr` its `hash`, `iv` and `title_key`, `ncch` its `ncch` — and one carrying what its kind must
 not: a `ctr` area carrying both `keyreq` and `title_key`, a `vita-pfs`
 area carrying `keyreq`.
 
@@ -734,6 +737,34 @@ the hashed data. Regenerating them would make a cold read of one 32-byte
 entry hash 512 KiB of a 3DS RomFS, 8 MiB of a Switch section, and, at the
 top of a Switch table, the whole section.
 
+### 8.14 `ncch`
+
+A 3DS NCCH, an eShop title's content, stored decrypted: the stored stream
+is its plaintext, and its logical bytes are that plaintext encrypted by
+its `ncch`, laid out as a `wiiu` area's layers are (§8.6), first each
+piece's, then the outer layer's. `len` is a multiple of 16.
+
+- The **outer** layer, if any, is the CDN's: AES-128-CBC of mode `chain`
+  under the title key, from `iv(0)` of the content's `index`, its `ivs`
+  as §8.6 gives them. No other mode is valid.
+- Each **piece** is one of the NCCH's own regions, or part of one, of mode
+  `ctr`: AES-128-CTR under its `key`, its `iv` the counter of the area's
+  16-byte block its first byte lies in. Byte `o` of the area within the
+  piece takes keystream byte `o mod 16` of the AES block whose counter is
+  `iv + ⌊o / 16⌋ − ⌊offset / 16⌋`, a 128-bit big-endian integer. A piece
+  may start and end anywhere: an ExeFS file under the secondary key ends
+  where its bytes do, and the ExeFS's key takes over within that block.
+  Pieces are sorted by offset, do not overlap, lie within the area and are
+  not empty. A `ctr` piece carries `iv`, 16 bytes, and no `ivs`; no other
+  mode is valid, and no other layer carries `iv`.
+
+A writer derives each key with the console's key scrambler from the
+user's keys, and stores the NCCH's layer decrypted only when the NCCH's
+ExHeader hash and its ExeFS's and RomFS's superblock hashes check out
+under them; otherwise its pieces are left out and the NCCH is stored as
+the CDN's chain leaves it. Without the title key, the content is `raw`.
+A reader needs no key: each layer carries its own.
+
 ## 9. Generators
 
 A `GENERATED` record names its generator with a byte, then what it takes:
@@ -817,7 +848,7 @@ holding no directory, or that another file of the same output takes.
 | 48 | `gd-rom` | a GD-ROM: a CD's single-density area and its high-density area | `gd-rom` | `cd-data`, `cd-audio` |
 | 64 | `dvd-2048` | a disc image of 2,048-byte sectors, or a Wii U disc's of 32 KiB | `gamecube`, `wii`, `ps2`, `ps3`, `psp`, `wiiu`, `xbox`, `xbox360` | `raw`, `wii-partition`, `wiiu`, `repeat`, `ps3` |
 | 96 | `gamecard` | a game card's dump, as its DAT lists it: a PS Vita card whole, its image, or its image behind a PSV or VCI header; a Switch card's XCI | `vita`, `switch` | `raw`, `ctr`, `xts`, `sha256-ctr`, `vita-pfs` |
-| 97 | `cdn-title` | an eShop title as its CDN delivers it: a Wii U NUS folder, or a Switch NSP, its CDN files in one PFS0 | `wiiu`, `switch` | `raw`, `wiiu`, `ctr`, `xts`, `sha256-ctr` |
+| 97 | `cdn-title` | an eShop title as its CDN delivers it: a Wii U or 3DS title's CDN folder, or a Switch NSP, its CDN files in one PFS0 | `wiiu`, `3ds`, `switch` | `raw`, `wiiu`, `ncch`, `ctr`, `xts`, `sha256-ctr` |
 | 98 | `psn-package` | a PlayStation Network entry as its CDN delivers it: a PKG, its licence beside it when there is one | `ps3` | `raw`, `ctr` |
 
 The class tells a reader what an emulator is handed: sectors of 2,352 bytes

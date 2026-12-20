@@ -52,6 +52,14 @@ pub struct Options {
     /// title's data key and each file's mask carried; without them, or
     /// without the header, its files are stored as they are.
     pub vita_keys: Option<std::sync::Arc<VitaKeys>>,
+    /// The 3DS keys an eShop title's contents are decrypted with, the
+    /// title key from its ticket and its NCCHs' keys: its contents stored
+    /// decrypted, the keys that encrypt them back carried; without them,
+    /// or without its ticket, its contents are stored as they are.
+    pub ctr_keys: Option<std::sync::Arc<CtrKeys>>,
+    /// Original CDN filename to restored DAT filename for a 3DS title.
+    /// Content IDs for decryption always come from the original names.
+    pub ctr_names: Option<std::collections::HashMap<String, String>>,
     /// The cartridge the input is the ROM of, one of [`CARTRIDGE_PLATFORMS`],
     /// or the floppy it is the image of, one of [`FLOPPY_PLATFORMS`],
     /// when the caller knows it, as a ROM manager does from its DAT: the ROM
@@ -965,6 +973,7 @@ impl Drop for StoreBatch {
 }
 
 mod ctr_card;
+mod ctr_title;
 mod file_cuts;
 mod listing;
 mod nds_card;
@@ -975,6 +984,7 @@ mod vita_card;
 mod vita_pfs;
 mod wiiu_disc;
 
+pub use ctr_title::{CtrKeys, is_ctr_title_folder};
 use file_cuts::FileCuts;
 pub use psn_package::is_psn_folder;
 pub use switch_dump::SwitchKeys;
@@ -991,6 +1001,9 @@ fn encode(
 ) -> Result<Stats> {
     if is_cue(input) {
         return encode_cd(input, part, options, store, progress);
+    }
+    if ctr_title::is_ctr_title_folder(input) {
+        return ctr_title::encode_title(input, part, options, store, progress);
     }
     if wiiu_disc::is_title_folder(input) {
         return wiiu_disc::encode_title(input, part, options, keys, store, progress);
@@ -1250,6 +1263,7 @@ fn encode_image(
                 AreaKind::CdData
                 | AreaKind::CdAudio
                 | AreaKind::Wiiu
+                | AreaKind::Ncch
                 | AreaKind::Repeat
                 | AreaKind::Ps3
                 | AreaKind::Ctr
@@ -1275,6 +1289,7 @@ fn encode_image(
                 title_key: plan.key.map(|key| key.to_vec()),
                 codec: plan.codec,
                 exceptions,
+                ncch: None,
                 wiiu: None,
                 period,
             });
@@ -1665,6 +1680,7 @@ fn encode_set(
             title_key: None,
             codec: None,
             exceptions: Vec::new(),
+            ncch: None,
             wiiu: None,
             period: None,
         });
@@ -1865,6 +1881,7 @@ fn encode_cd(
                 title_key: None,
                 codec: None,
                 exceptions: Vec::new(),
+                ncch: None,
                 wiiu: None,
                 period: None,
             });

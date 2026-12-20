@@ -656,6 +656,7 @@ pub(super) fn encode(
                 title_key,
                 codec: None,
                 exceptions: Vec::new(),
+                ncch: None,
                 wiiu: None,
                 period: None,
             });

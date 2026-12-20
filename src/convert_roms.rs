@@ -2999,6 +2999,7 @@ async fn to_ore(
                 connection,
                 progress_bar,
                 &folder,
+                None,
                 archive.path.parent().unwrap(),
                 compression_algorithm,
                 profile,
@@ -3441,6 +3442,7 @@ async fn to_ore(
         let ore_romfile = wiiu_to_ore(
             progress_bar,
             &wux,
+            None,
             source.path.parent().unwrap(),
             compression_algorithm,
             profile,
@@ -3489,8 +3491,8 @@ async fn to_ore(
         }
     }
 
-    // convert Wii U titles, each NUS folder an ORE beside it, its ticket in
-    // it
+    // convert Wii U and 3DS titles, each NUS folder an ORE beside it, its
+    // ticket in it; a 3DS title's CIA, unpacked into one, an ORE beside it
     for roms in titles.values() {
         let mut transaction = begin_transaction(connection).await;
         let mut sources = Vec::with_capacity(roms.len());
@@ -3499,20 +3501,83 @@ async fn to_ore(
             sources.push((romfile.id, romfile.as_common(&mut transaction).await?));
         }
         drop(transaction);
-        // Loose in one folder, every one of them
-        let folder = sources[0].1.path.parent().unwrap().to_path_buf();
-        if sources
-            .iter()
-            .any(|(_, source)| source.path.parent() != Some(folder.as_path()))
-        {
-            print_skip(progress_bar, "Title files not in one folder, skipping");
-            continue;
-        }
+        // A CIA's ROMs share its file
+        sources.dedup_by_key(|(id, _)| *id);
+        let cia = match sources.as_slice() {
+            [(_, source)] if super::wux::has_extension(&source.path, CIA_EXTENSION) => {
+                Some(source.path.clone())
+            }
+            _ => None,
+        };
+        // Its title as the CDN delivers it, named after the CIA, which the
+        // ORE is then too
+        let mut ctr_names = HashMap::new();
+        let staged = match &cia {
+            Some(path) => {
+                let tmp_directory = create_tmp_directory(connection).await?;
+                let folder = tmp_directory.path().join(path.file_stem().unwrap());
+                tokio::fs::create_dir(&folder).await?;
+                let files = super::cia::extract_title(progress_bar, path, &folder, true).await?;
+                // Keep the content IDs on disk for the TMD lookup. DAT names
+                // can even be a permutation of those IDs.
+                let mut unmatched: Vec<_> = roms.iter().collect();
+                let need_md5 = roms.iter().any(|rom| rom.md5.is_some());
+                let need_sha1 = roms.iter().any(|rom| rom.sha1.is_some());
+                for file in files {
+                    let hashes =
+                        hash_file_multi(&file, progress_bar, true, need_md5, need_sha1).await?;
+                    if let Some(index) = unmatched.iter().position(|rom| {
+                        archive::rom_matches_hashes(
+                            rom,
+                            hashes.size,
+                            hashes.crc.as_deref().unwrap_or_default(),
+                            hashes.md5.as_deref(),
+                            hashes.sha1.as_deref(),
+                        )
+                    }) {
+                        let rom = unmatched.swap_remove(index);
+                        let name = file
+                            .file_name()
+                            .context("Missing CIA filename")?
+                            .to_string_lossy();
+                        ctr_names.insert(name.into_owned(), rom.name.clone());
+                    }
+                }
+                if let Some(rom) = unmatched.first() {
+                    bail!(
+                        "No matching file for \"{}\" in CIA {}",
+                        rom.name,
+                        path.display()
+                    );
+                }
+                Some((tmp_directory, folder))
+            }
+            None => None,
+        };
+        let (folder, destination) = match (&staged, &cia) {
+            (Some((_, folder)), Some(path)) => {
+                (folder.clone(), path.parent().unwrap().to_path_buf())
+            }
+            _ => {
+                // Loose in one folder, every one of them
+                let folder = sources[0].1.path.parent().unwrap().to_path_buf();
+                if sources
+                    .iter()
+                    .any(|(_, source)| source.path.parent() != Some(folder.as_path()))
+                {
+                    print_skip(progress_bar, "Title files not in one folder, skipping");
+                    continue;
+                }
+                let destination = folder.parent().unwrap().to_path_buf();
+                (folder, destination)
+            }
+        };
         let ore_romfile = title_to_ore(
             connection,
             progress_bar,
             &folder,
-            folder.parent().unwrap(),
+            cia.is_some().then_some(ctr_names),
+            &destination,
             compression_algorithm,
             profile,
             sink.as_deref_mut(),
@@ -3529,7 +3594,8 @@ async fn to_ore(
             &roms.iter().collect::<Vec<&Rom>>(),
             &sources,
             &ore_romfile,
-            Some(&folder),
+            // a CIA's folder is the system's, never the title's alone
+            cia.is_none().then_some(folder.as_path()),
             check,
             header,
             diff,
@@ -3678,6 +3744,7 @@ async fn to_ore(
                     &mut transaction,
                     progress_bar,
                     &folder,
+                    None,
                     tmp_directory.path(),
                     compression_algorithm,
                     profile,
@@ -3922,6 +3989,7 @@ async fn title_to_ore(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     folder: &Path,
+    ctr_names: Option<HashMap<String, String>>,
     destination_directory: &Path,
     compression_algorithm: &OreCompressionAlgorithm,
     profile: &OreProfile,
@@ -3945,6 +4013,7 @@ async fn title_to_ore(
     let result = wiiu_to_ore(
         progress_bar,
         folder,
+        ctr_names,
         destination_directory,
         compression_algorithm,
         profile,

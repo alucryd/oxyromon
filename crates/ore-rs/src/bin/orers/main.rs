@@ -13,15 +13,16 @@ use ore_rs::{Codec, Options, Profile, StoreBatch};
 fn cli() -> Command {
     Command::new("orers")
         .version(env!("CARGO_PKG_VERSION"))
-        .about("ORE compression and decompression: GameCube, Wii, Wii U, PlayStation 2, PlayStation 3, PSP, Xbox and Xbox 360 ISOs, Wii U WUDs, WUXs and NUS folders, Switch XCIs and NSPs, cartridge ROMs and CD and GD-ROM cue sheets are compressed, OREs decompressed, stores checked and repaired")
+        .about("ORE compression and decompression: GameCube, Wii, Wii U, PlayStation 2, PlayStation 3, PSP, Xbox and Xbox 360 ISOs, Wii U WUDs, WUXs and NUS folders, 3DS CDN folders, Switch XCIs and NSPs, cartridge ROMs and CD and GD-ROM cue sheets are compressed, OREs decompressed, stores checked and repaired")
         .after_help(format!(
             "Writing an ORE from a Wii ISO needs the Wii common key among the keys, from a Wii U disc its\n\
              disc key and the Wii U common key, and the vWii common key for its vWii titles to be decrypted;\n\
              orers ships none. A Wii U NUS folder's contents are decrypted with its ticket, and kept as they\n\
-             are without one; its ticket is written back beside them. A PS3 disc is decrypted with its\n\
-             disc key, as a .dkey holds it, and kept as it is without. A Switch XCI's or NSP's NCAs are\n\
-             decrypted with the Switch keys and kept as they are without. Keep the ORE private. It can hold\n\
-             the console-wide header key and title keys, even when thin.\n\n\
+             are without one; its ticket is written back beside them. A 3DS CDN folder's contents are\n\
+             decrypted with its cetk and the 3DS keys, and kept as they are without. A PS3 disc is\n\
+             decrypted with its disc key, as a .dkey holds it, and kept as it is without. A Switch XCI's or\n\
+             NSP's NCAs are decrypted with the Switch keys and kept as they are without. Keep the ORE\n\
+             private. It can hold the console-wide header key and title keys, even when thin.\n\n\
              A CD is given as its cue sheet, its tracks a file each; an SBI of the cue sheet's name beside it\n\
              is kept, and written back beside the cue sheet with the tracks.\n\n\
              A thin ORE finds its store as the nearest .ore-store up from its folder: keep the store in the\n\
@@ -30,7 +31,7 @@ fn cli() -> Command {
         ))
         .arg(
             Arg::new("INPUTS")
-                .help("ISOs, WUXs, cue sheets and NUS folders to compress, OREs to decompress, stores to check and repair")
+                .help("ISOs, WUXs, cue sheets, NUS and CDN folders to compress, OREs to decompress, stores to check and repair")
                 .required(true)
                 .num_args(1..)
                 .value_parser(value_parser!(PathBuf)),
@@ -111,6 +112,12 @@ fn cli() -> Command {
             Arg::new("vita-keys")
                 .long("vita-keys")
                 .help("PS Vita keys, as name = hex lines, to store a game card's files decrypted")
+                .value_parser(value_parser!(PathBuf)),
+        )
+        .arg(
+            Arg::new("3ds-keys")
+                .long("3ds-keys")
+                .help("3DS keys, as Azahar's aes_keys.txt, to store an eShop title's contents decrypted")
                 .value_parser(value_parser!(PathBuf)),
         )
 }
@@ -238,6 +245,10 @@ fn convert(
     if let Some(path) = matches.get_one::<PathBuf>("vita-keys") {
         let keys = ore_rs::VitaKeys::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
         options.vita_keys = Some(std::sync::Arc::new(keys));
+    }
+    if let Some(path) = matches.get_one::<PathBuf>("3ds-keys") {
+        let keys = ore_rs::CtrKeys::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        options.ctr_keys = Some(std::sync::Arc::new(keys));
     }
     // A folder's name may hold a dot, which is not an extension
     let output = match title {
@@ -385,6 +396,8 @@ fn options(matches: &ArgMatches, input: &Path) -> Options {
         platform,
         switch_keys: None,
         vita_keys: None,
+        ctr_keys: None,
+        ctr_names: None,
     }
 }
 

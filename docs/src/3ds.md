@@ -16,7 +16,16 @@ A plaintext card is cut along its file systems, each ExeFS and RomFS file starti
 
 ## eShop titles
 
-CIAs are matched against No-Intro's eShop DATs by the files they hold, and kept as CIAs: they do not convert to ORE.
+No-Intro's eShop DATs list a title as its CDN folder: its contents, named after their IDs, and its `tmd`.
+A CIA is matched against them by the files it holds.
+
+A title converts to an [ORE](ore.md), from its CDN folder or a CIA.
+A CIA is unpacked into its CDN folder first, its ticket kept beside the contents as `cetk`, and [`ORIGINAL`](commands/convert-roms.md) gives back the CDN folder, not the CIA.
+If the DAT names a content differently, oxyromon uses its original ID for decryption and restores the file under its DAT name.
+With your [keys](#keys) imported, each content is stored decrypted: its title key unwrapped from the ticket, then each NCCH's ExHeader, ExeFS and RomFS decrypted under its own key, every hash checked first.
+A test library's contents took 48% of their size decrypted, against 100% encrypted, and an ORE 58-81% of its title. In a [store](ore.md#stores), an update cost 0-4% of the one before.
+A content that does not check out, or that uses a seed or a fixed key, keeps that layer encrypted, and without keys a title is kept as it is.
+The ORE gives back the CDN folder byte for byte, its ticket included, so keep it private.
 
 ## Alloys
 
@@ -24,8 +33,8 @@ Undubs and translations of cards build from their recipes: see [Alloys](alloys.m
 
 ## Keys
 
-No 3DS operation needs a key yet.
-[`import-keys`](keys.md#3ds) stores Azahar's `aes_keys.txt` for the decrypting to come.
+Storing an eShop title decrypted needs Azahar's `aes_keys.txt`, imported with [`import-keys`](keys.md#3ds): its generator constant, `slot0x3DKeyX` and the `common` keys unwrap the title key, and the `slot0x2C`, `slot0x25`, `slot0x18` and `slot0x1B` KeyXs decrypt the NCCHs.
+Cards need no key.
 
 ## Playing
 
