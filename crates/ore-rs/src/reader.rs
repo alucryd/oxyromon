@@ -1187,8 +1187,10 @@ impl Reader {
         })
     }
 
-    /// Expose stored plaintext for PS3 disc regions, Vita PFS files and
-    /// Switch XTS headers and CTR sections. Raw ranges stay as supplied.
+    /// Expose stored plaintext for PS3 disc regions, Vita PFS files,
+    /// Switch XTS headers and CTR sections, and 3DS NCCH areas. A 3DS
+    /// header gets NoCrypto only when the inner layer was decrypted.
+    /// Raw ranges and any layers left encrypted stay as supplied.
     /// Identity hashes always describe the original encrypted image.
     pub fn set_decrypted(&mut self, decrypted: bool) {
         self.decrypted = decrypted;
@@ -1686,6 +1688,26 @@ impl Reader {
                         }
                     }
                 }
+                AreaKind::Ncch if self.decrypted => {
+                    let bytes = &mut buf[..length];
+                    self.read_stored(index, within, bytes)?;
+                    self.hash_ahead(offset, bytes, true);
+                    // Only a complete NCCH header precedes the first CTR
+                    // piece. RomFS fragments start at offset zero, and
+                    // CDN contents with only the outer layer removed have
+                    // no pieces. Neither should acquire a NoCrypto flag.
+                    const FLAGS: u64 = 0x18f;
+                    if let Some(at) = FLAGS.checked_sub(within)
+                        && let Some(flags) = bytes.get_mut(at as usize)
+                        && self.meta.media.areas[index]
+                            .ncch
+                            .as_ref()
+                            .and_then(|n| n.pieces.first())
+                            .is_some_and(|p| p.offset >= 0x200)
+                    {
+                        *flags |= 4;
+                    }
+                }
                 AreaKind::Wiiu | AreaKind::Ncch => {
                     let to = within + length as u64;
                     if !matches!(&self.wiiu, Some((a, lo, bytes))
@@ -1795,7 +1817,7 @@ impl Reader {
         }
         let from = (within % 32) as usize;
         buf.copy_from_slice(&hashes[from..from + length]);
-        if !(self.decrypted && self.platform() == "switch")
+        if !self.decrypted
             && let Some(crypt) = &self.areas[index].ctr
         {
             crypt.crypt(within, buf);

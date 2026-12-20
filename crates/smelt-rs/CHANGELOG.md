@@ -2,6 +2,7 @@
 
 ## Features
 
+- `SMELT_OPEN_DECRYPTED` exposes the decrypted layers of 3DS card partitions and eShop contents, setting `NoCrypto` for decrypted NCCHs (#290)
 - The tree functions serve Switch NCAs with decrypted headers even without an index. `SMELT_OPEN_DECRYPTED` exposes plaintext Switch headers and CTR sections in the byte view (#519)
 - The existing tree functions serve indexed OREs. Clones share the listing, loaded on first tree access. Indexed Vita paths sort by UTF-8 bytes, which can change sibling order (#522)
 - `smelt_open_io` opens an ORE through a frontend's own file access, a `smelt_io` of `read`, `size` and `close` callbacks over its `user` pointer, so libretro on Android, PPSSPP's `FileLoader`, content URIs and HTTP read an ORE with no path; a thin ORE's store through its `open_store` callback, which opens the store's files by name, the frontend finding the store as it sees its files, a thin ORE without it `SMELT_ERR_MISSING_STORE`; the callbacks of an ORE and its store files are never called at once, each `close` once nothing reads through that file any more, the open failing included, the ORE's after its store files'; a store whose index does not open is `SMELT_ERR_MISSING_STORE`, a segment that does not open fails the read that needs it with `SMELT_ERR_IO`; `smelt.hpp`'s `ingot` takes a `smelt_io` (#293)

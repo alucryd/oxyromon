@@ -127,7 +127,8 @@ pub struct OpenOptions {
 pub const SMELT_READ_AHEAD_OFF: u32 = u32::MAX;
 
 /// Expose stored plaintext in the byte view for PS3 disc regions,
-/// Vita PFS files, Switch NCA headers and Switch CTR sections.
+/// Vita PFS files, Switch NCA headers and CTR sections, and 3DS NCCHs.
+/// Decrypted NCCHs have NoCrypto set. Layers left encrypted stay encrypted.
 /// Raw ranges and the original image's identity remain unchanged.
 pub const SMELT_OPEN_DECRYPTED: u32 = 1;
 

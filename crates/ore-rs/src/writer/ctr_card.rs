@@ -632,9 +632,10 @@ mod tests {
         };
         let (l2, len) = card.level2;
         for bad in [false, true] {
-            let mut img = ctr_title::encrypt_card(&card.img);
+            let (mut plain, mut img) = ctr_title::card_pair(&card.img);
             if bad {
                 img[l2 + len - 1] ^= 1;
+                plain[l2 + len - 1] ^= 1;
             }
             std::fs::write(&input, &img).unwrap();
             crate::compress(&input, &ore, &options, &[], &mut |_| {}).unwrap();
@@ -650,6 +651,10 @@ mod tests {
             let mut back = vec![0; img.len()];
             reader.read_at(0, &mut back).unwrap();
             assert!(back == img);
+            // Stored table and alignment fragments have no NCCH header.
+            reader.set_decrypted(true);
+            reader.read_at(0, &mut back).unwrap();
+            assert!(back == plain);
         }
     }
 

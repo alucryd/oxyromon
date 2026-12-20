@@ -49,8 +49,12 @@ Undubs and translations of cards build from their recipes: see [Alloys](alloys.m
 ## Keys
 
 Storing an eShop title decrypted needs Azahar's `aes_keys.txt`, imported with [`import-keys`](keys.md#3ds): its generator constant, `slot0x3DKeyX` and the `common` keys unwrap the title key, and the `slot0x2C`, `slot0x25`, `slot0x18` and `slot0x1B` KeyXs decrypt the NCCHs.
-Cards need no key.
+Plaintext cards need no keys. To store encrypted card partitions decrypted, import the same NCCH keys and generator constant. A card has no ticket.
 
 ## Playing
+
+Emulators using ORE can request a decrypted view of a card or an eShop title with `SMELT_OPEN_DECRYPTED`. The reader sets the `NoCrypto` flag on each NCCH it can serve decrypted. For cards, the view also includes the plaintext RomFS hash tables. The original image, its hashes and exports stay unchanged.
+
+The view can only use layers that oxyROMon decrypted when writing the ORE. If only the outer CDN encryption was removed, the inner NCCH stays encrypted. If you imported keys after converting a game, rebuild its ORE from the original dump to use them.
 
 Azahar plays `.3ds` images, and its libretro core built with ORE plays OREs: see [Playing OREs](ore.md#playing-ores).

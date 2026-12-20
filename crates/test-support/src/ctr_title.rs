@@ -201,6 +201,12 @@ fn encrypt(plain: &[u8]) -> Vec<u8> {
 /// the ExeFS's header, and its ExeFS's and RomFS's first unit into the
 /// NCCH's.
 pub fn encrypt_card(img: &[u8]) -> Vec<u8> {
+    card_pair(img).1
+}
+
+/// The same card with its completed headers, first decrypted with
+/// NoCrypto set, then as the encrypted dump.
+pub fn card_pair(img: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let at = crate::ctr::PARTITION;
     let len = le32(img, 0x124) * crate::ctr::UNIT;
     let mut ncch = img[at..at + len].to_vec();
@@ -230,9 +236,12 @@ pub fn encrypt_card(img: &[u8]) -> Vec<u8> {
             ncch[hash..hash + 32].copy_from_slice(&digest);
         }
     }
-    let mut img = img.to_vec();
-    img[at..at + len].copy_from_slice(&encrypt(&ncch));
-    img
+    let mut encrypted = img.to_vec();
+    encrypted[at..at + len].copy_from_slice(&encrypt(&ncch));
+    let mut plain = img.to_vec();
+    ncch[0x18F] |= 4;
+    plain[at..at + len].copy_from_slice(&ncch);
+    (plain, encrypted)
 }
 
 /// A signed blob: an RSA-2048 signature, its type 0x10004, then `body`.

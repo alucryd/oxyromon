@@ -2,6 +2,7 @@
 
 ## Changes
 
+- `Reader::set_decrypted(true)` serves stored 3DS plaintext, including regenerated RomFS hashes, and sets `NoCrypto` on decrypted NCCHs. Removing only the outer CDN layer leaves the NCCH flags intact (#290)
 - A 3DS card's encrypted partitions are stored decrypted, an `ncch` area without an outer layer, when `Options::ctr_keys` opens them and their hashes check out, and cut at their files through their plaintext. The game partition's index reads stored plaintext. A verified RomFS level 2 is regenerated and encrypted on read. This requires a reader supporting `sha256-ctr` after an `ncch` area on 3DS cards (SPEC.md §8.13, #543, #545, #546)
 - An NCCH, a card's partition or an eShop title's content, is stored decrypted only once each ExeFS file under the secondary key also matches its hash in the ExeFS's header: with no RomFS, no other hash checks that key, so a wrong one passed (#547)
 - `Options::ctr_names` lets callers choose restored 3DS filenames while keeping CDN content IDs for decryption. The writer checks NCCH hashes in 4 MiB windows and counts the ticket in progress and `Stats::input_size` (#540)

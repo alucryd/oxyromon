@@ -30,5 +30,5 @@ ore-rs = { package = "oxyromon-rom-enclosure", path = "../ore-rs", version = "0.
 # The tests write the OREs they read
 ore-rs = { package = "oxyromon-rom-enclosure", path = "../ore-rs", version = "0.1", default-features = false, features = ["write"] }
 tempfile = "3.27.0"
-# The synthetic Wii U NUS folder, PS3 disc and PS Vita card the tests write, ore-rs's fixtures
-test-support = { path = "../test-support", features = ["wiiu", "ps3", "vita"] }
+# Synthetic images shared with ore-rs tests
+test-support = { path = "../test-support", features = ["wiiu", "ps3", "vita", "ctr"] }
