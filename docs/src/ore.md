@@ -145,7 +145,7 @@ The section also says when rebuilding the ORE today would change it:
 - it is thin while the system keeps no store, or standalone while it does: `convert-roms --format ORE` moves it into or out of the store;
 - its profile, or its codec when `ORE_COMPRESSION_ALGORITHM` is not `auto`, differs from the system's settings;
 - a Switch dump or a 3DS eShop title is stored encrypted, and the keys that decrypt it are now imported;
-- a 3DS card, DS card, PS Vita card or Switch dump has no file index, which a newer writer may add.
+- a 3DS card, DS or DSi card, PS Vita card or Switch dump has no file index, which a newer writer may add.
 
 A rebuild picks up the rest: `convert-roms --format ORE --recompress`. Wii U and PS3 discs need keys of their own, so the section does not check whether they could be stored decrypted.
 

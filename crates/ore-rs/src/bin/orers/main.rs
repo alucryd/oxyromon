@@ -166,6 +166,13 @@ fn convert(
     outputs: &mut ui::Outputs,
     batch: &mut Option<StoreBatch>,
 ) -> Result<String, String> {
+    // A question, which neither makes, checks nor changes a store
+    if matches.get_flag("info") {
+        return match input.is_file() && ore_rs::is_ore(input).map_err(|e| e.to_string())? {
+            true => info(input),
+            false => Err("not an ORE".into()),
+        };
+    }
     let mut options = options(matches, input);
     // A folder is a store to check, or a Wii U title or, named its
     // platform, a game's ROMs to compress, or a PSN entry
@@ -184,6 +191,7 @@ fn convert(
         false => std::fs::metadata(input).map(|m| m.len()),
     }
     .map_err(|e| e.to_string())?;
+    let is_ore = ore_rs::is_ore(input).map_err(|e| e.to_string())?;
     let dir = ui::output_dir(input, matches)?;
     let store = matches.get_one::<PathBuf>("store");
     // Before the batch opens: once open, it holds the store's lock until
@@ -192,13 +200,6 @@ fn convert(
         && batch.is_none()
     {
         set_up_store(store, matches)?;
-    }
-    let is_ore = ore_rs::is_ore(input).map_err(|e| e.to_string())?;
-    if matches.get_flag("info") {
-        return match is_ore {
-            true => info(input),
-            false => Err("not an ORE".into()),
-        };
     }
     if is_ore {
         if store.is_some() || matches.get_flag("detach") {

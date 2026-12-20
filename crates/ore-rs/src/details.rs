@@ -4,6 +4,7 @@
 
 use crate::Reader;
 use crate::format::*;
+use crate::store::hex;
 use serde::Serialize;
 
 /// What an ORE records about itself, from its header and metadata alone:
@@ -81,10 +82,6 @@ pub struct IdentityHash {
 /// A unit enum's name as its metadata spells it.
 fn name<T: Serialize>(value: &T) -> String {
     from_cbor(&to_cbor(value)).unwrap_or_default()
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 impl Reader {

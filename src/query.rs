@@ -1044,7 +1044,7 @@ impl QueryRoot {
         let Some(romfile) = find_romfile_by_id_opt(&mut connection, romfile_id).await? else {
             return Ok(None);
         };
-        if !romfile.path.ends_with(ORE_EXTENSION) {
+        if !crate::wux::has_extension(Path::new(&romfile.path), ORE_EXTENSION) {
             return Ok(None);
         }
         let game = find_game_by_id(&mut connection, rom.game_id).await;

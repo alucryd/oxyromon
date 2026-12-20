@@ -307,7 +307,7 @@ impl OxyromonMcp {
             .ok_or_else(|| internal("game points at a missing system"))?;
         let mut ores = Vec::new();
         for romfile in find_romfiles_by_game_id(connection, game.id).await {
-            if !romfile.path.ends_with(ORE_EXTENSION) {
+            if !crate::wux::has_extension(std::path::Path::new(&romfile.path), ORE_EXTENSION) {
                 continue;
             }
             let path = romfile.as_common(connection).await.map_err(internal)?.path;
