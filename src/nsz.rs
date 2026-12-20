@@ -42,7 +42,7 @@ const COMPRESSION_LEVEL: i32 = 18;
 
 /// The Switch keys `import-keys` stored, and whether they are those: else
 /// `~/.switch/prod.keys`, where nsz keeps them.
-fn keys_path() -> Option<(PathBuf, bool)> {
+pub(crate) fn keys_path() -> Option<(PathBuf, bool)> {
     if let Ok(path) = get_data_directory().map(|directory| directory.join(SWITCH_KEYS_FILE))
         && path.is_file()
     {

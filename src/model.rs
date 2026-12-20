@@ -605,3 +605,61 @@ pub struct AnnotationReleaseJson {
     pub languages: Vec<String>,
     pub refresh_rate: Option<String>,
 }
+
+/// What an ORE records about itself, `ore_rs::Details`, and what rebuilding
+/// it today would change, for the web UI and MCP.
+#[cfg(feature = "mcp")]
+#[derive(Serialize)]
+#[cfg_attr(feature = "server", derive(Clone, SimpleObject))]
+pub struct OreDetails {
+    pub tool: String,
+    pub media: String,
+    pub platform: String,
+    pub file_name: Option<String>,
+    pub profile: String,
+    pub codec: String,
+    pub level: i64,
+    pub group_size: i64,
+    pub chunker: String,
+    pub size: i64,
+    pub file_size: i64,
+    pub records: i64,
+    pub store: Option<String>,
+    pub file_index: bool,
+    pub decrypt_policy: Option<String>,
+    pub ticket: Option<String>,
+    pub areas: Vec<OreArea>,
+    pub ledger: Vec<OreStep>,
+    pub identity: Vec<OreHash>,
+    /// Why rebuilding it would give a different ORE; empty when it would not.
+    pub outdated: Vec<String>,
+}
+
+#[cfg(feature = "mcp")]
+#[derive(Serialize)]
+#[cfg_attr(feature = "server", derive(Clone, SimpleObject))]
+pub struct OreArea {
+    pub kind: String,
+    pub count: i64,
+    pub bytes: i64,
+    pub codec: Option<String>,
+    pub keyreq: Option<String>,
+}
+
+#[cfg(feature = "mcp")]
+#[derive(Serialize)]
+#[cfg_attr(feature = "server", derive(Clone, SimpleObject))]
+pub struct OreStep {
+    pub id: String,
+    pub bytes: Option<i64>,
+    pub verified: bool,
+}
+
+#[cfg(feature = "mcp")]
+#[derive(Serialize)]
+#[cfg_attr(feature = "server", derive(Clone, SimpleObject))]
+pub struct OreHash {
+    pub view: String,
+    pub algo: String,
+    pub value: String,
+}

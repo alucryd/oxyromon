@@ -2,6 +2,7 @@
 
 ## Features
 
+- The web UI's ROM info modal shows what the ORE holding a ROM records about itself: its writer, profile, codec, store, file index, how its areas are stored, the writer's steps and the hashes it recorded. It also says when rebuilding it today would change it: a store, profile or codec setting changed since, keys imported that would decrypt it, or a file index a newer writer may add. MCP clients get the same from `get_ore_details`
 - `import-keys` takes a console's `seeddb.bin`, and 3DS eShop titles encrypted with a seed are stored decrypted in ORE, as are NCCHs under an application's fixed key and NCCH version 1 (#290)
 - Emulators can request a decrypted view of 3DS cards and eShop titles stored decrypted in ORE. Original exports and identity hashes stay unchanged (#290)
 - When the imported keys decrypt a 3DS card's game partition and its NCCH hashes check out, ORE exposes its plaintext ExeFS and RomFS files by path. ORE regenerates verified RomFS level 2 hashes on read, saving about 0.8% of a card. These cards need a reader supporting `sha256-ctr` on 3DS (#543, #545, #546)

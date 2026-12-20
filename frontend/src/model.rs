@@ -157,6 +157,56 @@ pub struct GameSizes {
     pub ore_standalone: Option<i64>,
 }
 
+/// What an ORE records about itself, and what rebuilding it with today's
+/// keys and settings would change, for the ROM info modal.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OreDetails {
+    pub tool: String,
+    pub media: String,
+    pub platform: String,
+    pub file_name: Option<String>,
+    pub profile: String,
+    pub codec: String,
+    pub level: i64,
+    pub group_size: i64,
+    pub chunker: String,
+    pub size: i64,
+    pub file_size: i64,
+    pub records: i64,
+    pub store: Option<String>,
+    pub file_index: bool,
+    pub decrypt_policy: Option<String>,
+    pub ticket: Option<String>,
+    pub areas: Vec<OreArea>,
+    pub ledger: Vec<OreStep>,
+    pub identity: Vec<OreHash>,
+    pub outdated: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct OreArea {
+    pub kind: String,
+    pub count: i64,
+    pub bytes: i64,
+    pub codec: Option<String>,
+    pub keyreq: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct OreStep {
+    pub id: String,
+    pub bytes: Option<i64>,
+    pub verified: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct OreHash {
+    pub view: String,
+    pub algo: String,
+    pub value: String,
+}
+
 /// Notification shown in the bell dropdown / toast.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notification {

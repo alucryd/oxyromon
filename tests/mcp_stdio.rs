@@ -124,6 +124,7 @@ fn handshake_exposes_the_full_surface() {
         "get_system",
         "list_games",
         "get_game",
+        "get_ore_details",
         "search_games",
         "get_settings",
         "downloadable_systems",
@@ -462,5 +463,54 @@ fn import_roms_in_place_over_mcp() {
     let detail = client.call("get_system", json!({"system_id": system_id}));
     assert_eq!(detail["structuredContent"]["games_complete"], 1);
     assert_eq!(detail["structuredContent"]["games_total"], 1);
+    client.close();
+}
+
+#[test]
+fn get_ore_details_tells_a_converted_game() {
+    let mut client = Client::spawn(&[]);
+    let work = TempDir::new().expect("temp work directory");
+    let rom_dir = work.path().join("roms");
+    std::fs::create_dir_all(&rom_dir).unwrap();
+    let set_dir = client.call(
+        "set_setting",
+        json!({"key": "ROM_DIRECTORY", "value": rom_dir.to_str().unwrap()}),
+    );
+    assert_ne!(
+        set_dir["isError"].as_bool(),
+        Some(true),
+        "{}",
+        text(&set_dir)
+    );
+
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let dat = tests.join("Test System (20261114) (Game Boy).dat");
+    let result = client.call("import_dats", json!({"paths": [dat.to_str().unwrap()]}));
+    assert_ne!(result["isError"].as_bool(), Some(true), "{}", text(&result));
+    let rom = work.path().join("Test Game (USA, Europe).gb");
+    std::fs::copy(tests.join("Test Game (USA, Europe).gb"), &rom).unwrap();
+    let result = client.call(
+        "import_roms",
+        json!({"paths": [rom.to_str().unwrap()], "system_id": 1}),
+    );
+    assert_ne!(result["isError"].as_bool(), Some(true), "{}", text(&result));
+
+    // a game not yet an ORE has none to tell
+    let result = client.call("get_ore_details", json!({"game_id": 1}));
+    assert_eq!(result["structuredContent"]["ores"], json!([]));
+
+    let result = client.call("convert_roms", json!({"system_id": 1, "format": "ORE"}));
+    assert_ne!(result["isError"].as_bool(), Some(true), "{}", text(&result));
+    let result = client.call("get_ore_details", json!({"game_id": 1}));
+    assert_ne!(result["isError"].as_bool(), Some(true), "{}", text(&result));
+    let ores = result["structuredContent"]["ores"]
+        .as_array()
+        .expect("ores");
+    assert_eq!(ores.len(), 1);
+    assert!(ores[0]["path"].as_str().unwrap().ends_with(".ore"));
+    let details = &ores[0]["details"];
+    assert_eq!(details["platform"].as_str(), Some("gb"));
+    assert_eq!(details["media"].as_str(), Some("cartridge"));
+    assert_eq!(details["outdated"], json!([]), "{details}");
     client.close();
 }

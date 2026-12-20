@@ -421,7 +421,7 @@ fn reader_sizes(path: &Path, index: Option<&Index>) -> Option<Sizes> {
 /// An ORE, read as the disc it holds.
 pub struct Reader {
     pub(super) file: Arc<dyn Source>,
-    file_size: u64,
+    pub(super) file_size: u64,
     pub(super) header: Header,
     pub(super) meta: Meta,
     /// In the order their records come.

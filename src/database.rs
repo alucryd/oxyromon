@@ -1146,6 +1146,25 @@ pub async fn find_game_by_id(connection: &mut SqliteConnection, id: i64) -> Game
     .unwrap_or_else(|_| panic!("Error while finding game with id {}", id))
 }
 
+/// The game `id`, or none when there is no such game: an ID a client gave.
+#[cfg(feature = "mcp")]
+pub async fn find_game_by_id_opt(
+    connection: &mut SqliteConnection,
+    id: i64,
+) -> Result<Option<Game>, sqlx::Error> {
+    sqlx::query_as!(
+        Game,
+        "
+        SELECT *
+        FROM games
+        WHERE id = ?
+        ",
+        id,
+    )
+    .fetch_optional(connection)
+    .await
+}
+
 pub async fn find_game_by_name_and_bios_and_system_id(
     connection: &mut SqliteConnection,
     name: &str,
@@ -3643,8 +3662,8 @@ pub async fn find_romfiles_of_tmds(connection: &mut SqliteConnection) -> Vec<(St
 
 /// The files holding one game: what its ROMs point at, deduplicated, a
 /// multi-file game answering with all of its containers. The web's game
-/// info modal weighs these and lists them.
-#[cfg(feature = "server")]
+/// info modal weighs these and lists them, and MCP tells their OREs.
+#[cfg(feature = "mcp")]
 pub async fn find_romfiles_by_game_id(
     connection: &mut SqliteConnection,
     game_id: i64,

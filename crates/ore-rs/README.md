@@ -263,6 +263,7 @@ orers "Game (Europe).cue"               # a CD, its SBI with it if beside it
 orers --switch-keys prod.keys game.xci # a Switch card, its NCAs decrypted
 orers "Game (USA).gba"                  # a ROM, back as a .gba
 orers --platform snes "Game (USA).sfc"  # a ROM with no header ORE knows
+orers --info game.ore                   # what it records: writer, storage, areas, hashes
 orers -o out/ "Game (Europe).ore"       # back to its cue sheet, tracks and SBI
 orers --store GameCube/.ore-store -o GameCube/ *.iso   # thin OREs, chunks in the store
 orers --detach -o out/ GameCube/game.ore               # a standalone ORE again

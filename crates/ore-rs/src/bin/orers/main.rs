@@ -84,6 +84,13 @@ fn cli() -> Command {
                 .value_parser(value_parser!(u8).range(0..=16)),
         )
         .arg(
+            Arg::new("info")
+                .short('i')
+                .long("info")
+                .help("Print what each ORE records about itself, how it was written and what it holds, instead of decompressing it")
+                .action(ArgAction::SetTrue),
+        )
+        .arg(
             Arg::new("compact")
                 .long("compact")
                 .help("Once a store is checked, compact it, dropping what no game uses")
@@ -159,6 +166,13 @@ fn convert(
     outputs: &mut ui::Outputs,
     batch: &mut Option<StoreBatch>,
 ) -> Result<String, String> {
+    // A question, which neither makes, checks nor changes a store
+    if matches.get_flag("info") {
+        return match input.is_file() && ore_rs::is_ore(input).map_err(|e| e.to_string())? {
+            true => info(input),
+            false => Err("not an ORE".into()),
+        };
+    }
     let mut options = options(matches, input);
     // A folder is a store to check, or a Wii U title or, named its
     // platform, a game's ROMs to compress, or a PSN entry
@@ -177,6 +191,7 @@ fn convert(
         false => std::fs::metadata(input).map(|m| m.len()),
     }
     .map_err(|e| e.to_string())?;
+    let is_ore = ore_rs::is_ore(input).map_err(|e| e.to_string())?;
     let dir = ui::output_dir(input, matches)?;
     let store = matches.get_one::<PathBuf>("store");
     // Before the batch opens: once open, it holds the store's lock until
@@ -186,7 +201,7 @@ fn convert(
     {
         set_up_store(store, matches)?;
     }
-    if ore_rs::is_ore(input).map_err(|e| e.to_string())? {
+    if is_ore {
         if store.is_some() || matches.get_flag("detach") {
             let output = outputs.claim(ui::output_path(&dir, input, "ore"))?;
             let bar = ui::progress_bar(size, "Rewriting", input);
@@ -275,6 +290,92 @@ fn convert(
         ui::wrote(&output),
         stats.ratio_percent()
     ))
+}
+
+/// What the ORE `input` records about itself, a line a fact.
+fn info(input: &Path) -> Result<String, String> {
+    use indicatif::HumanBytes;
+    let details = ore_rs::Reader::inspect(input)
+        .map_err(|e| e.to_string())?
+        .details();
+    let mut lines = vec![
+        input.display().to_string(),
+        format!("  Writer      {}", details.tool),
+        format!(
+            "  Holds       {} {}{}, {}",
+            details.platform,
+            details.media,
+            details
+                .file_name
+                .as_ref()
+                .map(|name| format!(" {name}"))
+                .unwrap_or_default(),
+            HumanBytes(details.size)
+        ),
+        format!(
+            "  Stored in   {} ({:.1}%), {} records",
+            HumanBytes(details.file_size),
+            details.file_size as f64 * 100.0 / details.size.max(1) as f64,
+            details.records
+        ),
+        format!(
+            "  Encoding    {} profile, {} level {}, {} groups, {} chunker",
+            details.profile,
+            details.codec,
+            details.level,
+            HumanBytes(details.group_size),
+            details.chunker
+        ),
+        format!(
+            "  Store       {}",
+            match &details.store {
+                Some(uuid) => format!("thin, chunks in store {uuid}"),
+                None => "standalone".into(),
+            }
+        ),
+        format!(
+            "  File index  {}",
+            if details.file_index { "yes" } else { "no" }
+        ),
+    ];
+    if let Some(policy) = &details.decrypt_policy {
+        lines.push(format!("  Encryption  {policy}"));
+    }
+    if let Some(ticket) = &details.ticket {
+        lines.push(format!("  Ticket      {ticket}"));
+    }
+    for area in &details.areas {
+        let mut line = format!(
+            "  Area        {} x{}, {}",
+            area.kind,
+            area.count,
+            HumanBytes(area.bytes)
+        );
+        if let Some(codec) = &area.codec {
+            line += &format!(", {codec}");
+        }
+        if let Some(key) = &area.keyreq {
+            line += &format!(", needs {key}");
+        }
+        lines.push(line);
+    }
+    for step in &details.ledger {
+        lines.push(format!(
+            "  Step        {}{}{}",
+            step.id,
+            step.bytes
+                .map(|bytes| format!(", {}", HumanBytes(bytes)))
+                .unwrap_or_default(),
+            if step.verified { ", verified" } else { "" }
+        ));
+    }
+    for hash in &details.identity {
+        lines.push(format!(
+            "  {:<11} {} ({})",
+            hash.algo, hash.value, hash.view
+        ));
+    }
+    Ok(lines.join("\n"))
 }
 
 /// The bytes of the files in the folder `dir`.

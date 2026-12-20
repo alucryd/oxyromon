@@ -4,7 +4,7 @@
 
 use super::actions::{ok_json, tool_error};
 use super::output::{
-    DependencyOut, GameDetailOut, GameOut, PagedGamesOut, RomOut, RomfileOut, SearchHitOut,
+    DependencyOut, GameDetailOut, GameOut, OreOut, PagedGamesOut, RomOut, RomfileOut, SearchHitOut,
     SettingOut, SettingsOut, StatusOut, SystemDetailOut, SystemOut, romfile_type_name,
 };
 use super::params::{
@@ -12,9 +12,11 @@ use super::params::{
     ParseGameNameParams, SearchGamesParams, SystemIdParams,
 };
 use super::{OxyromonMcp, internal};
+use crate::common::AsCommon;
 use crate::config::{get_rom_directory, get_tmp_directory};
 use crate::database::*;
 use crate::download_dats::find_redump_systems;
+use crate::mimetype::ORE_EXTENSION;
 use crate::model::{Game, Rom, Romfile, System};
 use itertools::Itertools;
 use rmcp::handler::server::wrapper::Parameters;
@@ -234,12 +236,10 @@ impl OxyromonMcp {
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut conn = self.pool.acquire().await.map_err(internal)?;
         let connection = &mut *conn;
-        let games: Vec<Game> = sqlx::query_as::<_, Game>("SELECT * FROM games WHERE id = ?")
-            .bind(params.game_id)
-            .fetch_all(&mut *connection)
+        let Some(game) = &find_game_by_id_opt(connection, params.game_id)
             .await
-            .map_err(internal)?;
-        let Some(game) = games.first() else {
+            .map_err(internal)?
+        else {
             return Ok(tool_error(format!(
                 "game {} not found; list_games has the ids",
                 params.game_id
@@ -277,6 +277,45 @@ impl OxyromonMcp {
             roms: rom_outs,
         };
         Ok(ok_json(&detail))
+    }
+
+    #[tool(
+        description = "What each ORE file of a game records about itself: the writer, what it holds, its codec, profile and group size, whether it is thin (its store) or standalone, whether it has a file index, how its areas are stored (decrypted kinds such as wiiu, ncch, ps3, vita-pfs), the writer's steps and the hashes it records, as `ores`, each with its path. `outdated` says what rebuilding it with today's keys and settings would change (convert_roms to ORE with recompress), empty when nothing. A game with no ORE file gives an empty list.",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_ore_details(
+        &self,
+        Parameters(params): Parameters<GameIdParams>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let mut conn = self.pool.acquire().await.map_err(internal)?;
+        let connection = &mut *conn;
+        let Some(game) = &find_game_by_id_opt(connection, params.game_id)
+            .await
+            .map_err(internal)?
+        else {
+            return Ok(tool_error(format!(
+                "game {} not found; list_games has the ids",
+                params.game_id
+            )));
+        };
+        let system = find_system_by_id_opt(connection, game.system_id)
+            .await
+            .ok_or_else(|| internal("game points at a missing system"))?;
+        let mut ores = Vec::new();
+        for romfile in find_romfiles_by_game_id(connection, game.id).await {
+            if !crate::wux::has_extension(std::path::Path::new(&romfile.path), ORE_EXTENSION) {
+                continue;
+            }
+            let path = romfile.as_common(connection).await.map_err(internal)?.path;
+            let details = crate::ore::ore_details(connection, &system, &path)
+                .await
+                .map_err(internal)?;
+            ores.push(OreOut {
+                path: romfile.path,
+                details,
+            });
+        }
+        Ok(ok_json(&json!({ "ores": ores })))
     }
 
     #[tool(

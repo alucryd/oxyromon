@@ -1,12 +1,16 @@
 //! ROM info modal: what the ROM is, what it weighs, the hashes its DAT
-//! declares, the ROM file it lives in and that file's format. Every
-//! field is already in the row it was opened from — this modal reads no
-//! server; it only says what the list leaves as a colour.
+//! declares, the ROM file it lives in and that file's format, all already
+//! in the row it was opened from. When that file is an ORE, it also asks the
+//! server what the ORE records about itself and what rebuilding it would
+//! change.
 
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 
-use crate::components::info::{InfoBytes, InfoRow, Mono, romfile_format};
-use crate::model::Rom;
+use crate::api::{fetch_ore_details, report_error};
+use crate::components::info::{InfoBytes, InfoPending, InfoRow, Mono, romfile_format};
+use crate::model::{OreDetails, Rom};
+use crate::state::AppState;
 use crate::ui::Modal;
 
 /// One hash, or nothing when the DAT does not declare it: some do not,
@@ -22,6 +26,187 @@ fn HashLine(label: &'static str, value: Option<String>) -> impl IntoView {
     })
 }
 
+/// A line of a list under a small heading: what it is on the left, its
+/// figure on the right.
+#[component]
+fn ListLine(children: Children, bytes: Option<i64>) -> impl IntoView {
+    view! {
+        <div class="wa-split wa-gap-m">
+            <small>{children()}</small>
+            {bytes.map(|bytes| view! { <small><InfoBytes value=bytes/></small> })}
+        </div>
+    }
+}
+
+/// What an ORE records about itself: first whether rebuilding it today
+/// would change it, then how it was written, how it stores what it holds,
+/// what its writer did and the hashes it records.
+fn ore_facts(details: OreDetails) -> impl IntoView {
+    let OreDetails {
+        tool,
+        media,
+        platform,
+        file_name,
+        profile,
+        codec,
+        level,
+        group_size,
+        chunker,
+        size,
+        file_size,
+        records,
+        store,
+        file_index,
+        decrypt_policy,
+        ticket,
+        areas,
+        ledger,
+        identity,
+        outdated,
+    } = details;
+    let heading = |text: &'static str| {
+        view! { <small class="wa-font-weight-semibold">{text}</small> }
+    };
+    view! {
+        <div class="wa-stack wa-gap-m">
+            {if outdated.is_empty() {
+                view! {
+                    <div class="wa-flank wa-gap-s wa-align-items-center">
+                        <wa-icon name="circle-check"></wa-icon>
+                        <small>"As it would be written today"</small>
+                    </div>
+                }
+                    .into_any()
+            } else {
+                view! {
+                    <wa-callout variant="warning" size="small">
+                        <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+                        <strong>"Rebuilding it today would change it"</strong>
+                        <ul style="margin: 0;">
+                            {outdated.into_iter().map(|reason| view! { <li>{reason}</li> }).collect_view()}
+                        </ul>
+                    </wa-callout>
+                }
+                    .into_any()
+            }}
+
+            <div class="wa-stack wa-gap-xs">
+                <InfoRow label="Writer"><Mono>{tool}</Mono></InfoRow>
+                <InfoRow label="Holds">
+                    {format!("{platform} {media}")}
+                    {file_name.map(|name| view! { " " <Mono>{name}</Mono> })}
+                </InfoRow>
+                <InfoRow label="Size"><InfoBytes value=size/></InfoRow>
+                <InfoRow label="Stored">
+                    <InfoBytes value=file_size/>
+                    {format!(", {records} records")}
+                </InfoRow>
+                <InfoRow label="Encoding">
+                    {format!("{profile} profile, {codec} level {level}, ")}
+                    <InfoBytes value=group_size/>
+                    {format!(" groups, {chunker}")}
+                </InfoRow>
+                <InfoRow label="Store">
+                    {match store {
+                        Some(uuid) => view! { "Thin, in " <Mono>{uuid}</Mono> }.into_any(),
+                        None => "Standalone".into_any(),
+                    }}
+                </InfoRow>
+                <InfoRow label="File Index">{if file_index { "Yes" } else { "No" }}</InfoRow>
+                {decrypt_policy
+                    .map(|policy| view! { <InfoRow label="Encryption">{policy}</InfoRow> })}
+                {ticket.map(|ticket| view! { <InfoRow label="Ticket"><Mono>{ticket}</Mono></InfoRow> })}
+            </div>
+
+            <div class="wa-stack wa-gap-3xs">
+                {heading("Areas")}
+                {areas
+                    .into_iter()
+                    .map(|area| {
+                        let mut text = format!("{} \u{d7}{}", area.kind, area.count);
+                        if let Some(codec) = area.codec {
+                            text += &format!(", {codec}");
+                        }
+                        if let Some(key) = area.keyreq {
+                            text += &format!(", needs {key}");
+                        }
+                        view! { <ListLine bytes=Some(area.bytes)><Mono>{text}</Mono></ListLine> }
+                    })
+                    .collect_view()}
+            </div>
+
+            <div class="wa-stack wa-gap-3xs">
+                {heading("Writer Steps")}
+                {ledger
+                    .into_iter()
+                    .map(|step| {
+                        let verified = if step.verified { ", verified" } else { "" };
+                        view! {
+                            <ListLine bytes=step.bytes>
+                                <Mono>{step.id}</Mono>
+                                {verified}
+                            </ListLine>
+                        }
+                    })
+                    .collect_view()}
+            </div>
+
+            <div class="wa-stack wa-gap-3xs">
+                {heading("Recorded Hashes")}
+                {identity
+                    .into_iter()
+                    .map(|hash| {
+                        view! {
+                            <div class="wa-stack wa-gap-0">
+                                <small style="color: var(--wa-color-text-quiet);">
+                                    {format!("{} of {}", hash.algo, hash.view)}
+                                </small>
+                                // a BLAKE3 is wider than the dialog
+                                <code style="font-size: var(--wa-font-size-xs); overflow-wrap: anywhere;">
+                                    {hash.value}
+                                </code>
+                            </div>
+                        }
+                    })
+                    .collect_view()}
+            </div>
+        </div>
+    }
+}
+
+/// The ORE a ROM lives in, asked when the modal shows that ROM: each
+/// opening shows it anew, so its answer is never another ROM's.
+#[component]
+fn OreSection(rom_id: i64) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let details = RwSignal::new(Option::<OreDetails>::None);
+    let failed = RwSignal::new(false);
+    spawn_local(async move {
+        match fetch_ore_details(rom_id).await {
+            // gone with the ROM it was asked for: a reopen asks again
+            Ok(Some(fetched)) => _ = details.try_set(Some(fetched)),
+            Ok(None) => _ = failed.try_set(true),
+            Err(e) => {
+                _ = failed.try_set(true);
+                report_error(state.notifier, "Loading ORE information", &e);
+            }
+        }
+    });
+    view! {
+        <wa-divider></wa-divider>
+        <div class="wa-stack wa-gap-xs">
+            <div class="wa-flank wa-gap-s wa-align-items-center">
+                <wa-icon name="database"></wa-icon>
+                <span class="wa-font-weight-semibold">"ORE"</span>
+            </div>
+            {move || match details.get() {
+                Some(details) => ore_facts(details).into_any(),
+                None => view! { <InfoPending failed=failed/> }.into_any(),
+            }}
+        </div>
+    }
+}
+
 /// The modal itself, driven by `open` and `target`.
 #[component]
 pub fn RomInfoModal(open: RwSignal<bool>, target: RwSignal<Option<Rom>>) -> impl IntoView {
@@ -32,7 +217,8 @@ pub fn RomInfoModal(open: RwSignal<bool>, target: RwSignal<Option<Rom>>) -> impl
                 target
                     .with(|rom| rom.as_ref().map(|rom| rom.name.clone()).unwrap_or_default())
             })
-            size="sm"
+            // wide enough for an ORE's store and hashes
+            size="md"
         >
             {move || {
                 target.get().map(|rom| {
@@ -40,6 +226,11 @@ pub fn RomInfoModal(open: RwSignal<bool>, target: RwSignal<Option<Rom>>) -> impl
                     let crc = rom.crc.clone();
                     let md5 = rom.md5.clone();
                     let sha1 = rom.sha1.clone();
+                    let is_ore = rom
+                        .romfile
+                        .as_ref()
+                        .is_some_and(|romfile| romfile.path.ends_with(".ore"));
+                    let rom_id = rom.id;
                     view! {
                         <div class="wa-stack wa-gap-l">
                             <div class="wa-stack wa-gap-xs">
@@ -90,6 +281,7 @@ pub fn RomInfoModal(open: RwSignal<bool>, target: RwSignal<Option<Rom>>) -> impl
                                         })}
                                 </div>
                             </Show>
+                            {is_ore.then(|| view! { <OreSection rom_id=rom_id/> })}
                         </div>
                     }
                 })

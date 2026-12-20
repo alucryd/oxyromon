@@ -125,3 +125,34 @@ fn store_checked_after_the_inputs_written_to_it() {
     check(dir.path(), &roms);
     assert!(!ore_rs::set_parity(&store, 2).unwrap());
 }
+
+#[test]
+fn info_prints_what_an_ore_records_and_fails_on_anything_else() {
+    let vector = Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/vectors/files.ore");
+    let dir = TempDir::new().unwrap();
+    let store = dir.path().join(".ore-store");
+    let output = Command::new(env!("CARGO_BIN_EXE_orers"))
+        .arg("--info")
+        .arg("--store")
+        .arg(&store)
+        .arg(&vector)
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    let printed = String::from_utf8_lossy(&output.stdout).into_owned()
+        + &String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{printed}");
+    for line in [
+        "Holds       nds cartridge Vector.nds, 128.00 KiB",
+        "Store       standalone",
+        "File index  yes",
+        "crc-32      249e4c74 (logical)",
+        "Cargo.toml: not an ORE",
+        &format!("{}: not an ORE", dir.path().display()),
+    ] {
+        assert!(printed.contains(line), "{line} not in {printed}");
+    }
+    // a question: no store is made, nor a folder checked as one
+    assert!(!store.exists());
+}

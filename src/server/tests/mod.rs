@@ -52,6 +52,7 @@ mod test_info_fields;
 mod test_library_stats;
 mod test_library_stats_shared_store;
 mod test_mutations;
+mod test_ore_details;
 mod test_queries;
 mod test_safe_filename;
 mod test_server;
