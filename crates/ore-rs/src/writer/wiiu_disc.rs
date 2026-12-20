@@ -24,7 +24,7 @@ use crate::wiiu_crypt::{BLOCK as WIIU_BLOCK, Layers};
 const _: () = assert!(SECTOR == WIIU_SECTOR);
 
 /// How much of a region is read at a time, before its layers' blocks.
-const REGION_WINDOW: u64 = 4 << 20;
+pub(super) const REGION_WINDOW: u64 = 4 << 20;
 
 impl From<WiiuError> for Error {
     fn from(error: WiiuError) -> Self {

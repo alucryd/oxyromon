@@ -57,6 +57,9 @@ pub struct Options {
     /// decrypted, the keys that encrypt them back carried; without them,
     /// or without its ticket, its contents are stored as they are.
     pub ctr_keys: Option<std::sync::Arc<CtrKeys>>,
+    /// Original CDN filename to restored DAT filename for a 3DS title.
+    /// Content IDs for decryption always come from the original names.
+    pub ctr_names: Option<std::collections::HashMap<String, String>>,
     /// The cartridge the input is the ROM of, one of [`CARTRIDGE_PLATFORMS`],
     /// or the floppy it is the image of, one of [`FLOPPY_PLATFORMS`],
     /// when the caller knows it, as a ROM manager does from its DAT: the ROM

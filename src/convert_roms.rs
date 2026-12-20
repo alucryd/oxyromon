@@ -2999,6 +2999,7 @@ async fn to_ore(
                 connection,
                 progress_bar,
                 &folder,
+                None,
                 archive.path.parent().unwrap(),
                 compression_algorithm,
                 profile,
@@ -3441,6 +3442,7 @@ async fn to_ore(
         let ore_romfile = wiiu_to_ore(
             progress_bar,
             &wux,
+            None,
             source.path.parent().unwrap(),
             compression_algorithm,
             profile,
@@ -3509,25 +3511,44 @@ async fn to_ore(
         };
         // Its title as the CDN delivers it, named after the CIA, which the
         // ORE is then too
+        let mut ctr_names = HashMap::new();
         let staged = match &cia {
             Some(path) => {
                 let tmp_directory = create_tmp_directory(connection).await?;
                 let folder = tmp_directory.path().join(path.file_stem().unwrap());
                 tokio::fs::create_dir(&folder).await?;
-                super::cia::extract_cdn_folder(progress_bar, path, &folder).await?;
-                // Each file under the name of the ROM it is, which a DAT may
-                // give otherwise than the CDN does; the ticket, no ROM, aside
-                for entry in std::fs::read_dir(&folder)? {
-                    let file = entry?.path();
-                    let (crc, size) = CommonRomfile::from_path(&file)?
-                        .get_hash_and_size(connection, progress_bar, 1, 1, &HashAlgorithm::Crc)
-                        .await?;
-                    if let Some(rom) = roms
-                        .iter()
-                        .find(|rom| rom.size as u64 == size && rom.crc.as_deref() == Some(&crc))
-                    {
-                        tokio::fs::rename(&file, folder.join(&rom.name)).await?;
+                let files = super::cia::extract_title(progress_bar, path, &folder, true).await?;
+                // Keep the content IDs on disk for the TMD lookup. DAT names
+                // can even be a permutation of those IDs.
+                let mut unmatched: Vec<_> = roms.iter().collect();
+                let need_md5 = roms.iter().any(|rom| rom.md5.is_some());
+                let need_sha1 = roms.iter().any(|rom| rom.sha1.is_some());
+                for file in files {
+                    let hashes =
+                        hash_file_multi(&file, progress_bar, true, need_md5, need_sha1).await?;
+                    if let Some(index) = unmatched.iter().position(|rom| {
+                        archive::rom_matches_hashes(
+                            rom,
+                            hashes.size,
+                            hashes.crc.as_deref().unwrap_or_default(),
+                            hashes.md5.as_deref(),
+                            hashes.sha1.as_deref(),
+                        )
+                    }) {
+                        let rom = unmatched.swap_remove(index);
+                        let name = file
+                            .file_name()
+                            .context("Missing CIA filename")?
+                            .to_string_lossy();
+                        ctr_names.insert(name.into_owned(), rom.name.clone());
                     }
+                }
+                if let Some(rom) = unmatched.first() {
+                    bail!(
+                        "No matching file for \"{}\" in CIA {}",
+                        rom.name,
+                        path.display()
+                    );
                 }
                 Some((tmp_directory, folder))
             }
@@ -3555,6 +3576,7 @@ async fn to_ore(
             connection,
             progress_bar,
             &folder,
+            cia.is_some().then_some(ctr_names),
             &destination,
             compression_algorithm,
             profile,
@@ -3722,6 +3744,7 @@ async fn to_ore(
                     &mut transaction,
                     progress_bar,
                     &folder,
+                    None,
                     tmp_directory.path(),
                     compression_algorithm,
                     profile,
@@ -3966,6 +3989,7 @@ async fn title_to_ore(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     folder: &Path,
+    ctr_names: Option<HashMap<String, String>>,
     destination_directory: &Path,
     compression_algorithm: &OreCompressionAlgorithm,
     profile: &OreProfile,
@@ -3989,6 +4013,7 @@ async fn title_to_ore(
     let result = wiiu_to_ore(
         progress_bar,
         folder,
+        ctr_names,
         destination_directory,
         compression_algorithm,
         profile,

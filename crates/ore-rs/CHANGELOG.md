@@ -2,6 +2,7 @@
 
 ## Changes
 
+- `Options::ctr_names` lets callers choose restored 3DS filenames while keeping CDN content IDs for decryption. The writer checks NCCH hashes in 4 MiB windows and counts the ticket in progress and `Stats::input_size` (#540)
 - A 3DS card's level 2 hashes are checked against level 3 as the card is encoded, where a pass before the encode read level 3 first: a card is read once, about 0.9 GiB less on a 1 GiB card, and a level 2 that fails is stored as `raw`, as before (#507)
 - Switch OREs can rebuild verified PFS0 and RomFS hash tables on read. Files using this feature require a reader that supports `sha256-ctr` (#520)
 - Hash tables stay regenerated one level deep. The levels above were 0.0023% of the hashed data on real 3DS cards and XCIs, and regenerating them would make a cold read hash up to a whole Switch section. SPEC.md §8.13 records the limit (#524)

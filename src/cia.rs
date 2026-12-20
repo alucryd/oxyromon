@@ -67,10 +67,27 @@ pub async fn extract_files_from_cia<P: AsRef<Path>, Q: AsRef<Path>>(
     archive_path: &P,
     directory: &Q,
 ) -> Result<Vec<PathBuf>> {
+    extract_title(
+        progress_bar,
+        archive_path.as_ref(),
+        directory.as_ref(),
+        false,
+    )
+    .await
+}
+
+/// Extract the contents and the certified TMD. For CDN staging also keep
+/// the ticket and name each content by its TMD ID.
+pub async fn extract_title(
+    progress_bar: &ProgressBar,
+    archive_path: &Path,
+    directory: &Path,
+    cdn: bool,
+) -> Result<Vec<PathBuf>> {
     start_action(progress_bar, Some("Extracting files"));
 
-    let input = archive_path.as_ref().to_path_buf();
-    let output = directory.as_ref().to_path_buf();
+    let input = archive_path.to_path_buf();
+    let output = directory.to_path_buf();
     // the TMD as the DAT records it: the metadata plus the TMD and CA
     // certificates, appended in that order
     let certs_path = output.join("certs");
@@ -81,26 +98,23 @@ pub async fn extract_files_from_cia<P: AsRef<Path>, Q: AsRef<Path>>(
             &input,
             &output,
             &cia_rs::UnpackOptions {
-                ticket: false,
+                ticket: cdn,
                 footer: false,
             },
             progress,
         )
     })
     .await
-    .with_context(|| format!("Failed to extract CIA: {}", archive_path.as_ref().display()))?;
+    .with_context(|| format!("Failed to extract CIA: {}", archive_path.display()))?;
 
-    let mut certs = File::open(&certs_path).await.with_context(|| {
-        format!(
-            "CIA has no certificate chain: {}",
-            archive_path.as_ref().display()
-        )
-    })?;
+    let mut certs = File::open(&certs_path)
+        .await
+        .with_context(|| format!("CIA has no certificate chain: {}", archive_path.display()))?;
     let certs_length = certs.metadata().await?.len();
     if certs_length < TMD_CERT_OFFSET + TMD_CERT_SIZE as u64 {
         bail!(
             "Certificate chain too small in CIA: {}",
-            archive_path.as_ref().display()
+            archive_path.display()
         );
     }
 
@@ -117,44 +131,27 @@ pub async fn extract_files_from_cia<P: AsRef<Path>, Q: AsRef<Path>>(
     // tokio writes in the background: wait for it before the TMD is hashed
     tmd.flush().await?;
 
-    let mut extracted_paths: Vec<PathBuf> = written
-        .iter()
-        .filter(|file| matches!(file.part, cia_rs::Part::Content(_)))
-        .map(|file| file.path.clone())
-        .collect();
+    let mut extracted_paths = Vec::new();
+    for file in written {
+        match file.part {
+            cia_rs::Part::Content(content) if cdn => {
+                let path = directory.join(format!("{:08x}", content.id));
+                if tokio::fs::try_exists(&path).await? {
+                    bail!("Duplicate CIA content ID {:08x}", content.id);
+                }
+                tokio::fs::rename(file.path, &path).await?;
+                extracted_paths.push(path);
+            }
+            cia_rs::Part::Content(_) => extracted_paths.push(file.path),
+            cia_rs::Part::Ticket => tokio::fs::rename(file.path, directory.join("cetk")).await?,
+            _ => {}
+        }
+    }
+    if cdn {
+        drop(certs);
+        tokio::fs::remove_file(certs_path).await?;
+    }
     extracted_paths.push(tmd_path);
-
     stop_action(progress_bar);
-
     Ok(extracted_paths)
-}
-
-/// The title a CIA holds, as its CDN delivers it, into `directory`: each
-/// content and the TMD under the names its DAT gives them, and the ticket,
-/// which no DAT lists, as `cetk`, the title key ORE decrypts it with.
-pub async fn extract_cdn_folder<P: AsRef<Path>, Q: AsRef<Path>>(
-    progress_bar: &ProgressBar,
-    cia_path: &P,
-    directory: &Q,
-) -> Result<()> {
-    let directory = directory.as_ref();
-    let names = parse_cia(progress_bar, cia_path).await?;
-    let paths = extract_files_from_cia(progress_bar, cia_path, &directory).await?;
-    for (name, path) in names.iter().zip(&paths) {
-        tokio::fs::rename(path, directory.join(&name.path)).await?;
-    }
-    tokio::fs::remove_file(directory.join("certs")).await?;
-
-    let path = cia_path.as_ref().to_path_buf();
-    let cia = tokio::task::spawn_blocking(move || cia_rs::Cia::parse(&path, &mut |_| {}))
-        .await?
-        .with_context(|| format!("Failed to parse CIA: {}", cia_path.as_ref().display()))?;
-    if let Some((offset, size)) = cia.section(cia_rs::Section::Ticket) {
-        let mut ticket = vec![0; size as usize];
-        let mut file = File::open(cia_path.as_ref()).await?;
-        file.seek(SeekFrom::Start(offset)).await?;
-        file.read_exact(&mut ticket).await?;
-        tokio::fs::write(directory.join("cetk"), ticket).await?;
-    }
-    Ok(())
 }

@@ -397,6 +397,7 @@ fn options(matches: &ArgMatches, input: &Path) -> Options {
         switch_keys: None,
         vita_keys: None,
         ctr_keys: None,
+        ctr_names: None,
     }
 }
 

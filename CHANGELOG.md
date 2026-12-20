@@ -68,6 +68,7 @@
 
 ## Fixes
 
+- CIA conversion preserves each content's ID for decryption even when the DAT swaps filenames. ORE conversion now counts the ticket in progress and checks large NCCH hash ranges in bounded chunks (#540)
 - Opening a PS Vita card bounds the memory used to read its exFAT directories and file table (#512)
 - Fixed `sort-roms` refusing to move a patched ROM: it moved each patch under its ROM's extension, onto the ROM's own path, rather than its own
 - Fixed `create-dats` listing two games of one name, of which importing kept only one: a game whose name an earlier one took, from another file of the same stem or a title read from a Switch file or a NUP, is named after its file name, extension included, numbered if need be

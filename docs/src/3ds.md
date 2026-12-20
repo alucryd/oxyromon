@@ -21,6 +21,7 @@ A CIA is matched against them by the files it holds.
 
 A title converts to an [ORE](ore.md), from its CDN folder or a CIA.
 A CIA is unpacked into its CDN folder first, its ticket kept beside the contents as `cetk`, and [`ORIGINAL`](commands/convert-roms.md) gives back the CDN folder, not the CIA.
+If the DAT names a content differently, oxyromon uses its original ID for decryption and restores the file under its DAT name.
 With your [keys](#keys) imported, each content is stored decrypted: its title key unwrapped from the ticket, then each NCCH's ExHeader, ExeFS and RomFS decrypted under its own key, every hash checked first.
 A test library's contents took 48% of their size decrypted, against 100% encrypted, and an ORE 58-81% of its title. In a [store](ore.md#stores), an update cost 0-4% of the one before.
 A content that does not check out, or that uses a seed or a fixed key, keeps that layer encrypted, and without keys a title is kept as it is.

@@ -13,7 +13,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use super::wiiu_disc::{Disc, layer};
+use super::wiiu_disc::{Disc, REGION_WINDOW, layer};
 use super::*;
 use crate::crypto::cbc_decrypt;
 use crate::format::{Layer, LayerMode, MEDIA_CDN_TITLE, Piece, Sidecar, Wiiu};
@@ -167,11 +167,10 @@ fn piece(start: u64, end: u64, key: &Key, base: u64, counter: u128) -> Piece {
 fn plain(
     read: &dyn Fn(u64, &mut [u8]) -> Result<()>,
     size: u64,
-    ncch: &Wiiu,
+    layers: &Layers,
     at: u64,
     len: u64,
 ) -> Result<Vec<u8>> {
-    let layers = Layers::ncch(ncch, size)?;
     let span = layers.span(size, at, at + len);
     let mut buf = vec![0; (span.hi - span.lo) as usize];
     read(span.lo, &mut buf)?;
@@ -182,6 +181,25 @@ fn plain(
     layers.decrypt(&span, &before, &mut buf);
     let from = (at - span.lo) as usize;
     Ok(buf[from..from + len as usize].to_vec())
+}
+
+/// A superblock can span the whole region. Bound each plaintext read
+/// independently of the hash length in the header.
+fn hash_region(
+    read: &dyn Fn(u64, &mut [u8]) -> Result<()>,
+    size: u64,
+    layers: &Layers,
+    mut at: u64,
+    len: u64,
+) -> Result<[u8; 32]> {
+    let end = at + len;
+    let mut hash = Sha256::new();
+    while at < end {
+        let n = (end - at).min(REGION_WINDOW);
+        hash.update(plain(read, size, layers, at, n)?);
+        at += n;
+    }
+    Ok(hash.finalize().into())
 }
 
 /// The CTR pieces of the NCCH a content holds, `read` reading the content's
@@ -201,7 +219,7 @@ fn ncch_pieces(
     if size < 0x200 {
         return Ok(None);
     }
-    let header = plain(read, size, &ncch, 0, 0x200)?;
+    let header = plain(read, size, &Layers::ncch(&ncch, size)?, 0, 0x200)?;
     let u32_at = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap()) as u64;
     let flags = &header[0x188..0x190];
     let version = u16::from_le_bytes([header[0x112], header[0x113]]);
@@ -237,6 +255,9 @@ fn ncch_pieces(
     };
     let (exefs, exefs_len, exefs_hashed) = region(0x1A0);
     let (romfs, romfs_len, romfs_hashed) = region(0x1B0);
+    if exefs_hashed > exefs_len || romfs_hashed > romfs_len {
+        return Ok(None);
+    }
     let mut pieces = Vec::new();
     if u32_at(0x180) != 0 {
         pieces.push(piece(0x200, 0xA00, &primary, 0x200, counter(partition, 1)));
@@ -255,7 +276,7 @@ fn ncch_pieces(
             exefs,
             counter(partition, 2),
         )];
-        let table = plain(read, size, &ncch, exefs, 0x200)?;
+        let table = plain(read, size, &Layers::ncch(&ncch, size)?, exefs, 0x200)?;
         let mut files: Vec<(u64, u64)> = (0..10)
             .filter_map(|i| {
                 let entry = &table[i * 16..(i + 1) * 16];
@@ -299,9 +320,9 @@ fn ncch_pieces(
         ));
     }
     ncch.pieces = pieces;
-    if Layers::ncch(&ncch, size).is_err() {
+    let Ok(layers) = Layers::ncch(&ncch, size) else {
         return Ok(None);
-    }
+    };
     // The NCCH's hashes: its ExHeader's, and its ExeFS's and RomFS's
     // superblocks', which only the right keys give back
     let mut checks = Vec::new();
@@ -318,7 +339,7 @@ fn ncch_pieces(
         if len == 0 || at + len > size {
             return Ok(None);
         }
-        let digest = Sha256::digest(plain(read, size, &ncch, at, len)?);
+        let digest = hash_region(read, size, &layers, at, len)?;
         if digest.as_slice() != &header[hash..hash + 32] {
             return Ok(None);
         }
@@ -350,11 +371,25 @@ pub(super) fn encode_title(
     };
     // Its files, the ticket aside, in name order
     let mut names = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    if let Some(ticket) = &ticket {
+        seen.insert(ticket.name.to_lowercase());
+    }
     for entry in std::fs::read_dir(input)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if entry.file_type()?.is_file() && ticket.as_ref().is_none_or(|t| t.name != name) {
-            names.push(name);
+            let restored = options
+                .ctr_names
+                .as_ref()
+                .and_then(|names| names.get(&name))
+                .unwrap_or(&name);
+            if !crate::file_index::component(restored) || !seen.insert(restored.to_lowercase()) {
+                return Err(Error::Unsupported(format!(
+                    "invalid or duplicate title filename: {restored}"
+                )));
+            }
+            names.push((restored.clone(), name));
         }
     }
     names.sort();
@@ -367,7 +402,7 @@ pub(super) fn encode_title(
     };
     let mut files = Vec::with_capacity(names.len());
     let mut size = 0;
-    for name in &names {
+    for (_, name) in &names {
         let file = File::open(input.join(name))?;
         let len = file.metadata()?.len();
         if len == 0 {
@@ -399,17 +434,20 @@ pub(super) fn encode_title(
                 )));
             }
             keys.title_key(title_id, index, &encrypted).filter(|key| {
-                names.iter().zip(&files).any(|(name, (start, len, _))| {
-                    let Some(c) = content(name).filter(|c| c.flags & 1 != 0 && *len >= 0x110)
-                    else {
-                        return false;
-                    };
-                    let mut header = [0; 0x110];
-                    read(*start, &mut header).is_ok() && {
-                        cbc_decrypt(key, &block_iv(c.index, 0), &mut header);
-                        &header[0x100..0x104] == b"NCCH"
-                    }
-                })
+                names
+                    .iter()
+                    .zip(&files)
+                    .any(|((_, name), (start, len, _))| {
+                        let Some(c) = content(name).filter(|c| c.flags & 1 != 0 && *len >= 0x110)
+                        else {
+                            return false;
+                        };
+                        let mut header = [0; 0x110];
+                        read(*start, &mut header).is_ok() && {
+                            cbc_decrypt(key, &block_iv(c.index, 0), &mut header);
+                            &header[0x100..0x104] == b"NCCH"
+                        }
+                    })
             })
         }
         _ => None,
@@ -428,10 +466,10 @@ pub(super) fn encode_title(
         repeated: 0,
     };
     let mut identity = Vec::new();
-    for (name, (start, len, _)) in names.iter().zip(&files) {
+    for ((name, source), (start, len, _)) in names.iter().zip(&files) {
         let (start, len) = (*start, *len);
         let first = disc.areas.len();
-        match (content(name), &title_key, &options.ctr_keys) {
+        match (content(source), &title_key, &options.ctr_keys) {
             // An encrypted content, its whole file
             (Some(content), Some(key), Some(keys))
                 if content.flags & 1 != 0 && len == content.size.next_multiple_of(16) =>
@@ -461,7 +499,11 @@ pub(super) fn encode_title(
         } = std::mem::take(&mut disc.file);
         identity.extend(file_identity(name, crc32, md5, sha1));
     }
+    let mut input_size = size;
     if let Some(ticket) = &ticket {
+        let ticket_size = ticket.bytes.len() as u64;
+        input_size += ticket_size;
+        (disc.progress)(ticket_size);
         let mut hashes = Hashes::default();
         hashes.update(&ticket.bytes);
         let Hashes {
@@ -506,7 +548,7 @@ pub(super) fn encode_title(
         provenance: placeholder_provenance(options.codec),
     };
     Ok(Stats {
-        input_size: size,
+        input_size,
         output_size: encoder.finish(meta, options, logical_hash)?,
     })
 }
@@ -514,6 +556,28 @@ pub(super) fn encode_title(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_hash_ranges_are_read_in_windows() {
+        let size = 2 * REGION_WINDOW + 0x400;
+        let layers = Layers::ncch(
+            &Wiiu {
+                outer: None,
+                pieces: vec![],
+            },
+            size,
+        )
+        .unwrap();
+        let data: Vec<_> = (0..size).map(|i| (i % 251) as u8).collect();
+        let read = |at: u64, buf: &mut [u8]| {
+            assert!(buf.len() <= REGION_WINDOW as usize);
+            let start = at as usize;
+            buf.copy_from_slice(&data[start..start + buf.len()]);
+            Ok(())
+        };
+        let digest = hash_region(&read, size, &layers, 0x200, size - 0x200).unwrap();
+        assert_eq!(digest.as_slice(), Sha256::digest(&data[0x200..]).as_slice());
+    }
 
     /// The scrambler and a ticket's title key against values from a
     /// separate implementation, under the test keys, which a real title

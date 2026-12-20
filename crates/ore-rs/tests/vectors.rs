@@ -1055,6 +1055,7 @@ mod write {
             switch_keys: None,
             vita_keys: None,
             ctr_keys: None,
+            ctr_names: None,
         };
         v.compress(&input, "rom-lzma2.ore", &nes, &[]);
         v.ok(

@@ -500,6 +500,7 @@ impl ToOre for IsoRomfile {
             size,
             None,
             None,
+            None,
             Vec::new(),
         )
         .await
@@ -526,6 +527,7 @@ impl IsoRomfile {
             compression_algorithm,
             profile,
             size,
+            None,
             None,
             sink,
             disc_keys,
@@ -556,6 +558,7 @@ impl CommonRomfile {
             profile,
             size,
             platform,
+            None,
             sink,
             Vec::new(),
         )
@@ -587,6 +590,7 @@ pub async fn rom_set_to_ore(
         profile,
         size,
         Some(platform),
+        None,
         sink,
         Vec::new(),
     )
@@ -712,6 +716,7 @@ async fn compress(
     profile: &OreProfile,
     size: u64,
     platform: Option<&'static str>,
+    ctr_names: Option<HashMap<String, String>>,
     sink: Option<&mut StoreSink>,
     disc_keys: Vec<ore_rs::Key>,
 ) -> Result<OreRomfile> {
@@ -782,6 +787,7 @@ async fn compress(
             ),
             false => None,
         },
+        ctr_names,
         ctr_keys: match ore_rs::is_ctr_title_folder(source) {
             true => load_keys(
                 progress_bar,
@@ -853,6 +859,7 @@ async fn compress(
 pub async fn wiiu_to_ore(
     progress_bar: &ProgressBar,
     source: &Path,
+    ctr_names: Option<HashMap<String, String>>,
     destination_directory: &Path,
     compression_algorithm: &OreCompressionAlgorithm,
     profile: &OreProfile,
@@ -875,6 +882,7 @@ pub async fn wiiu_to_ore(
         profile,
         size,
         None,
+        ctr_names,
         sink,
         Vec::new(),
     )
@@ -907,6 +915,7 @@ pub async fn psn_to_ore(
         profile,
         size,
         None,
+        None,
         sink,
         Vec::new(),
     )
@@ -934,6 +943,7 @@ impl ToOre for CueBinRomfile {
             compression_algorithm,
             profile,
             size,
+            None,
             None,
             None,
             Vec::new(),

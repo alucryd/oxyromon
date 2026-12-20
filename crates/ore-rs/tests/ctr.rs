@@ -154,6 +154,65 @@ fn an_eshop_title_is_stored_decrypted_and_comes_back_as_its_folder() {
 }
 
 #[test]
+fn dat_names_preserve_content_ids_and_the_ticket_counts_only_towards_input() {
+    let dir = TempDir::new().unwrap();
+    let (cdn, _, encrypted) = eshop(dir.path(), None, "Title");
+    let original = folder(&cdn);
+    let total: u64 = original.iter().map(|(_, bytes)| bytes.len() as u64).sum();
+    let ticket = cdn.join("cetk").metadata().unwrap().len();
+    for (first, second) in [("00000001", "00000000"), ("game.bin", "manual.bin")] {
+        let options = Options {
+            ctr_keys: Some(std::sync::Arc::new(
+                CtrKeys::parse(ctr_title::KEYS).unwrap(),
+            )),
+            ctr_names: Some(
+                [
+                    ("00000000".into(), first.into()),
+                    ("00000001".into(), second.into()),
+                ]
+                .into(),
+            ),
+            ..Options::default()
+        };
+        let ore = dir.path().join(format!("{first}.ore"));
+        let mut progress = 0;
+        let stats = ore_rs::compress(&cdn, &ore, &options, &[], &mut |n| progress += n).unwrap();
+        assert_eq!(progress, total);
+        assert_eq!(stats.input_size, total);
+        assert_eq!(Reader::open(&ore).unwrap().size(), total - ticket);
+        assert!(stats.output_size * 3 < encrypted);
+        let back = dir.path().join(first);
+        ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
+        let mut expected = original.clone();
+        for (name, _) in &mut expected {
+            if let Some(restored) = options.ctr_names.as_ref().unwrap().get(name) {
+                *name = restored.clone();
+            }
+        }
+        expected.sort();
+        assert!(folder(&back) == expected);
+    }
+    assert!(folder(&cdn) == original);
+}
+
+#[test]
+fn conflicting_dat_names_cannot_replace_contents_or_the_ticket() {
+    let dir = TempDir::new().unwrap();
+    let cdn = dir.path().join("Title");
+    std::fs::create_dir(&cdn).unwrap();
+    ctr_title::title(&cdn);
+    let ore = dir.path().join("Title.ore");
+    for name in ["00000001", "cetk", "../outside"] {
+        let options = Options {
+            ctr_names: Some([("00000000".into(), name.into())].into()),
+            ..Options::default()
+        };
+        assert!(ore_rs::compress(&cdn, &ore, &options, &[], &mut |_| {}).is_err());
+        assert!(!ore.exists());
+    }
+}
+
+#[test]
 fn an_eshop_title_whose_ncch_keys_are_wrong_keeps_that_layer() {
     let dir = TempDir::new().unwrap();
     let (_, _, right) = eshop(dir.path(), Some(ctr_title::KEYS), "Right");
@@ -174,11 +233,16 @@ fn an_eshop_title_whose_ncch_keys_are_wrong_keeps_that_layer() {
 fn an_eshop_title_whose_ncch_is_unsupported_or_malformed_keeps_that_layer() {
     let dir = TempDir::new().unwrap();
     let (_, _, right) = eshop(dir.path(), Some(ctr_title::KEYS), "Right");
-    let edits: [(&str, Edit); 5] = [
+    let edits: [(&str, Edit); 7] = [
         ("Seed", |header| header[0x18F] |= 0x20),
         ("Fixed", |header| header[0x18F] |= 0x01),
         ("Version 1", |header| header[0x112] = 1),
         ("Keyslot", |header| header[0x18B] = 0x7F),
+        // A hash range must fit its own region, even inside the content.
+        ("ExeFS hash", |header| {
+            header[0x1A8..0x1AC].copy_from_slice(&0x40u32.to_le_bytes())
+        }),
+        ("RomFS hash", |header| header[0x1B4..0x1B8].fill(0)),
         // its ExeFS past the content's end
         ("ExeFS", |header| {
             header[0x1A0..0x1A4].copy_from_slice(&0x00FF_FFFFu32.to_le_bytes())
