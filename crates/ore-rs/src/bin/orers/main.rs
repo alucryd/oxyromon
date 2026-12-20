@@ -117,7 +117,7 @@ fn cli() -> Command {
         .arg(
             Arg::new("3ds-keys")
                 .long("3ds-keys")
-                .help("3DS keys, as Azahar's aes_keys.txt, to store card partitions and eShop contents decrypted")
+                .help("3DS keys, as Azahar's aes_keys.txt with any seed_<title ID> lines, to store card partitions and eShop contents decrypted")
                 .value_parser(value_parser!(PathBuf)),
         )
 }

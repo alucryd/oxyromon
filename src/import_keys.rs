@@ -10,7 +10,8 @@
 //! - The 3DS's, from Azahar's `aes_keys.txt`, merged by name into a file of
 //!   the same format, and the title keys GodMode9 exports from a console's
 //!   `ticket.db` as `encTitleKeys.bin`, with the XS certificate from its
-//!   `certs.db`, that a CIA's generic ticket is built from.
+//!   `certs.db`, that a CIA's generic ticket is built from, and the seeds of
+//!   a console's `seeddb.bin`, as `seed_<title ID>` lines among the keys.
 //! - The PS3's disc keys, from Redump's `.dkey` files, one hex key a line,
 //!   as every key is tried against a disc: an ISO with no IRD needs one.
 //! - The PS Vita's, `vita_*` names in `name = HEX` lines, merged by name
@@ -54,7 +55,7 @@ pub fn subcommand() -> Command {
         .about("Import Wii, Wii U, Switch, 3DS, PS3 and PS Vita keys into oxyromon")
         .arg(
             Arg::new("KEYS")
-                .help("Set the key files to import, as Cemu's keys.txt, a Wii's or a Wii U's otp.bin, BootMii's keys.bin, or the Switch's prod.keys or title.keys, or Azahar's aes_keys.txt, or a 3DS's encTitleKeys.bin from GodMode9 and certs.db, or Redump's PS3 .dkey files, or PS Vita keys as vita_* = HEX lines")
+                .help("Set the key files to import, as Cemu's keys.txt, a Wii's or a Wii U's otp.bin, BootMii's keys.bin, or the Switch's prod.keys or title.keys, or Azahar's aes_keys.txt, or a 3DS's encTitleKeys.bin from GodMode9, certs.db and seeddb.bin, or Redump's PS3 .dkey files, or PS Vita keys as vita_* = HEX lines")
                 .required(true)
                 .num_args(1..)
                 .index(1)
@@ -138,9 +139,18 @@ fn import_keys(
             };
             continue;
         }
-        // a 3DS's title keys and certificates, binary
+        // a 3DS's title keys, seeds and certificates, binary
         let bytes = std::fs::read(path)
             .with_context(|| format!("Failed to read \"{}\"", path.display()))?;
+        if let Some(seeds) = seed_db(&bytes) {
+            for (title_id, seed) in seeds {
+                n3ds_keys.insert(
+                    format!("seed_{title_id:016X}"),
+                    to_hex(&seed).to_uppercase(),
+                );
+            }
+            continue;
+        }
         if let Some(entries) = enc_title_keys(&bytes) {
             // GodMode9 writes decrypted ones in the same layout
             if path
@@ -435,6 +445,27 @@ fn enc_title_keys(bytes: &[u8]) -> Option<Vec<Option<TitleKey>>> {
             })
             .collect(),
     )
+}
+
+/// The seeds of a console's `seeddb.bin`: a count, 12 reserved bytes, then
+/// 32 bytes a title, its title ID, little endian, its seed and 8 reserved
+/// bytes. Laid out as `encTitleKeys.bin` is, but a 3DS title ID where that
+/// has reserved bytes tells them apart. None for any other file.
+fn seed_db(bytes: &[u8]) -> Option<Vec<(u64, [u8; 16])>> {
+    let count = u32::from_le_bytes(bytes.get(..4)?.try_into().unwrap()) as usize;
+    if count == 0 || bytes.len() != 16 + 32 * count || bytes[4..16].iter().any(|&b| b != 0) {
+        return None;
+    }
+    bytes[16..]
+        .as_chunks::<32>()
+        .0
+        .iter()
+        .map(|entry| {
+            let title_id = u64::from_le_bytes(entry[..8].try_into().unwrap());
+            (title_id >> 48 == 0x0004 && entry[24..].iter().all(|&b| b == 0))
+                .then(|| (title_id, entry[8..24].try_into().unwrap()))
+        })
+        .collect()
 }
 
 /// The retail XS certificate in a console's `certs.db`, found by its name and

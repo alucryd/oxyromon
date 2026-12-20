@@ -25,7 +25,8 @@ const PLATFORM: u64 = 0x0004;
 
 /// The 3DS keys an eShop title is decrypted with, as Azahar's
 /// `aes_keys.txt` names them: the key scrambler's constant, the ticket
-/// common keys' keyX and keyYs, and the keyXs an NCCH's regions are under.
+/// common keys' keyX and keyYs, and the keyXs an NCCH's regions are under,
+/// and the seeds of the titles that take one, as `seed_<title ID>` lines.
 pub struct CtrKeys {
     generator: u128,
     common_x: u128,
@@ -33,6 +34,8 @@ pub struct CtrKeys {
     /// The NCCH keyXs by keyslot: 0x2C, then the secondary slots 0x25,
     /// 0x18 and 0x1B.
     ncch_x: HashMap<u8, u128>,
+    /// The seeds by title ID, from a console's `seeddb.bin`.
+    seeds: HashMap<u64, [u8; 16]>,
 }
 
 // Keys are never printed, in an `Options` logged or anywhere else
@@ -80,11 +83,22 @@ impl CtrKeys {
                 ncch_x.insert(slot, x);
             }
         }
+        let mut seeds = HashMap::new();
+        for name in found.keys() {
+            if let Some(title_id) = name
+                .strip_prefix("seed_")
+                .and_then(|id| u64::from_str_radix(id, 16).ok())
+                && let Some(seed) = key(name)?
+            {
+                seeds.insert(title_id, seed.to_be_bytes());
+            }
+        }
         Ok(Self {
             generator: needed("generatorConstant")?,
             common_x: needed("slot0x3DKeyX")?,
             common_y,
             ncch_x,
+            seeds,
         })
     }
 
@@ -136,9 +150,14 @@ fn parse_ticket(ticket: &[u8]) -> Result<(u64, [u8; 16], u8)> {
 }
 
 /// The CTR counter of an NCCH region of `kind`, 1 ExHeader, 2 ExeFS, 3
-/// RomFS: the partition ID, big endian, the kind, zeros. Versions 0 and 2.
-fn counter(partition: u64, kind: u8) -> u128 {
-    (partition as u128) << 64 | (kind as u128) << 56
+/// RomFS, starting `at` bytes in: for versions 0 and 2 the partition ID, big
+/// endian, the kind, zeros; for version 1 the partition ID, little endian,
+/// zeros, and `at`, big endian, as ctrtool has it.
+fn counter(version: u16, partition: u64, kind: u8, at: u64) -> u128 {
+    match version {
+        1 => (partition.swap_bytes() as u128) << 64 | at as u128,
+        _ => (partition as u128) << 64 | (kind as u128) << 56,
+    }
 }
 
 /// One CTR piece of an NCCH, `start..end` in it, under `key`, its region
@@ -204,8 +223,8 @@ fn hash_region(
 
 /// The CTR pieces of the NCCH a content or a card's partition holds, `read`
 /// reading its bytes, `outer` a content's CDN chain: `None` when it is no
-/// NCCH, is stored plain already, or needs a seed, a fixed key or a key
-/// `keys` lack, or its hashes do not check out under them, its NCCH layer
+/// NCCH, is stored plain already, or needs a seed, a system fixed key or a
+/// key `keys` lack, or its hashes do not check out under them, its NCCH layer
 /// then kept as it is.
 fn ncch_pieces(
     read: &dyn Fn(u64, &mut [u8]) -> Result<()>,
@@ -224,26 +243,58 @@ fn ncch_pieces(
     let u32_at = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap()) as u64;
     let flags = &header[0x188..0x190];
     let version = u16::from_le_bytes([header[0x112], header[0x113]]);
-    // shortcut: a fixed key, a seed and NCCH version 1 are left encrypted,
-    // none seen on the CDN titles tested; add them when one turns up
+    let program_id = u64::from_le_bytes(header[0x118..0x120].try_into().unwrap());
+    let fixed = flags[7] & 0x01 != 0;
+    // shortcut: a system title's fixed key is not public, so it stays
+    // encrypted; add it if it ever turns up in a user's aes_keys.txt
     if &header[0x100..0x104] != b"NCCH"
         || flags[7] & 0x04 != 0
-        || flags[7] & 0x21 != 0
-        || !matches!(version, 0 | 2)
+        || version > 2
+        || (fixed && program_id & 0x10 << 32 != 0)
     {
         return Ok(None);
     }
-    let secondary = match flags[3] {
-        0x00 => 0x2C,
-        0x01 => 0x25,
-        0x0A => 0x18,
-        0x0B => 0x1B,
-        _ => return Ok(None),
-    };
     let y = u128::from_be_bytes(header[..16].try_into().unwrap());
-    let (Some(primary), Some(secondary)) = (keys.ncch_key(0x2C, y), keys.ncch_key(secondary, y))
-    else {
-        return Ok(None);
+    let (primary, secondary) = match fixed {
+        // an application's fixed key is zeros, for both regions
+        true => ([0; 16], [0; 16]),
+        false => {
+            let slot = match flags[3] {
+                0x00 => 0x2C,
+                0x01 => 0x25,
+                0x0A => 0x18,
+                0x0B => 0x1B,
+                _ => return Ok(None),
+            };
+            // A seed changes the secondary keyY, and its hash in the header
+            // tells the right one
+            let secondary_y = match flags[7] & 0x20 != 0 {
+                true => {
+                    let Some(seed) = keys.seeds.get(&program_id) else {
+                        return Ok(None);
+                    };
+                    let check = Sha256::new()
+                        .chain_update(seed)
+                        .chain_update(program_id.to_le_bytes())
+                        .finalize();
+                    if check[..4] != header[0x114..0x118] {
+                        return Ok(None);
+                    }
+                    let digest = Sha256::new()
+                        .chain_update(&header[..16])
+                        .chain_update(seed)
+                        .finalize();
+                    u128::from_be_bytes(digest[..16].try_into().unwrap())
+                }
+                false => y,
+            };
+            let (Some(primary), Some(secondary)) =
+                (keys.ncch_key(0x2C, y), keys.ncch_key(slot, secondary_y))
+            else {
+                return Ok(None);
+            };
+            (primary, secondary)
+        }
     };
     let partition = u64::from_le_bytes(header[0x108..0x110].try_into().unwrap());
     let unit = 0x200u64 << flags[6].min(20);
@@ -262,7 +313,13 @@ fn ncch_pieces(
     let mut pieces = Vec::new();
     let mut keyed_files = Vec::new();
     if u32_at(0x180) != 0 {
-        pieces.push(piece(0x200, 0xA00, &primary, 0x200, counter(partition, 1)));
+        pieces.push(piece(
+            0x200,
+            0xA00,
+            &primary,
+            0x200,
+            counter(version, partition, 1, 0x200),
+        ));
     }
     if exefs_len != 0 {
         if exefs + 0x200 > size {
@@ -276,7 +333,7 @@ fn ncch_pieces(
             exefs + 0x200,
             &primary,
             exefs,
-            counter(partition, 2),
+            counter(version, partition, 2, exefs),
         )];
         let table = plain(read, size, &Layers::ncch(&ncch, size)?, exefs, 0x200)?;
         // each keyed file with its hash, at the table's end, last file first
@@ -302,9 +359,21 @@ fn ncch_pieces(
                 return Ok(None);
             }
             if start > at {
-                pieces.push(piece(at, start, &primary, exefs, counter(partition, 2)));
+                pieces.push(piece(
+                    at,
+                    start,
+                    &primary,
+                    exefs,
+                    counter(version, partition, 2, exefs),
+                ));
             }
-            pieces.push(piece(start, end, &secondary, exefs, counter(partition, 2)));
+            pieces.push(piece(
+                start,
+                end,
+                &secondary,
+                exefs,
+                counter(version, partition, 2, exefs),
+            ));
             at = end;
         }
         keyed_files = files;
@@ -314,7 +383,7 @@ fn ncch_pieces(
                 exefs + exefs_len,
                 &primary,
                 exefs,
-                counter(partition, 2),
+                counter(version, partition, 2, exefs),
             ));
         }
     }
@@ -324,7 +393,7 @@ fn ncch_pieces(
             romfs + romfs_len,
             &secondary,
             romfs,
-            counter(partition, 3),
+            counter(version, partition, 3, romfs),
         ));
     }
     ncch.pieces = pieces;

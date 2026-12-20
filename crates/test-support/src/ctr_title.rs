@@ -23,6 +23,21 @@ slot0x25KeyX=25252525252525252525252525252525
 pub const TITLE_ID: u64 = 0x0004_0000_0012_3400;
 pub const VERSION: u16 = 16;
 const TITLE_KEY: [u8; 16] = [0x7E; 16];
+/// The seed of the title's first content, its program ID's, as a line of
+/// the keys: what [`seeded`] needs.
+pub const SEED: [u8; 16] = [0x5E; 16];
+pub const SEED_LINE: &str = "seed_0004000000123400=5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E\n";
+
+/// Flag an NCCH header as taking [`SEED`], its hash put in.
+pub fn seeded(header: &mut [u8]) {
+    header[0x18F] |= 0x20;
+    let program_id = &header[0x118..0x120];
+    let check = Sha256::new()
+        .chain_update(SEED)
+        .chain_update(program_id)
+        .finalize();
+    header[0x114..0x118].copy_from_slice(&check[..4]);
+}
 
 fn key(name: &str) -> u128 {
     let line = KEYS.lines().find(|line| line.starts_with(name)).unwrap();
@@ -84,8 +99,7 @@ fn cbc(key: &[u8; 16], iv: [u8; 16], buf: &mut [u8]) {
 }
 
 /// An NCCH, plain: its ExeFS files, its RomFS's length, and whether it has
-/// an ExHeader and takes the secondary keyslot 0x25. Returns it and its
-/// encryption by its CTR regions alone.
+/// an ExHeader and takes the secondary keyslot 0x25.
 fn ncch(
     partition: u64,
     exheader: bool,
@@ -93,7 +107,7 @@ fn ncch(
     exefs: &[(&str, usize)],
     romfs: usize,
     seed: u8,
-) -> (Vec<u8>, Vec<u8>) {
+) -> Vec<u8> {
     const UNIT: usize = 0x200;
     let mut plain = noise(0x100, partition);
     plain.resize(0x200, 0);
@@ -142,9 +156,7 @@ fn ncch(
     plain[0x1E0..0x200].copy_from_slice(&digest);
     let units = (plain.len() / UNIT) as u32;
     put32(&mut plain, 0x104, units);
-
-    let encrypted = encrypt(&plain);
-    (plain, encrypted)
+    plain
 }
 
 fn le32(bytes: &[u8], at: usize) -> usize {
@@ -153,20 +165,43 @@ fn le32(bytes: &[u8], at: usize) -> usize {
 
 /// The NCCH `plain` encrypted as its header says: the ExHeader and the
 /// ExeFS under 0x2C but its keyed files under the secondary slot, exactly
-/// their bytes; the RomFS under the secondary slot.
+/// their bytes; the RomFS under the secondary slot. A fixed key is zeros, a
+/// seed is [`SEED`], and version 1 counts from each region's offset.
 fn encrypt(plain: &[u8]) -> Vec<u8> {
     const UNIT: usize = 0x200;
     let partition = u64::from_le_bytes(plain[0x108..0x110].try_into().unwrap());
+    let version = plain[0x112];
     let region = |at: usize| (le32(plain, at) * UNIT, le32(plain, at + 4) * UNIT);
     let (exefs_at, exefs_len) = region(0x1A0);
     let (romfs_at, romfs_len) = region(0x1B0);
     let y = u128::from_be_bytes(plain[..16].try_into().unwrap());
-    let primary = scramble(key("slot0x2CKeyX"), y);
-    let second = match plain[0x188 + 3] {
-        0x01 => scramble(key("slot0x25KeyX"), y),
-        _ => primary,
+    let second_y = match plain[0x18F] & 0x20 {
+        0 => y,
+        _ => {
+            let digest = Sha256::new()
+                .chain_update(&plain[..16])
+                .chain_update(SEED)
+                .finalize();
+            u128::from_be_bytes(digest[..16].try_into().unwrap())
+        }
     };
-    let counter = |kind: u128| (partition as u128) << 64 | kind << 56;
+    let (primary, second) = match plain[0x18F] & 0x01 {
+        0 => (
+            scramble(key("slot0x2CKeyX"), y),
+            match plain[0x188 + 3] {
+                0x01 => scramble(key("slot0x25KeyX"), second_y),
+                _ => scramble(key("slot0x2CKeyX"), second_y),
+            },
+        ),
+        _ => ([0; 16], [0; 16]),
+    };
+    let counter = |kind: u128| match version {
+        1 => {
+            let at = [0, 0x200, exefs_at, romfs_at][kind as usize] as u128;
+            (partition.swap_bytes() as u128) << 64 | at
+        }
+        _ => (partition as u128) << 64 | kind << 56,
+    };
     let mut encrypted = plain.to_vec();
     if le32(plain, 0x180) != 0 {
         ctr(&primary, counter(1), 0, &mut encrypted[0x200..0xA00]);
@@ -263,7 +298,17 @@ pub fn title(dir: &Path) -> Vec<Vec<u8>> {
 /// [`title`], `edit` applied to the first content's NCCH header, which no
 /// CTR layer covers, before the TMD hashes it.
 pub fn title_with(dir: &Path, edit: fn(&mut [u8])) -> Vec<Vec<u8>> {
-    let mut contents = [
+    title_edited(dir, edit, false)
+}
+
+/// [`title`], `edit` applied to the first content's NCCH header before it
+/// is encrypted, as that header then says.
+pub fn title_encrypted_with(dir: &Path, edit: fn(&mut [u8])) -> Vec<Vec<u8>> {
+    title_edited(dir, edit, true)
+}
+
+fn title_edited(dir: &Path, edit: fn(&mut [u8]), before: bool) -> Vec<Vec<u8>> {
+    let mut plains = [
         ncch(
             0x0004_0000_0012_3400,
             true,
@@ -281,8 +326,20 @@ pub fn title_with(dir: &Path, edit: fn(&mut [u8])) -> Vec<Vec<u8>> {
             9,
         ),
     ];
-    edit(&mut contents[0].0[..0x200]);
-    edit(&mut contents[0].1[..0x200]);
+    if before {
+        edit(&mut plains[0][..0x200]);
+    }
+    let mut contents: Vec<(Vec<u8>, Vec<u8>)> = plains
+        .into_iter()
+        .map(|plain| {
+            let encrypted = encrypt(&plain);
+            (plain, encrypted)
+        })
+        .collect();
+    if !before {
+        edit(&mut contents[0].0[..0x200]);
+        edit(&mut contents[0].1[..0x200]);
+    }
     let mut records = Vec::new();
     let mut plains = Vec::new();
     for (index, (plain, encrypted)) in contents.into_iter().enumerate() {
