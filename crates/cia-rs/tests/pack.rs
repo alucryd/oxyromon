@@ -136,3 +136,57 @@ fn a_content_named_otherwise_is_found_by_its_size() {
     let title = Title::from_cdn_folder(&cdn).unwrap();
     assert!(title.contents.is_empty());
 }
+
+#[test]
+fn a_generic_ticket_grants_contents_past_the_first_1024() {
+    let dir = tempfile::tempdir().unwrap();
+    let cdn = dir.path().join("cdn");
+    std::fs::create_dir(&cdn).unwrap();
+    let (first, second) = ([1u8; 16], [2u8; 16]);
+    let records = [
+        common::rec(0x10, 0, &first),
+        common::rec(0x11, 0x400, &second),
+    ];
+    // a TMD with its CP and CA certificates, as their types and sizes go
+    let cert = |size: usize, sig_type: u32| {
+        let mut cert = vec![0u8; size];
+        cert[..4].copy_from_slice(&sig_type.to_be_bytes());
+        cert
+    };
+    let tmd = common::tmd(0x0004_0000_0012_3400, 3, &records);
+    std::fs::write(
+        cdn.join("tmd"),
+        [tmd, cert(0x300, 0x0001_0004), cert(0x400, 0x0001_0003)].concat(),
+    )
+    .unwrap();
+    std::fs::write(cdn.join("00000010"), first).unwrap();
+    std::fs::write(cdn.join("00000011"), second).unwrap();
+    let mut title = Title::from_cdn_folder(&cdn).unwrap();
+    title.ticket = Some(Ticket::Generic {
+        title_key: [0x42; 16],
+        common_key_index: 0,
+        xs_cert: cert(0x300, 0x0001_0004),
+    });
+    let output = dir.path().join("out.cia");
+    pack(&title, &output, &mut |_| {}).unwrap();
+
+    // two rights fields, the second starting at content 1024, all granted
+    let cia = std::fs::read(&output).unwrap();
+    let ticket_size = u32::from_le_bytes(cia[0x0C..0x10].try_into().unwrap()) as usize;
+    assert_eq!(ticket_size, 0x2A4 + 0x28 + 2 * 0x84);
+    let index = 0x2A40 + 0x2A4;
+    assert_eq!(&cia[index + 0x18..index + 0x1C], 2u32.to_be_bytes());
+    let second_field = index + 0x28 + 0x84;
+    assert_eq!(
+        &cia[second_field + 2..second_field + 4],
+        0x400u16.to_be_bytes()
+    );
+    assert!(
+        cia[second_field + 4..second_field + 0x84]
+            .iter()
+            .all(|&b| b == 0xFF)
+    );
+    // and both contents, read back from where the CIA says they are
+    let parsed = cia_rs::Cia::parse(&output, &mut |_| {}).unwrap();
+    assert_eq!(parsed.contents().len(), 2);
+}

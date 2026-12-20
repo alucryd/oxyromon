@@ -34,8 +34,8 @@ lists, by its ID or, named otherwise, by its size. The certificate chain comes
 from the certificates the CDN appends to both, so a ticket without them is
 refused. A title without its ticket packs with `Ticket::Generic`, an
 unsigned ticket built from its encrypted title key, its common key index and
-the XS certificate, as GodMode9's "pirate legit" CIAs carry. The CIA has no meta section: packing a retail CIA's own files gives
-it back but for that.
+the XS certificate, as GodMode9's "pirate legit" CIAs carry. The CIA has no
+meta section: packing a retail CIA's own files gives it back but for that.
 
 Use `Cia::parse_with_tmd` to get the parsed CIA and the original metadata
 bytes in one pass. The bytes include every content record, even when the

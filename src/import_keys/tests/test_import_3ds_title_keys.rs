@@ -25,6 +25,8 @@ async fn test() {
         title_keys(&[
             (0, 0x0004_0000_0F80_0100, [0x11; 16]),
             (1, 0x0004_0010_0002_1000, [0x22; 16]),
+            // no such common key: left out, the rest kept
+            (7, 0x0004_0000_0000_0001, [0x33; 16]),
         ]),
     )
     .unwrap();
@@ -50,6 +52,17 @@ async fn test() {
             .is_none()
     );
     assert!(!env.tmp_directory.join(N3DS_KEYS_FILE).exists());
+
+    // nor with a certificate that is no XS certificate, the file named
+    let path = env.tmp_directory.join(N3DS_TITLE_KEYS_FILE);
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str(&format!("XS0000000c = 00010004{}\n", "00".repeat(0x100)));
+    std::fs::write(&path, text).unwrap();
+    let error = load_3ds_generic_ticket(&env.tmp_directory, 0x0004_0000_0F80_0100).unwrap_err();
+    assert!(
+        format!("{error:#}").contains(N3DS_TITLE_KEYS_FILE),
+        "{error:#}"
+    );
 }
 
 #[tokio::test]

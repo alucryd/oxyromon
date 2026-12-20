@@ -123,8 +123,8 @@ impl Title {
 /// left out of the CIA. Its size must be the TMD's, a multiple of 16 as
 /// encryption leaves it. The CIA is written as `<output>.part` and renamed
 /// once complete. `progress` is called with the input bytes consumed since
-/// the last call; the calls add up to the TMD's, the ticket's and the packed
-/// contents' sizes.
+/// the last call; the calls add up to the TMD's, the ticket file's, when it
+/// is one, and the packed contents' sizes.
 pub fn pack(title: &Title, output: &Path, progress: &mut dyn FnMut(u64)) -> Result<()> {
     let tmd_file = std::fs::read(&title.tmd)?;
     let tmd_len = tmd_len(&tmd_file)?;

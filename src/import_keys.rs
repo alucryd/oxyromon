@@ -152,7 +152,17 @@ fn import_keys(
                     path.display()
                 );
             }
-            for (title_id, common_key_index, title_key) in entries {
+            let skipped = entries.iter().filter(|entry| entry.is_none()).count();
+            if skipped > 0 {
+                print_warning(
+                    progress_bar,
+                    &format!(
+                        "Skipped {skipped} title keys of an unknown common key in \"{}\"",
+                        path.display()
+                    ),
+                );
+            }
+            for (title_id, common_key_index, title_key) in entries.into_iter().flatten() {
                 title_keys.insert(
                     format!("{title_id:016X}"),
                     format!(
@@ -395,30 +405,36 @@ const VITA_KEYS: [(&str, usize); 5] = [
     ("vita_pfs_iv0", 16),
 ];
 
+/// A title's ID, common key index and encrypted title key.
+type TitleKey = (u64, u8, [u8; 16]);
+
 /// The entries of GodMode9's `encTitleKeys.bin`: a count, 12 reserved
 /// bytes, then 32 bytes a title, its common key index, 4 reserved bytes, its
-/// title ID and its encrypted title key. None for any other file.
-fn enc_title_keys(bytes: &[u8]) -> Option<Vec<(u64, u8, [u8; 16])>> {
+/// title ID and its encrypted title key, an entry naming none of the six
+/// common keys left out. None for any other file.
+fn enc_title_keys(bytes: &[u8]) -> Option<Vec<Option<TitleKey>>> {
     let count = u32::from_le_bytes(bytes.get(..4)?.try_into().unwrap()) as usize;
     if count == 0 || bytes.len() != 16 + 32 * count || bytes[4..16].iter().any(|&b| b != 0) {
         return None;
     }
-    bytes[16..]
-        .as_chunks::<32>()
-        .0
-        .iter()
-        .map(|entry| {
-            let common_key_index = u32::from_le_bytes(entry[..4].try_into().unwrap());
-            // the six common keys
-            (common_key_index < 6).then(|| {
-                (
-                    u64::from_be_bytes(entry[8..16].try_into().unwrap()),
-                    common_key_index as u8,
-                    entry[16..32].try_into().unwrap(),
-                )
+    Some(
+        bytes[16..]
+            .as_chunks::<32>()
+            .0
+            .iter()
+            .map(|entry| {
+                let common_key_index = u32::from_le_bytes(entry[..4].try_into().unwrap());
+                // the six common keys
+                (common_key_index < 6).then(|| {
+                    (
+                        u64::from_be_bytes(entry[8..16].try_into().unwrap()),
+                        common_key_index as u8,
+                        entry[16..32].try_into().unwrap(),
+                    )
+                })
             })
-        })
-        .collect()
+            .collect(),
+    )
 }
 
 /// The retail XS certificate in a console's `certs.db`, found by its name and
@@ -462,10 +478,14 @@ pub fn load_3ds_generic_ticket(
     let entry = bytes(entry)
         .filter(|entry| entry.len() == 17)
         .with_context(invalid)?;
+    // the XS certificate import-keys checked, as cia-rs expects it
+    let xs_cert = bytes(cert)
+        .filter(|cert| cert.len() == 0x300 && cert[..4] == [0x00, 0x01, 0x00, 0x04])
+        .with_context(|| format!("{}: {XS_CERT_NAME} is no XS certificate", invalid()))?;
     Ok(Some(cia_rs::Ticket::Generic {
         title_key: entry[1..].try_into().unwrap(),
         common_key_index: entry[0],
-        xs_cert: bytes(cert).with_context(invalid)?,
+        xs_cert,
     }))
 }
 
