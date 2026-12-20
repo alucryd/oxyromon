@@ -2,6 +2,7 @@
 
 ## Changes
 
+- Benchmarked consecutive store IDs in thin OREs on two 3DS undubs and synthetic cards. ORE keeps individual STORE records for 1.0 (#533)
 - ORE read-ahead bounds the records it scans for the next compression group. Reading thousands of small files in order no longer scans the rest of a dense group for each file (#525)
 - Conformance vectors `3ds-encrypted.ore` and `3ds-title.ore` cover the `ncch` area, without an outer layer on an encrypted card and under the CDN chain on an eShop title (SPEC.md §16, #290)
 - An NCCH that needs a seed, found in `CtrKeys` as a `seed_<title ID>` line and checked against its header's hash, is stored decrypted, as is one under an application's zero fixed key or of NCCH version 1. A system title's fixed key stays encrypted (#290)

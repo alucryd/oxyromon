@@ -180,6 +180,12 @@ A file can move when a translation grows or an alloy replaces a neighbouring fil
 Even two Switch files sharing a 16-byte encryption block get separate chunks.
 They can still compress together in one group.
 
+A thin ORE takes space even when all of its chunks are already in the store.
+Each stored chunk needs a length and a reference to its store ID. Games with
+many tiny files can therefore have larger thin OREs than games with much
+more data in fewer files. The [store ID experiment](https://github.com/alucryd/oxyromon/tree/develop/crates/ore-rs/bench/store-runs)
+compares the space these references take on different games.
+
 The writer only needs separate areas where the image is rebuilt differently, such as a 3DS hash table or a decrypted Vita PFS file.
 Each decrypted Vita file needs its own mask. A Switch section keeps its counter continuous across hash tables and file boundaries.
 All areas share the ORE's 16 MiB [metadata budget](https://github.com/alucryd/oxyromon/tree/develop/crates/ore-rs/bench/params).

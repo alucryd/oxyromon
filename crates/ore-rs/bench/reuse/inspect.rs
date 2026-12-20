@@ -41,6 +41,10 @@ fn payloads(case: &str, variant: &str) -> Vec<(String, Vec<u8>)> {
                 *path = format!("f{i:05}");
             }
         }
+    } else if variant == "fragment" {
+        // Odd stride permutes all 1,024 entries, separating neighbours.
+        assert_eq!(files.len(), 1024);
+        files.sort_by_key(|(name, _)| (name[1..].parse::<usize>().unwrap() * 513) % 1024);
     } else if variant == "edit" {
         let data = &mut files[1].1;
         let at = data.len() / 2 + 1;

@@ -17,7 +17,7 @@ ROOT = HERE.parents[3]
 REVISIONS = ['ae9b021', 'f878c08', '42034a3', 'a7b414b', '3c590ab', '9f3881e']
 
 
-def build(work, rev):
+def build(work, rev, *, tools=False):
     src = work / rev
     src.mkdir()
     with tempfile.TemporaryFile() as tar:
@@ -30,7 +30,7 @@ def build(work, rev):
     examples.mkdir(exist_ok=True)
     shutil.copy(HERE / 'write.rs', examples)
     targets = ['write']
-    if rev == REVISIONS[-1]:
+    if tools or rev == REVISIONS[-1]:
         shutil.copy(HERE / 'inspect.rs', examples)
         shutil.copy(HERE / 'stream.rs', examples / 'stream.inc')
         with (ore / 'src/reader.rs').open('a') as f:

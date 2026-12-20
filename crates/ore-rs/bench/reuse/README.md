@@ -80,15 +80,10 @@ single four-card seed. Those absolute growth numbers need not agree.
 
 ### Follow-up measurements
 
-- **Consecutive IDs (#533)** merit a separate reader prototype. Encoding
-  each maximal consecutive STORE run within an area as kind, total length,
-  first ID delta and count would save 263,314 and 236,804 bytes on the
-  two undubs, over 93% of each thin file. The next delta still starts at
-  the last ID. The moved large tree would save only 1,405 bytes. This
-  model allows runs across file boundaries. It does not measure a new
-  decoder or account for compatibility signalling. Any decoder would need
-  to bound counts before expansion, check all IDs, lengths and liveness,
-  and preserve distinct references and partial index loads.
+- **Consecutive IDs (#533)** would save 263,314 and 236,804 bytes on
+  these undubs in the uncapped model. The [bounded reader experiment](../store-runs/)
+  measured the actual encodings, including splits at the 16 MiB record
+  limit, and the cost of resolving lengths from a partial store index.
 - **Write amplification (#534)** varies with the seed. Azran Legacy
   wrote 5,026,757 bytes while growing its store by 136,931. The two
   index copies accounted for 4,608,950 bytes written. Neither undub
