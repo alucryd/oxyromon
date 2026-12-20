@@ -83,16 +83,18 @@ impl CtrKeys {
                 ncch_x.insert(slot, x);
             }
         }
-        let mut seeds = HashMap::new();
-        for name in found.keys() {
-            if let Some(title_id) = name
-                .strip_prefix("seed_")
-                .and_then(|id| u64::from_str_radix(id, 16).ok())
-                && let Some(seed) = key(name)?
-            {
-                seeds.insert(title_id, seed.to_be_bytes());
-            }
-        }
+        // In file order, a later spelling of a title ID replacing an
+        // earlier one; a malformed seed loses its own title only
+        let seeds = text
+            .lines()
+            .filter_map(|line| {
+                let (name, value) = line.split_once('=')?;
+                let id = name.trim().strip_prefix("seed_")?;
+                let title_id = u64::from_str_radix(id, 16).ok()?;
+                let seed = <[u8; 16]>::try_from(hex::decode(value.trim()).ok()?).ok()?;
+                Some((title_id, seed))
+            })
+            .collect();
         Ok(Self {
             generator: needed("generatorConstant")?,
             common_x: needed("slot0x3DKeyX")?,
@@ -158,6 +160,23 @@ fn counter(version: u16, partition: u64, kind: u8, at: u64) -> u128 {
         1 => (partition.swap_bytes() as u128) << 64 | at as u128,
         _ => (partition as u128) << 64 | (kind as u128) << 56,
     }
+}
+
+/// What an NCCH's header holds at 0x114 to tell its seed: the first 4 bytes
+/// of SHA-256(seed ‖ program ID, little endian).
+fn seed_check(seed: &[u8; 16], program_id: u64) -> [u8; 4] {
+    let digest = Sha256::new()
+        .chain_update(seed)
+        .chain_update(program_id.to_le_bytes())
+        .finalize();
+    digest[..4].try_into().unwrap()
+}
+
+/// The secondary keyY a seed makes of the header's keyY `y`: the first 16
+/// bytes of SHA-256(keyY ‖ seed).
+fn seeded_y(y: &[u8; 16], seed: &[u8; 16]) -> u128 {
+    let digest = Sha256::new().chain_update(y).chain_update(seed).finalize();
+    u128::from_be_bytes(digest[..16].try_into().unwrap())
 }
 
 /// One CTR piece of an NCCH, `start..end` in it, under `key`, its region
@@ -273,18 +292,10 @@ fn ncch_pieces(
                     let Some(seed) = keys.seeds.get(&program_id) else {
                         return Ok(None);
                     };
-                    let check = Sha256::new()
-                        .chain_update(seed)
-                        .chain_update(program_id.to_le_bytes())
-                        .finalize();
-                    if check[..4] != header[0x114..0x118] {
+                    if seed_check(seed, program_id) != header[0x114..0x118] {
                         return Ok(None);
                     }
-                    let digest = Sha256::new()
-                        .chain_update(&header[..16])
-                        .chain_update(seed)
-                        .finalize();
-                    u128::from_be_bytes(digest[..16].try_into().unwrap())
+                    seeded_y(header[..16].try_into().unwrap(), seed)
                 }
                 false => y,
             };
@@ -638,6 +649,58 @@ pub(super) fn encode_title(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Known answers, independent of test-support's encryptor: the counters
+    // as 3dbrew lays them out, byte by byte, and the seed's hashes from
+    // Python's hashlib over the same inputs
+    #[test]
+    fn ncch_counters_follow_their_version() {
+        let partition = 0x0004_0000_0012_3400;
+        assert_eq!(
+            counter(2, partition, 2, 0x5000).to_be_bytes(),
+            [0, 4, 0, 0, 0, 0x12, 0x34, 0, 2, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(
+            counter(0, partition, 3, 0x5000).to_be_bytes(),
+            [0, 4, 0, 0, 0, 0x12, 0x34, 0, 3, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(
+            counter(1, partition, 2, 0x5000).to_be_bytes(),
+            [0, 0x34, 0x12, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0x50, 0]
+        );
+        assert_eq!(
+            counter(1, partition, 1, 0x200).to_be_bytes(),
+            [0, 0x34, 0x12, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 2, 0]
+        );
+    }
+
+    #[test]
+    fn a_seed_is_checked_and_makes_the_secondary_key_y() {
+        let seed: [u8; 16] = std::array::from_fn(|i| i as u8);
+        let y: [u8; 16] = std::array::from_fn(|i| 0x10 + i as u8);
+        // hashlib.sha256(seed + struct.pack("<Q", program_id)).digest()[:4]
+        assert_eq!(
+            seed_check(&seed, 0x0004_0000_0012_3400),
+            [0x95, 0x92, 0x9c, 0x24]
+        );
+        // hashlib.sha256(y + seed).digest()[:16]
+        assert_eq!(seeded_y(&y, &seed), 0xca3ef70dce268f98be9ee506f6855b10);
+    }
+
+    #[test]
+    fn seeds_parse_in_file_order_a_bad_one_skipped() {
+        let keys = CtrKeys::parse(&format!(
+            "generatorConstant={0}\nslot0x3DKeyX={0}\n\
+             seed_0004000000abcdef={1}\nseed_0004000000ABCDEF={2}\n\
+             seed_0004000000123400=AB\n",
+            "00".repeat(16),
+            "11".repeat(16),
+            "22".repeat(16),
+        ))
+        .unwrap();
+        assert_eq!(keys.seeds.get(&0x0004_0000_00AB_CDEF), Some(&[0x22; 16]));
+        assert!(!keys.seeds.contains_key(&0x0004_0000_0012_3400));
+    }
 
     #[test]
     fn large_hash_ranges_are_read_in_windows() {

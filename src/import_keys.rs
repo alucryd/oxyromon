@@ -97,7 +97,11 @@ fn import_keys(
     }
     let mut n3ds_keys: IndexMap<String, String> = IndexMap::new();
     if n3ds_destination.is_file() {
-        n3ds_keys.extend(read_named_keys(&n3ds_destination)?);
+        n3ds_keys.extend(
+            read_named_keys(&n3ds_destination)?
+                .into_iter()
+                .map(|(name, value)| (canonical_3ds_name(name), value)),
+        );
     }
     let before = keys.len();
     let switch_before = switch_keys.clone();
@@ -215,7 +219,11 @@ fn import_keys(
                     name
                 );
             }
-            n3ds_keys.extend(found);
+            n3ds_keys.extend(
+                found
+                    .into_iter()
+                    .map(|(name, value)| (canonical_3ds_name(name), value)),
+            );
             continue;
         }
         if !found.is_empty() {
@@ -596,14 +604,33 @@ pub fn read_named_keys(path: &Path) -> Result<Vec<(String, String)>> {
 }
 
 /// Whether `name` is one of Azahar's `aes_keys.txt`: a key slot's
-/// (`slot0x2CKeyX`), or the key scrambler's generator constant.
+/// (`slot0x2CKeyX`), or the key scrambler's generator constant; or a title's
+/// seed, `seed_<title ID>`.
 fn is_3ds_name(name: &str) -> bool {
-    name == "generatorConstant"
+    seed_title_id(name).is_some()
+        || name == "generatorConstant"
         || name.strip_prefix("slot0x").is_some_and(|rest| {
             rest.len() == 6
                 && rest[..2].chars().all(|c| c.is_ascii_hexdigit())
                 && matches!(&rest[2..], "KeyX" | "KeyY" | "KeyN")
         })
+}
+
+/// The title ID of a `seed_<title ID>` name.
+fn seed_title_id(name: &str) -> Option<u64> {
+    let id = name.strip_prefix("seed_")?;
+    (id.len() == 16)
+        .then(|| u64::from_str_radix(id, 16).ok())
+        .flatten()
+}
+
+/// `name` with a seed's title ID upper case, as `seeddb.bin`'s are written,
+/// so that a seed imported again replaces the one before.
+fn canonical_3ds_name(name: String) -> String {
+    match seed_title_id(&name) {
+        Some(title_id) => format!("seed_{title_id:016X}"),
+        None => name,
+    }
 }
 
 /// Whether the 3DS key `name` is an AES key, 16 bytes, rather than an RSA
