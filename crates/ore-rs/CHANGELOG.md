@@ -2,6 +2,7 @@
 
 ## Changes
 
+- Measured store writes for small alloys. Committing two 3DS undubs together halved store writes by saving one rewrite of both index copies (#534)
 - Benchmarked consecutive store IDs in thin OREs on two 3DS undubs and synthetic cards. ORE keeps individual STORE records for 1.0 (#533)
 - ORE read-ahead bounds the records it scans for the next compression group. Reading thousands of small files in order no longer scans the rest of a dense group for each file (#525)
 - Conformance vectors `3ds-encrypted.ore` and `3ds-title.ore` cover the `ncch` area, without an outer layer on an encrypted card and under the CDN chain on an eShop title (SPEC.md §16, #290)

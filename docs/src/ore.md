@@ -193,9 +193,18 @@ If a Vita game needs more areas than the writer allows, it keeps the game encryp
 The writer limits the list of boundaries to 32 MiB per dump. If the list would grow larger, it skips those cuts and still preserves the original bytes.
 
 ISOs and cartridge ROMs, loose or in an archive, are written straight into the store, compressed once.
-A game is checked and its original replaced once its batch is committed: the whole run's with `ORE_STORE_BATCH` at `run`, each game's with `game`, which writes far more as the store's last segment is copied each time.
-A run that fails before leaves the originals and the database as they were.
+With `ORE_STORE_BATCH` set to `run`, `convert-roms` commits the whole batch together.
+With `game` it commits each game separately. Only after a commit does it check
+the game and replace the original. A failure before that leaves the batch's
+originals and database entries as they were.
 CD games and CHDs are converted to standalone OREs first, then attached, which takes about twice as long.
+
+Each commit rewrites both copies of the store index, even when all chunks
+are shared. When adding chunks, the writer can also copy a small last segment
+into the new one to save space on parity. That makes the bytes written much
+larger than the space the games add. In the [store write benchmark](https://github.com/alucryd/oxyromon/tree/develop/crates/ore-rs/bench/write-cost),
+two 3DS undubs added about 201 kB to the store. Committing them separately
+wrote 20 MB to the store, compared with 10 MB in one batch.
 
 Turning `ORE_STORE` off makes the run's OREs standalone again.
 A store no game uses any more, once `convert-roms` has taken a system's last thin ORE out of it, to another format or standalone, is deleted; one with an ORE beneath its directory that cannot be read is kept, as that ORE may still need its chunks.

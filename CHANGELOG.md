@@ -62,6 +62,7 @@
 
 ## Changes
 
+- Measured store writes for small alloys. Committing two 3DS undubs together halved store writes by saving one rewrite of both index copies (#534)
 - Benchmarked consecutive store IDs in thin OREs on two 3DS undubs and synthetic cards. ORE keeps individual STORE records for 1.0 (#533)
 - ORE hash tables stay regenerated one level deep. The levels above were 0.0023% of the hashed data on real 3DS cards and XCIs, and regenerating them would make a cold read hash up to a whole Switch section (#524)
 - Documented the metadata cost of Vita PFS files and Switch CTR sections. The shared-key benchmark found enough headroom to keep the current ORE encoding (#523)
