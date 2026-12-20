@@ -2,6 +2,7 @@
 
 ## Changes
 
+- Conformance vectors `3ds-encrypted.ore` and `3ds-title.ore` cover the `ncch` area, without an outer layer on an encrypted card and under the CDN chain on an eShop title (SPEC.md §16, #290)
 - An NCCH that needs a seed, found in `CtrKeys` as a `seed_<title ID>` line and checked against its header's hash, is stored decrypted, as is one under an application's zero fixed key or of NCCH version 1. A system title's fixed key stays encrypted (#290)
 - `Reader::set_decrypted(true)` serves stored 3DS plaintext, including regenerated RomFS hashes, and sets `NoCrypto` on decrypted NCCHs. Removing only the outer CDN layer leaves the NCCH flags intact (#290)
 - A 3DS card's encrypted partitions are stored decrypted, an `ncch` area without an outer layer, when `Options::ctr_keys` opens them and their hashes check out, and cut at their files through their plaintext. The game partition's index reads stored plaintext. A verified RomFS level 2 is regenerated and encrypted on read. This requires a reader supporting `sha256-ctr` after an `ncch` area on 3DS cards (SPEC.md §8.13, #543, #545, #546)
