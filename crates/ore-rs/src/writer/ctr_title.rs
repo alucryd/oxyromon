@@ -325,16 +325,11 @@ fn ncch_pieces(
         if exefs + 0x200 > size {
             return Ok(None);
         }
+        let exefs_counter = counter(version, partition, 2, exefs);
         // The ExeFS is under the primary key, but for each file other than
         // its icon and banner, which is under the secondary key, exactly
         // its bytes, so a piece may end and the next start mid-block
-        ncch.pieces = vec![piece(
-            exefs,
-            exefs + 0x200,
-            &primary,
-            exefs,
-            counter(version, partition, 2, exefs),
-        )];
+        ncch.pieces = vec![piece(exefs, exefs + 0x200, &primary, exefs, exefs_counter)];
         let table = plain(read, size, &Layers::ncch(&ncch, size)?, exefs, 0x200)?;
         // each keyed file with its hash, at the table's end, last file first
         let mut files: Vec<(u64, u64, [u8; 32])> = (0..10)
@@ -359,32 +354,14 @@ fn ncch_pieces(
                 return Ok(None);
             }
             if start > at {
-                pieces.push(piece(
-                    at,
-                    start,
-                    &primary,
-                    exefs,
-                    counter(version, partition, 2, exefs),
-                ));
+                pieces.push(piece(at, start, &primary, exefs, exefs_counter));
             }
-            pieces.push(piece(
-                start,
-                end,
-                &secondary,
-                exefs,
-                counter(version, partition, 2, exefs),
-            ));
+            pieces.push(piece(start, end, &secondary, exefs, exefs_counter));
             at = end;
         }
         keyed_files = files;
         if at < exefs + exefs_len {
-            pieces.push(piece(
-                at,
-                exefs + exefs_len,
-                &primary,
-                exefs,
-                counter(version, partition, 2, exefs),
-            ));
+            pieces.push(piece(at, exefs + exefs_len, &primary, exefs, exefs_counter));
         }
     }
     if romfs_len != 0 {

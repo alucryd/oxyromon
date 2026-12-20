@@ -108,17 +108,27 @@ fn folder(dir: &Path) -> Vec<(String, Vec<u8>)> {
 /// The synthetic eShop title's folder in `dir`, and an ORE of it written
 /// with `keys`: its size.
 fn eshop(dir: &Path, keys: Option<&str>, name: &str) -> (PathBuf, PathBuf, u64) {
-    eshop_with(dir, keys, name, |_| {})
+    eshop_with(dir, keys, name, |_| {}, false)
 }
 
 /// An edit to an NCCH header.
 type Edit = fn(&mut [u8]);
 
-/// [`eshop`], `edit` applied to the first content's NCCH header.
-fn eshop_with(dir: &Path, keys: Option<&str>, name: &str, edit: Edit) -> (PathBuf, PathBuf, u64) {
+/// [`eshop`], `edit` applied to the first content's NCCH header, `before`
+/// it is encrypted or after.
+fn eshop_with(
+    dir: &Path,
+    keys: Option<&str>,
+    name: &str,
+    edit: Edit,
+    before: bool,
+) -> (PathBuf, PathBuf, u64) {
     let cdn = dir.join(name);
     std::fs::create_dir(&cdn).unwrap();
-    ctr_title::title_with(&cdn, edit);
+    match before {
+        true => ctr_title::title_encrypted_with(&cdn, edit),
+        false => ctr_title::title_with(&cdn, edit),
+    };
     let options = Options {
         ctr_keys: keys.map(|keys| std::sync::Arc::new(CtrKeys::parse(keys).unwrap())),
         ..Options::default()
@@ -260,27 +270,12 @@ fn an_eshop_title_whose_ncch_is_unsupported_or_malformed_keeps_that_layer() {
         }),
     ];
     for (name, edit) in edits {
-        let (cdn, ore, size) = eshop_with(dir.path(), Some(ctr_title::KEYS), name, edit);
+        let (cdn, ore, size) = eshop_with(dir.path(), Some(ctr_title::KEYS), name, edit, false);
         assert!(size > right * 2, "{name}: {size}, {right} decrypted");
         let back = dir.path().join(format!("{name} back"));
         ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
         assert!(folder(&back) == folder(&cdn), "{name}");
     }
-}
-
-/// [`eshop_with`], `edit` applied before the NCCH is encrypted.
-fn eshop_encrypted_with(dir: &Path, keys: &str, name: &str, edit: Edit) -> (PathBuf, PathBuf, u64) {
-    let cdn = dir.join(name);
-    std::fs::create_dir(&cdn).unwrap();
-    ctr_title::title_encrypted_with(&cdn, edit);
-    let options = Options {
-        ctr_keys: Some(std::sync::Arc::new(CtrKeys::parse(keys).unwrap())),
-        ..Options::default()
-    };
-    let ore = dir.join(format!("{name}.ore"));
-    ore_rs::compress(&cdn, &ore, &options, &[], &mut |_| {}).unwrap();
-    let size = std::fs::metadata(&ore).unwrap().len();
-    (cdn, ore, size)
 }
 
 #[test]
@@ -298,7 +293,7 @@ fn a_seeded_fixed_key_or_version_1_ncch_is_stored_decrypted() {
         ("Version 1", |header| header[0x112] = 1),
     ];
     for (name, edit) in edits {
-        let (cdn, ore, size) = eshop_encrypted_with(dir.path(), &keys, name, edit);
+        let (cdn, ore, size) = eshop_with(dir.path(), Some(&keys), name, edit, true);
         assert!(size * 2 < right * 3, "{name}: {size}, {right} decrypted");
         let back = dir.path().join(format!("{name} back"));
         ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
@@ -321,7 +316,7 @@ fn a_seeded_fixed_key_or_version_1_ncch_is_stored_decrypted() {
         }),
     ];
     for (name, keys, edit) in kept {
-        let (cdn, ore, size) = eshop_encrypted_with(dir.path(), keys, name, edit);
+        let (cdn, ore, size) = eshop_with(dir.path(), Some(keys), name, edit, true);
         assert!(size > right * 2, "{name}: {size}, {right} decrypted");
         let back = dir.path().join(format!("{name} back"));
         ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();

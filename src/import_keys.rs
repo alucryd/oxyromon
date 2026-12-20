@@ -230,7 +230,7 @@ fn import_keys(
                     .with_context(|| format!("Failed to read \"{}\"", path.display()));
             }
             (Err(_), Err(_)) => bail!(
-                "Failed to read \"{}\": expected Cemu's keys.txt, a Wii U's or a Wii's otp.bin, BootMii's keys.bin, or the Switch's prod.keys or title.keys, or Azahar's aes_keys.txt",
+                "Failed to read \"{}\": expected Cemu's keys.txt, a Wii U's or a Wii's otp.bin, BootMii's keys.bin, or the Switch's prod.keys or title.keys, or Azahar's aes_keys.txt, or a 3DS's encTitleKeys.bin, certs.db or seeddb.bin, or PS Vita keys",
                 path.display()
             ),
             (wiiu, wii) => wiiu
@@ -243,7 +243,7 @@ fn import_keys(
             print_warning(
                 progress_bar,
                 &format!(
-                    "No keys found in \"{}\": expected Cemu's keys.txt, a Wii U's or a Wii's otp.bin, BootMii's keys.bin, or the Switch's prod.keys or title.keys, or Azahar's aes_keys.txt",
+                    "No keys found in \"{}\": expected Cemu's keys.txt, a Wii U's or a Wii's otp.bin, BootMii's keys.bin, or the Switch's prod.keys or title.keys, or Azahar's aes_keys.txt, or a 3DS's encTitleKeys.bin, certs.db or seeddb.bin, or PS Vita keys",
                     path.display()
                 ),
             );

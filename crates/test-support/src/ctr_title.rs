@@ -106,7 +106,7 @@ fn ncch(
     secondary: bool,
     exefs: &[(&str, usize)],
     romfs: usize,
-    seed: u8,
+    fill: u8,
 ) -> Vec<u8> {
     const UNIT: usize = 0x200;
     let mut plain = noise(0x100, partition);
@@ -118,7 +118,7 @@ fn ncch(
     plain[0x188 + 3] = if secondary { 0x01 } else { 0x00 };
     if exheader {
         put32(&mut plain, 0x180, 0x400);
-        plain.extend(pattern(0x800, seed));
+        plain.extend(pattern(0x800, fill));
         let digest = Sha256::digest(&plain[0x200..0x600]);
         plain[0x160..0x180].copy_from_slice(&digest);
     }
@@ -127,7 +127,7 @@ fn ncch(
     let mut header = vec![0; UNIT];
     let mut files = Vec::new();
     for (i, (name, len)) in exefs.iter().enumerate() {
-        let file = pattern(*len, seed.wrapping_add(i as u8 + 1));
+        let file = pattern(*len, fill.wrapping_add(i as u8 + 1));
         let offset = files.len();
         header[i * 16..i * 16 + name.len()].copy_from_slice(name.as_bytes());
         put32(&mut header, i * 16 + 8, offset as u32);
@@ -142,7 +142,7 @@ fn ncch(
     let exefs_len = plain.len() - exefs_at;
     // The RomFS, its superblock first
     let romfs_at = plain.len();
-    let mut rom = pattern(romfs, seed.wrapping_add(0x40));
+    let mut rom = pattern(romfs, fill.wrapping_add(0x40));
     rom[..4].copy_from_slice(b"IVFC");
     plain.extend(&rom);
     for (at, region) in [(0x1A0, (exefs_at, exefs_len)), (0x1B0, (romfs_at, romfs))] {
