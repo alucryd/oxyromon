@@ -190,3 +190,21 @@ fn a_generic_ticket_grants_contents_past_the_first_1024() {
     let parsed = cia_rs::Cia::parse(&output, &mut |_| {}).unwrap();
     assert_eq!(parsed.contents().len(), 2);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_planted_as_the_part_file_is_not_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let cdn = cdn_folder(dir.path());
+    let victim = dir.path().join("victim");
+    std::fs::write(&victim, b"keep me").unwrap();
+    let output = dir.path().join("out.cia");
+    std::os::unix::fs::symlink(&victim, dir.path().join("out.cia.part")).unwrap();
+
+    let title = Title::from_cdn_folder(&cdn).unwrap();
+    pack(&title, &output, &mut |_| {}).unwrap();
+
+    assert_eq!(std::fs::read(&victim).unwrap(), b"keep me");
+    assert!(!std::fs::symlink_metadata(&output).unwrap().is_symlink());
+    assert!(!dir.path().join("out.cia.part").exists());
+}

@@ -363,6 +363,17 @@ pub(crate) fn copy_range(
     Ok(at + size)
 }
 
+/// Create the `.part` file at `path` for writing, never through what was
+/// there: a leftover, or a symlink planted to have it overwrite another
+/// file, is removed, and the file then created exclusively.
+pub(crate) fn create_part(path: &Path) -> Result<File> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    Ok(File::options().write(true).create_new(true).open(path)?)
+}
+
 pub(crate) fn align(value: u64, alignment: u64) -> u64 {
     value.div_ceil(alignment) * alignment
 }

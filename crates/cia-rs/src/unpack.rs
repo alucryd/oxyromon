@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::cia::{Cia, Section, copy_range};
+use crate::cia::{Cia, Section, copy_range, create_part};
 use crate::error::Result;
 
 /// Which parts of the container to write besides the contents, which are
@@ -125,7 +125,7 @@ pub fn unpack(
     let result = (|| -> Result<()> {
         let mut cursor = 0;
         for (_part, at, size, path) in &plan {
-            let mut output = File::create(with_extension_part(path))?;
+            let mut output = create_part(&with_extension_part(path))?;
             cursor = copy_range(&mut file, cursor, *at, *size, &mut output, progress)?;
             output.flush()?;
         }

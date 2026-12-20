@@ -8,7 +8,9 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::cia::{CONTENT_ALIGNMENT, HEADER_SIZE, SECTION_ALIGNMENT, align, copy_range};
+use crate::cia::{
+    CONTENT_ALIGNMENT, HEADER_SIZE, SECTION_ALIGNMENT, align, copy_range, create_part,
+};
 use crate::error::{Error, Result};
 use crate::tmd;
 
@@ -189,7 +191,7 @@ pub fn pack(title: &Title, output: &Path, progress: &mut dyn FnMut(u64)) -> Resu
     part.push(".part");
     let part = PathBuf::from(part);
     let result = (|| -> Result<()> {
-        let mut out = File::create(&part)?;
+        let mut out = create_part(&part)?;
         let mut at = 0u64;
         for section in [
             &header[..],
