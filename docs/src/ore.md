@@ -136,6 +136,19 @@ Set `PREFER_FORMAT` to `ORE` to convert games as they are imported, or [`convert
 
 Importing a CD ORE needs every track it holds to match the DAT; when its cue sheet is not the DAT's, import the DAT's, and it goes into the ORE in its place, its metadata alone written again.
 
+## Inspecting an ORE
+
+The web UI's ROM info modal has an **ORE** section for a ROM stored in an ORE. It shows what the ORE records about itself: the writer, what it holds, its profile, codec and group size, whether it is thin (and in which store) or standalone, whether it has a file index, how its areas are stored (`wiiu`, `ncch`, `ps3` and `vita-pfs` areas hold decrypted data), the writer's steps and the hashes it recorded. MCP clients get the same details from `get_ore_details`, and `orers --info` prints them for any ORE.
+
+The section also says when rebuilding the ORE today would change it:
+
+- it is thin while the system keeps no store, or standalone while it does: `convert-roms --format ORE` moves it into or out of the store;
+- its profile, or its codec when `ORE_COMPRESSION_ALGORITHM` is not `auto`, differs from the system's settings;
+- a Switch dump or a 3DS eShop title is stored encrypted, and the keys that decrypt it are now imported;
+- a 3DS card, DS card, PS Vita card or Switch dump has no file index, which a newer writer may add.
+
+A rebuild picks up the rest: `convert-roms --format ORE --recompress`. Wii U and PS3 discs need keys of their own, so the section does not check whether they could be stored decrypted.
+
 ## Reading files inside an image
 
 New OREs can include a compressed file index. An emulator can list paths and

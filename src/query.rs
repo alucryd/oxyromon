@@ -1,3 +1,4 @@
+use super::common::AsCommon;
 use super::database::*;
 use super::download_dats::find_redump_systems;
 use super::mimetype::ORE_EXTENSION;
@@ -1026,5 +1027,33 @@ impl QueryRoot {
             ore_share: ore.map(|ore| ore.1),
             ore_standalone: ore.map(|ore| ore.2),
         })
+    }
+
+    /// What the ORE holding a ROM records about itself, and what rebuilding
+    /// it with today's keys and settings would change: null when the ROM has
+    /// no file or its file is not an ORE. Asked lazily by the ROM info modal.
+    async fn ore_details(&self, ctx: &Context<'_>, rom_id: i64) -> Result<Option<OreDetails>> {
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let mut connection = pool.acquire().await?;
+        let Some(rom) = find_rom_by_id_opt(&mut connection, rom_id).await else {
+            return Ok(None);
+        };
+        let Some(romfile_id) = rom.romfile_id else {
+            return Ok(None);
+        };
+        let Some(romfile) = find_romfile_by_id_opt(&mut connection, romfile_id).await? else {
+            return Ok(None);
+        };
+        if !romfile.path.ends_with(ORE_EXTENSION) {
+            return Ok(None);
+        }
+        let game = find_game_by_id(&mut connection, rom.game_id).await;
+        let Some(system) = find_system_by_id_opt(&mut connection, game.system_id).await else {
+            return Ok(None);
+        };
+        let path = romfile.as_common(&mut connection).await?.path;
+        Ok(Some(
+            crate::ore::ore_details(&mut connection, &system, &path).await?,
+        ))
     }
 }

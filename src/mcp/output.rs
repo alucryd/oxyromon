@@ -235,3 +235,10 @@ pub(crate) struct FailedSystemOut {
     pub system: String,
     pub error: String,
 }
+
+#[derive(Serialize)]
+pub(crate) struct OreOut {
+    /// Relative to the ROM directory, as get_game gives it.
+    pub path: String,
+    pub details: crate::model::OreDetails,
+}

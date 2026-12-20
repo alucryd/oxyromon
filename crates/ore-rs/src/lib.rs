@@ -49,6 +49,7 @@ mod cd;
 mod cdc;
 mod cdtrack;
 mod codec;
+mod details;
 mod file_index;
 mod format;
 // The GameCube and Wii disc specifics, shared with rvz-rs and wbfs-rs:
@@ -122,6 +123,7 @@ use gcwii::{crypto, error, io, lfg, wii};
 use gcwii::{disc, fst, keys};
 
 pub use crypto::Key;
+pub use details::{AreaSummary, Details, IdentityHash, LedgerStep};
 pub use error::{Error, Result};
 pub use format::{Codec, DecryptPolicy, Profile};
 #[cfg(feature = "write")]

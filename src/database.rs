@@ -3643,8 +3643,8 @@ pub async fn find_romfiles_of_tmds(connection: &mut SqliteConnection) -> Vec<(St
 
 /// The files holding one game: what its ROMs point at, deduplicated, a
 /// multi-file game answering with all of its containers. The web's game
-/// info modal weighs these and lists them.
-#[cfg(feature = "server")]
+/// info modal weighs these and lists them, and MCP tells their OREs.
+#[cfg(feature = "mcp")]
 pub async fn find_romfiles_by_game_id(
     connection: &mut SqliteConnection,
     game_id: i64,

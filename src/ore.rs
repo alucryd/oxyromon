@@ -1817,6 +1817,154 @@ fn card_image(reader: &mut Reader) -> Option<(u64, u64)> {
     Some((psv_rs::HEADER as u64, psv_rs::HEADER as u64 + card.size))
 }
 
+/// What a system's ORE would be written as today: its settings, and the
+/// console-wide keys imported.
+struct Wanted {
+    thin: bool,
+    /// `stream` or `archive`.
+    profile: String,
+    /// `zstd` or `lzma2`; none when left to ORE.
+    codec: Option<&'static str>,
+    switch_keys: bool,
+    ctr_keys: bool,
+}
+
+/// What rebuilding the ORE `details` tells as `wanted` would change.
+fn outdated(details: &ore_rs::Details, wanted: &Wanted) -> Vec<String> {
+    let mut outdated = Vec::new();
+    match (details.store.is_some(), wanted.thin) {
+        (true, false) => outdated.push("Thin, but the system keeps no store".to_string()),
+        (false, true) => outdated.push("Standalone, but the system keeps a store".to_string()),
+        _ => {}
+    }
+    if details.profile != wanted.profile {
+        outdated.push(format!(
+            "Written with the {} profile, the system asks for {}",
+            details.profile, wanted.profile
+        ));
+    }
+    if let Some(codec) = wanted.codec
+        && details.codec != codec
+    {
+        outdated.push(format!(
+            "Compressed with {}, the system asks for {codec}",
+            details.codec
+        ));
+    }
+    // Decrypted storage, where the keys are console-wide: a PS3 disc's or
+    // a Wii U disc's are its own, and a .psv may be a bare image no key opens
+    let encrypted = match details.platform.as_str() {
+        "switch" => {
+            details.decrypt_policy.as_deref() == Some("stored-encrypted") && wanted.switch_keys
+        }
+        "3ds" if details.media == "title" => {
+            !details.ledger.iter().any(|step| step.id == "ctr-decrypt") && wanted.ctr_keys
+        }
+        _ => false,
+    };
+    if encrypted {
+        outdated.push("Stored encrypted, and its keys are imported now".to_string());
+    }
+    // the writers that list a game's files, so an emulator reads them by name
+    let lists = match details.platform.as_str() {
+        "3ds" => details.media != "title",
+        "nds" | "dsi" | "vita" | "switch" => true,
+        _ => false,
+    };
+    if lists && !details.file_index && !encrypted {
+        outdated.push("No file index, which rebuilding may add".to_string());
+    }
+    outdated
+}
+
+/// What the ORE at `path`, a file of `system`, records about itself, and
+/// what rebuilding it with today's keys and settings would change.
+pub async fn ore_details(
+    connection: &mut SqliteConnection,
+    system: &System,
+    path: &Path,
+) -> Result<OreDetails> {
+    let reader = {
+        let path = path.to_path_buf();
+        spawn_blocking(move || Reader::inspect(&path))
+    }
+    .await?
+    .with_context(|| format!("Failed to read \"{}\"", path.display()))?;
+    let details = reader.details();
+
+    let settings_id = store_settings_system_id(connection, system).await?;
+    let wanted = Wanted {
+        thin: get_bool(connection, "ORE_STORE", Some(settings_id)).await,
+        profile: get_string(connection, "ORE_PROFILE", Some(settings_id))
+            .await
+            .unwrap(),
+        // auto picks by what the source holds, which an ORE no longer shows
+        codec: match OreCompressionAlgorithm::from_str(
+            &get_string(connection, "ORE_COMPRESSION_ALGORITHM", Some(system.id))
+                .await
+                .unwrap(),
+        )? {
+            OreCompressionAlgorithm::Auto => None,
+            OreCompressionAlgorithm::Zstd => Some("zstd"),
+            OreCompressionAlgorithm::Lzma2 => Some("lzma2"),
+        },
+        switch_keys: super::nsz::keys_path().is_some_and(|(path, _)| path.is_file()),
+        ctr_keys: get_data_directory()
+            .is_ok_and(|dir| dir.join(super::import_keys::N3DS_KEYS_FILE).is_file()),
+    };
+    let outdated = outdated(&details, &wanted);
+
+    let int = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
+    Ok(OreDetails {
+        tool: details.tool,
+        media: details.media,
+        platform: details.platform,
+        file_name: details.file_name,
+        profile: details.profile,
+        codec: details.codec,
+        level: details.level.into(),
+        group_size: int(details.group_size),
+        chunker: details.chunker,
+        size: int(details.size),
+        file_size: int(details.file_size),
+        records: details.records.into(),
+        store: details.store,
+        file_index: details.file_index,
+        decrypt_policy: details.decrypt_policy,
+        ticket: details.ticket,
+        areas: details
+            .areas
+            .into_iter()
+            .map(|area| OreArea {
+                kind: area.kind,
+                count: int(area.count),
+                bytes: int(area.bytes),
+                codec: area.codec,
+                keyreq: area.keyreq,
+            })
+            .collect(),
+        ledger: details
+            .ledger
+            .into_iter()
+            .map(|step| OreStep {
+                id: step.id,
+                bytes: step.bytes.map(int),
+                verified: step.verified,
+            })
+            .collect(),
+        identity: details
+            .identity
+            .into_iter()
+            .map(|hash| OreHash {
+                view: hash.view,
+                algo: hash.algo,
+                value: hash.value,
+            })
+            .collect(),
+        outdated,
+    })
+}
+
 /// Reported by `info`.
 pub async fn get_version() -> Result<String> {
     Ok(String::from("built-in"))

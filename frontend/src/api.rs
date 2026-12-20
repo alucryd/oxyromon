@@ -14,7 +14,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::model::{
-    Game, GameSizes, Info, LibraryStats, NotificationKind, Rom, Setting, System, SystemDetails,
+    Game, GameSizes, Info, LibraryStats, NotificationKind, OreDetails, Rom, Setting, System,
+    SystemDetails,
 };
 use crate::notify::{Notifier, push_notification};
 use crate::state::AppState;
@@ -271,6 +272,26 @@ pub async fn fetch_system_details(system_id: i64) -> Result<SystemDetails, Strin
         id = system_id
     );
     graphql(&query, Value::Null).await
+}
+
+/// What the ORE holding a ROM records about itself, for its info modal:
+/// none when its file is not an ORE. Its query text is pinned by
+/// `src/server/tests/test_ore_details.rs`.
+pub async fn fetch_ore_details(rom_id: i64) -> Result<Option<OreDetails>, String> {
+    let query = format!(
+        "{{ oreDetails(romId: {rom_id}) {{ tool media platform fileName profile codec level \
+         groupSize chunker size fileSize records store fileIndex decryptPolicy ticket \
+         areas {{ kind count bytes codec keyreq }} ledger {{ id bytes verified }} \
+         identity {{ view algo value }} outdated }} }}"
+    );
+    #[derive(Deserialize)]
+    struct Data {
+        #[serde(rename = "oreDetails")]
+        details: Option<OreDetails>,
+    }
+    graphql::<Data>(&query, Value::Null)
+        .await
+        .map(|data| data.details)
 }
 
 /// What one game weighs, for its info modal: the DAT's figure, the disk's,
