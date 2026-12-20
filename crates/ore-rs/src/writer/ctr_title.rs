@@ -260,6 +260,7 @@ fn ncch_pieces(
         return Ok(None);
     }
     let mut pieces = Vec::new();
+    let mut keyed_files = Vec::new();
     if u32_at(0x180) != 0 {
         pieces.push(piece(0x200, 0xA00, &primary, 0x200, counter(partition, 1)));
     }
@@ -278,20 +279,25 @@ fn ncch_pieces(
             counter(partition, 2),
         )];
         let table = plain(read, size, &Layers::ncch(&ncch, size)?, exefs, 0x200)?;
-        let mut files: Vec<(u64, u64)> = (0..10)
+        // each keyed file with its hash, at the table's end, last file first
+        let mut files: Vec<(u64, u64, [u8; 32])> = (0..10)
             .filter_map(|i| {
                 let entry = &table[i * 16..(i + 1) * 16];
                 let name = &entry[..8];
                 let offset = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as u64;
                 let len = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as u64;
                 let keyed = !name.starts_with(b"icon\0") && !name.starts_with(b"banner\0");
-                (len > 0 && keyed && secondary != primary)
-                    .then_some((exefs + 0x200 + offset, exefs + 0x200 + offset + len))
+                (len > 0 && keyed && secondary != primary).then(|| {
+                    let hash = table[0x200 - 32 * (i + 1)..0x200 - 32 * i]
+                        .try_into()
+                        .unwrap();
+                    (exefs + 0x200 + offset, exefs + 0x200 + offset + len, hash)
+                })
             })
             .collect();
         files.sort();
         let mut at = exefs;
-        for (start, end) in files {
+        for &(start, end, _) in &files {
             if start < at || end > exefs + exefs_len {
                 return Ok(None);
             }
@@ -301,6 +307,7 @@ fn ncch_pieces(
             pieces.push(piece(start, end, &secondary, exefs, counter(partition, 2)));
             at = end;
         }
+        keyed_files = files;
         if at < exefs + exefs_len {
             pieces.push(piece(
                 at,
@@ -325,23 +332,31 @@ fn ncch_pieces(
         return Ok(None);
     };
     // The NCCH's hashes: its ExHeader's, and its ExeFS's and RomFS's
-    // superblocks', which only the right keys give back
+    // superblocks', which only the right keys give back, then each ExeFS
+    // file under the secondary key's, from the table the superblock's
+    // vouches for: without a RomFS, nothing else checks that key
+    let hash = |at: usize| <[u8; 32]>::try_from(&header[at..at + 32]).unwrap();
     let mut checks = Vec::new();
     if u32_at(0x180) != 0 {
-        checks.push((0x200, 0x400, 0x160));
+        checks.push((0x200, 0x400, hash(0x160)));
     }
     if exefs_len != 0 {
-        checks.push((exefs, exefs_hashed, 0x1C0));
+        checks.push((exefs, exefs_hashed, hash(0x1C0)));
     }
     if romfs_len != 0 {
-        checks.push((romfs, romfs_hashed, 0x1E0));
+        checks.push((romfs, romfs_hashed, hash(0x1E0)));
     }
+    checks.extend(
+        keyed_files
+            .into_iter()
+            .map(|(start, end, hash)| (start, end - start, hash)),
+    );
     for (at, len, hash) in checks {
         if len == 0 || at + len > size {
             return Ok(None);
         }
         let digest = hash_region(read, size, &layers, at, len)?;
-        if digest.as_slice() != &header[hash..hash + 32] {
+        if digest.as_slice() != hash {
             return Ok(None);
         }
     }

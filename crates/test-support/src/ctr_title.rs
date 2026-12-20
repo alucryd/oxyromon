@@ -197,8 +197,9 @@ fn encrypt(plain: &[u8]) -> Vec<u8> {
 
 /// The plaintext game card `img`, its partition at [`crate::ctr::PARTITION`],
 /// encrypted as a retail card is under [`KEYS`]: NoCrypto cleared, a KeyY,
-/// a partition ID, the secondary slot 0x25, and its ExeFS's and RomFS's
-/// first unit hashed into its header.
+/// a partition ID, the secondary slot 0x25, its ExeFS files hashed into
+/// the ExeFS's header, and its ExeFS's and RomFS's first unit into the
+/// NCCH's.
 pub fn encrypt_card(img: &[u8]) -> Vec<u8> {
     let at = crate::ctr::PARTITION;
     let len = le32(img, 0x124) * crate::ctr::UNIT;
@@ -207,6 +208,20 @@ pub fn encrypt_card(img: &[u8]) -> Vec<u8> {
     ncch[0x108..0x110].copy_from_slice(&0x0004_0000_0056_7800u64.to_le_bytes());
     ncch[0x18B] = 0x01;
     ncch[0x18F] = 0;
+    // each ExeFS file's hash, at its header's end, last file first
+    if le32(&ncch, 0x1A4) > 0 {
+        let exefs = le32(&ncch, 0x1A0) * crate::ctr::UNIT;
+        for i in 0..10 {
+            let entry = exefs + i * 16;
+            let (at, len) = (le32(&ncch, entry + 8), le32(&ncch, entry + 12));
+            if len > 0 {
+                let file = exefs + crate::ctr::UNIT + at;
+                let digest = Sha256::digest(&ncch[file..file + len]);
+                let hash = exefs + crate::ctr::UNIT - 32 * (i + 1);
+                ncch[hash..hash + 32].copy_from_slice(&digest);
+            }
+        }
+    }
     for (region, hash) in [(0x1A0, 0x1C0), (0x1B0, 0x1E0)] {
         if le32(&ncch, region + 4) > 0 {
             put32(&mut ncch, region + 8, 1);

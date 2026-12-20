@@ -170,7 +170,7 @@ fn partition(
         };
         // shortcut: its level 2 is stored, and its files are listed by no
         // index, whose reads would be of the card's ciphertext; recompute
-        // and list them once the reader serves a card's plaintext
+        // and list them once the reader serves a card's plaintext (#545, #546)
         let (hashes, game) = (layout.hashes.len(), layout.game);
         if game {
             layout.cuts.listing.discard();
@@ -576,6 +576,38 @@ mod tests {
             let mut back = vec![0; img.len()];
             reader.read_at(0, &mut back).unwrap();
             assert!(back == img, "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn a_partition_without_a_romfs_is_decrypted_only_if_its_keyed_files_check_out() {
+        use test_support::ctr_title;
+        let card = ctr::card(&[(".code", vec![1; 0x900]), ("icon", vec![2; 0x400])], &[]);
+        // no RomFS: only the ExeFS's .code is under the secondary key
+        let mut img = card.img.clone();
+        img[ctr::PARTITION + 0x1B0..ctr::PARTITION + 0x1C0].fill(0);
+        let encrypted = ctr_title::encrypt_card(&img);
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("card.3ds");
+        std::fs::write(&path, &encrypted).unwrap();
+        let wrong = ctr_title::KEYS.replace(
+            "slot0x25KeyX=25252525252525252525252525252525",
+            "slot0x25KeyX=52525252525252525252525252525252",
+        );
+        for (keys, decrypted) in [(ctr_title::KEYS, true), (&*wrong, false)] {
+            let keys = CtrKeys::parse(keys).unwrap();
+            let mut decrypt = |iso: &mut dyn Source, start, len| {
+                super::super::ctr_title::card_partition(iso, start, len, &keys)
+            };
+            let plans = plans(
+                &mut Iso::open(&path).unwrap(),
+                encrypted.len() as u64,
+                &mut FileCuts::default(),
+                &mut decrypt,
+            )
+            .unwrap();
+            let ncch = plans.iter().any(|plan| plan.kind == AreaKind::Ncch);
+            assert_eq!(ncch, decrypted);
         }
     }
 }
