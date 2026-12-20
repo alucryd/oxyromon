@@ -242,6 +242,9 @@ fn ncch_pieces(
         pieces.push(piece(0x200, 0xA00, &primary, 0x200, counter(partition, 1)));
     }
     if exefs_len != 0 {
+        if exefs + 0x200 > size {
+            return Ok(None);
+        }
         // The ExeFS is under the primary key, but for each file other than
         // its icon and banner, which is under the secondary key, exactly
         // its bytes, so a piece may end and the next start mid-block
@@ -397,14 +400,15 @@ pub(super) fn encode_title(
             }
             keys.title_key(title_id, index, &encrypted).filter(|key| {
                 names.iter().zip(&files).any(|(name, (start, len, _))| {
+                    let Some(c) = content(name).filter(|c| c.flags & 1 != 0 && *len >= 0x110)
+                    else {
+                        return false;
+                    };
                     let mut header = [0; 0x110];
-                    content(name).is_some_and(|c| c.flags & 1 != 0 && *len >= 0x110)
-                        && read(*start, &mut header).is_ok()
-                        && {
-                            let index = content(name).unwrap().index;
-                            cbc_decrypt(key, &block_iv(index, 0), &mut header);
-                            &header[0x100..0x104] == b"NCCH"
-                        }
+                    read(*start, &mut header).is_ok() && {
+                        cbc_decrypt(key, &block_iv(c.index, 0), &mut header);
+                        &header[0x100..0x104] == b"NCCH"
+                    }
                 })
             })
         }

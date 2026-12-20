@@ -197,7 +197,13 @@ fn signed(body: Vec<u8>, seed: u64) -> Vec<u8> {
 /// `tmd.16` and `cetk`, each signed blob followed by made-up certificates
 /// as the CDN's are. Returns the NCCHs' plaintexts.
 pub fn title(dir: &Path) -> Vec<Vec<u8>> {
-    let contents = [
+    title_with(dir, |_| {})
+}
+
+/// [`title`], `edit` applied to the first content's NCCH header, which no
+/// CTR layer covers, before the TMD hashes it.
+pub fn title_with(dir: &Path, edit: fn(&mut [u8])) -> Vec<Vec<u8>> {
+    let mut contents = [
         ncch(
             0x0004_0000_0012_3400,
             true,
@@ -215,6 +221,8 @@ pub fn title(dir: &Path) -> Vec<Vec<u8>> {
             9,
         ),
     ];
+    edit(&mut contents[0].0[..0x200]);
+    edit(&mut contents[0].1[..0x200]);
     let mut records = Vec::new();
     let mut plains = Vec::new();
     for (index, (plain, encrypted)) in contents.into_iter().enumerate() {

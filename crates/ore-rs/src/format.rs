@@ -720,7 +720,8 @@ mod canonical {
 
     fn layer(mode: LayerMode) -> Layer {
         Layer {
-            iv: Some(vec![0x55; 16]),
+            // only a CTR layer carries its counter
+            iv: matches!(mode, LayerMode::Ctr).then(|| vec![0x55; 16]),
             ivs: vec![0x22; 32],
             key: vec![0x11; 16],
             mode,

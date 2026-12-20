@@ -108,9 +108,17 @@ fn folder(dir: &Path) -> Vec<(String, Vec<u8>)> {
 /// The synthetic eShop title's folder in `dir`, and an ORE of it written
 /// with `keys`: its size.
 fn eshop(dir: &Path, keys: Option<&str>, name: &str) -> (PathBuf, PathBuf, u64) {
+    eshop_with(dir, keys, name, |_| {})
+}
+
+/// An edit to an NCCH header.
+type Edit = fn(&mut [u8]);
+
+/// [`eshop`], `edit` applied to the first content's NCCH header.
+fn eshop_with(dir: &Path, keys: Option<&str>, name: &str, edit: Edit) -> (PathBuf, PathBuf, u64) {
     let cdn = dir.join(name);
     std::fs::create_dir(&cdn).unwrap();
-    ctr_title::title(&cdn);
+    ctr_title::title_with(&cdn, edit);
     let options = Options {
         ctr_keys: keys.map(|keys| std::sync::Arc::new(CtrKeys::parse(keys).unwrap())),
         ..Options::default()
@@ -160,6 +168,29 @@ fn an_eshop_title_whose_ncch_keys_are_wrong_keeps_that_layer() {
     let back = dir.path().join("back");
     ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
     assert!(folder(&back) == folder(&cdn));
+}
+
+#[test]
+fn an_eshop_title_whose_ncch_is_unsupported_or_malformed_keeps_that_layer() {
+    let dir = TempDir::new().unwrap();
+    let (_, _, right) = eshop(dir.path(), Some(ctr_title::KEYS), "Right");
+    let edits: [(&str, Edit); 5] = [
+        ("Seed", |header| header[0x18F] |= 0x20),
+        ("Fixed", |header| header[0x18F] |= 0x01),
+        ("Version 1", |header| header[0x112] = 1),
+        ("Keyslot", |header| header[0x18B] = 0x7F),
+        // its ExeFS past the content's end
+        ("ExeFS", |header| {
+            header[0x1A0..0x1A4].copy_from_slice(&0x00FF_FFFFu32.to_le_bytes())
+        }),
+    ];
+    for (name, edit) in edits {
+        let (cdn, ore, size) = eshop_with(dir.path(), Some(ctr_title::KEYS), name, edit);
+        assert!(size > right * 2, "{name}: {size}, {right} decrypted");
+        let back = dir.path().join(format!("{name} back"));
+        ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
+        assert!(folder(&back) == folder(&cdn), "{name}");
+    }
 }
 
 #[test]
