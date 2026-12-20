@@ -236,12 +236,10 @@ impl OxyromonMcp {
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut conn = self.pool.acquire().await.map_err(internal)?;
         let connection = &mut *conn;
-        let games: Vec<Game> = sqlx::query_as::<_, Game>("SELECT * FROM games WHERE id = ?")
-            .bind(params.game_id)
-            .fetch_all(&mut *connection)
+        let Some(game) = &find_game_by_id_opt(connection, params.game_id)
             .await
-            .map_err(internal)?;
-        let Some(game) = games.first() else {
+            .map_err(internal)?
+        else {
             return Ok(tool_error(format!(
                 "game {} not found; list_games has the ids",
                 params.game_id
@@ -291,12 +289,10 @@ impl OxyromonMcp {
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut conn = self.pool.acquire().await.map_err(internal)?;
         let connection = &mut *conn;
-        let games: Vec<Game> = sqlx::query_as::<_, Game>("SELECT * FROM games WHERE id = ?")
-            .bind(params.game_id)
-            .fetch_all(&mut *connection)
+        let Some(game) = &find_game_by_id_opt(connection, params.game_id)
             .await
-            .map_err(internal)?;
-        let Some(game) = games.first() else {
+            .map_err(internal)?
+        else {
             return Ok(tool_error(format!(
                 "game {} not found; list_games has the ids",
                 params.game_id

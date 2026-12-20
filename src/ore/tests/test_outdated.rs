@@ -47,10 +47,24 @@ fn settings_the_system_changed_since() {
     );
 }
 
-#[test]
-fn a_title_stored_encrypted_once_its_keys_are_imported() {
-    let mut details = vector("3ds-title.ore");
-    details.ledger.retain(|step| step.id != "ctr-decrypt");
+#[tokio::test]
+async fn a_title_written_without_keys_once_they_are_imported() {
+    // a 3DS title's CIA to ORE, no 3DS keys imported: its writer still
+    // records ctr-decrypt, of no bytes
+    let mut env = crate::test_support::TestEnv::with_dat("Test System (20231024) (CIA).dat").await;
+    let cia = env.fixture("Test Game (USA, Europe).cia").await;
+    env.import_roms(&[&cia]).await;
+    env.run(&["convert-roms", "-f", "ORE", "-a"]).await.unwrap();
+    let romfiles = env.romfiles().await;
+    let path = romfiles[0]
+        .as_common(&mut env.connection)
+        .await
+        .unwrap()
+        .path;
+    let details = Reader::inspect(&path).unwrap().details();
+    assert_eq!(details.media, "title");
+    assert!(details.ledger.iter().any(|step| step.id == "ctr-decrypt"));
+
     assert!(outdated(&details, &wanted()).is_empty());
     let wanted = Wanted {
         ctr_keys: true,

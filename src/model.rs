@@ -608,6 +608,7 @@ pub struct AnnotationReleaseJson {
 
 /// What an ORE records about itself, `ore_rs::Details`, and what rebuilding
 /// it today would change, for the web UI and MCP.
+#[cfg(feature = "mcp")]
 #[derive(Serialize)]
 #[cfg_attr(feature = "server", derive(Clone, SimpleObject))]
 pub struct OreDetails {
@@ -634,6 +635,7 @@ pub struct OreDetails {
     pub outdated: Vec<String>,
 }
 
+#[cfg(feature = "mcp")]
 #[derive(Serialize)]
 #[cfg_attr(feature = "server", derive(Clone, SimpleObject))]
 pub struct OreArea {
@@ -644,6 +646,7 @@ pub struct OreArea {
     pub keyreq: Option<String>,
 }
 
+#[cfg(feature = "mcp")]
 #[derive(Serialize)]
 #[cfg_attr(feature = "server", derive(Clone, SimpleObject))]
 pub struct OreStep {
@@ -652,6 +655,7 @@ pub struct OreStep {
     pub verified: bool,
 }
 
+#[cfg(feature = "mcp")]
 #[derive(Serialize)]
 #[cfg_attr(feature = "server", derive(Clone, SimpleObject))]
 pub struct OreHash {

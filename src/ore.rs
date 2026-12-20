@@ -1819,6 +1819,7 @@ fn card_image(reader: &mut Reader) -> Option<(u64, u64)> {
 
 /// What a system's ORE would be written as today: its settings, and the
 /// console-wide keys imported.
+#[cfg(any(feature = "mcp", test))]
 struct Wanted {
     thin: bool,
     /// `stream` or `archive`.
@@ -1830,6 +1831,7 @@ struct Wanted {
 }
 
 /// What rebuilding the ORE `details` tells as `wanted` would change.
+#[cfg(any(feature = "mcp", test))]
 fn outdated(details: &ore_rs::Details, wanted: &Wanted) -> Vec<String> {
     let mut outdated = Vec::new();
     match (details.store.is_some(), wanted.thin) {
@@ -1853,15 +1855,19 @@ fn outdated(details: &ore_rs::Details, wanted: &Wanted) -> Vec<String> {
     }
     // Decrypted storage, where the keys are console-wide: a PS3 disc's or
     // a Wii U disc's are its own, and a .psv may be a bare image no key opens
-    let encrypted = match details.platform.as_str() {
-        "switch" => {
-            details.decrypt_policy.as_deref() == Some("stored-encrypted") && wanted.switch_keys
-        }
-        "3ds" if details.media == "title" => {
-            !details.ledger.iter().any(|step| step.id == "ctr-decrypt") && wanted.ctr_keys
-        }
-        _ => false,
-    };
+    let encrypted =
+        match details.platform.as_str() {
+            "switch" => {
+                details.decrypt_policy.as_deref() == Some("stored-encrypted") && wanted.switch_keys
+            }
+            "3ds" if details.media == "title" => {
+                // the title writer records the step even when it decrypts nothing
+                !details.ledger.iter().any(|step| {
+                    step.id == "ctr-decrypt" && step.bytes.is_some_and(|bytes| bytes > 0)
+                }) && wanted.ctr_keys
+            }
+            _ => false,
+        };
     if encrypted {
         outdated.push("Stored encrypted, and its keys are imported now".to_string());
     }
@@ -1879,6 +1885,7 @@ fn outdated(details: &ore_rs::Details, wanted: &Wanted) -> Vec<String> {
 
 /// What the ORE at `path`, a file of `system`, records about itself, and
 /// what rebuilding it with today's keys and settings would change.
+#[cfg(feature = "mcp")]
 pub async fn ore_details(
     connection: &mut SqliteConnection,
     system: &System,

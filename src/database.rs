@@ -1146,6 +1146,25 @@ pub async fn find_game_by_id(connection: &mut SqliteConnection, id: i64) -> Game
     .unwrap_or_else(|_| panic!("Error while finding game with id {}", id))
 }
 
+/// The game `id`, or none when there is no such game: an ID a client gave.
+#[cfg(feature = "mcp")]
+pub async fn find_game_by_id_opt(
+    connection: &mut SqliteConnection,
+    id: i64,
+) -> Result<Option<Game>, sqlx::Error> {
+    sqlx::query_as!(
+        Game,
+        "
+        SELECT *
+        FROM games
+        WHERE id = ?
+        ",
+        id,
+    )
+    .fetch_optional(connection)
+    .await
+}
+
 pub async fn find_game_by_name_and_bios_and_system_id(
     connection: &mut SqliteConnection,
     name: &str,
