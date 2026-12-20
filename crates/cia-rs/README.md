@@ -1,6 +1,7 @@
 # cia-rs
 
-CIA (CTR Importable Archive) reading and unpacking in Rust, for Nintendo 3DS.
+CIA (CTR Importable Archive) reading, unpacking and packing in Rust, for
+Nintendo 3DS.
 Part of [oxyROMon](https://github.com/alucryd/oxyromon), as a library and the
 `ciars` CLI. Its extraction is byte-for-byte what
 [ctrtool](https://github.com/3DSGuy/Project_CTR)'s `--plain` mode writes,
@@ -25,6 +26,16 @@ cia_rs::unpack(
 )
 .unwrap();
 ```
+
+`cia_rs::pack` builds a CIA from a title as the CDN serves it, as
+make_cdn_cia does: `Title::from_cdn_folder` finds its `tmd` and `cetk`, or
+their newest `tmd.<version>` and `cetk.<version>`, and each content the TMD
+lists, by its ID or, named otherwise, by its size. The certificate chain comes
+from the certificates the CDN appends to both, so a ticket without them is
+refused. A title without its ticket packs with `Ticket::Generic`, an
+unsigned ticket built from its encrypted title key, its common key index and
+the XS certificate, as GodMode9's "pirate legit" CIAs carry. The CIA has no meta section: packing a retail CIA's own files gives
+it back but for that.
 
 Use `Cia::parse_with_tmd` to get the parsed CIA and the original metadata
 bytes in one pass. The bytes include every content record, even when the
@@ -79,12 +90,14 @@ homebrew containers (format version 0xFF) unpack to their single content.
 
 ## CLI
 
-`ciars` unpacks CIAs into a folder named after each input:
+`ciars` unpacks CIAs into a folder named after each input, and packs CDN
+folders into a CIA named after each:
 
 ```
 cargo build --release -p cia-rs
 ciars game.cia                 # to game/, next to it
 ciars -o out/ *.cia            # into out/<name>/ folders
+ciars game/                    # to game.cia, next to it
 ```
 
 | Flag     | Meaning                                        |

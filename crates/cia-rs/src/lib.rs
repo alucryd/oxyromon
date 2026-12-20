@@ -1,4 +1,4 @@
-//! CIA (CTR Importable Archive) reading and unpacking, part of oxyROMon,
+//! CIA (CTR Importable Archive) reading, unpacking and packing, part of oxyROMon,
 //! behaving for its parts the way [ctrtool] does in `--plain` mode, which
 //! this began as a port of.
 //!
@@ -35,9 +35,11 @@
 
 mod cia;
 mod error;
+mod pack;
 mod tmd;
 mod unpack;
 
 pub use cia::{Cia, CiaFormat, Content, Section};
 pub use error::{Error, Result};
+pub use pack::{Ticket, Title, pack};
 pub use unpack::{Extraction, Part, UnpackOptions, unpack};

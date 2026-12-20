@@ -22,12 +22,21 @@ When a DAT lists several versions, oxyromon reads the newest TMD directly from t
 Older versions are ignored unless several renamed files of the same size could satisfy a required record. In that case the title stays partial until all candidates are present.
 
 A title converts to an [ORE](ore.md), from its CDN folder or a CIA.
-A CIA is unpacked into its CDN folder first, its ticket kept beside the contents as `cetk`, and [`ORIGINAL`](commands/convert-roms.md) gives back the CDN folder, not the CIA.
+A CIA is unpacked into its CDN folder first, its ticket kept beside the contents as `cetk`, as the CDN serves it, its certificates appended, and [`ORIGINAL`](commands/convert-roms.md) gives back the CDN folder, not the CIA.
 If the DAT names a content differently, oxyromon uses its original ID for decryption and restores the file under its DAT name.
 With your [keys](#keys) imported, each content is stored decrypted: its title key unwrapped from the ticket, then each NCCH's ExHeader, ExeFS and RomFS decrypted under its own key, every hash checked first.
 A test library's contents took 48% of their size decrypted, against 100% encrypted, and an ORE 58-81% of its title. In a [store](ore.md#stores), an update cost 0-4% of the one before.
 A content that does not check out, or that uses a seed or a fixed key, keeps that layer encrypted, and without keys a title is kept as it is.
 The ORE gives back the CDN folder byte for byte, its ticket included, so keep it private.
+
+## Exporting to CIA
+
+[`export-roms`](commands/export-roms.md) `CIA` packs a title's CDN folder, loose, archived or in an ORE, into a CIA, which installs on a console or in Azahar, and copies a title imported as a CIA as it is.
+Packing takes the newest TMD and the contents it lists, and the title's ticket, `cetk` or its newest `cetk.<version>`, with the certificates the CDN appends to it.
+Without one, a generic ticket is built from the title key your console's `encTitleKeys.bin` gives, with the XS certificate from its `certs.db`, both [imported](keys.md#3ds): it is unsigned, as GodMode9's "pirate legit" CIAs are, and grants every content, so it installs on a console that skips signature checks, with custom firmware, and in Azahar.
+A title with neither is skipped with a warning.
+A content the DAT names otherwise than by its ID is found by its size, and one that shares its size with another file cannot be told apart, which stops the export.
+The CIA has no meta section, whose icon the title's ExeFS holds anyway: packing a retail CIA's own files gives it back byte for byte but for that.
 
 ## Alloys
 

@@ -8,7 +8,9 @@
 //! - The Switch's, from `prod.keys` and `title.keys`, merged by name into a
 //!   file of the same format.
 //! - The 3DS's, from Azahar's `aes_keys.txt`, merged by name into a file of
-//!   the same format.
+//!   the same format, and the title keys GodMode9 exports from a console's
+//!   `ticket.db` as `encTitleKeys.bin`, with the XS certificate from its
+//!   `certs.db`, that a CIA's generic ticket is built from.
 //! - The PS3's disc keys, from Redump's `.dkey` files, one hex key a line,
 //!   as every key is tried against a disc: an ISO with no IRD needs one.
 //! - The PS Vita's, `vita_*` names in `name = HEX` lines, merged by name
@@ -33,6 +35,15 @@ pub const SWITCH_KEYS_FILE: &str = "switch_keys.txt";
 /// The 3DS keys in the data directory, `name=HEX` lines as in Azahar's
 /// `aes_keys.txt`.
 pub const N3DS_KEYS_FILE: &str = "3ds_keys.txt";
+/// The 3DS title keys in the data directory, `TITLE_ID = HEX` lines, the
+/// common key index's byte then the encrypted title key, beside the XS
+/// certificate as `XS0000000c = HEX`.
+pub const N3DS_TITLE_KEYS_FILE: &str = "3ds_title_keys.txt";
+/// The name of the XS certificate's line in [`N3DS_TITLE_KEYS_FILE`].
+const XS_CERT_NAME: &str = "XS0000000c";
+/// The SHA-256 of the retail XS certificate, `XS0000000c` issued by
+/// `Root-CA00000003`, which retail tickets claim to be signed by.
+const XS_CERT_SHA256: &str = "65a4cf5bee3dcb60c8fe3a9f15e7a240f83764e74d172cbebd4881611621cc75";
 /// The PS3 disc keys in the data directory, one hex key per line.
 pub const PS3_KEYS_FILE: &str = "ps3_keys.txt";
 /// The PS Vita keys in the data directory, `name = HEX` lines.
@@ -43,7 +54,7 @@ pub fn subcommand() -> Command {
         .about("Import Wii, Wii U, Switch, 3DS, PS3 and PS Vita keys into oxyromon")
         .arg(
             Arg::new("KEYS")
-                .help("Set the key files to import, as Cemu's keys.txt, a Wii's or a Wii U's otp.bin, BootMii's keys.bin, or the Switch's prod.keys or title.keys, or Azahar's aes_keys.txt, or Redump's PS3 .dkey files, or PS Vita keys as vita_* = HEX lines")
+                .help("Set the key files to import, as Cemu's keys.txt, a Wii's or a Wii U's otp.bin, BootMii's keys.bin, or the Switch's prod.keys or title.keys, or Azahar's aes_keys.txt, or a 3DS's encTitleKeys.bin from GodMode9 and certs.db, or Redump's PS3 .dkey files, or PS Vita keys as vita_* = HEX lines")
                 .required(true)
                 .num_args(1..)
                 .index(1)
@@ -102,6 +113,12 @@ fn import_keys(
         vita_keys.extend(read_named_keys(&vita_destination)?);
     }
     let vita_before = vita_keys.clone();
+    let title_keys_destination = data_directory.join(N3DS_TITLE_KEYS_FILE);
+    let mut title_keys: IndexMap<String, String> = IndexMap::new();
+    if title_keys_destination.is_file() {
+        title_keys.extend(read_named_keys(&title_keys_destination)?);
+    }
+    let title_keys_before = title_keys.clone();
     for path in paths {
         print_action(progress_bar, &format!("Reading \"{}\"", path.display()));
         // a .dkey is one bare hex key, as a line of Cemu's keys.txt: only its
@@ -119,6 +136,35 @@ fn import_keys(
                     path.display()
                 ),
             };
+            continue;
+        }
+        // a 3DS's title keys and certificates, binary
+        let bytes = std::fs::read(path)
+            .with_context(|| format!("Failed to read \"{}\"", path.display()))?;
+        if let Some(entries) = enc_title_keys(&bytes) {
+            // GodMode9 writes decrypted ones in the same layout
+            if path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().to_lowercase().starts_with("dec"))
+            {
+                bail!(
+                    "Failed to read \"{}\": decrypted title keys, import GodMode9's encTitleKeys.bin instead",
+                    path.display()
+                );
+            }
+            for (title_id, common_key_index, title_key) in entries {
+                title_keys.insert(
+                    format!("{title_id:016X}"),
+                    format!(
+                        "{common_key_index:02X}{}",
+                        to_hex(&title_key).to_uppercase()
+                    ),
+                );
+            }
+            continue;
+        }
+        if let Some(cert) = find_xs_cert(&bytes) {
+            title_keys.insert(XS_CERT_NAME.to_string(), to_hex(cert).to_uppercase());
             continue;
         }
         let found = read_named_keys(path)?;
@@ -210,9 +256,20 @@ fn import_keys(
         .filter(|(name, value)| vita_before.get(*name) != Some(*value))
         .count();
 
+    let title_keys_added = title_keys
+        .iter()
+        .filter(|(name, value)| title_keys_before.get(*name) != Some(*value))
+        .count();
+
     let added = keys.len() - before;
     let ps3_added = ps3_keys.len() - ps3_before;
-    if added == 0 && switch_added == 0 && n3ds_added == 0 && ps3_added == 0 && vita_added == 0 {
+    if added == 0
+        && switch_added == 0
+        && n3ds_added == 0
+        && title_keys_added == 0
+        && ps3_added == 0
+        && vita_added == 0
+    {
         print_skip(progress_bar, "No new keys");
         return Ok(());
     }
@@ -256,6 +313,32 @@ fn import_keys(
                 n3ds_keys.len()
             ),
         );
+    }
+    if title_keys_added > 0 {
+        write_lines(
+            title_keys
+                .iter()
+                .map(|(name, value)| format!("{} = {}", name, value)),
+            &title_keys_destination,
+        )
+        .with_context(|| format!("Failed to write \"{}\"", title_keys_destination.display()))?;
+        let count = |keys: &IndexMap<String, String>| {
+            keys.keys().filter(|name| *name != XS_CERT_NAME).count()
+        };
+        print_success(
+            progress_bar,
+            &format!(
+                "Imported {} new 3DS title keys, {} in all",
+                count(&title_keys) - count(&title_keys_before),
+                count(&title_keys)
+            ),
+        );
+        if !title_keys.contains_key(XS_CERT_NAME) {
+            print_warning(
+                progress_bar,
+                "CIAs need the XS certificate too: import your console's certs.db",
+            );
+        }
     }
     if ps3_added > 0 {
         write_lines(ps3_keys.iter().map(|key| to_hex(key)), &ps3_destination)
@@ -311,6 +394,80 @@ const VITA_KEYS: [(&str, usize); 5] = [
     ("vita_pfs_hmac_key1", 20),
     ("vita_pfs_iv0", 16),
 ];
+
+/// The entries of GodMode9's `encTitleKeys.bin`: a count, 12 reserved
+/// bytes, then 32 bytes a title, its common key index, 4 reserved bytes, its
+/// title ID and its encrypted title key. None for any other file.
+fn enc_title_keys(bytes: &[u8]) -> Option<Vec<(u64, u8, [u8; 16])>> {
+    let count = u32::from_le_bytes(bytes.get(..4)?.try_into().unwrap()) as usize;
+    if count == 0 || bytes.len() != 16 + 32 * count || bytes[4..16].iter().any(|&b| b != 0) {
+        return None;
+    }
+    bytes[16..]
+        .as_chunks::<32>()
+        .0
+        .iter()
+        .map(|entry| {
+            let common_key_index = u32::from_le_bytes(entry[..4].try_into().unwrap());
+            // the six common keys
+            (common_key_index < 6).then(|| {
+                (
+                    u64::from_be_bytes(entry[8..16].try_into().unwrap()),
+                    common_key_index as u8,
+                    entry[16..32].try_into().unwrap(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// The retail XS certificate in a console's `certs.db`, found by its name and
+/// checked by its hash, the container around it left unread.
+fn find_xs_cert(bytes: &[u8]) -> Option<&[u8]> {
+    // the name follows an RSA-2048 signature, the issuer and the key type
+    const NAME_OFFSET: usize = 0x184;
+    bytes
+        .windows(XS_CERT_NAME.len())
+        .enumerate()
+        .filter(|(at, window)| *at >= NAME_OFFSET && *window == XS_CERT_NAME.as_bytes())
+        .filter_map(|(at, _)| bytes.get(at - NAME_OFFSET..at - NAME_OFFSET + 0x300))
+        .find(|cert| to_hex(&<sha2::Sha256 as sha2::Digest>::digest(cert)) == XS_CERT_SHA256)
+}
+
+/// What packing a 3DS title without its ticket into a CIA needs: the
+/// generic ticket built from its imported title key and the XS certificate.
+/// None when either is missing.
+pub fn load_3ds_generic_ticket(
+    data_directory: &Path,
+    title_id: u64,
+) -> Result<Option<cia_rs::Ticket>> {
+    let path = data_directory.join(N3DS_TITLE_KEYS_FILE);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let keys: IndexMap<String, String> = read_named_keys(&path)?.into_iter().collect();
+    let (Some(entry), Some(cert)) = (
+        keys.get(&format!("{title_id:016X}")),
+        keys.get(XS_CERT_NAME),
+    ) else {
+        return Ok(None);
+    };
+    let bytes = |hex: &str| -> Option<Vec<u8>> {
+        (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok())
+            .collect()
+    };
+    let invalid = || format!("Failed to read \"{}\"", path.display());
+    let entry = bytes(entry)
+        .filter(|entry| entry.len() == 17)
+        .with_context(invalid)?;
+    Ok(Some(cia_rs::Ticket::Generic {
+        title_key: entry[1..].try_into().unwrap(),
+        common_key_index: entry[0],
+        xs_cert: bytes(cert).with_context(invalid)?,
+    }))
+}
 
 /// The size of the PS Vita key `name`, if it is one oxyromon uses.
 fn vita_key_size(name: &str) -> Option<usize> {

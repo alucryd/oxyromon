@@ -11,6 +11,7 @@ use super::config::*;
 use super::crc32::Crc32;
 use super::database::*;
 use super::gdi::*;
+use super::import_keys::load_3ds_generic_ticket;
 use super::mimetype::*;
 use super::model::*;
 use super::nsz::{AsNsp, AsNsz, ToNsp, ToNsz};
@@ -46,8 +47,8 @@ use std::str::FromStr;
 use tempfile::TempDir;
 
 const ALL_FORMATS: &[&str] = &[
-    "ORIGINAL", "7Z", "CHD", "CSO", "GDI", "ISO", "NONPDRM", "NSZ", "NUS", "ORE", "PSV", "RVZ",
-    "WBFS", "WUA", "WUX", "ZIP", "ZSO",
+    "ORIGINAL", "7Z", "CHD", "CIA", "CSO", "GDI", "ISO", "NONPDRM", "NSZ", "NUS", "ORE", "PSV",
+    "RVZ", "WBFS", "WUA", "WUX", "ZIP", "ZSO",
 ];
 const ARCADE_FORMATS: &[&str] = &["ORIGINAL", "ZIP"];
 /// The formats that hold a ROM as a plain file, which --strip-header and
@@ -172,6 +173,7 @@ pub async fn main(
     if !matches!(
         format.as_str(),
         "7Z" | "CHD"
+            | "CIA"
             | "CSO"
             | "GDI"
             | "ISO"
@@ -463,6 +465,16 @@ pub async fn main(
             }
             "NUS" => {
                 to_nus(
+                    connection,
+                    progress_bar,
+                    &destination_directory,
+                    roms_by_game_id,
+                    romfiles_by_id,
+                )
+                .await?
+            }
+            "CIA" => {
+                to_cia(
                     connection,
                     progress_bar,
                     &destination_directory,
@@ -2787,55 +2799,122 @@ async fn to_wua(
         let output = destination_directory.join(format!("{}.{WUA_EXTENSION}", game.name));
         let romfile = romfiles_by_id.get(&tmd_rom.romfile_id.unwrap()).unwrap();
         let common = romfile.as_common(connection).await?;
-        if has_extension(&common.path, ORE_EXTENSION) {
-            let ore = common.as_ore()?;
-            if !ore.is_title()? {
-                continue;
-            }
-            let tmp_directory = create_tmp_directory(connection).await?;
-            let folder = tmp_directory.path().join("title");
-            ore.extract_files(progress_bar, &folder).await?;
-            to_plain_wua(
-                connection,
-                progress_bar,
-                &folder,
-                &output,
-                true,
-                Some(&game.name),
-            )
-            .await?;
-        } else if has_extension(&common.path, SEVENZIP_EXTENSION)
-            || has_extension(&common.path, ZIP_EXTENSION)
+        let Some((folder, _tmp)) = title_folder(connection, progress_bar, common).await? else {
+            continue;
+        };
+        to_plain_wua(
+            connection,
+            progress_bar,
+            &folder,
+            &output,
+            true,
+            Some(&game.name),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// The folder holding a NUS or CDN title's files: their own, or a temporary
+/// one, kept alive with it, they are extracted to from an ORE or an archive.
+/// None for an ORE that holds no title.
+async fn title_folder(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    common: CommonRomfile,
+) -> Result<Option<(PathBuf, Option<TempDir>)>> {
+    let ore = match has_extension(&common.path, ORE_EXTENSION) {
+        true => Some(common.clone().as_ore()?),
+        false
+            if has_extension(&common.path, SEVENZIP_EXTENSION)
+                || has_extension(&common.path, ZIP_EXTENSION) =>
         {
-            let tmp_directory = create_tmp_directory(connection).await?;
-            let folder = tmp_directory.path().join("title");
+            None
+        }
+        false => {
+            return Ok(common
+                .path
+                .parent()
+                .map(|folder| (folder.to_path_buf(), None)));
+        }
+    };
+    let tmp_directory = create_tmp_directory(connection).await?;
+    let folder = tmp_directory.path().join("title");
+    match ore {
+        Some(ore) if !ore.is_title()? => return Ok(None),
+        Some(ore) => ore.extract_files(progress_bar, &folder).await?,
+        None => {
             create_directory(progress_bar, &folder, true).await?;
             for entry in common.as_archive(progress_bar, None).await? {
                 entry.to_common(progress_bar, &folder).await?;
             }
-            to_plain_wua(
-                connection,
-                progress_bar,
-                &folder,
-                &output,
-                true,
-                Some(&game.name),
-            )
-            .await?;
-        } else {
-            let Some(folder) = common.path.parent() else {
-                continue;
-            };
-            to_plain_wua(
-                connection,
-                progress_bar,
-                folder,
-                &output,
-                true,
-                Some(&game.name),
-            )
-            .await?;
         }
+    }
+    Ok(Some((folder, Some(tmp_directory))))
+}
+
+/// A 3DS title as a CIA: one imported as a CIA is copied, a CDN folder is
+/// packed with its ticket, or a generic one built from the title key
+/// imported for it. Wii U titles are left to WUA.
+async fn to_cia(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    destination_directory: &Path,
+    roms_by_game_id: IndexMap<i64, Vec<Rom>>,
+    romfiles_by_id: HashMap<i64, Romfile>,
+) -> Result<()> {
+    let data_directory = get_data_directory()?;
+    for (game_id, roms) in roms_by_game_id {
+        let Some(tmd_rom) = roms.iter().find(|rom| is_tmd_name(&rom.name)) else {
+            continue;
+        };
+        let game = find_game_by_id(connection, game_id).await;
+        let output = destination_directory.join(format!("{}.{CIA_EXTENSION}", game.name));
+        let romfile = romfiles_by_id.get(&tmd_rom.romfile_id.unwrap()).unwrap();
+        let common = romfile.as_common(connection).await?;
+        if has_extension(&common.path, CIA_EXTENSION) {
+            copy_file(progress_bar, &common.path, &output, false).await?;
+            continue;
+        }
+        let Some((folder, _tmp)) = title_folder(connection, progress_bar, common).await? else {
+            continue;
+        };
+        let tmd = folder.join(&tmd_rom.name);
+        let title_id = wux_rs::parse_tmd(&tokio::fs::read(&tmd).await?)?.title_id;
+        if title_id >> 48 != 0x0004 {
+            continue;
+        }
+        let mut title = cia_rs::Title::from_cdn_folder(&folder)?;
+        // without its own, a generic ticket from the console's title keys
+        if title.ticket.is_none() {
+            title.ticket = load_3ds_generic_ticket(&data_directory, title_id)?;
+        }
+        if title.ticket.is_none() {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "No ticket for \"{}\": import your console's encTitleKeys.bin and certs.db",
+                    game.name
+                ),
+            );
+            continue;
+        }
+        let size = [&title.tmd]
+            .into_iter()
+            .chain(match &title.ticket {
+                Some(cia_rs::Ticket::File(path)) => Some(path),
+                _ => None,
+            })
+            .chain(title.contents.values())
+            .map(|path| path.metadata().map(|metadata| metadata.len()))
+            .sum::<std::io::Result<u64>>()?;
+        print_action(progress_bar, &format!("Packing \"{}\"", output.display()));
+        let destination = output.clone();
+        run_blocking(progress_bar, size, move |progress| {
+            cia_rs::pack(&title, &destination, progress)
+        })
+        .await
+        .with_context(|| format!("Failed to pack {}", output.display()))?;
     }
     Ok(())
 }

@@ -136,6 +136,21 @@ pub async fn extract_title(
     // tokio writes in the background: wait for it before the TMD is hashed
     tmd.flush().await?;
 
+    // the ticket as the CDN serves it too, with the ticket and CA
+    // certificates appended, which packing it back into a CIA needs
+    if cdn {
+        let mut ticket_cert = [0; TICKET_CERT_SIZE];
+        certs.seek(SeekFrom::Start(TICKET_CERT_OFFSET)).await?;
+        certs.read_exact(&mut ticket_cert).await?;
+        let mut ticket = File::options()
+            .append(true)
+            .open(directory.join("tik"))
+            .await?;
+        ticket.write_all(&ticket_cert).await?;
+        ticket.write_all(&ca_cert).await?;
+        ticket.flush().await?;
+    }
+
     let mut extracted_paths = Vec::new();
     for file in written {
         match file.part {

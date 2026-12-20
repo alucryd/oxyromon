@@ -3,7 +3,7 @@ Import Wii, Wii U, Switch, 3DS, PS3 and PS Vita keys into oxyromon
 Usage: oxyromon import-keys <KEYS>...
 
 Arguments:
-  <KEYS>...  Set the key files to import, as Cemu's keys.txt, a Wii's or a Wii U's otp.bin, BootMii's keys.bin, or the Switch's prod.keys or title.keys, or Azahar's aes_keys.txt, or Redump's PS3 .dkey files, or PS Vita keys as vita_* = HEX lines
+  <KEYS>...  Set the key files to import, as Cemu's keys.txt, a Wii's or a Wii U's otp.bin, BootMii's keys.bin, or the Switch's prod.keys or title.keys, or Azahar's aes_keys.txt, or a 3DS's encTitleKeys.bin from GodMode9 and certs.db, or Redump's PS3 .dkey files, or PS Vita keys as vita_* = HEX lines
 
 Options:
   -h, --help  Print help
