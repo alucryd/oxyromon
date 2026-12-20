@@ -47,6 +47,13 @@ vector	vita.ore	ok	594432	f19c396869914521f8ee41ca7db3c1cb6905f6ec84f14ac92221a4
 file	vita.ore	Vector (Vita).psv	594432	82a7be41c5526d75a82f34a79d6795188aa25207
 vector	3ds.ore	ok	1048576	1ad47760918a0bcb2775dd97ba3e4910265daa6717641f72d9192dcaf2984e6c	class 17, a 3DS card's files, sha256-blocks
 file	3ds.ore	Vector (3DS).3ds	1048576	bdab68564333fa756ba167c739268d1b32f55df0
+vector	3ds-encrypted.ore	ok	1048576	790e1bf794de1632f1d22b211e569fce9114db93707f8485af7f5a76f4da7905	class 17, an encrypted 3DS card's partition, ncch
+file	3ds-encrypted.ore	Vector (3DS Encrypted).3ds	1048576	b555e226d9959aa97c8f27ccbf5d0f616a1b24f5
+vector	3ds-title.ore	ok	83556	fceb721c4921da526e6b44ae992009caefd76f80ca373b076d5e8a8a6525d3c2	class 97, a 3DS title's contents, ncch under the CDN chain, its ticket
+file	3ds-title.ore	Vector (3DS Title)/00000000	68096	05409c48d4c9b91516bb74a80bf5dc85f3ed583e
+file	3ds-title.ore	Vector (3DS Title)/00000001	10752	435de50e51cae7081d47560e3715c16f5f2af3fe
+file	3ds-title.ore	Vector (3DS Title)/cetk	2640	aef31c5325bba511f9027bc79f1ab4a3d5eb8584
+file	3ds-title.ore	Vector (3DS Title)/tmd.16	4708	f9b5f7b88823804a3b9491a622d306dd8038b202
 vector	store/Vector A.ore	ok	524288	a61f6baf393f3202d494cc07ba1e95d24fc5c43c9017c6977289cc2e72d6059e	a thin ORE, STORE records, a sealed segment's parity
 file	store/Vector A.ore	Vector A.gb	524288	4282acbe81c5a533fa85d6c69c93f63f6c7a7eaa
 vector	store/Vector B.ore	ok	524288	ae0ca82e4934266454cf83c780cd5533caec544886ae021363402d0bba55dee2	a thin ORE, STORE records, a sealed segment's parity

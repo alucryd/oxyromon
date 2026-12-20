@@ -274,7 +274,7 @@ use test_support::ps3;
 #[cfg(feature = "write")]
 use test_support::wiiu;
 #[cfg(feature = "write")]
-use test_support::{ctr, vita};
+use test_support::{ctr, ctr_title, vita};
 
 #[cfg(feature = "write")]
 mod write {
@@ -1273,6 +1273,54 @@ mod write {
             "class 17, a 3DS card's files, sha256-blocks",
             &card,
             &image("Vector (3DS).3ds", &card),
+        );
+
+        // The 3DS's NCCH areas, under test-support's made-up keys: an
+        // encrypted card's partition stored decrypted, no outer layer, and
+        // an eShop title's contents, under their CDN chain too
+        let ctr_options = Options {
+            ctr_keys: Some(std::sync::Arc::new(
+                ore_rs::CtrKeys::parse(ctr_title::KEYS).unwrap(),
+            )),
+            ..Options::default()
+        };
+        let card = ctr_title::encrypt_card(&card);
+        let input = tmp.join("Vector (3DS Encrypted).3ds");
+        std::fs::write(&input, &card).unwrap();
+        v.compress(&input, "3ds-encrypted.ore", &ctr_options, &[]);
+        v.ok(
+            "3ds-encrypted.ore",
+            "class 17, an encrypted 3DS card's partition, ncch",
+            &card,
+            &image("Vector (3DS Encrypted).3ds", &card),
+        );
+        let cdn = tmp.join("Vector (3DS Title)");
+        std::fs::create_dir(&cdn).unwrap();
+        ctr_title::title(&cdn);
+        let mut title: Vec<(String, Vec<u8>)> = std::fs::read_dir(&cdn)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+                (name, std::fs::read(&path).unwrap())
+            })
+            .collect();
+        title.sort();
+        v.compress(&cdn, "3ds-title.ore", &ctr_options, &[]);
+        let logical: Vec<u8> = title
+            .iter()
+            .filter(|(name, _)| name != "cetk")
+            .flat_map(|(_, bytes)| bytes.clone())
+            .collect();
+        let files: Vec<(String, Vec<u8>)> = title
+            .into_iter()
+            .map(|(name, bytes)| (format!("Vector (3DS Title)/{name}"), bytes))
+            .collect();
+        v.ok(
+            "3ds-title.ore",
+            "class 97, a 3DS title's contents, ncch under the CDN chain, its ticket",
+            &logical,
+            &files,
         );
 
         // A store, its segments sealed, and two ROMs sharing their text

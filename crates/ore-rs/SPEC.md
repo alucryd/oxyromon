@@ -1064,6 +1064,12 @@ the ASCII bytes `program` and `romfs/sound` with `music`.
 tables. The `hostile/hash-*.ore` vectors cover zero and oversized blocks,
 a source crossing an area boundary, a different key and chained tables.
 
+`3ds-encrypted.ore` holds an encrypted 3DS card, its partition stored
+decrypted in an `ncch` area without an outer layer. `3ds-title.ore` holds
+a 3DS title's CDN folder, each content stored decrypted in an `ncch` area
+under its CDN chain, its ticket an output that is not in the logical
+stream. Both carry their keys, so a reader needs none to read them.
+
 ## Appendix A: the GameCube and Wii padding generator
 
 A lagged Fibonacci generator, k = 521, j = 32, of 32-bit words: what a
