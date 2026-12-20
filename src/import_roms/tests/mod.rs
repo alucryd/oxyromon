@@ -4,6 +4,9 @@ pub use super::*;
 
 pub(crate) mod merged_fixture;
 mod test_cia;
+mod test_cia_multi_version;
+mod test_cia_multi_version_missing;
+mod test_cia_multi_version_same_size;
 mod test_cso;
 mod test_gb_ore;
 mod test_headered_prefer_format_converts_on_import;
@@ -85,3 +88,17 @@ mod test_zip_single_file;
 mod test_zip_single_file_extract;
 mod test_zip_special_characters;
 mod test_zso;
+
+/// The CIA with its original TMD, and its sole content as a loose file.
+/// Clear content zero in the presence bitmap after extracting its bytes.
+async fn cia_with_separate_content(env: &crate::test_support::TestEnv) -> (PathBuf, PathBuf) {
+    let cia = env.fixture("Test Game (USA, Europe).cia").await;
+    let content = cia::extract_files_from_cia(&env.progress_bar, &cia, &env.tmp_directory)
+        .await
+        .unwrap()
+        .remove(0);
+    let mut bytes = std::fs::read(&cia).unwrap();
+    bytes[0x20] &= !0x80;
+    std::fs::write(&cia, bytes).unwrap();
+    (cia, content)
+}

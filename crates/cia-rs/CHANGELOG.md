@@ -1,3 +1,9 @@
+# 0.1.1
+
+## Features
+
+- `Cia::parse_with_tmd` returns the original TMD bytes alongside the parsed CIA, including records for contents omitted from the archive (#541)
+
 # 0.1.0
 
 ## Features

@@ -26,6 +26,11 @@ cia_rs::unpack(
 .unwrap();
 ```
 
+Use `Cia::parse_with_tmd` to get the parsed CIA and the original metadata
+bytes in one pass. The bytes include every content record, even when the
+CIA omits the corresponding content. They end after the last record.
+A SimpleCIA returns `None` for the metadata.
+
 ## The format
 
 A CIA is a container, not a filesystem: a header, then up to five sections it

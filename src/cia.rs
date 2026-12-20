@@ -21,25 +21,30 @@ pub async fn get_version() -> Result<String> {
     Ok(String::from("built-in"))
 }
 
+/// Keep the packed contents and the full TMD together. The presence
+/// bitmap can omit records from `Cia::contents()` that completion needs.
+pub async fn read_cia(
+    progress_bar: &ProgressBar,
+    cia_path: &Path,
+) -> Result<(cia_rs::Cia, Vec<u8>)> {
+    let path = cia_path.to_path_buf();
+    let length = path.metadata()?.len();
+    let (cia, tmd) = run_blocking(progress_bar, length, move |progress| {
+        cia_rs::Cia::parse_with_tmd(&path, progress)
+    })
+    .await
+    .with_context(|| format!("Failed to parse CIA: {}", cia_path.display()))?;
+    // A SimpleCIA has no title metadata and nothing a DAT could match.
+    let tmd = tmd.with_context(|| format!("Not a retail CIA: {}", cia_path.display()))?;
+    Ok((cia, tmd))
+}
+
 pub async fn parse_cia<P: AsRef<Path>>(
     progress_bar: &ProgressBar,
     cia_path: &P,
 ) -> Result<Vec<ArchiveInfo>> {
     start_action(progress_bar, Some("Parsing cia"));
-
-    let path = cia_path.as_ref().to_path_buf();
-    let length = path.metadata()?.len();
-    let cia = run_blocking(progress_bar, length, move |progress| {
-        cia_rs::Cia::parse(&path, progress)
-    })
-    .await
-    .with_context(|| format!("Failed to parse CIA: {}", cia_path.as_ref().display()))?;
-
-    if cia.section(cia_rs::Section::TitleMetaData).is_none() {
-        // a SimpleCIA, the homebrew container: one content with no ticket
-        // and no title metadata, nothing a DAT could match
-        bail!("Not a retail CIA: {}", cia_path.as_ref().display());
-    }
+    let (cia, _) = read_cia(progress_bar, cia_path.as_ref()).await?;
 
     // contents first, in the order unpack will write them (packed in the
     // file by offset, whatever order the TMD's records were in), then the

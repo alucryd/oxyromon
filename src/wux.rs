@@ -971,13 +971,68 @@ fn parse_wiiu_tmd(bytes: &[u8]) -> Result<Option<wux_rs::Tmd>> {
     }
 }
 
+/// CIA import links each packed content to a DAT row by size and hash.
+/// Those rows share the CIA's romfile ID, but their names need not be the
+/// TMD IDs. Account for each linked row once, including equal-sized files.
+fn cia_content_names(
+    cia: &cia_rs::Cia,
+    tmd: &wux_rs::Tmd,
+    roms: &[Rom],
+    romfile_id: i64,
+) -> Option<HashSet<String>> {
+    let mut packed: HashSet<_> = cia
+        .contents()
+        .iter()
+        .map(|content| (content.index, content.id, content.size))
+        .collect();
+    let mut linked: HashMap<u64, Vec<&Rom>> = HashMap::new();
+    let mut separate = HashMap::new();
+    for rom in roms {
+        if is_tmd_name(&rom.name) || ticket_version(&rom.name).is_some() {
+            continue;
+        }
+        if rom.romfile_id == Some(romfile_id) {
+            linked.entry(rom.size as u64).or_default().push(rom);
+        } else if !matches!(rom.name.as_str(), "cetk" | "title.tik") && !rom.name.ends_with(".h3") {
+            separate.insert((rom.size as u64, rom.name.to_ascii_lowercase()), rom);
+        }
+    }
+
+    // Reserve exact CDN names first. A renamed file must not take the
+    // only match for a later record of the same size.
+    let mut names = HashSet::new();
+    let mut renamed = HashMap::new();
+    for content in &tmd.contents {
+        let rom = if packed.remove(&(content.index, content.id, content.size)) {
+            linked.get_mut(&content.size)?.pop()?
+        } else if let Some(rom) = separate.remove(&(content.size, format!("{:08x}", content.id))) {
+            rom
+        } else {
+            *renamed.entry(content.size).or_insert(0usize) += 1;
+            continue;
+        };
+        names.insert(rom.name.clone());
+    }
+
+    // Import verified each loose file against its DAT hashes. If older
+    // versions have the same size too, require all remaining candidates
+    // to be present rather than guessing which one the TMD meant.
+    for ((size, _), rom) in separate {
+        if let Some(needed) = renamed.get_mut(&size) {
+            names.insert(rom.name.clone());
+            *needed = needed.saturating_sub(1);
+        }
+    }
+    renamed.values().all(|&needed| needed == 0).then_some(names)
+}
+
 /// Recompute the completion of a system's NUS titles whose DAT entry spans
 /// several versions, as No-Intro's CDN DAT lists them: each version's TMD, and
 /// every content any of them used. Nintendo's servers deliver the newest
 /// version, whose TMD lists only the contents it uses, so such a title is
 /// complete when its newest TMD and ticket, and the files that TMD lists, are;
 /// older TMDs and tickets, and contents only older versions use, are ignored.
-/// The newest TMD is read from its file, or from the ORE or archive holding
+/// The newest TMD is read from its file, or from the CIA, ORE or archive holding
 /// it. A title whose newest TMD is missing, or is a Wii or DSi TMD, keeps the
 /// completion computed from all its ROMs.
 pub async fn update_nus_games_completion(
@@ -1010,8 +1065,15 @@ pub async fn update_nus_games_completion(
             .as_common(connection)
             .await?
             .path;
-        // A title converted to ORE, or archived, holds its TMD among its files
-        let bytes = if has_extension(&path, ORE_EXTENSION) {
+        let mut cia = None;
+        let bytes = if has_extension(&path, CIA_EXTENSION) {
+            super::cia::read_cia(progress_bar, &path)
+                .await
+                .map(|(archive, bytes)| {
+                    cia = Some(archive);
+                    bytes
+                })
+        } else if has_extension(&path, ORE_EXTENSION) {
             ore_title_file(&path, &newest.name, &mut indexes)
         } else if has_extension(&path, SEVENZIP_EXTENSION) || has_extension(&path, ZIP_EXTENSION) {
             read_rom(&path, newest).await
@@ -1029,11 +1091,18 @@ pub async fn update_nus_games_completion(
                 continue;
             }
         };
-        let contents: HashSet<String> = tmd
-            .contents
-            .iter()
-            .map(|content| format!("{:08x}", content.id))
-            .collect();
+        let contents = if let Some(cia) = cia {
+            let Some(names) = cia_content_names(&cia, &tmd, &roms, romfile_id) else {
+                update_game_completion(connection, game_id, Completion::Partial).await;
+                continue;
+            };
+            names
+        } else {
+            tmd.contents
+                .iter()
+                .map(|content| format!("{:08x}", content.id))
+                .collect()
+        };
         let complete = roms
             .iter()
             .filter(|rom| {

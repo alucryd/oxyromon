@@ -80,13 +80,27 @@ impl Cia {
     /// input bytes consumed since the last call, seek gaps included; the
     /// calls add up to just past the title metadata, the only parts read.
     pub fn parse(input: &Path, progress: &mut dyn FnMut(u64)) -> Result<Cia> {
+        Self::parse_with_tmd(input, progress).map(|(cia, _)| cia)
+    }
+
+    /// Like [`Self::parse`], also returning the bytes of the TMD through its
+    /// last content record, without trailing padding or certificates. This
+    /// includes records for contents absent from [`Self::contents`]. A
+    /// SimpleCIA has no TMD.
+    pub fn parse_with_tmd(
+        input: &Path,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<(Cia, Option<Vec<u8>>)> {
         let mut file = File::open(input)?;
         Self::read(&mut file, progress)
     }
 
     /// Read from an open file. `progress` sees the header and the TMD, gaps
     /// included; `unpack` passes a sink and re-walks the whole file itself.
-    pub(crate) fn read(file: &mut File, progress: &mut dyn FnMut(u64)) -> Result<Cia> {
+    pub(crate) fn read(
+        file: &mut File,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<(Cia, Option<Vec<u8>>)> {
         let length = file.metadata()?.len();
         if length < HEADER_SIZE {
             return Err(Error::Corrupt(
@@ -148,7 +162,7 @@ impl Cia {
             ));
         }
 
-        let (title_id, title_version, contents) = match format {
+        let (title_id, title_version, contents, tmd) = match format {
             CiaFormat::Simple => {
                 let Some((offset, size)) = sections[index(Section::Contents)] else {
                     return Err(Error::Corrupt("CIA has no contents".into()));
@@ -165,6 +179,7 @@ impl Cia {
                         hash: [0; 32],
                         offset,
                     }],
+                    None,
                 )
             }
             CiaFormat::Normal => {
@@ -180,11 +195,11 @@ impl Cia {
                     }
                 }
 
-                let (parsed, tmd_end) =
-                    read_tmd(file, sections[index(Section::TitleMetaData)].unwrap())?;
+                let section = sections[index(Section::TitleMetaData)].unwrap();
+                let (parsed, bytes) = read_tmd(file, section)?;
                 // The header was already reported: this covers the gap up to
                 // the TMD plus everything it read.
-                progress(tmd_end.saturating_sub(HEADER_SIZE));
+                progress(section.0 + bytes.len() as u64 - HEADER_SIZE);
 
                 // Map the records onto the packed content section: the
                 // header's bitarray says which are present, and each present
@@ -227,18 +242,21 @@ impl Cia {
                 }
                 contents.sort_by_key(|content| content.index);
 
-                (parsed.title_id, parsed.title_version, contents)
+                (parsed.title_id, parsed.title_version, contents, Some(bytes))
             }
         };
 
-        Ok(Cia {
-            format,
-            title_id,
-            title_version,
-            tmd_meta_size: le32(&header, 0x10),
-            sections,
-            contents,
-        })
+        Ok((
+            Cia {
+                format,
+                title_id,
+                title_version,
+                tmd_meta_size: le32(&header, 0x10),
+                sections,
+                contents,
+            },
+            tmd,
+        ))
     }
 
     /// Which layout the file uses.
@@ -278,22 +296,21 @@ impl Cia {
 /// Read and parse the TMD section: the signature type comes first, the fixed
 /// part behind it counts the records, and the records follow. Every read is
 /// gated on the section's declared size, so a truncated TMD is a clean error.
-/// Returns the TMD and the file position just past what was read.
-fn read_tmd(file: &mut File, (at, size): (u64, u64)) -> Result<(tmd::Tmd, u64)> {
+/// Returns the parsed TMD and the bytes it was parsed from.
+fn read_tmd(file: &mut File, (at, size): (u64, u64)) -> Result<(tmd::Tmd, Vec<u8>)> {
     if size < 4 {
         return Err(Error::Corrupt("TMD is too small".into()));
     }
-    let mut head = [0u8; 4];
+    let mut data = vec![0; 4];
     file.seek(SeekFrom::Start(at))?;
-    file.read_exact(&mut head)?;
-    let fixed_len = tmd::fixed_len(tmd::sig_type(&head))? as u64;
+    file.read_exact(&mut data)?;
+    let fixed_len = tmd::fixed_len(tmd::sig_type(&data))? as u64;
     if size < fixed_len + tmd::RECORD_SIZE as u64 {
         return Err(Error::Corrupt("TMD is too small".into()));
     }
 
-    let mut data = vec![0u8; fixed_len as usize];
-    file.seek(SeekFrom::Start(at))?;
-    file.read_exact(&mut data)?;
+    data.resize(fixed_len as usize, 0);
+    file.read_exact(&mut data[4..])?;
 
     let records = tmd::record_count(&data)?;
     let records_len = tmd::RECORD_SIZE
@@ -302,12 +319,11 @@ fn read_tmd(file: &mut File, (at, size): (u64, u64)) -> Result<(tmd::Tmd, u64)> 
     if size < fixed_len + records_len as u64 {
         return Err(Error::Corrupt("TMD is too small".into()));
     }
-    let mut tail = vec![0u8; records_len];
-    file.read_exact(&mut tail)?;
-    data.extend(tail);
+    data.resize(fixed_len as usize + records_len, 0);
+    file.read_exact(&mut data[fixed_len as usize..])?;
 
     let parsed = tmd::parse(&data)?;
-    Ok((parsed, at + data.len() as u64))
+    Ok((parsed, data))
 }
 
 pub(crate) fn index(section: Section) -> usize {

@@ -81,7 +81,7 @@ pub fn unpack(
 ) -> Result<Vec<Extraction>> {
     let mut file = File::open(input)?;
     let length = file.metadata()?.len();
-    let cia = Cia::read(&mut file, &mut |_| {})?;
+    let (cia, _) = Cia::read(&mut file, &mut |_| {})?;
 
     // Plan every file before writing any of them. The walk below is
     // monotone: each part sits past the last in the file.
