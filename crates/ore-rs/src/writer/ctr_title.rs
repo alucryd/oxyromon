@@ -202,18 +202,19 @@ fn hash_region(
     Ok(hash.finalize().into())
 }
 
-/// The CTR pieces of the NCCH a content holds, `read` reading the content's
-/// bytes, `outer` its CDN chain: `None` when it is no NCCH, is stored plain
-/// already, or needs a seed, a fixed key or a key `keys` lack, or its
-/// hashes do not check out under them, its NCCH layer then kept as it is.
+/// The CTR pieces of the NCCH a content or a card's partition holds, `read`
+/// reading its bytes, `outer` a content's CDN chain: `None` when it is no
+/// NCCH, is stored plain already, or needs a seed, a fixed key or a key
+/// `keys` lack, or its hashes do not check out under them, its NCCH layer
+/// then kept as it is.
 fn ncch_pieces(
     read: &dyn Fn(u64, &mut [u8]) -> Result<()>,
     size: u64,
-    outer: &Layer,
+    outer: Option<&Layer>,
     keys: &CtrKeys,
 ) -> Result<Option<Vec<Piece>>> {
     let mut ncch = Wiiu {
-        outer: Some(outer.clone()),
+        outer: outer.cloned(),
         pieces: Vec::new(),
     };
     if size < 0x200 {
@@ -259,6 +260,7 @@ fn ncch_pieces(
         return Ok(None);
     }
     let mut pieces = Vec::new();
+    let mut keyed_files = Vec::new();
     if u32_at(0x180) != 0 {
         pieces.push(piece(0x200, 0xA00, &primary, 0x200, counter(partition, 1)));
     }
@@ -277,20 +279,25 @@ fn ncch_pieces(
             counter(partition, 2),
         )];
         let table = plain(read, size, &Layers::ncch(&ncch, size)?, exefs, 0x200)?;
-        let mut files: Vec<(u64, u64)> = (0..10)
+        // each keyed file with its hash, at the table's end, last file first
+        let mut files: Vec<(u64, u64, [u8; 32])> = (0..10)
             .filter_map(|i| {
                 let entry = &table[i * 16..(i + 1) * 16];
                 let name = &entry[..8];
                 let offset = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as u64;
                 let len = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as u64;
                 let keyed = !name.starts_with(b"icon\0") && !name.starts_with(b"banner\0");
-                (len > 0 && keyed && secondary != primary)
-                    .then_some((exefs + 0x200 + offset, exefs + 0x200 + offset + len))
+                (len > 0 && keyed && secondary != primary).then(|| {
+                    let hash = table[0x200 - 32 * (i + 1)..0x200 - 32 * i]
+                        .try_into()
+                        .unwrap();
+                    (exefs + 0x200 + offset, exefs + 0x200 + offset + len, hash)
+                })
             })
             .collect();
         files.sort();
         let mut at = exefs;
-        for (start, end) in files {
+        for &(start, end, _) in &files {
             if start < at || end > exefs + exefs_len {
                 return Ok(None);
             }
@@ -300,6 +307,7 @@ fn ncch_pieces(
             pieces.push(piece(start, end, &secondary, exefs, counter(partition, 2)));
             at = end;
         }
+        keyed_files = files;
         if at < exefs + exefs_len {
             pieces.push(piece(
                 at,
@@ -324,27 +332,54 @@ fn ncch_pieces(
         return Ok(None);
     };
     // The NCCH's hashes: its ExHeader's, and its ExeFS's and RomFS's
-    // superblocks', which only the right keys give back
+    // superblocks', which only the right keys give back, then each ExeFS
+    // file under the secondary key's, from the table the superblock's
+    // vouches for: without a RomFS, nothing else checks that key
+    let hash = |at: usize| <[u8; 32]>::try_from(&header[at..at + 32]).unwrap();
     let mut checks = Vec::new();
     if u32_at(0x180) != 0 {
-        checks.push((0x200, 0x400, 0x160));
+        checks.push((0x200, 0x400, hash(0x160)));
     }
     if exefs_len != 0 {
-        checks.push((exefs, exefs_hashed, 0x1C0));
+        checks.push((exefs, exefs_hashed, hash(0x1C0)));
     }
     if romfs_len != 0 {
-        checks.push((romfs, romfs_hashed, 0x1E0));
+        checks.push((romfs, romfs_hashed, hash(0x1E0)));
     }
+    checks.extend(
+        keyed_files
+            .into_iter()
+            .map(|(start, end, hash)| (start, end - start, hash)),
+    );
     for (at, len, hash) in checks {
         if len == 0 || at + len > size {
             return Ok(None);
         }
         let digest = hash_region(read, size, &layers, at, len)?;
-        if digest.as_slice() != &header[hash..hash + 32] {
+        if digest.as_slice() != hash {
             return Ok(None);
         }
     }
     Ok(Some(ncch.pieces))
+}
+
+/// The layers of a 3DS card's encrypted NCCH partition, `len` bytes of
+/// `iso` at `start`, an `ncch` area's without a CDN chain: none when it is
+/// plaintext, or `keys` lack its keys or its hashes do not check out.
+pub(super) fn card_partition(
+    iso: &mut dyn Source,
+    start: u64,
+    len: u64,
+    keys: &CtrKeys,
+) -> Result<Option<Wiiu>> {
+    let iso = std::cell::RefCell::new(iso);
+    let read = |at: u64, buf: &mut [u8]| iso.borrow_mut().read_at(start + at, buf);
+    Ok(ncch_pieces(&read, len, None, keys)?
+        .filter(|pieces| !pieces.is_empty())
+        .map(|pieces| Wiiu {
+            outer: None,
+            pieces,
+        }))
 }
 
 /// Write the 3DS title in the CDN folder `input`, decrypted with `keys`,
@@ -478,7 +513,8 @@ pub(super) fn encode_title(
                 let outer = layer(LayerMode::Chain, key, content.index, len, &mut |at, iv| {
                     content_read(at, iv)
                 })?;
-                let pieces = ncch_pieces(&content_read, len, &outer, keys)?.unwrap_or_default();
+                let pieces =
+                    ncch_pieces(&content_read, len, Some(&outer), keys)?.unwrap_or_default();
                 disc.layered(
                     AreaKind::Ncch,
                     start,

@@ -43,7 +43,7 @@ Importing, checking and decompressing NSZs never need keys.
 3DS keys come from Azahar's `aes_keys.txt`, known by its key slots' names (`slot0x2CKeyX`) and its generator constant.
 They are merged by name into `3ds_keys.txt`, in the same format, a newer value replacing an older one.
 A key slot's key, `common0` to `common5` or the generator constant that is not 16 bytes is refused, and nothing is written.
-They decrypt [3DS eShop titles](3ds.md#eshop-titles) as they convert to ORE.
+They decrypt [3DS eShop titles](3ds.md#eshop-titles) and [encrypted cards](3ds.md#ore) as they convert to ORE.
 
 A title's CDN folder rarely holds its ticket, which [exporting it to CIA](3ds.md#exporting-to-cia) needs.
 Your console's tickets give their title keys instead: GodMode9 builds an `encTitleKeys.bin` from the console's `1:/dbs/ticket.db`, and the XS certificate tickets are signed with sits in the `certs.db` beside it.

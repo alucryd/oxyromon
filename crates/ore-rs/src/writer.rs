@@ -124,6 +124,8 @@ struct Plan {
     codec: Option<Codec>,
     /// A `sha256-blocks` area's period.
     period: Option<u64>,
+    /// An `ncch` area's layers: a 3DS card's encrypted partition.
+    ncch: Option<Wiiu>,
 }
 
 /// A PlayStation 2 DVD's audio chunks: a whole number of SPU blocks and of
@@ -225,6 +227,7 @@ fn raw(start: u64, len: u64) -> Plan {
         key: None,
         codec: None,
         period: None,
+        ncch: None,
     }
 }
 
@@ -1110,7 +1113,16 @@ fn encode_image(
     let mut xbox = None;
     let mut cuts = FileCuts::default();
     let (plans, platform) = match cartridge {
-        Some("3ds") => (ctr_card::plans(&mut *iso, size, &mut cuts)?, "3ds"),
+        Some("3ds") => {
+            let mut ncch = |iso: &mut dyn Source, start, len| match &options.ctr_keys {
+                Some(keys) => ctr_title::card_partition(iso, start, len, keys),
+                None => Ok(None),
+            };
+            (
+                ctr_card::plans(&mut *iso, size, &mut cuts, &mut ncch)?,
+                "3ds",
+            )
+        }
         Some(platform @ ("nds" | "dsi")) => {
             nds_card::cuts(&mut *iso, size, &mut cuts)?;
             (vec![raw(0, size)], platform)
@@ -1247,6 +1259,35 @@ fn encode_image(
                     }
                     segmenter.finish(&mut |run| encoder.push(run));
                 }
+                AreaKind::Ncch => {
+                    // a 3DS card's encrypted partition, cut at its files
+                    // as its plaintext is stored
+                    let layers = crate::wiiu_crypt::Layers::ncch(
+                        plan.ncch.as_ref().expect("its layers"),
+                        plan.len,
+                    )?;
+                    let mut buf = vec![0; WINDOW as usize];
+                    let mut raw = Vec::new();
+                    cuts.write(
+                        plan.start,
+                        plan.len,
+                        &mut encoder,
+                        &mut buf,
+                        |from, buf| {
+                            let within = from - plan.start;
+                            let span = layers.span(plan.len, within, within + buf.len() as u64);
+                            raw.resize((span.hi - span.lo) as usize, 0);
+                            iso.read_at(plan.start + span.lo, &mut raw)?;
+                            let at = (within - span.lo) as usize;
+                            hashes.update(&raw[at..at + buf.len()]);
+                            // no chain around the pieces: nothing before is read
+                            layers.decrypt(&span, &[0; 16], &mut raw);
+                            buf.copy_from_slice(&raw[at..at + buf.len()]);
+                            Ok(())
+                        },
+                        progress,
+                    )?;
+                }
                 AreaKind::Sha256Blocks => {
                     // recomputed on read: read for the identity alone
                     let mut buf = vec![0; WINDOW as usize];
@@ -1263,7 +1304,6 @@ fn encode_image(
                 AreaKind::CdData
                 | AreaKind::CdAudio
                 | AreaKind::Wiiu
-                | AreaKind::Ncch
                 | AreaKind::Repeat
                 | AreaKind::Ps3
                 | AreaKind::Ctr
@@ -1289,7 +1329,7 @@ fn encode_image(
                 title_key: plan.key.map(|key| key.to_vec()),
                 codec: plan.codec,
                 exceptions,
-                ncch: None,
+                ncch: plan.ncch.clone(),
                 wiiu: None,
                 period,
             });
@@ -1319,6 +1359,15 @@ fn encode_image(
             .sum();
         if recomputed > 0 {
             ledger.push(step("ctr-hashes", Some(recomputed)));
+        }
+        let decrypted: u64 = areas
+            .iter()
+            .filter_map(|area| area.ncch.as_ref())
+            .flat_map(|ncch| &ncch.pieces)
+            .map(|piece| piece.len)
+            .sum();
+        if decrypted > 0 {
+            ledger.push(step("ctr-decrypt", Some(decrypted)));
         }
         ledger.push(step("zero", Some(encoder.zeros)));
         if encoder.filled > 0 {

@@ -5,12 +5,15 @@
 //! hash levels, so that a file's first chunk starts with the file, as it
 //! does in the game's other copies. A RomFS's level 2, the SHA-256 of each
 //! 4 KiB of its level 3, is recomputed on read, a `sha256-blocks` area,
-//! when the card's hashes are right. An encrypted partition, or what does
-//! not parse, is cut no further.
+//! when the card's hashes are right. An encrypted partition is stored
+//! decrypted, an `ncch` area, when the keys it takes were given and its
+//! hashes check out, and cut at its files as a plaintext one is, its level 2
+//! stored; it is taken as it is otherwise, as is what does not parse.
 
 use sha2::{Digest, Sha256};
 
 use super::*;
+use crate::wiiu_crypt::Layers;
 
 /// A media unit, which the NCSD and NCCH headers count in.
 const UNIT: u64 = 0x200;
@@ -26,11 +29,55 @@ pub(super) fn le64(bytes: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
 }
 
-/// File cuts and checked level 2 hashes as (start, length, period).
+/// File cuts, checked level 2 hashes as (start, length, period), and
+/// encrypted partitions as (start, length, layers).
 struct Layout<'a> {
     cuts: &'a mut FileCuts,
     game: bool,
     hashes: Vec<(u64, u64, u64)>,
+    ncchs: Vec<(u64, u64, Wiiu)>,
+}
+
+/// The layers of an encrypted partition, `len` bytes of the card at
+/// `start`, when the keys it takes were given and open it.
+pub(super) type Decrypt<'a> = dyn FnMut(&mut dyn Source, u64, u64) -> Result<Option<Wiiu>> + 'a;
+
+/// What a separate area of a card takes: its level 2 recomputed, or its
+/// partition's layers.
+enum Transform {
+    Hashes(u64),
+    Ncch(Wiiu),
+}
+
+/// A card whose encrypted partition at `start`, `len` long, reads as its
+/// plaintext under `layers`: for reading its file systems.
+struct Plain<'a> {
+    iso: &'a mut dyn Source,
+    start: u64,
+    len: u64,
+    layers: Layers,
+}
+
+impl Source for Plain<'_> {
+    fn size(&self) -> u64 {
+        self.iso.size()
+    }
+
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
+        let end = offset + buf.len() as u64;
+        if offset < self.start || end > self.start + self.len {
+            return Err(Error::Corrupt("a read across an NCCH partition".into()));
+        }
+        let span = self
+            .layers
+            .span(self.len, offset - self.start, end - self.start);
+        let mut raw = vec![0; (span.hi - span.lo) as usize];
+        self.iso.read_at(self.start + span.lo, &mut raw)?;
+        self.layers.decrypt(&span, &[0; 16], &mut raw);
+        let at = (offset - self.start - span.lo) as usize;
+        buf.copy_from_slice(&raw[at..at + buf.len()]);
+        Ok(())
+    }
 }
 
 /// `len` bytes of the card at `at`, none when they lie past its end.
@@ -44,11 +91,17 @@ fn read(iso: &mut dyn Source, at: u64, len: u64) -> Result<Option<Vec<u8>>> {
 }
 
 /// The only separate areas a card needs are its regenerated hash levels.
-pub(super) fn plans(iso: &mut dyn Source, size: u64, cuts: &mut FileCuts) -> Result<Vec<Plan>> {
+pub(super) fn plans(
+    iso: &mut dyn Source,
+    size: u64,
+    cuts: &mut FileCuts,
+    decrypt: &mut Decrypt,
+) -> Result<Vec<Plan>> {
     let mut layout = Layout {
         cuts,
         game: false,
         hashes: Vec::new(),
+        ncchs: Vec::new(),
     };
     let Some(header) = read(iso, 0, UNIT)? else {
         return Ok(vec![raw(0, size)]);
@@ -61,15 +114,26 @@ pub(super) fn plans(iso: &mut dyn Source, size: u64, cuts: &mut FileCuts) -> Res
             layout.cuts.extent(start, len);
             // Alloys address the game partition, not the manual or update.
             layout.game = i == 0;
-            partition(iso, start, len, &mut layout)?;
+            partition(iso, start, len, &mut layout, decrypt)?;
         }
     }
-    Ok(file_cuts::tile(size, layout.hashes)
+    let hashes = layout.hashes.into_iter();
+    let ncchs = layout.ncchs.into_iter();
+    let transforms = hashes
+        .map(|(start, len, period)| (start, len, Transform::Hashes(period)))
+        .chain(ncchs.map(|(start, len, ncch)| (start, len, Transform::Ncch(ncch))))
+        .collect();
+    Ok(file_cuts::tile(size, transforms)
         .into_iter()
-        .map(|(start, len, period)| match period {
-            Some(period) => Plan {
+        .map(|(start, len, transform)| match transform {
+            Some(Transform::Hashes(period)) => Plan {
                 kind: AreaKind::Sha256Blocks,
                 period: Some(period),
+                ..raw(start, len)
+            },
+            Some(Transform::Ncch(ncch)) => Plan {
+                kind: AreaKind::Ncch,
+                ncch: Some(ncch),
                 ..raw(start, len)
             },
             None => raw(start, len),
@@ -78,18 +142,61 @@ pub(super) fn plans(iso: &mut dyn Source, size: u64, cuts: &mut FileCuts) -> Res
 }
 
 /// The NCCH partition at `start`, `len` long: its ExeFS and RomFS, when it
-/// is plaintext.
-fn partition(iso: &mut dyn Source, start: u64, len: u64, layout: &mut Layout) -> Result<()> {
+/// is plaintext or `decrypt` opens it.
+fn partition(
+    iso: &mut dyn Source,
+    start: u64,
+    len: u64,
+    layout: &mut Layout,
+    decrypt: &mut Decrypt,
+) -> Result<()> {
     let Some(ncch) = read(iso, start, UNIT)? else {
         return Ok(());
     };
-    // NoCrypto: an encrypted partition is taken as it is
-    if ncch[0x100..0x104] != *b"NCCH" || ncch[0x18F] & 4 == 0 {
+    if ncch[0x100..0x104] != *b"NCCH" {
         return Ok(());
     }
+    // not NoCrypto: an encrypted partition, cut as its plaintext, which is
+    // what is stored, or taken as it is
+    if ncch[0x18F] & 4 == 0 {
+        let Some(layers) = decrypt(iso, start, len)? else {
+            return Ok(());
+        };
+        let mut plain = Plain {
+            iso,
+            start,
+            len,
+            layers: Layers::ncch(&layers, len)?,
+        };
+        // shortcut: its level 2 is stored, and its files are listed by no
+        // index, whose reads would be of the card's ciphertext; recompute
+        // and list them once the reader serves a card's plaintext (#545, #546)
+        let (hashes, game) = (layout.hashes.len(), layout.game);
+        if game {
+            layout.cuts.listing.discard();
+        }
+        layout.game = false;
+        regions(&mut plain, &ncch, start, len, layout)?;
+        layout.hashes.truncate(hashes);
+        layout.game = game;
+        layout.ncchs.push((start, len, layers));
+        return Ok(());
+    }
+    regions(iso, &ncch, start, len, layout)
+}
+
+/// The ExeFS and RomFS of the NCCH partition at `start`, `len` long, whose
+/// header is `ncch`.
+fn regions(
+    iso: &mut dyn Source,
+    ncch: &[u8],
+    start: u64,
+    len: u64,
+    layout: &mut Layout,
+) -> Result<()> {
     let region = |at: usize| {
-        let offset = start + le32(&ncch, at) * UNIT;
-        let size = le32(&ncch, at + 4) * UNIT;
+        let offset = start + le32(ncch, at) * UNIT;
+        let size = le32(ncch, at + 4) * UNIT;
         (size > 0 && offset + size <= start + len).then_some((offset, size))
     };
     if let Some((at, size)) = region(0x1A0) {
@@ -350,6 +457,11 @@ mod tests {
 
     use super::*;
 
+    /// A card's plans, given no keys.
+    fn keyless(iso: &mut dyn Source, size: u64, cuts: &mut FileCuts) -> Result<Vec<Plan>> {
+        super::plans(iso, size, cuts, &mut |_, _, _| Ok(None))
+    }
+
     #[test]
     fn the_card_is_cut_at_its_files_and_its_level_2_recomputed() {
         let card = ctr::card(
@@ -361,7 +473,7 @@ mod tests {
         std::fs::write(&path, &card.img).unwrap();
         let size = card.img.len() as u64;
         let mut cuts = FileCuts::default();
-        let plans = plans(&mut Iso::open(&path).unwrap(), size, &mut cuts).unwrap();
+        let plans = keyless(&mut Iso::open(&path).unwrap(), size, &mut cuts).unwrap();
         cuts.sort();
         // tiling the card
         let mut at = 0;
@@ -397,7 +509,7 @@ mod tests {
         img[ctr::PARTITION + 0x18F] = 0;
         std::fs::write(&path, &img).unwrap();
         let mut cuts = FileCuts::default();
-        let plans = super::plans(&mut Iso::open(&path).unwrap(), size, &mut cuts).unwrap();
+        let plans = keyless(&mut Iso::open(&path).unwrap(), size, &mut cuts).unwrap();
         assert_eq!(plans.len(), 1);
         cuts.sort();
         let end = ctr::PARTITION as u64 + le32(&img, 0x124) * UNIT;
@@ -418,7 +530,7 @@ mod tests {
             std::fs::write(&path, &img).unwrap();
             let mut iso = Iso::open(&path).unwrap();
             let size = img.len() as u64;
-            let plans = plans(&mut iso, size, &mut FileCuts::default()).unwrap();
+            let plans = keyless(&mut iso, size, &mut FileCuts::default()).unwrap();
             let mut verify = Verify::new(&plans);
             for (i, bytes) in img.chunks(piece).enumerate() {
                 verify.feed(&mut iso, (i * piece) as u64, bytes).unwrap();
@@ -428,7 +540,7 @@ mod tests {
         // a read skipped: not vouched for
         std::fs::write(&path, &card.img).unwrap();
         let mut iso = Iso::open(&path).unwrap();
-        let plans = plans(&mut iso, card.img.len() as u64, &mut FileCuts::default()).unwrap();
+        let plans = keyless(&mut iso, card.img.len() as u64, &mut FileCuts::default()).unwrap();
         let mut verify = Verify::new(&plans);
         let (head, tail) = card.img.split_at(card.files[0].1 + 1);
         verify.feed(&mut iso, 0, &head[..head.len() - 1]).unwrap();
@@ -464,6 +576,38 @@ mod tests {
             let mut back = vec![0; img.len()];
             reader.read_at(0, &mut back).unwrap();
             assert!(back == img, "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn a_partition_without_a_romfs_is_decrypted_only_if_its_keyed_files_check_out() {
+        use test_support::ctr_title;
+        let card = ctr::card(&[(".code", vec![1; 0x900]), ("icon", vec![2; 0x400])], &[]);
+        // no RomFS: only the ExeFS's .code is under the secondary key
+        let mut img = card.img.clone();
+        img[ctr::PARTITION + 0x1B0..ctr::PARTITION + 0x1C0].fill(0);
+        let encrypted = ctr_title::encrypt_card(&img);
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("card.3ds");
+        std::fs::write(&path, &encrypted).unwrap();
+        let wrong = ctr_title::KEYS.replace(
+            "slot0x25KeyX=25252525252525252525252525252525",
+            "slot0x25KeyX=52525252525252525252525252525252",
+        );
+        for (keys, decrypted) in [(ctr_title::KEYS, true), (&*wrong, false)] {
+            let keys = CtrKeys::parse(keys).unwrap();
+            let mut decrypt = |iso: &mut dyn Source, start, len| {
+                super::super::ctr_title::card_partition(iso, start, len, &keys)
+            };
+            let plans = plans(
+                &mut Iso::open(&path).unwrap(),
+                encrypted.len() as u64,
+                &mut FileCuts::default(),
+                &mut decrypt,
+            )
+            .unwrap();
+            let ncch = plans.iter().any(|plan| plan.kind == AreaKind::Ncch);
+            assert_eq!(ncch, decrypted);
         }
     }
 }

@@ -143,45 +143,96 @@ fn ncch(
     let units = (plain.len() / UNIT) as u32;
     put32(&mut plain, 0x104, units);
 
-    // Encrypted: the ExHeader and the ExeFS under 0x2C but its keyed
-    // files under the secondary slot, exactly their bytes; the RomFS under
-    // the secondary slot
+    let encrypted = encrypt(&plain);
+    (plain, encrypted)
+}
+
+fn le32(bytes: &[u8], at: usize) -> usize {
+    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
+}
+
+/// The NCCH `plain` encrypted as its header says: the ExHeader and the
+/// ExeFS under 0x2C but its keyed files under the secondary slot, exactly
+/// their bytes; the RomFS under the secondary slot.
+fn encrypt(plain: &[u8]) -> Vec<u8> {
+    const UNIT: usize = 0x200;
+    let partition = u64::from_le_bytes(plain[0x108..0x110].try_into().unwrap());
+    let region = |at: usize| (le32(plain, at) * UNIT, le32(plain, at + 4) * UNIT);
+    let (exefs_at, exefs_len) = region(0x1A0);
+    let (romfs_at, romfs_len) = region(0x1B0);
     let y = u128::from_be_bytes(plain[..16].try_into().unwrap());
     let primary = scramble(key("slot0x2CKeyX"), y);
-    let second = match secondary {
-        true => scramble(key("slot0x25KeyX"), y),
-        false => primary,
+    let second = match plain[0x188 + 3] {
+        0x01 => scramble(key("slot0x25KeyX"), y),
+        _ => primary,
     };
     let counter = |kind: u128| (partition as u128) << 64 | kind << 56;
-    let mut encrypted = plain.clone();
-    if exheader {
+    let mut encrypted = plain.to_vec();
+    if le32(plain, 0x180) != 0 {
         ctr(&primary, counter(1), 0, &mut encrypted[0x200..0xA00]);
     }
-    ctr(
-        &primary,
-        counter(2),
-        0,
-        &mut encrypted[exefs_at..exefs_at + exefs_len],
-    );
-    for (i, (name, len)) in exefs.iter().enumerate() {
-        if matches!(*name, "icon" | "banner") {
-            continue;
+    if exefs_len > 0 {
+        let exefs = exefs_at..exefs_at + exefs_len;
+        ctr(&primary, counter(2), 0, &mut encrypted[exefs.clone()]);
+        for entry in plain[exefs][..0xA0].chunks(16) {
+            let len = le32(entry, 12);
+            if len == 0 || entry.starts_with(b"icon\0") || entry.starts_with(b"banner\0") {
+                continue;
+            }
+            let at = UNIT + le32(entry, 8);
+            let range = exefs_at + at..exefs_at + at + len;
+            // the primary keystream off, the secondary's on
+            ctr(&primary, counter(2), at, &mut encrypted[range.clone()]);
+            ctr(&second, counter(2), at, &mut encrypted[range]);
         }
-        let offset =
-            u32::from_le_bytes(header[i * 16 + 8..i * 16 + 12].try_into().unwrap()) as usize;
-        let at = UNIT + offset;
-        let range = exefs_at + at..exefs_at + at + len;
-        // the primary keystream off, the secondary's on
-        ctr(&primary, counter(2), at, &mut encrypted[range.clone()]);
-        ctr(&second, counter(2), at, &mut encrypted[range]);
     }
     ctr(
         &second,
         counter(3),
         0,
-        &mut encrypted[romfs_at..romfs_at + romfs],
+        &mut encrypted[romfs_at..romfs_at + romfs_len],
     );
-    (plain, encrypted)
+    encrypted
+}
+
+/// The plaintext game card `img`, its partition at [`crate::ctr::PARTITION`],
+/// encrypted as a retail card is under [`KEYS`]: NoCrypto cleared, a KeyY,
+/// a partition ID, the secondary slot 0x25, its ExeFS files hashed into
+/// the ExeFS's header, and its ExeFS's and RomFS's first unit into the
+/// NCCH's.
+pub fn encrypt_card(img: &[u8]) -> Vec<u8> {
+    let at = crate::ctr::PARTITION;
+    let len = le32(img, 0x124) * crate::ctr::UNIT;
+    let mut ncch = img[at..at + len].to_vec();
+    ncch[..0x100].copy_from_slice(&noise(0x100, 7));
+    ncch[0x108..0x110].copy_from_slice(&0x0004_0000_0056_7800u64.to_le_bytes());
+    ncch[0x18B] = 0x01;
+    ncch[0x18F] = 0;
+    // each ExeFS file's hash, at its header's end, last file first
+    if le32(&ncch, 0x1A4) > 0 {
+        let exefs = le32(&ncch, 0x1A0) * crate::ctr::UNIT;
+        for i in 0..10 {
+            let entry = exefs + i * 16;
+            let (at, len) = (le32(&ncch, entry + 8), le32(&ncch, entry + 12));
+            if len > 0 {
+                let file = exefs + crate::ctr::UNIT + at;
+                let digest = Sha256::digest(&ncch[file..file + len]);
+                let hash = exefs + crate::ctr::UNIT - 32 * (i + 1);
+                ncch[hash..hash + 32].copy_from_slice(&digest);
+            }
+        }
+    }
+    for (region, hash) in [(0x1A0, 0x1C0), (0x1B0, 0x1E0)] {
+        if le32(&ncch, region + 4) > 0 {
+            put32(&mut ncch, region + 8, 1);
+            let start = le32(&ncch, region) * crate::ctr::UNIT;
+            let digest = Sha256::digest(&ncch[start..start + crate::ctr::UNIT]);
+            ncch[hash..hash + 32].copy_from_slice(&digest);
+        }
+    }
+    let mut img = img.to_vec();
+    img[at..at + len].copy_from_slice(&encrypt(&ncch));
+    img
 }
 
 /// A signed blob: an RSA-2048 signature, its type 0x10004, then `body`.

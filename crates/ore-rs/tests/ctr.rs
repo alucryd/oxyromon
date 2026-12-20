@@ -276,3 +276,63 @@ fn an_eshop_title_without_its_ticket_is_kept_as_it_is() {
     ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
     assert!(folder(&back) == folder(&cdn));
 }
+
+#[test]
+fn an_encrypted_card_is_stored_decrypted_given_its_keys() {
+    let dir = TempDir::new().unwrap();
+    let plain = card(noise(0x2345, 3)).img;
+    let encrypted = ctr_title::encrypt_card(&plain);
+    let plain = write(dir.path(), "plain.3ds", &plain);
+    let input = write(dir.path(), "encrypted.3ds", &encrypted);
+    let wrong = ctr_title::KEYS.replace(
+        "slot0x25KeyX=25252525252525252525252525252525",
+        "slot0x25KeyX=52525252525252525252525252525252",
+    );
+    // with its keys its files are the plaintext card's chunks; without
+    // them, or with a wrong one, which its hashes catch, it is its own
+    for (i, (keys, shared)) in [
+        (Some(ctr_title::KEYS), true),
+        (None, false),
+        (Some(&*wrong), false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = dir.path().join(format!("library{i}"));
+        let store = root.join(".ore-store");
+        std::fs::create_dir_all(&root).unwrap();
+        ore_rs::create_store(&store, &StoreOptions::default()).unwrap();
+        let options = Options::default();
+        ore_rs::compress_to_store(
+            &plain,
+            &root.join("plain.ore"),
+            &store,
+            &options,
+            &[],
+            &mut |_| {},
+        )
+        .unwrap();
+        let options = Options {
+            ctr_keys: keys.map(|keys| std::sync::Arc::new(CtrKeys::parse(keys).unwrap())),
+            ..Options::default()
+        };
+        let ore = root.join("encrypted.ore");
+        ore_rs::compress_to_store(&input, &ore, &store, &options, &[], &mut |_| {}).unwrap();
+        let mut reader = Reader::open(&ore).unwrap();
+        let sizes = reader.sizes();
+        assert_eq!(
+            sizes.own < sizes.standalone / 4,
+            shared,
+            "{keys:?}: {sizes:?}"
+        );
+        // in reads that end anywhere, across the layers' blocks
+        let mut read = vec![0; encrypted.len()];
+        for (i, buf) in read.chunks_mut(1000).enumerate() {
+            reader.read_at(i as u64 * 1000, buf).unwrap();
+        }
+        assert!(read == encrypted, "{keys:?}");
+        let back = dir.path().join("back.3ds");
+        ore_rs::decompress(&ore, &back, &mut |_| {}).unwrap();
+        assert!(std::fs::read(&back).unwrap() == encrypted, "{keys:?}");
+    }
+}
