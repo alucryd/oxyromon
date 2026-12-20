@@ -348,11 +348,11 @@ Only the following mappings are defined in version 1.
 | Platform | Areas | Paths written by ore-rs |
 | --- | --- | --- |
 | `nds`, `dsi` | `raw` | NitroFS under `data/`, overlays by file ID under `overlay/`, system files at the root. FNT bytes map to U+0000 through U+00FF. |
-| `3ds` | `raw` | The plaintext game partition's `exefs/` and `romfs/`. RomFS names are converted from UTF-16LE. |
+| `3ds` | `raw`, `ncch` | The game partition's plaintext files under `exefs/` and `romfs/`. RomFS names are converted from UTF-16LE. |
 | `vita` | `raw`, `vita-pfs` | The game partition's paths. Omit the game's `sce_pfs` only for a game stored decrypted in full. |
 | `switch` | `ctr` | Under the NCA filename, `exefs/`, `logo/`, `pfs0/` or `romfs/`. Opaque and patched BKTR views are omitted. |
 
-Thus `raw` reads unchanged and `ctr` and `vita-pfs` read plaintext before
+Thus `raw` reads unchanged and `ncch`, `ctr` and `vita-pfs` read plaintext before
 the transforms in §8. An index can describe only a supported subset of
 the image. An absent index allows native filesystem discovery. A reader
 using the index MUST refuse the indexed view on unknown versions or kinds,
@@ -704,17 +704,28 @@ RomFS that needs its base game is omitted.
 
 ### 8.13 `sha256-ctr`
 
-A Switch NCA section can store its files and regenerate the table that
-hashes them. This kind is valid only on platform `switch`, classes 96 and
-97. It takes no records, no `period` and no `keyreq`. Both `title_key` and
-`iv` are 16 bytes. Only this kind may carry `hash`.
+A Switch NCA section or a 3DS card's encrypted RomFS can regenerate the
+table that hashes its data. This kind takes no records, no `period` and no
+`keyreq`. Both `title_key` and `iv` are 16 bytes. Only this kind may carry
+`hash`.
 
 `hash.source` is an absolute byte offset in the logical image. The range
-of `hash.len` bytes there MUST be nonempty and lie entirely in the `ctr`
-area immediately following the table in logical order. That area MUST
-carry the same key and continue the counter, its IV equal to the table's
-IV plus `len / 16` modulo 2^128, big endian. The source may start after a
-gap within that area. No two hash sources may overlap (§8.11).
+of `hash.len` bytes there MUST be nonempty. No two hash sources may overlap
+(§8.11). Only the following layouts are valid.
+
+- On `switch` (class 96 or 97), the source lies entirely in the `ctr`
+  area immediately following the table in logical order. That area MUST
+  carry the same key and continue the counter, its IV equal to the table's
+  IV plus `len / 16` modulo 2^128, big endian. The source may start after
+  a gap within that area.
+- On `3ds` (class 17), the table holds RomFS level 2. The source is
+  level 3 including its final alignment bytes. Its length MUST be a
+  multiple of 4096, `hash.block` MUST be 4096 and `hash.pad` false. The
+  source lies entirely in the last piece of the immediately preceding
+  `ncch` area (§8.14). That area MUST have no outer layer and the piece
+  MUST end at the table. The table uses the piece's key and continues
+  its counter at the next AES block. Any encrypted alignment bytes after
+  level 2 continue the same counter in a separate `ncch` area.
 
 Split the source's **stored plaintext** from its first byte into blocks
 of `hash.block` bytes, a power of two from 512 through 1,048,576 inclusive.
@@ -725,9 +736,9 @@ equal `32 × ceil(hash.len / hash.block)`. Encrypt the digests as in §8.9
 using the table's key and IV to obtain the logical bytes. A reader MUST
 refuse any violation of these constraints at open.
 
-A writer takes the block size from the FS header, using the data level's
-log2 size for IVFC. It MUST check every digest against the decrypted dump
-before omitting the table. On mismatch it stores the original table.
+A Switch writer takes the block size from the FS header, using the data level's
+log2 size for IVFC. On both platforms the writer MUST check every digest
+against the decrypted dump before omitting the table. On mismatch it stores the original table.
 Upper hash levels and alignment bytes remain stored in either case.
 
 Only the level that hashes the data is regenerated, on either platform:
@@ -739,7 +750,7 @@ top of a Switch table, the whole section.
 
 ### 8.14 `ncch`
 
-A 3DS NCCH, an eShop title's content or a game card's partition, stored
+A 3DS NCCH, an eShop title's content or all or part of a game card's partition, stored
 decrypted: the stored stream is its plaintext, and its logical bytes are that plaintext encrypted by
 its `ncch`, laid out as a `wiiu` area's layers are (§8.6), first each
 piece's, then the outer layer's. `len` is a multiple of 16.
@@ -844,7 +855,7 @@ holding no directory, or that another file of the same output takes.
 | Id | Class | What | `platform` | Areas |
 | --- | --- | --- | --- | --- |
 | 16 | `rom-flat` | a file taken whole, as a DAT hashes it: a floppy's image, or a game's several | §11.1 | `raw` |
-| 17 | `rom-cartridge` | a cartridge's ROM, as its dump holds it, or a game's several | §11.1 | `raw`, and a 3DS card's `sha256-blocks` and `ncch` |
+| 17 | `rom-cartridge` | a cartridge's ROM, as its dump holds it, or a game's several | §11.1 | `raw`, and a 3DS card's `sha256-blocks`, `ncch` and `sha256-ctr` |
 | 32 | `cd-2352` | a CD of data tracks, 2,352-byte sectors | `cd` | `cd-data` |
 | 33 | `cd-mixed` | a CD with audio tracks | `cd` | `cd-data`, `cd-audio` |
 | 48 | `gd-rom` | a GD-ROM: a CD's single-density area and its high-density area | `gd-rom` | `cd-data`, `cd-audio` |

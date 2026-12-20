@@ -7,8 +7,8 @@
 //! 4 KiB of its level 3, is recomputed on read, a `sha256-blocks` area,
 //! when the card's hashes are right. An encrypted partition is stored
 //! decrypted, an `ncch` area, when the keys it takes were given and its
-//! hashes check out, and cut at its files as a plaintext one is, its level 2
-//! stored; it is taken as it is otherwise, as is what does not parse.
+//! hashes check out. Its files are indexed in the stored plaintext and its
+//! verified level 2 is regenerated under the RomFS counter.
 
 use sha2::{Digest, Sha256};
 
@@ -29,25 +29,16 @@ pub(super) fn le64(bytes: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
 }
 
-/// File cuts, checked level 2 hashes as (start, length, period), and
-/// encrypted partitions as (start, length, layers).
+/// File boundaries and the areas that need a transform on read.
 struct Layout<'a> {
     cuts: &'a mut FileCuts,
     game: bool,
-    hashes: Vec<(u64, u64, u64)>,
-    ncchs: Vec<(u64, u64, Wiiu)>,
+    areas: Vec<Plan>,
 }
 
 /// The layers of an encrypted partition, `len` bytes of the card at
 /// `start`, when the keys it takes were given and open it.
 pub(super) type Decrypt<'a> = dyn FnMut(&mut dyn Source, u64, u64) -> Result<Option<Wiiu>> + 'a;
-
-/// What a separate area of a card takes: its level 2 recomputed, or its
-/// partition's layers.
-enum Transform {
-    Hashes(u64),
-    Ncch(Wiiu),
-}
 
 /// A card whose encrypted partition at `start`, `len` long, reads as its
 /// plaintext under `layers`: for reading its file systems.
@@ -90,7 +81,7 @@ fn read(iso: &mut dyn Source, at: u64, len: u64) -> Result<Option<Vec<u8>>> {
     Ok(Some(buf))
 }
 
-/// The only separate areas a card needs are its regenerated hash levels.
+/// Tile the card with stored partitions and regenerated hash levels.
 pub(super) fn plans(
     iso: &mut dyn Source,
     size: u64,
@@ -100,8 +91,7 @@ pub(super) fn plans(
     let mut layout = Layout {
         cuts,
         game: false,
-        hashes: Vec::new(),
-        ncchs: Vec::new(),
+        areas: Vec::new(),
     };
     let Some(header) = read(iso, 0, UNIT)? else {
         return Ok(vec![raw(0, size)]);
@@ -117,28 +107,68 @@ pub(super) fn plans(
             partition(iso, start, len, &mut layout, decrypt)?;
         }
     }
-    let hashes = layout.hashes.into_iter();
-    let ncchs = layout.ncchs.into_iter();
-    let transforms = hashes
-        .map(|(start, len, period)| (start, len, Transform::Hashes(period)))
-        .chain(ncchs.map(|(start, len, ncch)| (start, len, Transform::Ncch(ncch))))
-        .collect();
-    Ok(file_cuts::tile(size, transforms)
+    let transformed = !layout.areas.is_empty();
+    let transforms = layout
+        .areas
         .into_iter()
-        .map(|(start, len, transform)| match transform {
-            Some(Transform::Hashes(period)) => Plan {
-                kind: AreaKind::Sha256Blocks,
-                period: Some(period),
-                ..raw(start, len)
-            },
-            Some(Transform::Ncch(ncch)) => Plan {
-                kind: AreaKind::Ncch,
-                ncch: Some(ncch),
-                ..raw(start, len)
-            },
-            None => raw(start, len),
-        })
+        .map(|plan| (plan.start, plan.len, plan))
+        .collect();
+    let tiled = file_cuts::tile(size, transforms);
+    // An overlap makes tile fall back to raw. Never point a plaintext
+    // listing into a partition that is now stored encrypted.
+    if tiled.len() == 1 && tiled[0].2.is_none() && transformed {
+        layout.cuts.listing.discard();
+    }
+    Ok(tiled
+        .into_iter()
+        .map(|(start, len, plan)| plan.unwrap_or_else(|| raw(start, len)))
         .collect())
+}
+
+/// Split the last piece (RomFS) at level 2. Keep the table's own layers
+/// for verification and for storing it verbatim if a digest differs.
+fn encrypted(layout: &mut Layout, start: u64, len: u64, mut layers: Wiiu, hashes: Option<Plan>) {
+    let area = |start, len, layers| Plan {
+        kind: AreaKind::Ncch,
+        ncch: Some(layers),
+        ..raw(start, len)
+    };
+    let Some(mut table) = hashes else {
+        layout.areas.push(area(start, len, layers));
+        return;
+    };
+    let l2 = table.start;
+    let rom = layers
+        .pieces
+        .last_mut()
+        .expect("a decrypted RomFS has a CTR piece");
+    let base = start + rom.offset;
+    let end = base + rom.len;
+    let part = |at, len| {
+        let mut piece = rom.clone();
+        piece.len = len;
+        piece.offset = 0;
+        piece.layer.iv = Some(
+            rom.counter_at(at - base)
+                .expect("checked NCCH counter")
+                .to_vec(),
+        );
+        Wiiu {
+            outer: None,
+            pieces: vec![piece],
+        }
+    };
+    table.ncch = Some(part(l2, table.len));
+    table.kind = AreaKind::Sha256Ctr;
+    let tail = l2 + table.len;
+    if tail < end {
+        layout
+            .areas
+            .push(area(tail, end - tail, part(tail, end - tail)));
+    }
+    rom.len = l2 - base;
+    layout.areas.push(area(start, l2 - start, layers));
+    layout.areas.push(table);
 }
 
 /// The NCCH partition at `start`, `len` long: its ExeFS and RomFS, when it
@@ -168,21 +198,14 @@ fn partition(
             len,
             layers: Layers::ncch(&layers, len)?,
         };
-        // shortcut: its level 2 is stored, and its files are listed by no
-        // index, whose reads would be of the card's ciphertext; recompute
-        // and list them once the reader serves a card's plaintext (#545, #546)
-        let (hashes, game) = (layout.hashes.len(), layout.game);
-        if game {
-            layout.cuts.listing.discard();
-        }
-        layout.game = false;
-        regions(&mut plain, &ncch, start, len, layout)?;
-        layout.hashes.truncate(hashes);
-        layout.game = game;
-        layout.ncchs.push((start, len, layers));
+        let hashes = regions(&mut plain, &ncch, start, len, layout)?;
+        encrypted(layout, start, len, layers, hashes);
         return Ok(());
     }
-    regions(iso, &ncch, start, len, layout)
+    if let Some(table) = regions(iso, &ncch, start, len, layout)? {
+        layout.areas.push(table);
+    }
+    Ok(())
 }
 
 /// The ExeFS and RomFS of the NCCH partition at `start`, `len` long, whose
@@ -193,19 +216,20 @@ fn regions(
     start: u64,
     len: u64,
     layout: &mut Layout,
-) -> Result<()> {
+) -> Result<Option<Plan>> {
+    let unit = UNIT << ncch[0x18E].min(20);
     let region = |at: usize| {
-        let offset = start + le32(ncch, at) * UNIT;
-        let size = le32(ncch, at + 4) * UNIT;
+        let offset = start + le32(ncch, at) * unit;
+        let size = le32(ncch, at + 4) * unit;
         (size > 0 && offset + size <= start + len).then_some((offset, size))
     };
     if let Some((at, size)) = region(0x1A0) {
         exefs(iso, at, size, layout)?;
     }
     if let Some((at, size)) = region(0x1B0) {
-        romfs(iso, at, size, layout)?;
+        return romfs(iso, at, size, layout);
     }
-    Ok(())
+    Ok(None)
 }
 
 /// The ExeFS at `start`, `len` long: its header of ten files, then them.
@@ -243,26 +267,26 @@ fn exefs(iso: &mut dyn Source, start: u64, len: u64, layout: &mut Layout) -> Res
 /// The RomFS at `start`, `len` long: its IVFC header and master hash, its
 /// level 3, the files, then levels 1 and 2, each on a 4 KiB block from the
 /// RomFS's start.
-fn romfs(iso: &mut dyn Source, start: u64, len: u64, layout: &mut Layout) -> Result<()> {
+fn romfs(iso: &mut dyn Source, start: u64, len: u64, layout: &mut Layout) -> Result<Option<Plan>> {
     layout.cuts.extent(start, len);
     let Some(ivfc) = read(iso, start, 0x60)? else {
-        return Ok(());
+        return Ok(None);
     };
     if ivfc[..4] != *b"IVFC" || le32(&ivfc, 4) != 0x10000 {
-        return Ok(());
+        return Ok(None);
     }
     let master = le32(&ivfc, 8);
     let levels: [(u64, u64); 3] =
         std::array::from_fn(|k| (le64(&ivfc, 0x14 + 0x18 * k), le32(&ivfc, 0x1C + 0x18 * k)));
     // every card's blocks are of 4 KiB; sizes past the RomFS's are garbage
     if master > len || levels.iter().any(|&(size, log)| log != 12 || size > len) {
-        return Ok(());
+        return Ok(None);
     }
     let level3 = (le32(&ivfc, 0x54) + master).next_multiple_of(SHA256_BLOCK);
     let level1 = (level3 + levels[2].0).next_multiple_of(SHA256_BLOCK);
     let level2 = (level1 + levels[0].0).next_multiple_of(SHA256_BLOCK);
     if level2 + levels[1].0 > len {
-        return Ok(());
+        return Ok(None);
     }
     let (l3, l3_len) = (start + level3, levels[2].0);
     let (l2, l2_len) = (start + level2, levels[1].0);
@@ -275,9 +299,13 @@ fn romfs(iso: &mut dyn Source, start: u64, len: u64, layout: &mut Layout) -> Res
     // a hash for each block of level 3, which all end before level 2
     // checked as the encoder reads level 3, by `Verify`
     if l2_len > 0 && l2_len == l3_len.div_ceil(SHA256_BLOCK) * 32 {
-        layout.hashes.push((l2, l2_len, l2 - l3));
+        return Ok(Some(Plan {
+            kind: AreaKind::Sha256Blocks,
+            period: Some(l2 - l3),
+            ..raw(l2, l2_len)
+        }));
     }
-    Ok(())
+    Ok(None)
 }
 
 /// The files of the RomFS level 3 at `l3`, `len` long, from its file
@@ -348,6 +376,7 @@ struct Level {
     source: u64,
     l2: u64,
     blocks: u64,
+    layers: Option<Layers>,
     /// The blocks checked so far, every one right.
     checked: u64,
     right: bool,
@@ -363,22 +392,29 @@ struct Level {
 const AHEAD: u64 = 1024;
 
 impl Verify {
-    pub(super) fn new(plans: &[Plan]) -> Self {
+    pub(super) fn new(plans: &[Plan]) -> Result<Self> {
         let levels = plans
             .iter()
-            .filter(|plan| plan.kind == AreaKind::Sha256Blocks)
-            .map(|plan| Level {
-                source: plan.start - plan.period.expect("a recomputed level has its period"),
-                l2: plan.start,
-                blocks: plan.len / 32,
-                checked: 0,
-                right: true,
-                pending: Vec::new(),
-                expected: Vec::new(),
-                from: 0,
+            .filter(|plan| matches!(plan.kind, AreaKind::Sha256Blocks | AreaKind::Sha256Ctr))
+            .map(|plan| {
+                Ok(Level {
+                    source: plan.start - plan.period.expect("a recomputed level has its period"),
+                    l2: plan.start,
+                    blocks: plan.len / 32,
+                    layers: plan
+                        .ncch
+                        .as_ref()
+                        .map(|n| Layers::ncch(n, plan.len))
+                        .transpose()?,
+                    checked: 0,
+                    right: true,
+                    pending: Vec::new(),
+                    expected: Vec::new(),
+                    from: 0,
+                })
             })
-            .collect();
-        Self { levels }
+            .collect::<Result<_>>()?;
+        Ok(Self { levels })
     }
 
     /// Take `buf`, the card's bytes at `at`, the card read in order.
@@ -438,6 +474,10 @@ impl Level {
             let len = count.max(AHEAD).min(self.blocks - first);
             self.expected.resize((len * 32) as usize, 0);
             iso.read_at(self.l2 + first * 32, &mut self.expected)?;
+            if let Some(layers) = &self.layers {
+                let span = layers.span(self.blocks * 32, first * 32, (first + len) * 32);
+                layers.decrypt(&span, &[0; 16], &mut self.expected);
+            }
             self.from = first;
         }
         let at = ((first - self.from) * 32) as usize;
@@ -495,7 +535,7 @@ mod tests {
         // the level 2 hashes recomputed, from level 3's start
         let hashed: Vec<_> = plans
             .iter()
-            .filter(|plan| plan.kind == AreaKind::Sha256Blocks)
+            .filter(|plan| matches!(plan.kind, AreaKind::Sha256Blocks | AreaKind::Sha256Ctr))
             .collect();
         assert_eq!(hashed.len(), 1);
         assert_eq!(
@@ -531,7 +571,7 @@ mod tests {
             let mut iso = Iso::open(&path).unwrap();
             let size = img.len() as u64;
             let plans = keyless(&mut iso, size, &mut FileCuts::default()).unwrap();
-            let mut verify = Verify::new(&plans);
+            let mut verify = Verify::new(&plans).unwrap();
             for (i, bytes) in img.chunks(piece).enumerate() {
                 verify.feed(&mut iso, (i * piece) as u64, bytes).unwrap();
             }
@@ -541,7 +581,7 @@ mod tests {
         std::fs::write(&path, &card.img).unwrap();
         let mut iso = Iso::open(&path).unwrap();
         let plans = keyless(&mut iso, card.img.len() as u64, &mut FileCuts::default()).unwrap();
-        let mut verify = Verify::new(&plans);
+        let mut verify = Verify::new(&plans).unwrap();
         let (head, tail) = card.img.split_at(card.files[0].1 + 1);
         verify.feed(&mut iso, 0, &head[..head.len() - 1]).unwrap();
         verify.feed(&mut iso, head.len() as u64, tail).unwrap();
@@ -576,6 +616,40 @@ mod tests {
             let mut back = vec![0; img.len()];
             reader.read_at(0, &mut back).unwrap();
             assert!(back == img, "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn encrypted_level_2_is_regenerated_only_after_verification() {
+        use test_support::ctr_title;
+        let card = ctr::card(&[], &[("data", vec![3; (5 << 20) + 77])]);
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("card.3ds");
+        let ore = dir.path().join("card.ore");
+        let options = Options {
+            ctr_keys: Some(Arc::new(CtrKeys::parse(ctr_title::KEYS).unwrap())),
+            ..Default::default()
+        };
+        let (l2, len) = card.level2;
+        for bad in [false, true] {
+            let mut img = ctr_title::encrypt_card(&card.img);
+            if bad {
+                img[l2 + len - 1] ^= 1;
+            }
+            std::fs::write(&input, &img).unwrap();
+            crate::compress(&input, &ore, &options, &[], &mut |_| {}).unwrap();
+            let mut reader = Reader::open(&ore).unwrap();
+            assert!(reader.has_area_kind(AreaKind::Ncch));
+            assert_eq!(reader.has_area_kind(AreaKind::Sha256Ctr), !bad);
+            // Cold, unaligned reads across the table and both edges.
+            for at in [l2 - 7, l2 + 19, l2 + len - 3] {
+                let mut buf = [0; 97];
+                reader.read_at(at as u64, &mut buf).unwrap();
+                assert_eq!(buf, img[at..at + 97]);
+            }
+            let mut back = vec![0; img.len()];
+            reader.read_at(0, &mut back).unwrap();
+            assert!(back == img);
         }
     }
 

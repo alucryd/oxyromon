@@ -167,7 +167,7 @@ With `ORE_STORE` on for a system, `convert-roms --format ORE` puts its OREs' chu
 A chunk that regional versions, revisions or a game's discs share is stored once, with Reed-Solomon parity that [`check-roms`](commands/check-roms.md) repairs from.
 On the Game Boy libraries this was 11-34% under their 7z files, against about the same as 7z an ORE a game.
 
-On DS, plaintext 3DS, PS Vita and decrypted Switch file systems, the writer starts fresh chunks at both ends of each file extent.
+On DS, plaintext or decrypted 3DS, PS Vita and decrypted Switch file systems, the writer starts fresh chunks at both ends of each file extent.
 A file can move when a translation grows or an alloy replaces a neighbouring file and still share its chunks with the original.
 Even two Switch files sharing a 16-byte encryption block get separate chunks.
 They can still compress together in one group.

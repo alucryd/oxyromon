@@ -2,7 +2,7 @@
 
 ## Changes
 
-- A 3DS card's encrypted partitions are stored decrypted, an `ncch` area without an outer layer, when `Options::ctr_keys` opens them and their hashes check out, and cut at their files through their plaintext; their RomFS level 2 is stored and they get no file index. A `rom-cartridge` ORE may hold `ncch` areas, which SPEC.md §8.14 and §11 now say (#543)
+- A 3DS card's encrypted partitions are stored decrypted, an `ncch` area without an outer layer, when `Options::ctr_keys` opens them and their hashes check out, and cut at their files through their plaintext. The game partition's index reads stored plaintext. A verified RomFS level 2 is regenerated and encrypted on read. This requires a reader supporting `sha256-ctr` after an `ncch` area on 3DS cards (SPEC.md §8.13, #543, #545, #546)
 - An NCCH, a card's partition or an eShop title's content, is stored decrypted only once each ExeFS file under the secondary key also matches its hash in the ExeFS's header: with no RomFS, no other hash checks that key, so a wrong one passed (#547)
 - `Options::ctr_names` lets callers choose restored 3DS filenames while keeping CDN content IDs for decryption. The writer checks NCCH hashes in 4 MiB windows and counts the ticket in progress and `Stats::input_size` (#540)
 - A 3DS card's level 2 hashes are checked against level 3 as the card is encoded, where a pass before the encode read level 3 first: a card is read once, about 0.9 GiB less on a 1 GiB card, and a level 2 that fails is stored as `raw`, as before (#507)

@@ -800,9 +800,11 @@ impl Reader {
             if area.kind == AreaKind::Sha256Ctr {
                 let hash = area
                     .hash
-                    .ok_or_else(|| corrupt("missing Switch hash source"))?;
-                if meta.media.platform != "switch"
-                    || !matches!(meta.media.class, MEDIA_GAMECARD | MEDIA_CDN_TITLE)
+                    .ok_or_else(|| corrupt("missing CTR hash source"))?;
+                let card = meta.media.platform == "3ds" && meta.media.class == MEDIA_ROM_CARTRIDGE;
+                let switch = meta.media.platform == "switch"
+                    && matches!(meta.media.class, MEDIA_GAMECARD | MEDIA_CDN_TITLE);
+                if !(card || switch)
                     || area.records != 0
                     || area.period.is_some()
                     || area.keyreq.is_some()
@@ -811,13 +813,21 @@ impl Reader {
                     || !HashSource::valid_block(hash.block)
                     || hash.len == 0
                     || hash.len.div_ceil(hash.block) * 32 != area.len
-                    || hash.source < area.start + area.len
+                    || (switch && hash.source < area.start + area.len)
+                    || (card
+                        && (hash.block != SHA256_BLOCK
+                            || hash.pad
+                            || !hash.len.is_multiple_of(SHA256_BLOCK)))
                     || hash
                         .source
                         .checked_add(hash.len)
                         .is_none_or(|end| end > header.logical_size)
                 {
-                    return Err(corrupt("invalid Switch hash area"));
+                    return Err(corrupt(if card {
+                        "invalid 3DS hash area"
+                    } else {
+                        "invalid Switch hash area"
+                    }));
                 }
             } else if area.hash.is_some() {
                 return Err(corrupt("unexpected hash source"));
@@ -1014,21 +1024,42 @@ impl Reader {
         for (pos, &i) in by_start.iter().enumerate() {
             let area = &areas[i];
             let (from, to) = if let Some(hash) = meta.media.areas[i].hash {
-                // One following stored area, continuing the same CTR stream.
-                let next = by_start.get(pos + 1).map(|&j| &meta.media.areas[j]);
                 let table = &meta.media.areas[i];
-                let iv = |a: &Area| {
-                    a.iv.as_deref()
-                        .and_then(|v| v.try_into().ok())
-                        .map(u128::from_be_bytes)
-                };
-                if !next.is_some_and(|a| {
-                    a.kind == AreaKind::Ctr
-                        && a.title_key == table.title_key
-                        && iv(a) == iv(table).map(|v| v.wrapping_add(u128::from(area.len / 16)))
-                        && hash.source + hash.len <= a.start + a.len
-                }) {
-                    return Err(corrupt("Switch hash source outside its ctr stream"));
+                if meta.media.platform == "3ds" {
+                    // Level 3 belongs to the last CTR piece immediately
+                    // before level 2. Both use the same RomFS counter.
+                    let prev = pos.checked_sub(1).map(|p| &meta.media.areas[by_start[p]]);
+                    let piece = prev
+                        .filter(|a| a.kind == AreaKind::Ncch)
+                        .and_then(|a| a.ncch.as_ref())
+                        .filter(|n| n.outer.is_none())
+                        .and_then(|n| n.pieces.last());
+                    if !prev.zip(piece).is_some_and(|(a, p)| {
+                        a.start + p.offset <= hash.source
+                            && hash.source + hash.len <= table.start
+                            && a.start + p.offset + p.len == table.start
+                            && Some(&p.layer.key) == table.title_key.as_ref()
+                            && p.counter_at(p.len).as_ref().map(|iv| iv.as_slice())
+                                == table.iv.as_deref()
+                    }) {
+                        return Err(corrupt("3DS hash source outside its RomFS stream"));
+                    }
+                } else {
+                    // One following stored area, continuing the same CTR stream.
+                    let next = by_start.get(pos + 1).map(|&j| &meta.media.areas[j]);
+                    let iv = |a: &Area| {
+                        a.iv.as_deref()
+                            .and_then(|v| v.try_into().ok())
+                            .map(u128::from_be_bytes)
+                    };
+                    if !next.is_some_and(|a| {
+                        a.kind == AreaKind::Ctr
+                            && a.title_key == table.title_key
+                            && iv(a) == iv(table).map(|v| v.wrapping_add(u128::from(area.len / 16)))
+                            && hash.source + hash.len <= a.start + a.len
+                    }) {
+                        return Err(corrupt("Switch hash source outside its ctr stream"));
+                    }
                 }
                 (hash.source, hash.source + hash.len)
             } else if area.kind == AreaKind::Sha256Blocks {
@@ -1723,8 +1754,8 @@ impl Reader {
             block: SHA256_BLOCK,
             pad: false,
         });
-        // A Switch source lies wholly within the following stored
-        // ctr area. Bypass the image view, which encrypts it.
+        // A CTR source lies wholly within one stored area. Bypass
+        // the image view, which encrypts it.
         let stored = hash.map(|_| {
             let pos = self
                 .by_start
@@ -1764,7 +1795,7 @@ impl Reader {
         }
         let from = (within % 32) as usize;
         buf.copy_from_slice(&hashes[from..from + length]);
-        if !self.decrypted
+        if !(self.decrypted && self.platform() == "switch")
             && let Some(crypt) = &self.areas[index].ctr
         {
             crypt.crypt(within, buf);
@@ -1772,8 +1803,8 @@ impl Reader {
         Ok(())
     }
 
-    /// Retain complete source blocks' digests across readers. Switch
-    /// sources feed this before CTR encryption, 3DS after the logical read.
+    /// Retain complete source blocks' digests across readers. Encrypted
+    /// sources feed this before CTR encryption, raw ones after the read.
     fn hash_ahead(&self, offset: u64, buf: &[u8], plaintext_ctr: bool) {
         let end = offset + buf.len() as u64;
         let from = self.hash_areas.partition_point(|&(_, to, _)| to <= offset);
@@ -1945,6 +1976,9 @@ impl Reader {
         let span = layers.span(self.areas[area].len, from, to);
         let mut bytes = vec![0; (span.hi - span.lo) as usize];
         self.read_stored(area, span.lo, &mut bytes)?;
+        if self.areas[area].kind == AreaKind::Ncch {
+            self.hash_ahead(self.areas[area].start + span.lo, &bytes, true);
+        }
         layers.encrypt(&span, &mut bytes);
         // What the inner blocks needed around it is the pieces' alone
         bytes.truncate((span.to - span.lo) as usize);
@@ -2015,7 +2049,10 @@ impl Reader {
                 .get(i)
                 .ok_or_else(|| corrupt("tree extent past the image"))?;
             let area = &self.areas[index];
-            if !matches!(area.kind, AreaKind::Raw | AreaKind::VitaPfs | AreaKind::Ctr) {
+            if !matches!(
+                area.kind,
+                AreaKind::Raw | AreaKind::VitaPfs | AreaKind::Ctr | AreaKind::Ncch
+            ) {
                 return Err(corrupt("unsupported tree area"));
             }
             let within = offset - area.start;
