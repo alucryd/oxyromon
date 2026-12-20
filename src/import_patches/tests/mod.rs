@@ -16,6 +16,7 @@ mod test_alloy_payload_zip;
 mod test_alloy_rebuilt;
 mod test_alloy_thin;
 mod test_alloy_thin_collision;
+mod test_alloy_thin_orphan;
 mod test_alloy_thin_wrong_output;
 mod test_alloy_unknown_builder;
 mod test_alloy_unpinned;

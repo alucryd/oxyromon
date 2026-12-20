@@ -589,6 +589,9 @@ async fn build_thin(
     sink.commit(progress_bar).await?;
     stop_action(progress_bar);
 
+    // A failure from here leaves the ORE in place but unlinked: importing the
+    // recipe again builds over it, and import-roms on the ORE links it
+    // (test_alloy_thin_orphan)
     let mut transaction = begin_immediate_transaction(connection).await;
     let romfile_id = CommonRomfile::from_path(&path)?
         .create(
