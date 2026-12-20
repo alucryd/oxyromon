@@ -2,6 +2,7 @@
 
 ## Features
 
+- `import-keys` takes a console's `seeddb.bin`, and 3DS eShop titles encrypted with a seed are stored decrypted in ORE, as are NCCHs under an application's fixed key and NCCH version 1 (#290)
 - Emulators can request a decrypted view of 3DS cards and eShop titles stored decrypted in ORE. Original exports and identity hashes stay unchanged (#290)
 - When the imported keys decrypt a 3DS card's game partition and its NCCH hashes check out, ORE exposes its plaintext ExeFS and RomFS files by path. ORE regenerates verified RomFS level 2 hashes on read, saving about 0.8% of a card. These cards need a reader supporting `sha256-ctr` on 3DS (#543, #545, #546)
 - Encrypted 3DS cards convert to ORE stored decrypted, with Azahar's `aes_keys.txt` imported: each partition's ExeFS and RomFS decrypted under its own key, every hash checked first, and cut at its files as a decrypted card is, so a store shares its files with the decrypted card's; without keys, or when a hash fails, a partition is kept as it is, and the ORE gives back the encrypted card byte for byte (#543)

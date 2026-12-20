@@ -12,7 +12,7 @@ An ORE keeps a card's image whole, its unused space a run rather than data, and 
 
 - **3DS:** an ORE a game is 16.7% larger than 7z (13 test cards), and 22% smaller in one store; a test library's 44 take 31.3 GB of 76.2 GB in one store, 30.4% less than standalone.
 
-With your [keys](#keys) imported, oxyROMon checks each encrypted partition's hashes before storing it decrypted. A partition stays encrypted if keys are missing, verification fails or it uses a seed or fixed key. Restoring the card gives you the original image byte for byte, including its NCCH flags.
+With your [keys](#keys) imported, oxyROMon checks each encrypted partition's hashes before storing it decrypted. A partition stays encrypted if keys are missing, verification fails or it uses a system title's fixed key. Restoring the card gives you the original image byte for byte, including its NCCH flags.
 
 Each ExeFS and RomFS file starts its own chunks, so encrypted and decrypted copies can share files in a store. An emulator can read the game partition's indexed files by path in plaintext. Both features work on plaintext partitions and those oxyROMon could decrypt.
 
@@ -30,7 +30,7 @@ A CIA is unpacked into its CDN folder first, its ticket kept beside the contents
 If the DAT names a content differently, oxyromon uses its original ID for decryption and restores the file under its DAT name.
 With your [keys](#keys) imported, each content is stored decrypted: its title key unwrapped from the ticket, then each NCCH's ExHeader, ExeFS and RomFS decrypted under its own key, every hash checked first.
 A test library's contents took 48% of their size decrypted, against 100% encrypted, and an ORE 58-81% of its title. In a [store](ore.md#stores), an update cost 0-4% of the one before.
-A content that does not check out, or that uses a seed or a fixed key, keeps that layer encrypted, and without keys a title is kept as it is.
+A content that does not check out, needs a seed that has not been [imported](keys.md#3ds), or uses a system title's fixed key keeps that layer encrypted, and without keys a title is kept as it is.
 The ORE gives back the CDN folder byte for byte, its ticket included, so keep it private.
 
 ## Exporting to CIA

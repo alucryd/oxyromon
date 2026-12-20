@@ -45,6 +45,10 @@ They are merged by name into `3ds_keys.txt`, in the same format, a newer value r
 A key slot's key, `common0` to `common5` or the generator constant that is not 16 bytes is refused, and nothing is written.
 They decrypt [3DS eShop titles](3ds.md#eshop-titles) and [encrypted cards](3ds.md#ore) as they convert to ORE.
 
+Titles released after 2015 may encrypt their content with a seed, which they download with the game.
+Your console's `seeddb.bin`, which GodMode9 builds from its seed database, holds one seed for each such title.
+`seeddb.bin` is recognised by its layout, and its seeds are merged by title ID into `3ds_keys.txt` as `seed_<title ID>` lines.
+
 A title's CDN folder rarely holds its ticket, which [exporting it to CIA](3ds.md#exporting-to-cia) needs.
 Your console's tickets give their title keys instead: GodMode9 builds an `encTitleKeys.bin` from the console's `1:/dbs/ticket.db`, and the XS certificate tickets are signed with sits in the `certs.db` beside it.
 Import both: `encTitleKeys.bin` is known by its layout, its keys merged by title into `3ds_title_keys.txt`, a newer one replacing an older one, and `certs.db` by the certificate, checked by its SHA-256.
