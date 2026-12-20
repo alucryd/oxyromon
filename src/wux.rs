@@ -977,7 +977,7 @@ fn parse_wiiu_tmd(bytes: &[u8]) -> Result<Option<wux_rs::Tmd>> {
 /// version, whose TMD lists only the contents it uses, so such a title is
 /// complete when its newest TMD and ticket, and the files that TMD lists, are;
 /// older TMDs and tickets, and contents only older versions use, are ignored.
-/// The newest TMD is read from its file, or from the ORE or archive holding
+/// The newest TMD is read from its file, or from the CIA, ORE or archive holding
 /// it. A title whose newest TMD is missing, or is a Wii or DSi TMD, keeps the
 /// completion computed from all its ROMs.
 pub async fn update_nus_games_completion(
@@ -1010,8 +1010,9 @@ pub async fn update_nus_games_completion(
             .as_common(connection)
             .await?
             .path;
-        // A title converted to ORE, or archived, holds its TMD among its files
-        let bytes = if has_extension(&path, ORE_EXTENSION) {
+        let bytes = if has_extension(&path, CIA_EXTENSION) {
+            super::cia::read_tmd(progress_bar, &path).await
+        } else if has_extension(&path, ORE_EXTENSION) {
             ore_title_file(&path, &newest.name, &mut indexes)
         } else if has_extension(&path, SEVENZIP_EXTENSION) || has_extension(&path, ZIP_EXTENSION) {
             read_rom(&path, newest).await

@@ -21,19 +21,39 @@ pub async fn get_version() -> Result<String> {
     Ok(String::from("built-in"))
 }
 
+async fn read_cia(progress_bar: &ProgressBar, cia_path: &Path) -> Result<cia_rs::Cia> {
+    let path = cia_path.to_path_buf();
+    let length = path.metadata()?.len();
+    run_blocking(progress_bar, length, move |progress| {
+        cia_rs::Cia::parse(&path, progress)
+    })
+    .await
+    .with_context(|| format!("Failed to parse CIA: {}", cia_path.display()))
+}
+
+/// Completion needs every record in the TMD, even for contents the CIA's
+/// bit map leaves out of `Cia::contents()`. Leave the packed contents alone.
+pub async fn read_tmd(progress_bar: &ProgressBar, path: &Path) -> Result<Vec<u8>> {
+    let cia = read_cia(progress_bar, path).await?;
+    let (offset, size) = cia
+        .section(cia_rs::Section::TitleMetaData)
+        .context("CIA has no title metadata")?;
+    // The RSA-2048 TMD parser reads at most a u16 count of 48-byte records
+    // after its fixed header. Ignore any trailing padding or certificates.
+    const MAX_TMD: u64 = 0xB04 + u16::MAX as u64 * 0x30;
+    let mut file = File::open(path).await?;
+    file.seek(SeekFrom::Start(offset)).await?;
+    let mut bytes = vec![0; size.min(MAX_TMD) as usize];
+    file.read_exact(&mut bytes).await?;
+    Ok(bytes)
+}
+
 pub async fn parse_cia<P: AsRef<Path>>(
     progress_bar: &ProgressBar,
     cia_path: &P,
 ) -> Result<Vec<ArchiveInfo>> {
     start_action(progress_bar, Some("Parsing cia"));
-
-    let path = cia_path.as_ref().to_path_buf();
-    let length = path.metadata()?.len();
-    let cia = run_blocking(progress_bar, length, move |progress| {
-        cia_rs::Cia::parse(&path, progress)
-    })
-    .await
-    .with_context(|| format!("Failed to parse CIA: {}", cia_path.as_ref().display()))?;
+    let cia = read_cia(progress_bar, cia_path.as_ref()).await?;
 
     if cia.section(cia_rs::Section::TitleMetaData).is_none() {
         // a SimpleCIA, the homebrew container: one content with no ticket
