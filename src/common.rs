@@ -8,7 +8,7 @@ use super::model::*;
 use super::progress::*;
 use super::prompt::prompt_for_games;
 use super::util::*;
-use super::wux::is_nus_title;
+use super::wux::is_tmd_name;
 use anyhow::{Context, Result, bail};
 use clap::ArgMatches;
 use clap::parser::ValuesRef;
@@ -553,28 +553,40 @@ impl CommonFile for CommonRomfile {
         // arcade, jbfolder and NUS titles in subdirectories unless they are archives, and other
         // games as GAME_SUBFOLDERS says: every one, or those of several files, so a game stays
         // together. The discs of a game share one, named as their playlist is. An ORE is a
-        // container as an archive is: a JB folder's or a NUS title's sits where its game's would
+        // container as an archive is: a JB folder's or a NUS title's sits where its game's would.
+        // A loose GDI game always has a folder of its own, a disc's inside any shared one, since
+        // names like disc.gdi and IP.BIN repeat across games and discs; a CHD is its container
         let is_archive = extension.is_some_and(|ext| ARCHIVE_EXTENSIONS.contains(&ext));
         // a CIA imported for a CDN title holds all its ROMs, named after its game as import names it
         let is_title_cia = extension == Some(CIA_EXTENSION)
             && !super::wux::has_extension(Path::new(&rom.name), CIA_EXTENSION);
         let is_container = is_archive || extension == Some(ORE_EXTENSION) || is_title_cia;
+        let in_game_folder = (system.arcade && !is_archive)
+            || (game.jbfolder && rom.parent_id.is_some() && !is_container);
+        // read once for the checks below, and only when one can still decide the folder
+        let game_roms = if in_game_folder || is_container {
+            Vec::new()
+        } else {
+            find_roms_by_game_id_no_parents(connection, game.id).await
+        };
         // a game of several MAME disks keeps each CHD in its folder under the disk's name, as
         // arcade does, so that one disk does not take another's place
-        let disk_per_rom = !system.arcade
-            && rom.disk
+        let disk_per_rom = rom.disk
             && extension == Some(CHD_EXTENSION)
-            && find_roms_by_game_id_no_parents(connection, game.id)
-                .await
-                .iter()
-                .filter(|rom| rom.disk)
-                .count()
-                > 1;
-        if (system.arcade && !is_archive)
-            || disk_per_rom
-            || (game.jbfolder && rom.parent_id.is_some() && !is_container)
-            || (!is_container && is_nus_title(connection, game).await)
+            && game_roms.iter().filter(|other| other.disk).count() > 1;
+        if in_game_folder || disk_per_rom || game_roms.iter().any(|other| is_tmd_name(&other.name))
         {
+            sorted_path.push(&game.name);
+        } else if extension != Some(CHD_EXTENSION)
+            && game_roms
+                .iter()
+                .any(|other| super::gdi::is_gdi_name(&other.name))
+        {
+            if get_game_subfolders(connection, system).await != GameSubfolders::Never
+                && DISC_REGEX.is_match(&game.name)
+            {
+                sorted_path.push(DISC_REGEX.replace(&game.name, "").as_ref());
+            }
             sorted_path.push(&game.name);
         } else if !system.arcade {
             let nested = match get_game_subfolders(connection, system).await {

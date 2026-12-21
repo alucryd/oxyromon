@@ -37,7 +37,7 @@ use indicatif::{ProgressBar, ProgressDrawTarget, TermLike};
 use sqlx::SqlitePool;
 use sqlx::pool::PoolConnection;
 use sqlx::sqlite::Sqlite;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -188,6 +188,65 @@ fn copy_tree_owned(from: PathBuf, to: PathBuf) -> Pin<Box<dyn Future<Output = ()
     })
 }
 
+/// Parameters describing one synthetic 3-track GD-ROM game for tests.
+pub struct SyntheticGdiSpec<'a> {
+    pub game_name: &'a str,
+    pub gdi_name: &'a str,
+    pub data_ext: &'a str,
+    pub data_sector_size: u16,
+    pub companion_name: Option<&'a str>,
+    pub seed: u8,
+    pub shared_audio_seed: Option<u8>,
+    pub shared_companion_seed: Option<u8>,
+    pub reverse_dat_order: bool,
+}
+
+impl Default for SyntheticGdiSpec<'_> {
+    fn default() -> Self {
+        Self {
+            game_name: "",
+            gdi_name: "disc.gdi",
+            data_ext: "bin",
+            data_sector_size: 2352,
+            companion_name: None,
+            seed: 0,
+            shared_audio_seed: None,
+            shared_companion_seed: None,
+            reverse_dat_order: false,
+        }
+    }
+}
+
+/// Files and metadata produced for one game by [`TestEnv::create_synthetic_gdi_set`].
+pub struct SyntheticGdiGame {
+    pub folder: PathBuf,
+    pub zip_path: PathBuf,
+    pub gdi_content: Vec<u8>,
+    pub file_hashes: HashMap<String, (u64, String)>,
+}
+
+/// A Logiqx DAT and staged loose/zipped fixtures from [`TestEnv::create_synthetic_gdi_set`].
+pub struct SyntheticGdiSet {
+    pub dat_path: PathBuf,
+    pub games: Vec<SyntheticGdiGame>,
+}
+
+/// `len` bytes of noise, a different stream for each `seed` and `salt`.
+pub fn synthetic_bytes(len: usize, seed: u8, salt: u8) -> Vec<u8> {
+    let mut state = ((u32::from(seed) << 8) | u32::from(salt)) ^ 0xA5A5_5A5A;
+    if state == 0 {
+        state = 1;
+    }
+    let mut out = vec![0u8; len];
+    for (i, byte) in out.iter_mut().enumerate() {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        *byte = (state >> 16) as u8 ^ (i as u8).wrapping_mul(31);
+    }
+    out
+}
+
 /// One romfile for each way a system whose `ROM_DIRECTORY` lies inside the
 /// global one can store a row after an upgrade from a release whose romfiles
 /// did not record their system, as [`TestEnv::legacy_rows`] builds them.
@@ -320,20 +379,7 @@ impl TestEnv {
         version: &str,
         entries: &[MameMachine<'_>],
     ) {
-        let mut xml = format!(
-            r#"<?xml version="1.0"?>
-<!DOCTYPE datafile PUBLIC "-//Logiqx//DTD ROM Management Datafile//EN" "http://www.logiqx.com/Dats/datafile.dtd">
-<datafile>
-	<header>
-		<name>{name}</name>
-		<description>{name}</description>
-		<version>{version}</version>
-		<date>{version}</date>
-		<author>Test</author>
-		<url>www.example.org</url>
-	</header>
-"#
-        );
+        let mut xml = logiqx_header(name, version);
         for (entry, cloneof, disks) in entries {
             let cloneof = cloneof
                 .map(|parent| format!(" cloneof=\"{parent}\""))
@@ -676,6 +722,111 @@ impl TestEnv {
             .to_owned()
     }
 
+    /// Builds minimal valid 3-track GD-ROM fixtures (tracks at LBA 0, 450, and
+    /// 45000 with 16 sectors each), writes loose files under
+    /// `<tmp>/staging/<game>/` and `<tmp>/staging/<game>.zip`, and writes a
+    /// Logiqx DAT XML at `<tmp>/staging/<system_name>.dat`.
+    pub fn create_synthetic_gdi_set(
+        &self,
+        system_name: &str,
+        specs: &[SyntheticGdiSpec<'_>],
+    ) -> SyntheticGdiSet {
+        const SECTORS_PER_TRACK: usize = 16;
+        const AUDIO_SECTOR_SIZE: usize = 2352;
+        const COMPANION_SIZE: usize = 256;
+
+        let staging = self.tmp_directory.join("staging");
+        std::fs::create_dir_all(&staging).unwrap();
+
+        let mut games = Vec::with_capacity(specs.len());
+        let mut dat_games = Vec::with_capacity(specs.len());
+        for spec in specs {
+            assert!(
+                matches!(spec.data_sector_size, 2048 | 2352),
+                "unsupported synthetic GDI data sector size: {}",
+                spec.data_sector_size
+            );
+            let data_size = SECTORS_PER_TRACK * usize::from(spec.data_sector_size);
+            let audio_size = SECTORS_PER_TRACK * AUDIO_SECTOR_SIZE;
+            let track1_name = format!("track01.{}", spec.data_ext);
+            let track2_name = "track02.raw".to_owned();
+            let track3_name = format!("track03.{}", spec.data_ext);
+
+            let gdi_content = format!(
+                "3\n1 0 4 {} {track1_name} 0\n2 450 0 {AUDIO_SECTOR_SIZE} {track2_name} 0\n3 45000 4 {} {track3_name} 0\n",
+                spec.data_sector_size, spec.data_sector_size
+            )
+            .into_bytes();
+
+            let track1_data = synthetic_bytes(data_size, spec.seed, 1);
+            let audio_seed = spec.shared_audio_seed.unwrap_or(spec.seed);
+            let track2_data = synthetic_bytes(audio_size, audio_seed, 2);
+            let track3_data = synthetic_bytes(data_size, spec.seed, 3);
+
+            let mut files = vec![
+                (spec.gdi_name.to_owned(), gdi_content.clone()),
+                (track1_name, track1_data),
+                (track2_name, track2_data),
+                (track3_name, track3_data),
+            ];
+            if let Some(companion_name) = spec.companion_name {
+                let companion_seed = spec.shared_companion_seed.unwrap_or(spec.seed);
+                files.push((
+                    companion_name.to_owned(),
+                    synthetic_bytes(COMPANION_SIZE, companion_seed, 4),
+                ));
+            }
+
+            let folder = staging.join(spec.game_name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let mut file_hashes = HashMap::with_capacity(files.len());
+            for (name, data) in &files {
+                std::fs::write(folder.join(name), data).unwrap();
+                let (size, _, _, sha1) = rom_hashes(data);
+                file_hashes.insert(name.clone(), (size as u64, sha1));
+            }
+
+            let zip_path = staging.join(format!("{}.zip", spec.game_name));
+            let zip_entries: Vec<(&str, &[u8])> = files
+                .iter()
+                .map(|(name, data)| (name.as_str(), data.as_slice()))
+                .collect();
+            write_zip(&zip_path, &zip_entries, zip::CompressionMethod::Stored);
+
+            let mut dat_files = files;
+            if spec.reverse_dat_order {
+                dat_files.reverse();
+            }
+            dat_games.push((spec.game_name, dat_files));
+
+            games.push(SyntheticGdiGame {
+                folder,
+                zip_path,
+                gdi_content,
+                file_hashes,
+            });
+        }
+
+        let dat_roms: Vec<Vec<(&str, &[u8])>> = dat_games
+            .iter()
+            .map(|(_, files)| {
+                files
+                    .iter()
+                    .map(|(name, data)| (name.as_str(), data.as_slice()))
+                    .collect()
+            })
+            .collect();
+        let dat_games: Vec<DatGame<'_>> = dat_games
+            .iter()
+            .zip(&dat_roms)
+            .map(|((game_name, _), roms)| (*game_name, roms.as_slice()))
+            .collect();
+        let dat_path = staging.join(format!("{system_name}.dat"));
+        std::fs::write(&dat_path, logiqx_dat(system_name, &dat_games)).unwrap();
+
+        SyntheticGdiSet { dat_path, games }
+    }
+
     /// Runs a subcommand's `main` on these args, its first word naming
     /// the dispatch: the real CLI path, prompts included, so a test's
     /// `when` goes through the same doors as a user's command.
@@ -714,6 +865,42 @@ pub fn rom_hashes(data: &[u8]) -> (usize, String, String, String) {
     let md5 = super::common::to_hex(&md5::Md5::digest(data));
     let sha1 = super::common::to_hex(&sha1::Sha1::digest(data));
     (data.len(), crc, md5, sha1)
+}
+
+/// A game of a DAT: its name, and its ROMs' names and contents.
+pub type DatGame<'a> = (&'a str, &'a [(&'a str, &'a [u8])]);
+
+/// A Logiqx DAT up to its games.
+fn logiqx_header(system_name: &str, version: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\"?>\n\
+         <!DOCTYPE datafile PUBLIC \"-//Logiqx//DTD ROM Management Datafile//EN\" \"http://www.logiqx.com/Dats/datafile.dtd\">\n\
+         <datafile>\n\
+         \t<header>\n\
+         \t\t<name>{system_name}</name>\n\
+         \t\t<description>{system_name}</description>\n\
+         \t\t<version>{version}</version>\n\
+         \t\t<date>{version}</date>\n\
+         \t\t<author>Test</author>\n\
+         \t\t<url>https://example.invalid</url>\n\
+         \t</header>\n"
+    )
+}
+
+/// A Logiqx DAT of `games`.
+pub fn logiqx_dat(system_name: &str, games: &[DatGame<'_>]) -> String {
+    let mut dat = logiqx_header(system_name, "20261221");
+    for (game_name, roms) in games {
+        dat.push_str(&format!(
+            "\t<game name=\"{game_name}\">\n\t\t<description>{game_name}</description>\n"
+        ));
+        for (name, data) in *roms {
+            dat.push_str(&rom_entry(name, data));
+        }
+        dat.push_str("\t</game>\n");
+    }
+    dat.push_str("</datafile>\n");
+    dat
 }
 
 /// A DAT's `<rom>` line for `data`, named `name`, with its hashes.
