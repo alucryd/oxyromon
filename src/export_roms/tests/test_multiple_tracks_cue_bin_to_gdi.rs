@@ -28,6 +28,8 @@ async fn test() {
         env.import_roms(&[&romfile_path]).await;
     }
 
+    let games = find_full_games_by_system_id(&mut env.connection, system.id).await;
+    let games_by_id: HashMap<i64, Game> = games.into_iter().map(|game| (game.id, game)).collect();
     let roms = find_roms_with_romfile_by_system_id(&mut env.connection, system.id).await;
     let mut romfiles_by_id: HashMap<i64, Romfile> = HashMap::new();
     for rom in &roms {
@@ -47,6 +49,7 @@ async fn test() {
         &mut env.connection,
         &env.progress_bar,
         &destination_directory,
+        games_by_id,
         roms_by_game_id,
         romfiles_by_id,
     )
