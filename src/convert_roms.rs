@@ -2017,7 +2017,6 @@ async fn to_chd(
                 }
             };
 
-            let check_roms = [roms.first().unwrap()];
             let diff_roms = roms.iter().collect::<Vec<&Rom>>();
             let old_romfiles = [&chd_romfile.romfile];
             let Some(leftovers) = finish_conversion(
@@ -2025,7 +2024,7 @@ async fn to_chd(
                 progress_bar,
                 &new_chd_romfile,
                 romfile.id,
-                check.then_some((header, check_roms.as_slice())),
+                check.then_some((header, bin_roms.as_slice())),
                 diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
                 &[&chd_romfile.romfile],
                 true,

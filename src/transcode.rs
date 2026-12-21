@@ -103,7 +103,7 @@ pub async fn romfile_as_chd(
                     let is_parent = candidate
                         .parse_chd()
                         .await
-                        .is_ok_and(|(.., chd_sha1, _, _)| chd_sha1 == *parent_sha1);
+                        .is_ok_and(|(.., chd_sha1, _, _, _)| chd_sha1 == *parent_sha1);
                     let candidate_is_there = candidate.path.exists();
                     if is_parent
                         || chd_romfile.parent_romfile.is_none()
@@ -199,7 +199,8 @@ impl ChdLineage {
                 };
                 // a CHD whose header cannot be read cannot be ordered, and the
                 // conversion of that CHD is what will report it
-                if let Ok((_, _, _, chd_sha1, parent_sha1, _)) = common_romfile.parse_chd().await {
+                if let Ok((_, _, _, chd_sha1, parent_sha1, _, _)) = common_romfile.parse_chd().await
+                {
                     parsed.push(ParsedChd {
                         game_id: *game_id,
                         romfile_id,

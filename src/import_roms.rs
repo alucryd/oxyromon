@@ -217,7 +217,7 @@ pub async fn main(
                         path: path.clone(),
                         system_id: None,
                     };
-                    if let Ok((_, _, _, _, parent_sha1, _)) = romfile.parse_chd().await {
+                    if let Ok((_, _, _, _, parent_sha1, _, _)) = romfile.parse_chd().await {
                         if parent_sha1.is_some() {
                             0 // CHD with parent (child) comes first
                         } else {

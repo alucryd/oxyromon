@@ -1,10 +1,13 @@
+use crate::common::{CommonRomfile, FromPath};
 use crate::create_dats::create_dat;
 use crate::database::{
-    find_games_by_system_id, find_roms_with_romfile_by_system_id,
-    find_roms_without_romfile_by_size_and_sha1, update_rom_romfile,
+    create_romfile, find_games_by_system_id, find_roms_by_game_id_no_parents,
+    find_roms_with_romfile_by_system_id, find_roms_without_romfile_by_size_and_sha1,
+    update_rom_romfile,
 };
-use crate::model::Completion;
-use crate::test_support::{TestEnv, chd_sha1};
+use crate::gdi::{AsGdi, parse_gdi_track_names};
+use crate::model::{Completion, RomfileType};
+use crate::test_support::{SyntheticGdiSpec, TestEnv, chd_sha1};
 use crate::util::compute_system_completion;
 use ::test_support::switch;
 use std::path::{Path, PathBuf};
@@ -14,6 +17,11 @@ mod test_arcade_warns_unregistered_member;
 mod test_chd_parents_parent_truncated;
 mod test_check_by_name;
 mod test_cso;
+mod test_gdi_chd_and_disk;
+mod test_gdi_chd_corrupt_sheet;
+mod test_gdi_chd_corrupt_sheet_unsorted_tracks;
+mod test_gdi_chd_sheet_with_fewer_tracks;
+mod test_gdi_chd_truncated;
 mod test_iso_chd;
 mod test_mame_chd;
 mod test_mame_chd_corrupt;
@@ -391,4 +399,126 @@ pub async fn check_nup(file_name: &str, bytes: Vec<u8>) -> bool {
     env.run(&["check-roms", "-a"]).await.unwrap();
 
     !env.single_romfile().await.path.contains("/Trash/")
+}
+
+/// A GDI game's CHD and loose sheet in the library, and their romfile ids.
+pub struct GdiChdWithSheet {
+    pub gdi_path: PathBuf,
+    pub chd_path: PathBuf,
+    pub gdi_romfile_id: i64,
+    pub chd_romfile_id: i64,
+}
+
+/// The GDI game [`gdi_chd_with_sheet_of`] makes of three tracks from `seed`.
+pub async fn gdi_chd_with_sheet(env: &mut TestEnv, game_name: &str, seed: u8) -> GdiChdWithSheet {
+    gdi_chd_with_sheet_of(
+        env,
+        SyntheticGdiSpec {
+            game_name,
+            seed,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+/// The GDI game `spec` describes, packed in a CHD with its sheet loose in its
+/// folder, both linked to their ROMs and the game's completion computed.
+pub async fn gdi_chd_with_sheet_of(
+    env: &mut TestEnv,
+    spec: SyntheticGdiSpec<'_>,
+) -> GdiChdWithSheet {
+    let game_name = spec.game_name;
+    let set = env.create_synthetic_gdi_set("Sega - Dreamcast", &[spec]);
+    env.run(&["import-dats", set.dat_path.to_str().unwrap()])
+        .await
+        .unwrap();
+    let system = env.system().await;
+    let system_directory = env.system_directory(&system).await;
+    let game = &find_games_by_system_id(&mut env.connection, system.id).await[0];
+    let roms = find_roms_by_game_id_no_parents(&mut env.connection, game.id).await;
+
+    let folder = &set.games[0].folder;
+    let gdi_path = system_directory.join(game_name).join("disc.gdi");
+    std::fs::create_dir_all(gdi_path.parent().unwrap()).unwrap();
+    std::fs::copy(folder.join("disc.gdi"), &gdi_path).unwrap();
+    let gdi_stored_path = env.stored_path(&gdi_path);
+    let gdi_romfile_id = create_romfile(
+        &mut env.connection,
+        &gdi_stored_path,
+        gdi_path.metadata().unwrap().len(),
+        RomfileType::Romfile,
+        Some(system.id),
+    )
+    .await
+    .unwrap();
+
+    let track_romfiles = parse_gdi_track_names(&gdi_path)
+        .unwrap()
+        .iter()
+        .map(|name| CommonRomfile::from_path(&folder.join(name)).unwrap())
+        .collect();
+    CommonRomfile::from_path(&folder.join("disc.gdi"))
+        .unwrap()
+        .as_gdi(track_romfiles)
+        .unwrap()
+        .to_chd_named(
+            &env.progress_bar,
+            &system_directory,
+            game_name,
+            &[],
+            &None,
+            None,
+        )
+        .await
+        .unwrap();
+    let chd_path = system_directory.join(format!("{game_name}.chd"));
+    let chd_stored_path = env.stored_path(&chd_path);
+    let chd_romfile_id = create_romfile(
+        &mut env.connection,
+        &chd_stored_path,
+        chd_path.metadata().unwrap().len(),
+        RomfileType::Romfile,
+        Some(system.id),
+    )
+    .await
+    .unwrap();
+    for rom in &roms {
+        let romfile_id = if rom.name == "disc.gdi" {
+            gdi_romfile_id
+        } else {
+            chd_romfile_id
+        };
+        update_rom_romfile(&mut env.connection, rom.id, Some(romfile_id)).await;
+    }
+    compute_system_completion(&mut env.connection, &env.progress_bar, &system)
+        .await
+        .unwrap();
+
+    GdiChdWithSheet {
+        gdi_path,
+        chd_path,
+        gdi_romfile_id,
+        chd_romfile_id,
+    }
+}
+
+/// Checks that check-roms trashed the sheet of `game` and kept its CHD.
+pub async fn assert_only_sheet_trashed(env: &mut TestEnv, game: &GdiChdWithSheet) {
+    let romfiles = env.romfiles().await;
+    let gdi_romfile = romfiles
+        .iter()
+        .find(|rf| rf.id == game.gdi_romfile_id)
+        .unwrap();
+    let chd_romfile = romfiles
+        .iter()
+        .find(|rf| rf.id == game.chd_romfile_id)
+        .unwrap();
+    assert!(gdi_romfile.path.contains("/Trash/"), "{}", gdi_romfile.path);
+    assert!(
+        !chd_romfile.path.contains("/Trash/"),
+        "{}",
+        chd_romfile.path
+    );
+    assert!(game.chd_path.is_file());
 }

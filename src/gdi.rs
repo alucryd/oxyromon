@@ -230,6 +230,19 @@ fn match_gdi_tracks<'a>(
     Ok((track_roms, extra_roms))
 }
 
+pub fn order_gdi_track_roms<'a>(chd_roms: &[&'a Rom], gdi_path: &Path) -> Result<Vec<&'a Rom>> {
+    let track_names = parse_gdi_track_names(gdi_path)?;
+    let (track_roms, extra_roms) = match_gdi_tracks(chd_roms, &track_names)?;
+    if !extra_roms.is_empty() {
+        bail!(
+            "CHD track count mismatch: expected {}, found {} extra ROM(s)",
+            track_roms.len(),
+            extra_roms.len()
+        );
+    }
+    Ok(track_roms)
+}
+
 #[derive(Clone)]
 pub struct GdiRomfile {
     pub gdi_romfile: CommonRomfile,

@@ -174,6 +174,13 @@ pub async fn chd_sha1(path: &Path) -> String {
         .chd_sha1
 }
 
+pub fn dir_entry_names(directory: &Path) -> HashSet<String> {
+    std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
 fn copy_tree_owned(from: PathBuf, to: PathBuf) -> Pin<Box<dyn Future<Output = ()> + Send>> {
     Box::pin(async move {
         if tokio::fs::symlink_metadata(&from).await.unwrap().is_dir() {
@@ -193,6 +200,8 @@ pub struct SyntheticGdiSpec<'a> {
     pub game_name: &'a str,
     pub gdi_name: &'a str,
     pub data_ext: &'a str,
+    /// The tracks' names, in the sheet's order, when not `track01` and so on.
+    pub track_names: Option<[&'a str; 3]>,
     pub data_sector_size: u16,
     pub companion_name: Option<&'a str>,
     pub seed: u8,
@@ -207,6 +216,7 @@ impl Default for SyntheticGdiSpec<'_> {
             game_name: "",
             gdi_name: "disc.gdi",
             data_ext: "bin",
+            track_names: None,
             data_sector_size: 2352,
             companion_name: None,
             seed: 0,
@@ -748,9 +758,14 @@ impl TestEnv {
             );
             let data_size = SECTORS_PER_TRACK * usize::from(spec.data_sector_size);
             let audio_size = SECTORS_PER_TRACK * AUDIO_SECTOR_SIZE;
-            let track1_name = format!("track01.{}", spec.data_ext);
-            let track2_name = "track02.raw".to_owned();
-            let track3_name = format!("track03.{}", spec.data_ext);
+            let [track1_name, track2_name, track3_name] = match spec.track_names {
+                Some(track_names) => track_names.map(str::to_owned),
+                None => [
+                    format!("track01.{}", spec.data_ext),
+                    "track02.raw".to_owned(),
+                    format!("track03.{}", spec.data_ext),
+                ],
+            };
 
             let gdi_content = format!(
                 "3\n1 0 4 {} {track1_name} 0\n2 450 0 {AUDIO_SECTOR_SIZE} {track2_name} 0\n3 45000 4 {} {track3_name} 0\n",
