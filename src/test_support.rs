@@ -478,7 +478,11 @@ impl TestEnv {
         )
         .await
         .unwrap();
-        assert!(result.is_some(), "Failed to match \"{}\"", name);
+        assert!(
+            matches!(result, import_roms::RomImport::Done(Some(_))),
+            "Failed to match \"{}\"",
+            name
+        );
     }
 
     /// The system the database holds: every test's dat names one.

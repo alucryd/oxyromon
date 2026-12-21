@@ -1682,7 +1682,7 @@ async fn to_archive(
 
 /// Whether the game `roms` belong to is a GDI set. Its DAT tells: an import
 /// converts incomplete games too, whose sheet may not be among `roms`.
-async fn is_gdi_game(connection: &mut SqliteConnection, roms: &[Rom]) -> bool {
+pub(crate) async fn is_gdi_game(connection: &mut SqliteConnection, roms: &[Rom]) -> bool {
     find_roms_by_game_id_no_parents(connection, roms.first().unwrap().game_id)
         .await
         .iter()
@@ -2796,21 +2796,24 @@ impl Leftovers {
     }
 }
 
-/// Whether one of `paths`, where converting a game would write, holds a file
-/// already, another ROM's or one the database does not know. The conversion
-/// would replace it: the game is to be skipped.
-fn is_any_taken(progress_bar: &ProgressBar, paths: &[PathBuf]) -> bool {
+/// Whether one of `paths` holds a file already, another ROM's or one the
+/// database does not know, which writing there would replace.
+pub(crate) fn is_any_taken(progress_bar: &ProgressBar, paths: &[PathBuf]) -> bool {
     let taken = paths.iter().find(|path| path.exists());
     if let Some(path) = taken {
-        print_warning(
-            progress_bar,
-            &format!(
-                "Target file \"{}\" already exists, skipping",
-                path.display()
-            ),
-        );
+        warn_taken(progress_bar, path);
     }
     taken.is_some()
+}
+
+pub(crate) fn warn_taken(progress_bar: &ProgressBar, path: &Path) {
+    print_warning(
+        progress_bar,
+        &format!(
+            "Target file \"{}\" already exists, skipping",
+            path.display()
+        ),
+    );
 }
 
 /// The tail every conversion shares: verifies the new file when `check` is

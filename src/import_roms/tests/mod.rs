@@ -38,6 +38,51 @@ mod test_disk_chd_symlink_to_destination;
 #[cfg(unix)]
 mod test_disk_chd_two_games_symlinked_system;
 mod test_gb_ore;
+mod test_gdi_chd;
+mod test_gdi_chd_beside_a_disk;
+mod test_gdi_chd_of_a_disk;
+mod test_gdi_chd_skipped_track;
+mod test_gdi_chd_then_sort;
+mod test_gdi_chd_with_shared_track;
+mod test_gdi_chd_without_sheet_prefer_original;
+mod test_gdi_folder_alike_games;
+mod test_gdi_folder_imported_again;
+mod test_gdi_folder_imported_again_alike_games;
+mod test_gdi_folder_imported_again_missing_track;
+mod test_gdi_folder_imported_again_other_roms;
+mod test_gdi_folder_imported_again_shared_track;
+mod test_gdi_folder_imported_again_tracks_in_chd;
+mod test_gdi_folder_in_library_alike_game;
+mod test_gdi_folder_in_library_duplicate_track;
+mod test_gdi_folder_in_library_empty_file;
+mod test_gdi_folder_in_library_forced;
+mod test_gdi_folder_in_library_missing_track;
+mod test_gdi_folder_in_library_other_system;
+mod test_gdi_folder_in_library_shared_tracks;
+mod test_gdi_folder_in_library_swapped_tracks;
+mod test_gdi_folder_in_library_swapped_tracks_prefer_format;
+mod test_gdi_folder_in_library_taken_name;
+#[cfg(unix)]
+mod test_gdi_folder_in_library_unreadable_track;
+mod test_gdi_folder_in_library_uppercase_sheet;
+mod test_gdi_folder_taken_names;
+mod test_gdi_folder_two_systems;
+mod test_gdi_folder_unmatched_sheet;
+mod test_gdi_folder_unreadable_sheet;
+mod test_gdi_folder_with_other_roms;
+mod test_gdi_folder_with_shared_tracks;
+mod test_gdi_mixed_directory;
+mod test_gdi_tracks_without_sheet_prefer_format;
+mod test_gdi_tracks_without_sheet_swapped;
+mod test_gdi_tracks_without_sheet_uppercase;
+mod test_gdi_zip_imported_again;
+mod test_gdi_zip_imported_again_onto_a_file;
+mod test_gdi_zip_onto_a_file;
+mod test_gdi_zip_onto_an_identical_file;
+mod test_gdi_zip_with_unknown_file;
+mod test_gdrom_chd_game_without_sheet;
+mod test_gdrom_chd_redump_duplicate;
+mod test_gdrom_chd_skipped_as_cue_bin;
 mod test_headered_prefer_format_converts_on_import;
 mod test_identical_tracks_archive;
 mod test_identical_tracks_chd;
@@ -79,6 +124,7 @@ mod test_mame_dvd_chd_delta_imported_other_system;
 mod test_mame_hd_chd_duplicate;
 mod test_mame_mixed;
 mod test_multiple_tracks_chd;
+mod test_multiple_tracks_chd_left_to_sort_roms;
 mod test_multiple_tracks_ore;
 mod test_multiple_tracks_ore_dump_cue;
 mod test_multiple_tracks_ore_onto_a_file;
@@ -123,6 +169,7 @@ mod test_sevenzip_multiple_files_mixed_games;
 mod test_sevenzip_multiple_files_partial_game;
 mod test_sevenzip_single_file;
 mod test_sevenzip_single_file_headered;
+mod test_single_gdi_in_dir;
 mod test_single_track_chd;
 mod test_skips_only_its_own_row;
 mod test_skips_only_its_own_row_with_system;
@@ -130,6 +177,9 @@ mod test_unattended_first_closest;
 mod test_unknown_system;
 mod test_wua;
 mod test_wux;
+mod test_zip_duplicate_and_skipped;
+mod test_zip_duplicates_only;
+mod test_zip_partly_imported;
 mod test_zip_single_file;
 mod test_zip_single_file_extract;
 mod test_zip_special_characters;
@@ -457,4 +507,272 @@ async fn cia_with_separate_content(env: &crate::test_support::TestEnv) -> (PathB
     bytes[0x20] &= !0x80;
     std::fs::write(&cia, bytes).unwrap();
     (cia, content)
+}
+
+/// Packs the GDI set whose sheet is `gdi_path` into a CHD named `name` in
+/// `<tmp>/chd`, and returns its path.
+async fn gdi_chd(env: &crate::test_support::TestEnv, gdi_path: &Path, name: &str) -> PathBuf {
+    use crate::gdi::{AsGdi, parse_gdi_track_names};
+
+    let folder = gdi_path.parent().unwrap();
+    let track_romfiles = parse_gdi_track_names(gdi_path)
+        .unwrap()
+        .iter()
+        .map(|track| CommonRomfile::from_path(&folder.join(track)).unwrap())
+        .collect();
+    let chd_directory = env.tmp_directory.join("chd");
+    std::fs::create_dir_all(&chd_directory).unwrap();
+    CommonRomfile::from_path(&gdi_path)
+        .unwrap()
+        .as_gdi(track_romfiles)
+        .unwrap()
+        .to_chd_named(&env.progress_bar, &chd_directory, name, &[], &None, None)
+        .await
+        .unwrap()
+        .romfile
+        .path
+}
+
+/// The files of a GDI set made from `seed`, the sheet first, whose tracks only a
+/// GDI extraction of its CHD gives back: track 1 runs right up to track 2, so
+/// that a CUE/BIN one gives its last sectors to track 2.
+fn gdi_only_set(seed: u8) -> [(&'static str, Vec<u8>); 4] {
+    use crate::test_support::synthetic_bytes;
+
+    [
+        (
+            "disc.gdi",
+            b"3\n1 0 4 2048 track01.iso 0\n2 450 0 2352 track02.raw 0\n3 45000 4 2048 track03.iso 0\n"
+                .to_vec(),
+        ),
+        ("track01.iso", synthetic_bytes(450 * 2048, seed, 1)),
+        ("track02.raw", synthetic_bytes(16 * 2352, seed, 2)),
+        ("track03.iso", synthetic_bytes(16 * 2048, seed, 3)),
+    ]
+}
+
+/// Packs `files`, a [`gdi_only_set`], into the CHD `<tmp>/chd/<name>.chd`, and
+/// returns its path.
+async fn gdi_only_chd(
+    env: &crate::test_support::TestEnv,
+    files: &[(&str, Vec<u8>)],
+    name: &str,
+) -> PathBuf {
+    let folder = env.tmp_directory.join("sets").join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    for (file_name, bytes) in files {
+        std::fs::write(folder.join(file_name), bytes).unwrap();
+    }
+    gdi_chd(env, &folder.join("disc.gdi"), name).await
+}
+
+/// Two GDI games whose sheets, audio tracks and `IP.BIN` are alike, so that
+/// only their data tracks tell them apart.
+fn gdi_games_sharing_tracks() -> [crate::test_support::SyntheticGdiSpec<'static>; 2] {
+    [("Game A", 11), ("Game B", 22)].map(|(game_name, seed)| {
+        crate::test_support::SyntheticGdiSpec {
+            game_name,
+            companion_name: Some("IP.BIN"),
+            seed,
+            shared_audio_seed: Some(99),
+            shared_companion_seed: Some(77),
+            ..Default::default()
+        }
+    })
+}
+
+/// Imports with `flags` the ZIP of "Game A", a GDI set, which also holds a file the DAT does not
+/// list, over a library that has `track01` at its track 1's place, not imported. Returns that
+/// path, the set's folder it was made from, the ZIP and what was printed.
+async fn import_gdi_zip_onto(
+    env: &mut crate::test_support::TestEnv,
+    flags: &[&str],
+    track01: impl Fn(&Path) -> Vec<u8>,
+) -> (PathBuf, PathBuf, PathBuf, String) {
+    let set = env.create_synthetic_gdi_set("Sega - Dreamcast", &gdi_games_sharing_tracks()[..1]);
+    env.run(&["import-dats", set.dat_path.to_str().unwrap()])
+        .await
+        .unwrap();
+    let game = &set.games[0];
+    let mut files: Vec<(String, Vec<u8>)> = file_names(&game.folder)
+        .into_iter()
+        .map(|name| {
+            let data = std::fs::read(game.folder.join(&name)).unwrap();
+            (name, data)
+        })
+        .collect();
+    files.push(("readme.txt".to_owned(), b"readme".to_vec()));
+    let entries: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(name, data)| (name.as_str(), data.as_slice()))
+        .collect();
+    crate::test_support::write_zip(&game.zip_path, &entries, zip::CompressionMethod::Stored);
+    let system = env.system().await;
+    let path = env
+        .system_directory(&system)
+        .await
+        .join("Game A")
+        .join("track01.bin");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, track01(&game.folder)).unwrap();
+
+    let (progress_bar, term) = crate::test_support::RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+    let mut args = vec!["import-roms", "-u", "skip"];
+    args.extend(flags);
+    args.push(game.zip_path.to_str().unwrap());
+    env.run(&args).await.unwrap();
+    (
+        path,
+        game.folder.clone(),
+        game.zip_path.clone(),
+        term.contents(),
+    )
+}
+
+/// A library with a DAT of `games`, into which `imported`, files by name, were imported.
+async fn library_with_files(
+    games: &[crate::test_support::DatGame<'_>],
+    imported: &[(&str, &[u8])],
+) -> crate::test_support::TestEnv {
+    let mut env = crate::test_support::TestEnv::new().await;
+    let dat_path = env.tmp_directory.join("Test System.dat");
+    std::fs::write(
+        &dat_path,
+        crate::test_support::logiqx_dat("Test System", games),
+    )
+    .unwrap();
+    env.run(&["import-dats", dat_path.to_str().unwrap()])
+        .await
+        .unwrap();
+    for (name, data) in imported {
+        let path = env.tmp_directory.join(name);
+        std::fs::write(&path, data).unwrap();
+        env.run(&["import-roms", "-u", "first", path.to_str().unwrap()])
+            .await
+            .unwrap();
+    }
+    assert_eq!(env.romfiles().await.len(), imported.len());
+    env
+}
+
+/// "Game A", a GDI set put in its folder in the library by hand, not imported;
+/// returns the folder it was copied from and that one.
+async fn gdi_set_in_library(env: &mut crate::test_support::TestEnv) -> (PathBuf, PathBuf) {
+    let set = env.create_synthetic_gdi_set("Sega - Dreamcast", &gdi_games_sharing_tracks()[..1]);
+    env.run(&["import-dats", set.dat_path.to_str().unwrap()])
+        .await
+        .unwrap();
+    let system = env.system().await;
+    let game_directory = env.system_directory(&system).await.join("Game A");
+    std::fs::create_dir_all(&game_directory).unwrap();
+    let folder = set.games[0].folder.clone();
+    for file_name in file_names(&folder) {
+        std::fs::copy(folder.join(&file_name), game_directory.join(&file_name)).unwrap();
+    }
+    (folder, game_directory)
+}
+
+/// Puts the data tracks of `folder`, a GDI set's, in `game_directory` under
+/// each other's names.
+fn swap_data_tracks(folder: &Path, game_directory: &Path) {
+    std::fs::copy(
+        folder.join("track03.bin"),
+        game_directory.join("track01.bin"),
+    )
+    .unwrap();
+    std::fs::copy(
+        folder.join("track01.bin"),
+        game_directory.join("track03.bin"),
+    )
+    .unwrap();
+}
+
+/// Checks that the tracks [`swap_data_tracks`] put in `game_directory` are
+/// still there, each with its bytes.
+fn assert_data_tracks_swapped(folder: &Path, game_directory: &Path) {
+    for (name, content_name) in [
+        ("track01.bin", "track03.bin"),
+        ("track03.bin", "track01.bin"),
+    ] {
+        assert!(
+            std::fs::read(game_directory.join(name)).ok()
+                == std::fs::read(folder.join(content_name)).ok(),
+            "{name} is gone or was replaced"
+        );
+    }
+}
+
+/// "Game A", a GDI set both "Dreamcast One" and "Dreamcast Two" list, imported
+/// into the first; returns its folder in the library too.
+async fn gdi_game_of_two_systems() -> (crate::test_support::TestEnv, PathBuf) {
+    let mut env = crate::test_support::TestEnv::new().await;
+    let set = env.create_synthetic_gdi_set("Dreamcast One", &gdi_games_sharing_tracks()[..1]);
+    let other_dat_path = env.tmp_directory.join("Dreamcast Two.dat");
+    let dat = std::fs::read_to_string(&set.dat_path).unwrap();
+    std::fs::write(
+        &other_dat_path,
+        dat.replace("Dreamcast One", "Dreamcast Two"),
+    )
+    .unwrap();
+    for dat_path in [&set.dat_path, &other_dat_path] {
+        env.run(&["import-dats", dat_path.to_str().unwrap()])
+            .await
+            .unwrap();
+    }
+    env.run(&[
+        "import-roms",
+        "-s",
+        "Dreamcast One",
+        set.games[0].folder.to_str().unwrap(),
+    ])
+    .await
+    .unwrap();
+    let folder = env.rom_directory.join("Dreamcast One").join("Game A");
+    assert_eq!(file_names(&folder).len(), 5);
+    (env, folder)
+}
+
+/// Each romfile's path and system, all of them on disk.
+async fn romfiles_on_disk(env: &mut crate::test_support::TestEnv) -> Vec<(String, Option<i64>)> {
+    let romfiles = env.romfiles().await;
+    for romfile in &romfiles {
+        assert!(
+            env.romfile_path(romfile).is_file(),
+            "{} is missing",
+            romfile.path
+        );
+    }
+    romfiles
+        .into_iter()
+        .map(|romfile| (romfile.path, romfile.system_id))
+        .collect()
+}
+
+/// Copies `folder`'s files, a GDI set's, into `<tmp>/dumps/<name>`, with a bad
+/// `bad_track` if one is named, and returns its path.
+fn gdi_dump(
+    env: &crate::test_support::TestEnv,
+    folder: &Path,
+    name: &str,
+    bad_track: Option<&str>,
+) -> PathBuf {
+    let dump = env.tmp_directory.join("dumps").join(name);
+    std::fs::create_dir_all(&dump).unwrap();
+    for file_name in file_names(folder) {
+        std::fs::copy(folder.join(&file_name), dump.join(&file_name)).unwrap();
+    }
+    if let Some(bad_track) = bad_track {
+        std::fs::write(dump.join(bad_track), b"bad dump").unwrap();
+    }
+    dump
+}
+
+fn file_names(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
 }

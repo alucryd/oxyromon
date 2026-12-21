@@ -1,6 +1,6 @@
 use super::common::*;
 use super::database::*;
-use super::import_roms::{UnattendedMode, import_orphan_rom, import_rom};
+use super::import_roms::{RomImport, UnattendedMode, import_orphan_rom, import_rom};
 use super::mimetype::*;
 use super::model::*;
 use super::progress::*;
@@ -417,6 +417,8 @@ pub async fn import_dat(
     } else {
         &datfile_xml.games
     };
+    // read before the update changes the games
+    let gdi_romfile_ids = find_romfile_ids_of_gdi_games(&mut transaction, system_id).await;
     print_subheader(progress_bar, "Deleting old games");
     // a cue sheet names the ROMs it goes with, which a rename deletes
     let (mut deleted_roms, replacements) =
@@ -453,6 +455,7 @@ pub async fn import_dat(
             system_id,
             orphan_romfile_ids,
             &deleted_roms,
+            &gdi_romfile_ids,
         )
         .await?;
     }
@@ -501,6 +504,8 @@ pub async fn import_dat_into(
     progress_bar.set_style(get_count_progress_style());
     progress_bar.set_length(game_count as u64);
 
+    // read before the update changes the games
+    let gdi_romfile_ids = find_romfile_ids_of_gdi_games(&mut transaction, system.id).await;
     // a custom game this one renames, its ROM set the same
     print_subheader(progress_bar, "Deleting renamed games");
     let (mut deleted_roms, replacements) =
@@ -536,6 +541,7 @@ pub async fn import_dat_into(
             system.id,
             orphan_romfile_ids,
             &deleted_roms,
+            &gdi_romfile_ids,
         )
         .await?;
     }
@@ -1280,13 +1286,15 @@ async fn delete_old_roms(
 }
 
 /// Reimports the ROM files an update left without a ROM. `deleted_roms` are the ROMs it deleted,
-/// whose names a cue sheet among those files may give.
+/// whose names a cue sheet among those files may give, and `gdi_romfile_ids` the files GDI sets
+/// had before it.
 pub async fn reimport_orphan_romfiles(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     system_id: i64,
     orphan_romfile_ids: Vec<i64>,
     deleted_roms: &[Rom],
+    gdi_romfile_ids: &[i64],
 ) -> Result<()> {
     let system = find_system_by_id(connection, system_id).await;
     let header = find_header_by_system_id(connection, system_id).await;
@@ -1297,55 +1305,110 @@ pub async fn reimport_orphan_romfiles(
             .or_default()
             .push(rom);
     }
-    // every reimported file leaves its directory, for its game's new place or the trash
-    let mut left_directories: HashSet<PathBuf> = HashSet::new();
+    let gdi_romfile_ids: HashSet<&i64> = gdi_romfile_ids.iter().collect();
+    let has_gdi = orphan_romfile_ids
+        .iter()
+        .any(|romfile_id| gdi_romfile_ids.contains(romfile_id));
+    // the canonical paths of the files no other may replace: a GDI set's, until its turn has
+    // come, and those left in place because theirs is taken
+    let mut waiting: HashSet<PathBuf> = HashSet::new();
+    // an archive may be extracted onto a file that waits: when GDI sets are among the files, the
+    // archives come last, once the others have left the places they can leave
+    let mut archive_ids = vec![];
+    let mut other_ids = vec![];
     for romfile_id in orphan_romfile_ids {
-        let romfile = find_romfile_by_id(connection, romfile_id)
-            .await
-            .as_common(connection)
-            .await?;
-        delete_romfile_by_id(connection, romfile_id).await;
-        if romfile.path.is_file() {
-            if let Some(directory) = romfile.path.parent() {
-                left_directories.insert(directory.to_path_buf());
+        if has_gdi {
+            let path = find_romfile_by_id(connection, romfile_id)
+                .await
+                .as_common(connection)
+                .await?
+                .path;
+            if gdi_romfile_ids.contains(&romfile_id)
+                && let Ok(path) = fs::canonicalize(&path).await
+            {
+                waiting.insert(path);
             }
-            let (_, game_ids) =
-                import_orphan_rom(connection, progress_bar, &system, &header, &romfile.path)
-                    .await?;
-            if game_ids.is_empty() {
-                let is_cue = romfile
-                    .path
-                    .extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case(CUE_EXTENSION));
-                if is_cue
-                    && import_renamed_cue(
-                        connection,
-                        progress_bar,
-                        &system,
-                        &header,
-                        &romfile.path,
-                        &deleted_roms_by_name,
-                    )
-                    .await?
+            if is_archive(&path).await {
+                archive_ids.push(romfile_id);
+                continue;
+            }
+        }
+        other_ids.push(romfile_id);
+    }
+    // every reimported file leaves its directory, for its game's new place or the trash, but one
+    // whose new place is taken
+    let mut left_directories: HashSet<PathBuf> = HashSet::new();
+    for romfile_ids in [other_ids, archive_ids] {
+        let mut tried = 0;
+        let mut blocked: Vec<(CommonRomfile, PathBuf)> = vec![];
+        for romfile_id in romfile_ids {
+            let romfile = find_romfile_by_id(connection, romfile_id)
+                .await
+                .as_common(connection)
+                .await?;
+            delete_romfile_by_id(connection, romfile_id).await;
+            if romfile.path.is_file() {
+                if let Some(directory) = romfile.path.parent() {
+                    left_directories.insert(directory.to_path_buf());
+                }
+                tried += 1;
+                if let Some(taken_path) = reimport_orphan_romfile(
+                    connection,
+                    progress_bar,
+                    &system,
+                    &header,
+                    &romfile,
+                    &deleted_roms_by_name,
+                    &mut waiting,
+                )
+                .await?
                 {
-                    // the renamed copy took its place, so a file left behind is only a stale copy
-                    if let Err(err) = romfile.delete(progress_bar, false).await {
-                        print_warning(progress_bar, &format!("{:#}", err));
-                    }
-                } else {
-                    let new_path = get_trash_path(connection, Some(&system), &romfile.path).await?;
-                    romfile
-                        .rename(progress_bar, &new_path, false)
-                        .await?
-                        .create(
-                            connection,
-                            progress_bar,
-                            RomfileType::Romfile,
-                            Some(system.id),
-                        )
-                        .await?;
+                    blocked.push((romfile, taken_path));
                 }
             }
+        }
+        // another orphan may have had a blocked file's place and have left it since: each pass
+        // that settles some of them may free the place of others
+        while !blocked.is_empty() && blocked.len() < tried {
+            tried = blocked.len();
+            let mut still_blocked = vec![];
+            for (romfile, _) in blocked {
+                // deleted since, or replaced by a renamed cue sheet, which is imported and no
+                // orphan
+                if !romfile.path.is_file()
+                    || find_romfile_by_file(connection, Some(system_id), &romfile.path)
+                        .await?
+                        .is_some()
+                {
+                    continue;
+                }
+                if let Some(taken_path) = reimport_orphan_romfile(
+                    connection,
+                    progress_bar,
+                    &system,
+                    &header,
+                    &romfile,
+                    &deleted_roms_by_name,
+                    &mut waiting,
+                )
+                .await?
+                {
+                    still_blocked.push((romfile, taken_path));
+                }
+            }
+            blocked = still_blocked;
+        }
+        // they are left without a romfile, so that import-roms adds them once their place is
+        // free: it skips a file that has one, and `purge-roms --orphan` would delete it
+        for (romfile, taken_path) in &blocked {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "Target file \"{}\" already exists, leaving \"{}\" where it is",
+                    taken_path.display(),
+                    romfile
+                ),
+            );
         }
     }
     if !left_directories.is_empty() {
@@ -1358,6 +1421,82 @@ pub async fn reimport_orphan_romfiles(
         }
     }
     Ok(())
+}
+
+async fn is_archive(path: &Path) -> bool {
+    matches!(
+        get_mimetype(&path).await,
+        Ok(Some(mimetype)) if ARCHIVE_EXTENSIONS.contains(&mimetype.extension())
+    )
+}
+
+/// Reimports a file an update left without a ROM, or trashes it when it matches none. Returns
+/// the path of its new place when another file has it: the file is then left where it is, among
+/// the `waiting` ones.
+async fn reimport_orphan_romfile(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &System,
+    header: &Option<Header>,
+    romfile: &CommonRomfile,
+    deleted_roms_by_name: &HashMap<&str, Vec<&Rom>>,
+    waiting: &mut HashSet<PathBuf>,
+) -> Result<Option<PathBuf>> {
+    let canonical_path = fs::canonicalize(&romfile.path)
+        .await
+        .with_context(|| format!("Failed to resolve \"{}\"", romfile))?;
+    waiting.remove(&canonical_path);
+    let import = import_orphan_rom(
+        connection,
+        progress_bar,
+        system,
+        header,
+        &romfile.path,
+        waiting,
+    )
+    .await?;
+    let (_, game_ids) = match import {
+        RomImport::Done(ids) => ids,
+        RomImport::PlaceTaken(path) => {
+            waiting.insert(canonical_path);
+            return Ok(Some(path));
+        }
+    };
+    if game_ids.is_empty() {
+        let is_cue = romfile
+            .path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case(CUE_EXTENSION));
+        if is_cue
+            && import_renamed_cue(
+                connection,
+                progress_bar,
+                system,
+                header,
+                &romfile.path,
+                deleted_roms_by_name,
+            )
+            .await?
+        {
+            // the renamed copy took its place, so a file left behind is only a stale copy
+            if let Err(err) = romfile.delete(progress_bar, false).await {
+                print_warning(progress_bar, &format!("{:#}", err));
+            }
+        } else {
+            let new_path = get_trash_path(connection, Some(system), &romfile.path).await?;
+            romfile
+                .rename(progress_bar, &new_path, false)
+                .await?
+                .create(
+                    connection,
+                    progress_bar,
+                    RomfileType::Romfile,
+                    Some(system.id),
+                )
+                .await?;
+        }
+    }
+    Ok(None)
 }
 
 /// Imports a cue sheet that an update renamed along with the files it names, as Redump renames a

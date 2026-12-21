@@ -226,7 +226,8 @@ async fn rebuild_system(
                 false,
                 UnattendedMode::Skip,
             )
-            .await?;
+            .await?
+            .or_warn(progress_bar);
         }
     }
     compute_system_completion(connection, progress_bar, system).await?;

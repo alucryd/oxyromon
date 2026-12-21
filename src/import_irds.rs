@@ -382,6 +382,7 @@ pub async fn import_ird(
             game.system_id,
             orphan_romfile_ids,
             &[],
+            &[],
         )
         .await?;
     }

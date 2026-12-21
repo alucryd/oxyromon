@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT DISTINCT roms.romfile_id AS \"romfile_id!\"\n        FROM roms\n        WHERE roms.romfile_id IS NOT NULL\n        AND roms.game_id IN (\n            SELECT sheets.game_id\n            FROM roms sheets\n            JOIN games ON games.id = sheets.game_id\n            WHERE games.system_id = ?\n            AND sheets.name LIKE '%.gdi'\n        )\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "romfile_id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "roms",
+            "name": "romfile_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "11a11fc318297c203f8f7b9672e324ad322af8e624d0245ae1cb46e40ec65143"
+}

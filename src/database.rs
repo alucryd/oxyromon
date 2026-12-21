@@ -3660,6 +3660,32 @@ pub async fn find_romfiles_of_tmds(connection: &mut SqliteConnection) -> Vec<(St
     .collect()
 }
 
+/// The IDs of the files a system's GDI sets have: of the games that list a `.gdi` sheet, whether
+/// the sheet has a file or not.
+pub async fn find_romfile_ids_of_gdi_games(
+    connection: &mut SqliteConnection,
+    system_id: i64,
+) -> Vec<i64> {
+    sqlx::query_scalar!(
+        "
+        SELECT DISTINCT roms.romfile_id AS \"romfile_id!\"
+        FROM roms
+        WHERE roms.romfile_id IS NOT NULL
+        AND roms.game_id IN (
+            SELECT sheets.game_id
+            FROM roms sheets
+            JOIN games ON games.id = sheets.game_id
+            WHERE games.system_id = ?
+            AND sheets.name LIKE '%.gdi'
+        )
+        ",
+        system_id,
+    )
+    .fetch_all(connection)
+    .await
+    .expect("Error while finding the romfiles of GDI games")
+}
+
 /// The files holding one game: what its ROMs point at, deduplicated, a
 /// multi-file game answering with all of its containers. The web's game
 /// info modal weighs these and lists them, and MCP tells their OREs.
