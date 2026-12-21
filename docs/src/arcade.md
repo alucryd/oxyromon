@@ -17,6 +17,13 @@ Where to find the DATs: MAME's on [Progetto-Snaps](https://www.progettosnaps.net
 ## Importing ROMs
 
 Arcade systems accept uncompressed files, ZIP and CHD.
+A MAME `<disk>` CHD, CD, DVD, hard disk or LaserDisc, is matched by the CHD SHA-1 its DAT lists and placed in its game's folder, as `<game>/<disk>.chd`.
+In a system that is not arcade, such as a software list's imported without `--arcade`, it is named after its game instead, as any other file is, unless its game has several disks: each then keeps its disk's name in its game's folder, as in an arcade system.
+A CHD whose CHD SHA-1 is that of a `<disk>` not imported yet goes to that disk before its image is matched against any game: a Redump CHD that is not imported yet and that a software list also lists as a disk goes to the software list, unless `-s` narrows the search to the Redump system.
+When several such disks match and the choice between them is skipped, at the prompt or by `-u skip`, the CHD is left where it is and its image is not matched either: narrow the search with `-s` instead.
+The CHD of an imported game, a `<disk>`'s or any other, is that game's file and no duplicate of it: importing it again, with `-f`, through a symlink, in a symlinked folder or in a system's own `ROM_DIRECTORY`, leaves it where it is, even when a `<disk>` not imported yet lists it, which then needs a copy of its own, or a symlink to it in the disk's place.
+Such a symlink is registered for the disk whose place it is in, whichever disk listing the CHD was chosen at the prompt or by `-u first`, and the output names it.
+A missing `<disk>` gets no empty file in its place, as an empty ROM its game lists does: the game stays incomplete until its CHD is imported.
 `PREFER_FORMAT` takes only `ORIGINAL` and `ZIP` for them.
 Arcade games stored as archives stay as they are in the [directory layout](directory-layout.md).
 
