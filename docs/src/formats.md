@@ -17,7 +17,7 @@ Set `PREFER_FORMAT` and imported ROMs are converted to it as they come in.
 | [WUX](wii-u.md) (Wii U)               | ✔                | ✔       | ✔      | wux-rs                                                       |
 | [WUA](wii-u.md#wua) (Wii U)           |                  |         | ✔      | wux-rs                                                       |
 | [NUS folder](wii-u.md#nus) (Wii U)    |                  |         | ✔      | wux-rs                                                       |
-| GDI                                   |                  |         | ✔      | gdi-rs                                                       |
+| GDI                                   | ✔                | ✔       | ✔      | chd-rs, gdi-rs                                               |
 | ISO (from CUE/BIN)                    |                  |         | ✔      |                                                              |
 | [CIA](3ds.md#exporting-to-cia)        | ✔                |         | ✔      | cia-rs                                                       |
 | [JB folders](ps3.md) (PS3)            | ✔                | ✔       |        | ird-rs, from IRD files                                       |
@@ -46,6 +46,11 @@ Reading an RVZ, or rewriting one, needs no key, and neither does a GameCube disc
 **WBFS.**
 WBFS files are those `wit copy --wbfs` writes: only what the disc points to is kept, so a WBFS is no longer the original disc, which is why it is an export format only.
 Exporting an RVZ to WBFS needs no key and decodes no ISO on the way; exporting a Wii ISO needs the Wii common key, as compressing it to RVZ does.
+
+**GDI.**
+Dreamcast GDI sets convert to and from CHD with chd-rs, covering 2048-byte `.iso` and 2352-byte `.bin`/`.raw` tracks.
+The `.gdi` sheet and any companion files (such as `IP.BIN`) are kept in the game's folder so the set can be verified and converted back.
+Exporting to GDI also turns Dreamcast CUE/BIN sets into GDI with gdi-rs.
 
 **ISO.**
 Exporting to `ISO` targets OPL on the PlayStation 2.

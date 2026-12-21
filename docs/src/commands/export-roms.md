@@ -6,6 +6,11 @@ It is meant for real hardware, through an EverDrive or an optical drive emulator
 An ORE, thin or not, exports as the files it holds to `ORIGINAL`, `7Z` and `ZIP`, as its ISO or cue sheet and tracks to `ISO` and `CHD`, and as a standalone ORE to `ORE`, a thin one detached from its store; `ORE` exports OREs only.
 `PSV` writes a PS Vita VCI dump as a PSVgameSD one, as described in [PlayStation Vita](../vita.md#exporting-a-vci-dump-to-psv), and `NONPDRM` a PSVgameSD or VCI dump as a NoNpDrm folder, as described [there too](../vita.md#exporting-to-nonpdrm).
 `ISO`, `WBFS`, `WUA` and `NUS` are described in [Formats](../formats.md#notes-per-format) and [Wii U](../wii-u.md), and `CIA` in [Nintendo 3DS](../3ds.md#exporting-to-cia).
+`GDI` writes a game kept as a GDI set, loose, archived or in a CHD, to a folder named after the game, since GDI sets name their files alike across games: its sheet and tracks, without companion files such as `IP.BIN`; a CUE/BIN game is converted to GDI as [Formats](../formats.md#notes-per-format) describes.
+`ISO`, `CSO`, `ZSO`, `RVZ` and `WBFS` skip GDI sets, even with `.iso` tracks.
+A GDI game that cannot be exported to `GDI`, or to or from CHD, because a file is missing or corrupt, is skipped with a warning and the others are still exported.
+A game held in several CHDs is skipped, whatever its system.
+A CHD game with other loose ROMs beside its CHD, a GDI set's companion files aside, is not exported to `ORIGINAL`, `7Z` or `ZIP`: the export would lack them.
 
 Games and systems are selected by case-insensitive name with SQL `LIKE` wildcards (`%` and `_`) using `-g`/`--game` and `-s`/`--system`, and both flags can be repeated.
 To target titles containing `%` or `_` unambiguously, pass `--game-exact <NAME>` instead; it matches the exact case-sensitive catalog title, cannot be combined with `--game`, and executes every matched game without prompting when repeated.

@@ -9,6 +9,8 @@ An update keeps a system's custom name and extension unless new ones are given.
 When an update moves ROM files, to a renamed game or to `Trash`, the directories they leave empty are deleted, except the ROM, system and `Trash` directories.
 A MAME `<disk>` [CHD](../arcade.md#importing-roms) whose place under its renamed game another file holds replaces nothing: it goes to `Trash`, and both files are kept.
 When it renames a game's tracks along with their cue sheet, as Redump renames a game, the cue sheet is rewritten to name them as they are now, and kept when the DAT lists the result; otherwise it goes to `Trash`.
+A file of a loose GDI set whose new place another file still has once the others have moved, as when an update swaps two games' names, is left where it is with a warning and forgotten, as is another game's loose track whose new place such a file has.
+[`import-roms`](import-roms.md) adds the set's file to its game once the place is free, but [`purge-roms --foreign`](purge-roms.md) deletes the files left behind.
 
 Some systems need a header definition next to their DAT file.
 oxyROMon falls back to its own when it is missing.

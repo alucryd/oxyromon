@@ -2,6 +2,7 @@
 
 ## Features
 
+- Dreamcast GDI sets import, check, convert and export to and from CHD via `chd-rs`, handling both 2048-byte `.iso` and 2352-byte `.bin`/`.raw` tracks while keeping the `.gdi` sheet and companion files in the game's folder; loose GDI sets stay in per-game folders so generic track and companion names do not collide across games or discs, `sort-roms` moving those already in a library into theirs, and `export-roms -f GDI` writes a game kept as a GDI set into a folder named after it, while a CUE/BIN game converted to GDI is still written straight into the destination
 - The web UI's ROM info modal shows what the ORE holding a ROM records about itself: its writer, profile, codec, store, file index, how its areas are stored, the writer's steps and the hashes it recorded. It also says when rebuilding it today would change it: a store, profile or codec setting changed since, keys imported that would decrypt it, or a file index a newer writer may add. MCP clients get the same from `get_ore_details`
 - `import-keys` takes a console's `seeddb.bin`, and 3DS eShop titles encrypted with a seed are stored decrypted in ORE, as are NCCHs under an application's fixed key and NCCH version 1 (#290)
 - Emulators can request a decrypted view of 3DS cards and eShop titles stored decrypted in ORE. Original exports and identity hashes stay unchanged (#290)
@@ -59,6 +60,12 @@
 
 ## Changes
 
+- `import-roms` no longer trashes a CHD for a CRC mismatch when any of its tracks was skipped, such as a track matching several games
+- `check-roms`, and the check after `convert-roms`, fail a CD CHD holding more or fewer tracks than its game, which could pass before, and `convert-roms -f CHD --recompress` checks every track of the new CHD rather than the first
+- `convert-roms` and `export-roms` skip a game held in several CHDs, such as an arcade game with two disks, where they stopped the run or took its first CHD for the whole game
+- `convert-roms -f ORE` skips a CD CHD game with loose ROMs beside its cue sheet with a warning, where it reverted the conversion or stopped the run
+- `convert-roms` to 7Z and ZIP, and `export-roms` to `ORIGINAL`, 7Z and ZIP, skip a CHD game with other loose ROMs beside its CHD with a warning, a GDI set's companion files aside, where they left those ROMs out or stopped the run
+- `convert-roms -f ORIGINAL` extracts a CHD whose game also has other loose ROMs, where it stopped the run, and skips a DVD, hard disk, LaserDisc or single-track CD with a warning when the file it would write already exists, where it replaced that file
 - The web UI's statistics card is a compact Library card showing the whole library rather than the selection, in three columns of rows: systems, games, ROMs, files and patches; the games' completion, a progress bar over complete, incomplete, wanted and ignored; and the sizes, each as declared → on disk, what conversion saved, and the stores' dedup savings and parity cost once one exists; a system's own figures are in its info modal. The server keeps each ORE's sizes between refreshes until the ORE or its store's index changes, so a refresh with nothing changed reads no ORE
 - The web UI uses Web Awesome 3.16.0, and its free-form list settings take tags in a `wa-tag-input`
 - `ELECTION_ORDER` replaces `LANGUAGE_FIRST` with the ordered criteria of the 1G1R election, `region`, `language` and `refresh_rate`, and `LANGUAGES` and `PREFERRED_LANGUAGES` are renamed to `LANGUAGES_ALL` and `LANGUAGES_ONE` to match `REGIONS_ALL` and `REGIONS_ONE`: `LANGUAGES_ALL` now filters every election, but demotes rather than drops a group's last releases, so a game whose only releases speak unwanted languages still makes 1G1R; a saved `LANGUAGE_FIRST` migrates to `language|region`, or to `region`, its default (#427)
@@ -84,6 +91,7 @@
 - `convert-roms` to ORE removes a title's ticket from its folder, and the folder with it, once the ORE holds it: a 3DS title back from ORE to its CDN folder and then to ORE again left the folder behind with its `cetk`, which No-Intro's DATs don't list
 - `sort-roms` moves an imported 3DS CIA once, named after its game as `import-roms` names it, instead of trying to move it once per content and TMD into a title folder and failing
 - `import-roms` no longer panics on a CIA whose files are all imported already, which it now trashes or deletes as a duplicate when asked, nor on a CIA no DAT lists; a content already imported is reported once rather than once per hash algorithm
+- `import-roms` with `-t` or `-d` no longer trashes or deletes an archive that holds files games of the systems searched still lack beside ones already imported: it did at the first file already imported, and the run then failed
 - Fixed a spurious `Not a TMD` warning and incorrect completion after importing a 3DS CIA when the DAT lists multiple versions of the title. A missing content keeps the title partial until imported separately, even when the DAT renames it (#541)
 - CIA conversion preserves each content's ID for decryption even when the DAT swaps filenames. ORE conversion now counts the ticket in progress and checks large NCCH hash ranges in bounded chunks (#540)
 - Opening a PS Vita card bounds the memory used to read its exFAT directories and file table (#512)
@@ -113,6 +121,7 @@
 - Fixed `import-roms` and `check-roms` showing only a spinner while hashing a plain file: it now shows a progress bar with its rate and ETA (#454)
 - Fixed the server streaming uploads, URL-import downloads and zipped DAT extractions into the system temp directory whatever `TMP_DIRECTORY` said: those writes now go to the configured directory, so a PS3 disc no longer fills RAM where `/tmp` is tmpfs, and a `TMP_DIRECTORY` that cannot be used, a plain file or a folder whose drive was unmounted, now fails the writes and keeps the setting instead of falling back to the system directory (#472)
 - Fixed web UI actions dying in silence when their job panicked, leaving the page spinning until reload and, in release builds, taking the whole server with them: the panic is now caught and reported over SSE as the action's error carrying its message, and the release profile no longer aborts so the catch works in the shipped binary (#474)
+- Fixed `convert-roms` and `export-roms` taking a loose Dreamcast GDI set with `.iso` tracks for a single ISO: converting to CSO, ZSO, RVZ or ORE, or exporting to CSO, ZSO, RVZ, WBFS or ISO, could stop the run or write one of its files alone, and converting to CSO, ZSO or RVZ then deleted the track it had converted; such a set is now skipped with a warning, as are, to CHD, a set partly in a CHD already and, under a `PREFER_FORMAT` of CHD, CSO, ZSO or RVZ, tracks imported without their sheet
 
 # 0.26.0
 
