@@ -530,16 +530,6 @@ fn archive_extension(archive_type: &archive::ArchiveType) -> &'static str {
     }
 }
 
-fn paths_refer_to_same_file(left: &Path, right: &Path) -> bool {
-    if left == right {
-        return true;
-    }
-    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
-    }
-}
-
 async fn collect_managed_romfile_paths(
     connection: &mut SqliteConnection,
 ) -> Result<HashSet<PathBuf>> {

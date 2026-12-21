@@ -120,6 +120,8 @@ pub struct ChdRomfile {
     pub size: u64,
     pub sha1: String,
     pub chd_sha1: String,
+    /// The CHD SHA-1 of the CHD this one is a delta of, as its header names it
+    pub parent_sha1: Option<String>,
     pub track_count: usize,
 }
 
@@ -315,6 +317,7 @@ impl ToChd for CueBinRomfile {
             size: 0,
             sha1: String::new(),
             chd_sha1: String::new(),
+            parent_sha1: None,
             track_count: self.bin_romfiles.len(),
         })
     }
@@ -347,6 +350,7 @@ impl ToChd for IsoRomfile {
             size: 0,
             sha1: String::new(),
             chd_sha1: String::new(),
+            parent_sha1: None,
             track_count: 1,
         })
     }
@@ -379,6 +383,7 @@ impl ToChd for RiffRomfile {
             size: 0,
             sha1: String::new(),
             chd_sha1: String::new(),
+            parent_sha1: None,
             track_count: 1,
         })
     }
@@ -411,6 +416,7 @@ impl ToChd for RdskRomfile {
             size: 0,
             sha1: String::new(),
             chd_sha1: String::new(),
+            parent_sha1: None,
             track_count: 1,
         })
     }
@@ -650,6 +656,7 @@ impl AsChd for CommonRomfile {
             size,
             sha1,
             chd_sha1,
+            parent_sha1,
             track_count,
         })
     }
@@ -661,10 +668,10 @@ impl AsChd for CommonRomfile {
         let (chd_type, size, sha1, chd_sha1, parent_sha1, track_count) = self.parse_chd().await?;
 
         // Verify that the provided parent's SHA1 matches the expected parent_sha1
-        if let Some(parent_sha1) = parent_sha1 {
+        if let Some(parent_sha1) = &parent_sha1 {
             let (_chd_type, _size, _sha1, chd_sha1, _parent_sha1, _track_count) =
                 parent_romfile.romfile.parse_chd().await?;
-            if chd_sha1 != parent_sha1 {
+            if chd_sha1 != *parent_sha1 {
                 bail!(
                     "Parent CHD SHA1 mismatch: expected {}, got {}",
                     parent_sha1,
@@ -680,6 +687,7 @@ impl AsChd for CommonRomfile {
             size,
             sha1,
             chd_sha1,
+            parent_sha1,
             track_count,
         })
     }

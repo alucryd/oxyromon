@@ -1,6 +1,6 @@
 use super::archive;
 use super::archive::{ArchiveFile, AsArchive};
-use super::chd::{AsChd, ChdType};
+use super::chd::{AsChd, ChdRomfile, ChdType};
 use super::cia;
 use super::common::*;
 use super::config::*;
@@ -401,6 +401,7 @@ pub async fn main(
                                 unattended_mode,
                                 as_is,
                                 in_place_index.as_mut(),
+                                false,
                             )
                             .await;
                             let (new_system_ids, new_game_ids) = match result {
@@ -431,6 +432,7 @@ pub async fn main(
                     unattended_mode,
                     as_is,
                     in_place_index.as_mut(),
+                    false,
                 )
                 .await?;
                 system_ids.extend(new_system_ids);
@@ -524,6 +526,33 @@ pub async fn import_rom<P: AsRef<Path>>(
         unattended_mode,
         as_is,
         None,
+        false,
+    )
+    .await
+}
+
+/// [`import_rom`] for a file whose row a DAT update has just deleted: it follows
+/// its game even when another ROM's row leads to it through a symlink.
+pub async fn import_orphan_rom<P: AsRef<Path>>(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &System,
+    header: &Option<Header>,
+    path: &P,
+) -> Result<(HashSet<i64>, HashSet<i64>)> {
+    import_rom_with_options(
+        connection,
+        progress_bar,
+        &Some(system),
+        header,
+        path,
+        false,
+        false,
+        false,
+        UnattendedMode::Skip,
+        false,
+        None,
+        true,
     )
     .await
 }
@@ -541,6 +570,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
     unattended_mode: UnattendedMode,
     as_is: bool,
     in_place: Option<&mut in_place::InPlaceIndex>,
+    relocating: bool,
 ) -> Result<(HashSet<i64>, HashSet<i64>)> {
     print_subheader(
         progress_bar,
@@ -636,7 +666,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
         system_ids.extend(new_system_ids);
         game_ids.extend(new_game_ids);
     } else if CHD_EXTENSION == extension && !as_is {
-        if let Some(ids) = import_chd(
+        if let Some(ids) = import_chd_with_options(
             &mut transaction,
             progress_bar,
             system,
@@ -645,6 +675,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
             trash,
             delete,
             unattended_mode,
+            relocating,
         )
         .await?
         {
@@ -1731,6 +1762,370 @@ async fn import_archive(
     Ok((new_system_ids, new_game_ids))
 }
 
+fn chd_destination_path(
+    system_directory: &Path,
+    system: &System,
+    game: &Game,
+    rom: &Rom,
+) -> PathBuf {
+    let base_directory = if system.arcade {
+        system_directory.join(&game.name)
+    } else {
+        system_directory.to_path_buf()
+    };
+    base_directory.join(Path::new(&rom.name).with_extension(CHD_EXTENSION))
+}
+
+/// Whether a MAME `<disk>` has a CHD's SHA-1.
+enum DiskChdCandidate {
+    None,
+    /// A disk without a file has it
+    Unclaimed,
+    /// Only disks with a file have it
+    Imported,
+}
+
+/// `chd_sha1` must be in lower case.
+async fn find_disks_without_romfile(
+    connection: &mut SqliteConnection,
+    system: &Option<&System>,
+    chd_sha1: &str,
+) -> Vec<Rom> {
+    let mut roms = match system {
+        Some(system) => {
+            find_roms_without_romfile_by_size_and_sha1_and_system_id(
+                connection, 0, chd_sha1, system.id,
+            )
+            .await
+        }
+        None => find_roms_without_romfile_by_size_and_sha1(connection, 0, chd_sha1).await,
+    };
+    roms.retain(|rom| rom.disk);
+    roms
+}
+
+async fn find_disk_chd_candidate(
+    connection: &mut SqliteConnection,
+    system: &Option<&System>,
+    chd_sha1: &str,
+) -> DiskChdCandidate {
+    if chd_sha1.is_empty() {
+        return DiskChdCandidate::None;
+    }
+    let chd_sha1 = chd_sha1.to_lowercase();
+    if !find_disks_without_romfile(connection, system, &chd_sha1)
+        .await
+        .is_empty()
+    {
+        return DiskChdCandidate::Unclaimed;
+    }
+    let claimed = match system {
+        Some(system) => {
+            find_roms_with_romfile_by_size_and_sha1_and_system_id(
+                connection, 0, &chd_sha1, system.id,
+            )
+            .await
+        }
+        None => find_roms_with_romfile_by_sha1(connection, &chd_sha1).await,
+    };
+    if claimed.iter().any(|rom| rom.disk && rom.size == 0) {
+        DiskChdCandidate::Imported
+    } else {
+        DiskChdCandidate::None
+    }
+}
+
+/// Whether an imported ROM's row, in any system, leads to this CHD. Unlike
+/// [`find_romfile_by_file`], it sees through symlinks and symlinked folders.
+async fn is_imported_chd(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    chd_romfile: &ChdRomfile,
+) -> Result<bool> {
+    let path = &chd_romfile.romfile.path;
+    let canonicalized_path = get_canonicalized_path(path).await?;
+    let file_size = chd_romfile
+        .romfile
+        .get_size(connection, progress_bar)
+        .await?;
+    // comparing paths reads the disk, so only the rows that may be this file are compared
+    let romfiles = find_linked_chd_romfile_candidates(
+        connection,
+        file_size,
+        [path, &canonicalized_path].map(|path| path.file_name().and_then(OsStr::to_str)),
+        Some(chd_romfile.chd_sha1.as_str()).filter(|sha1| !sha1.is_empty()),
+        chd_romfile.size,
+        Some(chd_romfile.sha1.as_str()).filter(|sha1| !sha1.is_empty()),
+    )
+    .await;
+    let mut rom_directories = RomDirectories::default();
+    for romfile in romfiles {
+        let romfile_path = rom_directories
+            .resolve(connection, romfile.system_id, &romfile.path)
+            .await;
+        if paths_refer_to_same_file(&romfile_path, path) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+enum ChdDiskMatch {
+    Handled(Option<[i64; 2]>),
+    /// A duplicate of a disk, unless its image matches another game
+    Duplicate,
+    NoCandidate,
+}
+
+async fn try_import_chd_disk(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &Option<&System>,
+    game_ids: &HashSet<i64>,
+    chd_romfile: &ChdRomfile,
+    is_imported_file: bool,
+    unattended_mode: UnattendedMode,
+) -> Result<ChdDiskMatch> {
+    match find_disk_chd_candidate(connection, system, &chd_romfile.chd_sha1).await {
+        DiskChdCandidate::None => return Ok(ChdDiskMatch::NoCandidate),
+        DiskChdCandidate::Imported => return Ok(ChdDiskMatch::Duplicate),
+        DiskChdCandidate::Unclaimed => {}
+    }
+    let game_names: Vec<&str> = chd_romfile
+        .romfile
+        .path
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .into_iter()
+        .collect();
+    let file_name = chd_romfile.romfile.path.file_name().and_then(OsStr::to_str);
+    let match_result = match_rom_by_size_and_hash(
+        connection,
+        progress_bar,
+        0,
+        &chd_romfile.chd_sha1,
+        system,
+        game_ids,
+        &[],
+        &game_names,
+        file_name,
+        &HashAlgorithm::Sha1,
+        unattended_mode,
+    )
+    .await?;
+    match match_result.state {
+        MatchState::Valid => {
+            let (Some(matched_system), Some(matched_game), Some(matched_rom)) =
+                (match_result.system, match_result.game, match_result.rom)
+            else {
+                return Ok(ChdDiskMatch::NoCandidate);
+            };
+            if !matched_rom.disk {
+                return Ok(ChdDiskMatch::NoCandidate);
+            }
+            let matched_chd_path = get_disk_chd_path(
+                connection,
+                chd_romfile,
+                &matched_system,
+                &matched_game,
+                &matched_rom,
+            )
+            .await?;
+            // an imported ROM's file is not moved: it can only be the disk whose place it holds
+            let (system, game, rom, new_chd_path) = if is_imported_file
+                && !is_own_place(&chd_romfile.romfile.path, &matched_chd_path)
+            {
+                match find_disk_without_romfile_in_place(connection, system, chd_romfile).await? {
+                    Some(disk) => {
+                        // the disk matched, or chosen at the prompt, is not the one registered
+                        let (disk_system, disk_game, disk_rom, _) = &disk;
+                        print_info(
+                            progress_bar,
+                            &match system {
+                                Some(_) => format!(
+                                    "Already at the place of \"{}\" ({}), registered there",
+                                    disk_rom.name, disk_game.name
+                                ),
+                                None => format!(
+                                    "Already at the place of \"{}\" ({}) [{}], registered there",
+                                    disk_rom.name, disk_game.name, disk_system.name
+                                ),
+                            },
+                        );
+                        disk
+                    }
+                    None => return Ok(ChdDiskMatch::Duplicate),
+                }
+            } else {
+                (matched_system, matched_game, matched_rom, matched_chd_path)
+            };
+            let placed = place_chd(
+                connection,
+                progress_bar,
+                chd_romfile,
+                is_imported_file,
+                &new_chd_path,
+                &[&rom],
+                &system,
+                true,
+            )
+            .await?;
+            Ok(ChdDiskMatch::Handled(
+                placed.then_some([system.id, game.id]),
+            ))
+        }
+        MatchState::Duplicate => Ok(ChdDiskMatch::Duplicate),
+        MatchState::Skipped => Ok(ChdDiskMatch::Handled(None)),
+        MatchState::Invalid => Ok(ChdDiskMatch::NoCandidate),
+    }
+}
+
+/// Where sort-roms keeps a disk's CHD.
+async fn get_disk_chd_path(
+    connection: &mut SqliteConnection,
+    chd_romfile: &ChdRomfile,
+    system: &System,
+    game: &Game,
+    rom: &Rom,
+) -> Result<PathBuf> {
+    chd_romfile
+        .romfile
+        .get_sorted_path(connection, system, game, rom, &None, &Some(CHD_EXTENSION))
+        .await
+}
+
+/// The disk without a file whose place this CHD already holds, if any.
+async fn find_disk_without_romfile_in_place(
+    connection: &mut SqliteConnection,
+    system: &Option<&System>,
+    chd_romfile: &ChdRomfile,
+) -> Result<Option<(System, Game, Rom, PathBuf)>> {
+    let chd_sha1 = chd_romfile.chd_sha1.to_lowercase();
+    for rom in find_disks_without_romfile(connection, system, &chd_sha1).await {
+        let game = find_game_by_id(connection, rom.game_id).await;
+        let system = find_system_by_id(connection, game.system_id).await;
+        let chd_path = get_disk_chd_path(connection, chd_romfile, &system, &game, &rom).await?;
+        if is_own_place(&chd_romfile.romfile.path, &chd_path) {
+            return Ok(Some((system, game, rom, chd_path)));
+        }
+    }
+    Ok(None)
+}
+
+/// Moves a CHD to `new_chd_path` and links `roms` to it, returning whether it
+/// did. A file an imported ROM's row leads to is never moved, as that row would
+/// then lead nowhere: nothing else in [`import_chd_with_options`] may move a CHD.
+#[allow(clippy::too_many_arguments)]
+async fn place_chd(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    chd_romfile: &ChdRomfile,
+    is_imported_file: bool,
+    new_chd_path: &Path,
+    roms: &[&Rom],
+    system: &System,
+    is_disk: bool,
+) -> Result<bool> {
+    if is_imported_file && !is_own_place(&chd_romfile.romfile.path, new_chd_path) {
+        print_skip(progress_bar, "Already imported");
+        return Ok(false);
+    }
+    if is_disk && is_disk_chd_path_taken(progress_bar, &chd_romfile.romfile, new_chd_path) {
+        return Ok(false);
+    }
+
+    // move CHD if needed
+    chd_romfile
+        .romfile
+        .rename(progress_bar, &new_chd_path, false)
+        .await?;
+
+    // persist in database
+    create_or_update_romfile(
+        connection,
+        progress_bar,
+        &new_chd_path,
+        roms,
+        Some(system.id),
+    )
+    .await?;
+
+    Ok(true)
+}
+
+enum ChdDiscard<'a> {
+    /// A duplicate of an imported MAME `<disk>`, by its CHD SHA-1
+    DiskDuplicate,
+    /// A duplicate by its image, as the matcher has reported
+    Duplicate(&'a MatchResult),
+    NoMatch(Option<&'a MatchResult>),
+}
+
+/// Trashes, deletes or leaves a CHD that is no game's file. A file an imported
+/// ROM's row leads to is always left, as that row would then lead nowhere:
+/// nothing else in [`import_chd_with_options`] may trash or delete a CHD.
+async fn discard_chd(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    chd_romfile: &ChdRomfile,
+    is_imported_file: bool,
+    trash: bool,
+    delete: bool,
+    discard: ChdDiscard<'_>,
+) -> Result<()> {
+    if is_imported_file {
+        if !matches!(discard, ChdDiscard::Duplicate(_)) {
+            print_skip(progress_bar, "Already imported");
+        }
+        return Ok(());
+    }
+    let disk_duplicate;
+    let no_match;
+    let match_result = match discard {
+        ChdDiscard::DiskDuplicate => {
+            print_skip(progress_bar, "Already imported");
+            disk_duplicate = MatchResult {
+                state: MatchState::Duplicate,
+                system: None,
+                game: None,
+                rom: None,
+                hash_algorithm: Some(HashAlgorithm::Sha1.to_string().to_lowercase()),
+                hash: Some(chd_romfile.chd_sha1.clone()),
+            };
+            &disk_duplicate
+        }
+        ChdDiscard::Duplicate(match_result) => match_result,
+        ChdDiscard::NoMatch(match_result) => {
+            print_warning(progress_bar, "No match");
+            print_error(progress_bar, "CRC mismatch");
+            match match_result {
+                Some(match_result) => match_result,
+                None => {
+                    no_match = MatchResult {
+                        state: MatchState::Invalid,
+                        system: None,
+                        game: None,
+                        rom: None,
+                        hash_algorithm: None,
+                        hash: None,
+                    };
+                    &no_match
+                }
+            }
+        }
+    };
+    trash_or_delete_romfile(
+        connection,
+        progress_bar,
+        &chd_romfile.romfile,
+        trash,
+        delete,
+        match_result,
+    )
+    .await
+}
+
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 async fn import_chd(
     connection: &mut SqliteConnection,
@@ -1742,11 +2137,72 @@ async fn import_chd(
     delete: bool,
     unattended_mode: UnattendedMode,
 ) -> Result<Option<[i64; 2]>> {
-    let tmp_directory = create_tmp_directory(connection).await?;
+    import_chd_with_options(
+        connection,
+        progress_bar,
+        system,
+        game_ids,
+        romfile,
+        trash,
+        delete,
+        unattended_mode,
+        false,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn import_chd_with_options(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &Option<&System>,
+    game_ids: &HashSet<i64>,
+    romfile: CommonRomfile,
+    trash: bool,
+    delete: bool,
+    unattended_mode: UnattendedMode,
+    relocating: bool,
+) -> Result<Option<[i64; 2]>> {
     let hash_algorithms = HashAlgorithm::iter().rev().collect::<Vec<HashAlgorithm>>(); // reverse iterator so SHA1 is tried first
     let chd_romfile = romfile.as_chd().await?;
+    // a file being relocated has lost its row, and follows its game whatever other row leads to it
+    let is_imported_file =
+        !relocating && is_imported_chd(connection, progress_bar, &chd_romfile).await?;
+    // a delta away from its parent's CHD can't be extracted to match its image
+    let is_lone_delta = chd_romfile.parent_sha1.is_some() && chd_romfile.parent_romfile.is_none();
+    // a disk is matched first, by the SHA-1 in the header, before anything is extracted; a copy
+    // of an imported disk may still be another system's game, so its image is matched too
+    let disk_duplicate = match try_import_chd_disk(
+        connection,
+        progress_bar,
+        system,
+        game_ids,
+        &chd_romfile,
+        is_imported_file,
+        unattended_mode,
+    )
+    .await?
+    {
+        ChdDiskMatch::Handled(result) => return Ok(result),
+        ChdDiskMatch::Duplicate => true,
+        ChdDiskMatch::NoCandidate => false,
+    };
     match chd_romfile.chd_type {
         ChdType::Cd => {
+            if is_lone_delta && (disk_duplicate || is_imported_file) {
+                discard_chd(
+                    connection,
+                    progress_bar,
+                    &chd_romfile,
+                    is_imported_file,
+                    trash,
+                    delete,
+                    ChdDiscard::DiskDuplicate,
+                )
+                .await?;
+                return Ok(None);
+            }
+            let tmp_directory = create_tmp_directory(connection).await?;
             let cue_bin_romfile = chd_romfile
                 .to_cue_bin(progress_bar, &tmp_directory.path(), None, &[], true)
                 .await?;
@@ -1759,7 +2215,7 @@ async fn import_chd(
                     let (hash, size) = bin_romfile
                         .get_hash_and_size(connection, progress_bar, 1, 1, hash_algorithm)
                         .await?;
-                    let match_result = find_rom_by_size_and_hash(
+                    let match_result = match_rom_by_size_and_hash(
                         connection,
                         progress_bar,
                         size,
@@ -1834,170 +2290,71 @@ async fn import_chd(
                 let game = games.first().unwrap();
                 let new_chd_path =
                     system_directory.join(format!("{}.{}", game.name, CHD_EXTENSION));
-
-                // move chd if needed
-                chd_romfile
-                    .romfile
-                    .rename(progress_bar, &new_chd_path, false)
-                    .await?;
-
-                // persist in database
-                create_or_update_romfile(
+                let placed = place_chd(
                     connection,
                     progress_bar,
+                    &chd_romfile,
+                    is_imported_file,
                     &new_chd_path,
                     &roms,
-                    Some(system.id),
+                    system,
+                    false,
                 )
                 .await?;
-
-                return Ok(Some([system.id, game.id]));
+                return Ok(placed.then_some([system.id, game.id]));
             }
             if !invalid_match_results.is_empty() {
-                print_error(progress_bar, "CRC mismatch");
-                trash_or_delete_romfile(
+                discard_chd(
                     connection,
                     progress_bar,
-                    &chd_romfile.romfile,
+                    &chd_romfile,
+                    is_imported_file,
                     trash,
                     delete,
-                    &MatchResult {
-                        state: MatchState::Invalid,
-                        system: None,
-                        game: None,
-                        rom: None,
-                        hash_algorithm: None,
-                        hash: None,
+                    if disk_duplicate {
+                        ChdDiscard::DiskDuplicate
+                    } else {
+                        ChdDiscard::NoMatch(None)
                     },
                 )
                 .await?;
             }
             Ok(None)
         }
-        ChdType::Dvd => {
-            let mut invalid_match_results: Vec<MatchResult> = vec![];
-            for hash_algorithm in &hash_algorithms {
-                let (hash, size) = chd_romfile
-                    .get_hash_and_size(connection, progress_bar, 1, 1, hash_algorithm)
-                    .await?;
-                let mut match_result = find_rom_by_size_and_hash(
+        ChdType::Dvd | ChdType::Hd | ChdType::Ld => {
+            // a copy of an imported disk is matched by the data SHA-1 in its header alone: the
+            // other hashes would extract the whole image of what is almost always a duplicate
+            let hash_algorithms = if !disk_duplicate && !(is_lone_delta && is_imported_file) {
+                hash_algorithms
+            } else if chd_romfile.sha1.is_empty() || chd_romfile.size == 0 {
+                discard_chd(
                     connection,
                     progress_bar,
-                    size,
-                    &hash,
-                    system,
-                    game_ids,
-                    &[],
-                    &[chd_romfile
-                        .romfile
-                        .path
-                        .file_stem()
-                        .unwrap()
-                        .to_str()
-                        .unwrap()],
-                    chd_romfile.romfile.path.file_name().unwrap().to_str(),
-                    hash_algorithm,
-                    unattended_mode,
-                )
-                .await?;
-                // MAME's CHD DATs have no size information and use the CHD SHA1
-                if match_result.state == MatchState::Invalid
-                    && hash_algorithm == &HashAlgorithm::Sha1
-                {
-                    match_result = find_rom_by_size_and_hash(
-                        connection,
-                        progress_bar,
-                        0,
-                        &chd_romfile.chd_sha1,
-                        system,
-                        game_ids,
-                        &[],
-                        &[chd_romfile
-                            .romfile
-                            .path
-                            .file_stem()
-                            .unwrap()
-                            .to_str()
-                            .unwrap()],
-                        chd_romfile.romfile.path.file_name().unwrap().to_str(),
-                        hash_algorithm,
-                        unattended_mode,
-                    )
-                    .await?;
-                }
-                match match_result.state {
-                    MatchState::Valid => {
-                        let system = match_result.system.unwrap();
-                        let game = match_result.game.unwrap();
-                        let rom = match_result.rom.unwrap();
-
-                        let system_directory = get_system_directory(connection, &system).await?;
-
-                        let new_chd_path = system_directory
-                            .join(&rom.name)
-                            .with_extension(CHD_EXTENSION);
-
-                        // move CHD if needed
-                        chd_romfile
-                            .romfile
-                            .rename(progress_bar, &new_chd_path, false)
-                            .await?;
-
-                        // persist in database
-                        create_or_update_romfile(
-                            connection,
-                            progress_bar,
-                            &new_chd_path,
-                            &[&rom],
-                            Some(system.id),
-                        )
-                        .await?;
-
-                        return Ok(Some([system.id, game.id]));
-                    }
-                    MatchState::Duplicate => {
-                        trash_or_delete_romfile(
-                            connection,
-                            progress_bar,
-                            &chd_romfile.romfile,
-                            trash,
-                            delete,
-                            &match_result,
-                        )
-                        .await?;
-                        return Ok(None);
-                    }
-                    MatchState::Invalid => {
-                        invalid_match_results.push(match_result);
-                    }
-                    // the user or the unattended mode already chose to leave the file be
-                    MatchState::Skipped => {
-                        invalid_match_results.clear();
-                        break;
-                    }
-                }
-            }
-            if !invalid_match_results.is_empty() {
-                print_error(progress_bar, "CRC mismatch");
-                trash_or_delete_romfile(
-                    connection,
-                    progress_bar,
-                    &chd_romfile.romfile,
+                    &chd_romfile,
+                    is_imported_file,
                     trash,
                     delete,
-                    invalid_match_results.first().unwrap(),
+                    ChdDiscard::DiskDuplicate,
                 )
                 .await?;
-            }
-            Ok(None)
-        }
-        ChdType::Hd => {
+                return Ok(None);
+            } else {
+                vec![HashAlgorithm::Sha1]
+            };
             let mut invalid_match_results: Vec<MatchResult> = vec![];
+            let game_names: Vec<&str> = chd_romfile
+                .romfile
+                .path
+                .file_stem()
+                .and_then(OsStr::to_str)
+                .into_iter()
+                .collect();
+            let file_name = chd_romfile.romfile.path.file_name().and_then(OsStr::to_str);
             for hash_algorithm in &hash_algorithms {
                 let (hash, size) = chd_romfile
                     .get_hash_and_size(connection, progress_bar, 1, 1, hash_algorithm)
                     .await?;
-                let mut match_result = find_rom_by_size_and_hash(
+                let match_result = match_rom_by_size_and_hash(
                     connection,
                     progress_bar,
                     size,
@@ -2005,216 +2362,45 @@ async fn import_chd(
                     system,
                     game_ids,
                     &[],
-                    &[chd_romfile
-                        .romfile
-                        .path
-                        .file_stem()
-                        .unwrap()
-                        .to_str()
-                        .unwrap()],
-                    chd_romfile.romfile.path.file_name().unwrap().to_str(),
+                    &game_names,
+                    file_name,
                     hash_algorithm,
                     unattended_mode,
                 )
                 .await?;
-                // MAME's CHD DATs have no size information and use the CHD SHA1
-                if match_result.state == MatchState::Invalid
-                    && hash_algorithm == &HashAlgorithm::Sha1
-                {
-                    match_result = find_rom_by_size_and_hash(
-                        connection,
-                        progress_bar,
-                        0,
-                        &chd_romfile.chd_sha1,
-                        system,
-                        game_ids,
-                        &[],
-                        &[chd_romfile
-                            .romfile
-                            .path
-                            .file_stem()
-                            .unwrap()
-                            .to_str()
-                            .unwrap()],
-                        chd_romfile.romfile.path.file_name().unwrap().to_str(),
-                        hash_algorithm,
-                        unattended_mode,
-                    )
-                    .await?;
-                }
                 match match_result.state {
                     MatchState::Valid => {
-                        let system = match_result.system.unwrap();
-                        let game = match_result.game.unwrap();
-                        let rom = match_result.rom.unwrap();
-
-                        let system_directory = get_system_directory(connection, &system).await?;
-
-                        // put MAME CHDs in a subdirectory
-                        let new_chd_path = if system.arcade {
-                            let game = find_game_by_id(connection, rom.game_id).await;
-                            system_directory
-                                .join(game.name)
-                                .join(&rom.name)
-                                .with_extension(CHD_EXTENSION)
-                        } else {
-                            system_directory
-                                .join(&rom.name)
-                                .with_extension(CHD_EXTENSION)
+                        let (Some(system), Some(game), Some(rom)) =
+                            (match_result.system, match_result.game, match_result.rom)
+                        else {
+                            continue;
                         };
 
-                        // move CHD if needed
-                        chd_romfile
-                            .romfile
-                            .rename(progress_bar, &new_chd_path, false)
-                            .await?;
-
-                        // persist in database
-                        create_or_update_romfile(
-                            connection,
-                            progress_bar,
-                            &new_chd_path,
-                            &[&rom],
-                            Some(system.id),
-                        )
-                        .await?;
-
-                        return Ok(Some([system.id, game.id]));
-                    }
-                    MatchState::Duplicate => {
-                        trash_or_delete_romfile(
-                            connection,
-                            progress_bar,
-                            &chd_romfile.romfile,
-                            trash,
-                            delete,
-                            &match_result,
-                        )
-                        .await?;
-                        return Ok(None);
-                    }
-                    MatchState::Invalid => {
-                        invalid_match_results.push(match_result);
-                    }
-                    // the user or the unattended mode already chose to leave the file be
-                    MatchState::Skipped => {
-                        invalid_match_results.clear();
-                        break;
-                    }
-                }
-            }
-            if !invalid_match_results.is_empty() {
-                print_error(progress_bar, "CRC mismatch");
-                trash_or_delete_romfile(
-                    connection,
-                    progress_bar,
-                    &chd_romfile.romfile,
-                    trash,
-                    delete,
-                    invalid_match_results.first().unwrap(),
-                )
-                .await?;
-            }
-            Ok(None)
-        }
-        ChdType::Ld => {
-            let mut invalid_match_results: Vec<MatchResult> = vec![];
-            for hash_algorithm in &hash_algorithms {
-                let (hash, size) = chd_romfile
-                    .get_hash_and_size(connection, progress_bar, 1, 1, hash_algorithm)
-                    .await?;
-                let mut match_result = find_rom_by_size_and_hash(
-                    connection,
-                    progress_bar,
-                    size,
-                    &hash,
-                    system,
-                    game_ids,
-                    &[],
-                    &[chd_romfile
-                        .romfile
-                        .path
-                        .file_stem()
-                        .unwrap()
-                        .to_str()
-                        .unwrap()],
-                    chd_romfile.romfile.path.file_name().unwrap().to_str(),
-                    hash_algorithm,
-                    unattended_mode,
-                )
-                .await?;
-                // MAME's CHD DATs have no size information and use the CHD SHA1
-                if match_result.state == MatchState::Invalid
-                    && hash_algorithm == &HashAlgorithm::Sha1
-                {
-                    match_result = find_rom_by_size_and_hash(
-                        connection,
-                        progress_bar,
-                        0,
-                        &chd_romfile.chd_sha1,
-                        system,
-                        game_ids,
-                        &[],
-                        &[chd_romfile
-                            .romfile
-                            .path
-                            .file_stem()
-                            .unwrap()
-                            .to_str()
-                            .unwrap()],
-                        chd_romfile.romfile.path.file_name().unwrap().to_str(),
-                        hash_algorithm,
-                        unattended_mode,
-                    )
-                    .await?;
-                }
-                match match_result.state {
-                    MatchState::Valid => {
-                        let system = match_result.system.unwrap();
-                        let game = match_result.game.unwrap();
-                        let rom = match_result.rom.unwrap();
-
                         let system_directory = get_system_directory(connection, &system).await?;
-
-                        // put MAME CHDs in a subdirectory
-                        let new_chd_path = if system.arcade {
-                            let game = find_game_by_id(connection, rom.game_id).await;
-                            system_directory
-                                .join(game.name)
-                                .join(&rom.name)
-                                .with_extension(CHD_EXTENSION)
-                        } else {
-                            system_directory
-                                .join(&rom.name)
-                                .with_extension(CHD_EXTENSION)
-                        };
-
-                        // move CHD if needed
-                        chd_romfile
-                            .romfile
-                            .rename(progress_bar, &new_chd_path, false)
-                            .await?;
-
-                        // persist in database
-                        create_or_update_romfile(
+                        let new_chd_path =
+                            chd_destination_path(&system_directory, &system, &game, &rom);
+                        let placed = place_chd(
                             connection,
                             progress_bar,
+                            &chd_romfile,
+                            is_imported_file,
                             &new_chd_path,
                             &[&rom],
-                            Some(system.id),
+                            &system,
+                            false,
                         )
                         .await?;
-
-                        return Ok(Some([system.id, game.id]));
+                        return Ok(placed.then_some([system.id, game.id]));
                     }
                     MatchState::Duplicate => {
-                        trash_or_delete_romfile(
+                        discard_chd(
                             connection,
                             progress_bar,
-                            &chd_romfile.romfile,
+                            &chd_romfile,
+                            is_imported_file,
                             trash,
                             delete,
-                            &match_result,
+                            ChdDiscard::Duplicate(&match_result),
                         )
                         .await?;
                         return Ok(None);
@@ -2229,15 +2415,19 @@ async fn import_chd(
                     }
                 }
             }
-            if !invalid_match_results.is_empty() {
-                print_error(progress_bar, "CRC mismatch");
-                trash_or_delete_romfile(
+            if let Some(first_invalid) = invalid_match_results.first() {
+                discard_chd(
                     connection,
                     progress_bar,
-                    &chd_romfile.romfile,
+                    &chd_romfile,
+                    is_imported_file,
                     trash,
                     delete,
-                    invalid_match_results.first().unwrap(),
+                    if disk_duplicate {
+                        ChdDiscard::DiskDuplicate
+                    } else {
+                        ChdDiscard::NoMatch(Some(first_invalid))
+                    },
                 )
                 .await?;
             }
@@ -3195,8 +3385,43 @@ pub async fn import_other(
     Ok(None)
 }
 
+/// [`match_rom_by_size_and_hash`], warning of a file nothing matches.
 #[allow(clippy::too_many_arguments)]
 async fn find_rom_by_size_and_hash(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    size: u64,
+    hash: &str,
+    system: &Option<&System>,
+    game_ids: &HashSet<i64>,
+    claimed: &[i64],
+    game_names: &[&str],
+    rom_name: Option<&str>,
+    hash_algorithm: &HashAlgorithm,
+    unattended_mode: UnattendedMode,
+) -> Result<MatchResult> {
+    let match_result = match_rom_by_size_and_hash(
+        connection,
+        progress_bar,
+        size,
+        hash,
+        system,
+        game_ids,
+        claimed,
+        game_names,
+        rom_name,
+        hash_algorithm,
+        unattended_mode,
+    )
+    .await?;
+    if match_result.state == MatchState::Invalid {
+        print_warning(progress_bar, "No match");
+    }
+    Ok(match_result)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn match_rom_by_size_and_hash(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     size: u64,
@@ -3432,7 +3657,6 @@ async fn find_rom_by_size_and_hash(
                 hash: Some(hash.to_string()),
             });
         } else {
-            print_warning(progress_bar, "No match");
             return Ok(MatchResult {
                 state: MatchState::Invalid,
                 system: None,
@@ -3691,6 +3915,43 @@ fn is_taken(progress_bar: &ProgressBar, romfile: &CommonRomfile, path: &Path) ->
         );
     }
     taken
+}
+
+/// Whether `path`, where a disk's CHD `romfile` would be moved, holds another
+/// file or a symlink, even one to `romfile`, which the move would replace. A
+/// broken symlink holds no file, and is replaced.
+fn is_disk_chd_path_taken(
+    progress_bar: &ProgressBar,
+    romfile: &CommonRomfile,
+    path: &Path,
+) -> bool {
+    let taken = path.exists() && !is_own_place(&romfile.path, path);
+    if taken {
+        print_skip(
+            progress_bar,
+            &format!(
+                "\"{}\" is already there, not replacing it with \"{}\"",
+                path.display(),
+                romfile
+            ),
+        );
+    }
+    taken
+}
+
+/// Whether `source` and `destination` are one directory entry, so that moving
+/// one to the other replaces nothing: the same name in the same folder, or one
+/// file under names that differ in case only. A symlink and its target are two
+/// entries: moved over its target, the symlink would destroy it.
+fn is_own_place(source: &Path, destination: &Path) -> bool {
+    let same_folder = match (source.parent(), destination.parent()) {
+        (Some(left), Some(right)) => paths_refer_to_same_file(left, right),
+        _ => false,
+    };
+    (same_folder && source.file_name() == destination.file_name())
+        || (!source.is_symlink()
+            && !destination.is_symlink()
+            && paths_refer_to_same_file(source, destination))
 }
 
 pub(crate) async fn create_or_update_romfile<P: AsRef<Path>>(

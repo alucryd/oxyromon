@@ -3,6 +3,8 @@
 pub use super::*;
 
 pub(crate) mod merged_fixture;
+#[cfg(unix)]
+mod test_chd_symlink_in_second_system;
 mod test_cia;
 mod test_cia_already_imported;
 mod test_cia_multi_version;
@@ -10,6 +12,31 @@ mod test_cia_multi_version_missing;
 mod test_cia_multi_version_same_size;
 mod test_cia_unknown;
 mod test_cso;
+mod test_disk_chd_already_a_redump_game;
+mod test_disk_chd_destination_taken;
+#[cfg(unix)]
+mod test_disk_chd_in_symlinked_system_directory;
+#[cfg(unix)]
+mod test_disk_chd_linked_by_two_games;
+#[cfg(unix)]
+mod test_disk_chd_linked_matches_redump;
+#[cfg(unix)]
+mod test_disk_chd_linked_past_a_missing_disk;
+// linux's canonicalize keeps the case it is given, so the name reads as another file's there
+#[cfg(target_os = "macos")]
+mod test_disk_chd_name_differs_in_case_only;
+#[cfg(unix)]
+mod test_disk_chd_outside_the_library;
+#[cfg(unix)]
+mod test_disk_chd_resized;
+#[cfg(unix)]
+mod test_disk_chd_symlink_in_symlinked_system_directory;
+#[cfg(unix)]
+mod test_disk_chd_symlink_to_another_games_disk;
+#[cfg(unix)]
+mod test_disk_chd_symlink_to_destination;
+#[cfg(unix)]
+mod test_disk_chd_two_games_symlinked_system;
 mod test_gb_ore;
 mod test_headered_prefer_format_converts_on_import;
 mod test_identical_tracks_archive;
@@ -35,12 +62,25 @@ mod test_in_place_split_clone_override;
 mod test_in_place_split_to_merged_in_one_run;
 mod test_iso_chd;
 mod test_mame;
+mod test_mame_cd_chd;
+mod test_mame_cd_chd_copy_matches_redump;
+mod test_mame_cd_chd_delta_duplicate;
+mod test_mame_cd_chd_delta_imported_other_system;
+mod test_mame_cd_chd_duplicate;
+mod test_mame_cd_chd_skipped;
 mod test_mame_chd;
+mod test_mame_chd_missing_disk;
+mod test_mame_dvd_chd;
+mod test_mame_dvd_chd_copy_matches_redump;
+mod test_mame_dvd_chd_delta_imported_other_system;
+mod test_mame_hd_chd_duplicate;
 mod test_mame_mixed;
 mod test_multiple_tracks_chd;
 mod test_multiple_tracks_ore;
 mod test_multiple_tracks_ore_dump_cue;
 mod test_multiple_tracks_ore_onto_a_file;
+mod test_non_arcade_disk_chds_one_game;
+mod test_non_arcade_disk_chds_same_name;
 #[cfg(unix)]
 mod test_non_utf8_filename;
 mod test_none_selected;
@@ -68,6 +108,7 @@ mod test_original_trash;
 mod test_per_system_rom_directory;
 mod test_prefer_format;
 mod test_records_system;
+mod test_redump_cd_chd_no_spurious_warning;
 mod test_relink_global_relative_row;
 mod test_relink_records_system;
 mod test_relink_skips_another_files_row;
@@ -90,6 +131,316 @@ mod test_zip_single_file;
 mod test_zip_single_file_extract;
 mod test_zip_special_characters;
 mod test_zso;
+
+/// The CD CHD that [`import_mame_cd_dat`] lists as a disk.
+const MAME_CD_CHD: &str = "Test Game (USA, Europe) (Multiple Tracks).chd";
+
+/// A MAME DAT whose `sfiii3` has one CD `<disk>`, `cap-33s-2.v1`, the multiple
+/// tracks CHD, imported: its system.
+async fn import_mame_cd_dat(env: &mut crate::test_support::TestEnv) -> System {
+    let sha1 = crate::test_support::chd_sha1(&env.fixture_source(MAME_CD_CHD)).await;
+    env.import_mame_disk_dat(
+        "Test System (MAME CD CHD)",
+        &[("sfiii3", None, &[("cap-33s-2.v1", &sha1)])],
+    )
+    .await;
+    env.system().await
+}
+
+/// The disk of [`import_mame_cd_dat`] is linked to the one file its game's
+/// folder holds, under the disk's name.
+#[cfg(unix)]
+async fn assert_mame_cd_chd_imported_in_place(
+    env: &mut crate::test_support::TestEnv,
+    system: &System,
+) {
+    let game_directory = env.system_directory(system).await.join("sfiii3");
+    let file_names: Vec<OsString> = std::fs::read_dir(&game_directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(file_names, ["cap-33s-2.v1.chd"]);
+    let romfile = env.single_romfile().await;
+    assert_eq!(
+        env.romfile_path(&romfile),
+        game_directory.join("cap-33s-2.v1.chd")
+    );
+    let roms = find_roms_with_romfile_by_system_id(&mut env.connection, system.id).await;
+    assert_eq!(roms.len(), 1);
+    assert_eq!(roms[0].romfile_id, Some(romfile.id));
+}
+
+/// A CD CHD and a delta CHD of it in the temporary directory, as
+/// `(parent, clone)`: the clone differs in one sector and reads the others
+/// from the parent, so it cannot be read without it.
+fn create_parent_and_delta_cd(env: &crate::test_support::TestEnv) -> (PathBuf, PathBuf) {
+    let parent_data: Vec<u8> = (0..64 * 2352).map(|offset| (offset / 97) as u8).collect();
+    let mut clone_data = parent_data.clone();
+    clone_data[2352..2 * 2352].fill(0xFE);
+    let mut parent = None;
+    let [parent_chd, clone_chd] =
+        [("parent", parent_data), ("clone", clone_data)].map(|(name, data)| {
+            let cue_path = env.tmp_directory.join(format!("{name}.cue"));
+            let chd_path = env.tmp_directory.join(format!("{name}.chd"));
+            std::fs::write(env.tmp_directory.join(format!("{name}.bin")), data).unwrap();
+            std::fs::write(
+                &cue_path,
+                format!(
+                    "FILE \"{name}.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n"
+                ),
+            )
+            .unwrap();
+            chd_rs::create_cd(
+                &cue_path,
+                &chd_path,
+                8 * chd_rs::CD_FRAME_SIZE,
+                [u32::from_be_bytes(*b"cdzl"), 0, 0, 0],
+                parent.as_mut(),
+                &mut |_| {},
+            )
+            .unwrap();
+            parent = Some(chd_rs::Chd::open(&chd_path).unwrap());
+            chd_path
+        });
+    (parent_chd, clone_chd)
+}
+
+/// A DVD CHD and a delta CHD of it in the temporary directory, as
+/// `(parent, clone)`: the clone differs in one sector and reads the others
+/// from the parent, so it cannot be read without it.
+fn create_parent_and_delta_dvd(env: &crate::test_support::TestEnv) -> (PathBuf, PathBuf) {
+    let parent_data: Vec<u8> = (0..64 * 2048).map(|offset| (offset / 97) as u8).collect();
+    let mut clone_data = parent_data.clone();
+    clone_data[2048..2 * 2048].fill(0xFE);
+    let mut parent = None;
+    let [parent_chd, clone_chd] =
+        [("parent", parent_data), ("clone", clone_data)].map(|(name, data)| {
+            let iso_path = env.tmp_directory.join(format!("{name}.iso"));
+            let chd_path = env.tmp_directory.join(format!("{name}.chd"));
+            std::fs::write(&iso_path, data).unwrap();
+            chd_rs::create_dvd(
+                &iso_path,
+                &chd_path,
+                2 * 2048,
+                [u32::from_be_bytes(*b"zlib"), 0, 0, 0],
+                parent.as_mut(),
+                &mut |_| {},
+            )
+            .unwrap();
+            parent = Some(chd_rs::Chd::open(&chd_path).unwrap());
+            chd_path
+        });
+    (parent_chd, clone_chd)
+}
+
+/// Imports a MAME parent's CHD and its clone's delta CHD, each into its own
+/// game's folder, then the clone's folder again with `-f`, narrowed to a
+/// system that does not list the delta, and once more with `-t`: asserts that
+/// the delta, whose image cannot be read away from its parent's CHD, is left
+/// where it is each time, still its disk's file.
+async fn assert_imported_lone_delta_stays(
+    env: &mut crate::test_support::TestEnv,
+    parent_chd: &Path,
+    clone_chd: &Path,
+) {
+    let parent_sha1 = crate::test_support::chd_sha1(parent_chd).await;
+    let clone_sha1 = crate::test_support::chd_sha1(clone_chd).await;
+    env.import_mame_disk_dat(
+        "Test System (MAME CHD)",
+        &[
+            ("parent", None, &[("parentdisk", &parent_sha1)]),
+            ("clone", Some("parent"), &[("clonedisk", &clone_sha1)]),
+        ],
+    )
+    .await;
+    env.import_roms(&[parent_chd, clone_chd]).await;
+    let system = env.system().await;
+    let clone_directory = env.system_directory(&system).await.join("clone");
+    assert!(clone_directory.join("clonedisk.chd").is_file());
+    env.import_game_disk_dat(
+        "Other System (Software List)",
+        &[(
+            "xgame",
+            None,
+            &[("xdisk", "0000000000000000000000000000000000000001")],
+        )],
+    )
+    .await;
+    let files = crate::test_support::snapshot(&env.rom_directory);
+    let romfiles = env.romfiles().await;
+    assert_eq!(romfiles.len(), 2);
+
+    for flags in [&["-f"][..], &["-f", "-t"]] {
+        let (progress_bar, term) = crate::test_support::RecordingTerm::progress_bar();
+        env.progress_bar = progress_bar;
+        let mut args = vec!["import-roms", "-s", "Other System (Software List)"];
+        args.extend(flags);
+        args.push(clone_directory.to_str().unwrap());
+        env.run(&args).await.unwrap();
+
+        assert_eq!(
+            crate::test_support::snapshot(&env.rom_directory),
+            files,
+            "{flags:?}"
+        );
+        let romfiles_after = env.romfiles().await;
+        assert_eq!(romfiles_after.len(), 2, "{flags:?}");
+        for (before, after) in romfiles.iter().zip(&romfiles_after) {
+            assert_eq!((after.id, &after.path), (before.id, &before.path));
+        }
+        assert_eq!(env.roms_with_romfiles(&system).await.len(), 2, "{flags:?}");
+        let output = term.contents();
+        assert!(
+            output.contains("Already imported")
+                && !output.contains("No match")
+                && !output.contains("Extracting"),
+            "unexpected output with {flags:?}:\n{output}"
+        );
+    }
+}
+
+/// A software list's DAT, a system that is not arcade, whose `games` list
+/// their disks as `(disk, fixture)`, the fixture 0 for the ISO CHD and 1 for
+/// the single track CHD, imported, and both CHDs copied to the temporary
+/// directory: the system, its directory and the copies.
+async fn non_arcade_disk_chds(
+    env: &mut crate::test_support::TestEnv,
+    games: &[(&str, &[(&str, usize)])],
+) -> (System, PathBuf, Vec<PathBuf>) {
+    let fixtures = [
+        "Test Game (USA, Europe) (ISO).chd",
+        "Test Game (USA, Europe) (Single Track).chd",
+    ];
+    let mut sha1s = Vec::new();
+    for fixture in fixtures {
+        sha1s.push(crate::test_support::chd_sha1(&env.fixture_source(fixture)).await);
+    }
+    let disks: Vec<Vec<(&str, &str)>> = games
+        .iter()
+        .map(|(_, disks)| {
+            disks
+                .iter()
+                .map(|(disk, fixture)| (*disk, sha1s[*fixture].as_str()))
+                .collect()
+        })
+        .collect();
+    let games: Vec<crate::test_support::MameMachine> = games
+        .iter()
+        .zip(&disks)
+        .map(|((game, _), disks)| (*game, None, disks.as_slice()))
+        .collect();
+    env.import_game_disk_dat("Test System (Software List)", &games)
+        .await;
+    let system = env.system().await;
+    let system_directory = env.system_directory(&system).await;
+    let mut paths = Vec::new();
+    for fixture in fixtures {
+        paths.push(env.fixture(fixture).await);
+    }
+    (system, system_directory, paths)
+}
+
+/// Imports the folder of a MAME system whose `games`, in the DAT's order, list
+/// one disk, its CHD at its place in the folder of `file_game` and a symlink to
+/// it in each other's, and asserts that all of them stay as they were and that
+/// each disk imported leads to the CHD. The folders are created in the order of
+/// their names, not the DAT's: a filesystem that lists them as they were created
+/// then reads them in one order in every layout of the same games.
+#[cfg(unix)]
+async fn assert_linked_disk_chd_stays(games: &[&str], file_game: &str) {
+    let mut env = crate::test_support::TestEnv::new().await;
+    let source = env.fixture_source("Test Game (USA, Europe) (ISO).chd");
+    let sha1 = crate::test_support::chd_sha1(&source).await;
+    let disks = [("dvddisk", sha1.as_str())];
+    let machines: Vec<crate::test_support::MameMachine> = games
+        .iter()
+        .map(|game| (*game, None, disks.as_slice()))
+        .collect();
+    env.import_mame_disk_dat("Test System (MAME DVD CHD)", &machines)
+        .await;
+    let system = env.system().await;
+    let system_directory = env.system_directory(&system).await;
+    let chd_path = system_directory.join(file_game).join("dvddisk.chd");
+    let link_target = PathBuf::from(format!("../{file_game}/dvddisk.chd"));
+    let mut folders = games.to_vec();
+    folders.sort_unstable();
+    for folder in &folders {
+        std::fs::create_dir_all(system_directory.join(folder)).unwrap();
+    }
+    std::fs::copy(&source, &chd_path).unwrap();
+    let link_paths: Vec<PathBuf> = folders
+        .iter()
+        .filter(|folder| **folder != file_game)
+        .map(|folder| system_directory.join(folder).join("dvddisk.chd"))
+        .collect();
+    for link_path in &link_paths {
+        std::os::unix::fs::symlink(&link_target, link_path).unwrap();
+    }
+
+    env.run(&[
+        "import-roms",
+        "-u",
+        "first",
+        system_directory.to_str().unwrap(),
+    ])
+    .await
+    .unwrap();
+
+    let layout = format!("DAT order {games:?}, file in \"{file_game}\"");
+    let contents = std::fs::read(&source).unwrap();
+    assert!(
+        chd_path.is_file() && !chd_path.is_symlink(),
+        "the file is not at its place: {layout}"
+    );
+    assert_eq!(std::fs::read(&chd_path).unwrap(), contents);
+    for link_path in &link_paths {
+        assert_eq!(
+            std::fs::read_link(link_path).ok().as_ref(),
+            Some(&link_target),
+            "\"{}\" is not the symlink it was: {layout}",
+            link_path.display()
+        );
+    }
+    let romfiles = env.romfiles().await;
+    assert!(!romfiles.is_empty(), "nothing imported: {layout}");
+    for romfile in &romfiles {
+        assert_eq!(
+            std::fs::read(env.romfile_path(romfile)).ok().as_ref(),
+            Some(&contents),
+            "\"{}\" does not lead to the file: {layout}",
+            romfile.path
+        );
+    }
+}
+
+/// `fixture`, the CHD of a Redump game that a software list's DAT also lists as
+/// the disk `disk` of its game `xgame`, imported into the software list: the
+/// environment, the software list and the Redump system.
+async fn import_redump_chd_as_disk(
+    fixture: &str,
+    disk: &str,
+) -> (crate::test_support::TestEnv, System, System) {
+    let mut env = crate::test_support::TestEnv::with_dat("Test System (20200721).dat").await;
+    let sha1 = crate::test_support::chd_sha1(&env.fixture_source(fixture)).await;
+    env.import_game_disk_dat(
+        "Test System (Software List)",
+        &[("xgame", None, &[(disk, &sha1)])],
+    )
+    .await;
+    let (mut softlists, mut redumps): (Vec<System>, Vec<System>) =
+        find_systems(&mut env.connection)
+            .await
+            .into_iter()
+            .partition(|system| system.name == "Test System (Software List)");
+    let (softlist, redump) = (softlists.remove(0), redumps.remove(0));
+    assert!(softlists.is_empty() && redumps.is_empty());
+    let copy = env.fixture(fixture).await;
+    env.run(&["import-roms", "-s", &softlist.name, copy.to_str().unwrap()])
+        .await
+        .unwrap();
+    assert_eq!(env.romfiles_of(&softlist).await.len(), 1);
+    (env, softlist, redump)
+}
 
 /// The CIA with its original TMD, and its sole content as a loose file.
 /// Clear content zero in the presence bitmap after extracting its bytes.

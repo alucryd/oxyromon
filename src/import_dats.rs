@@ -1,6 +1,6 @@
 use super::common::*;
 use super::database::*;
-use super::import_roms::{UnattendedMode, import_rom};
+use super::import_roms::{UnattendedMode, import_orphan_rom, import_rom};
 use super::mimetype::*;
 use super::model::*;
 use super::progress::*;
@@ -1309,19 +1309,9 @@ pub async fn reimport_orphan_romfiles(
             if let Some(directory) = romfile.path.parent() {
                 left_directories.insert(directory.to_path_buf());
             }
-            let (_, game_ids) = import_rom(
-                connection,
-                progress_bar,
-                &Some(&system),
-                &header,
-                &romfile.path,
-                false,
-                false,
-                false,
-                UnattendedMode::Skip,
-                false,
-            )
-            .await?;
+            let (_, game_ids) =
+                import_orphan_rom(connection, progress_bar, &system, &header, &romfile.path)
+                    .await?;
             if game_ids.is_empty() {
                 let is_cue = romfile
                     .path

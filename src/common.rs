@@ -559,7 +559,19 @@ impl CommonFile for CommonRomfile {
         let is_title_cia = extension == Some(CIA_EXTENSION)
             && !super::wux::has_extension(Path::new(&rom.name), CIA_EXTENSION);
         let is_container = is_archive || extension == Some(ORE_EXTENSION) || is_title_cia;
+        // a game of several MAME disks keeps each CHD in its folder under the disk's name, as
+        // arcade does, so that one disk does not take another's place
+        let disk_per_rom = !system.arcade
+            && rom.disk
+            && extension == Some(CHD_EXTENSION)
+            && find_roms_by_game_id_no_parents(connection, game.id)
+                .await
+                .iter()
+                .filter(|rom| rom.disk)
+                .count()
+                > 1;
         if (system.arcade && !is_archive)
+            || disk_per_rom
             || (game.jbfolder && rom.parent_id.is_some() && !is_container)
             || (!is_container && is_nus_title(connection, game).await)
         {
@@ -615,7 +627,7 @@ impl CommonFile for CommonRomfile {
                     .into_owned()
             }
             Some(ext) if is_title_cia || NON_ORIGINAL_EXTENSIONS.contains(&ext) => {
-                if system.arcade && !ARCHIVE_EXTENSIONS.contains(&ext) {
+                if (system.arcade && !ARCHIVE_EXTENSIONS.contains(&ext)) || disk_per_rom {
                     format!("{}.{}", rom.name, ext)
                 } else {
                     format!("{}.{}", game.name, ext)

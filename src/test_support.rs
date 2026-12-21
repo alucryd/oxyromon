@@ -1,3 +1,4 @@
+use super::chd::AsChd;
 use super::check_roms;
 use super::common::{CommonRomfile, FromPath};
 use super::compact_roms;
@@ -163,6 +164,16 @@ pub fn snapshot(directory: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
     entries
 }
 
+/// The CHD SHA-1 a CHD's header records, which a MAME `<disk>` lists.
+pub async fn chd_sha1(path: &Path) -> String {
+    CommonRomfile::from_path(&path)
+        .unwrap()
+        .as_chd()
+        .await
+        .unwrap()
+        .chd_sha1
+}
+
 fn copy_tree_owned(from: PathBuf, to: PathBuf) -> Pin<Box<dyn Future<Output = ()> + Send>> {
     Box::pin(async move {
         if tokio::fs::symlink_metadata(&from).await.unwrap().is_dir() {
@@ -195,6 +206,11 @@ pub struct LegacyRows {
     /// the global directory.
     pub unmoved: Romfile,
 }
+
+/// A `<machine>` of [`TestEnv::import_mame_disk_dat`], or a `<game>` of
+/// [`TestEnv::import_game_disk_dat`]: its name, the parent it is a clone of,
+/// and its `<disk>`s as `(name, CHD SHA-1)`.
+pub type MameMachine<'a> = (&'a str, Option<&'a str>, &'a [(&'a str, &'a str)]);
 
 /// A test's whole world: its own database, its own ROM and temporary
 /// directories under one scratch root outside the fixtures, its hidden
@@ -268,6 +284,88 @@ impl TestEnv {
                 .await
                 .unwrap();
         }
+    }
+
+    /// Writes a MAME DAT for the system `name` into the temporary directory
+    /// and imports it: for disks whose CHD SHA-1 is only known once the test
+    /// has read or built the CHD.
+    pub async fn import_mame_disk_dat(&mut self, name: &str, machines: &[MameMachine<'_>]) {
+        self.import_disk_dat(name, "machine", "20250101", machines)
+            .await;
+    }
+
+    /// [`TestEnv::import_mame_disk_dat`] as a later version of the DAT, which
+    /// updates the system `name`.
+    pub async fn update_mame_disk_dat(&mut self, name: &str, machines: &[MameMachine<'_>]) {
+        self.import_disk_dat(name, "machine", "20250102", machines)
+            .await;
+    }
+
+    /// [`TestEnv::import_mame_disk_dat`] listing `<game>`s instead, as a
+    /// software list's DAT does: a system that is not arcade.
+    pub async fn import_game_disk_dat(&mut self, name: &str, games: &[MameMachine<'_>]) {
+        self.import_disk_dat(name, "game", "20250101", games).await;
+    }
+
+    async fn import_disk_dat(
+        &mut self,
+        name: &str,
+        element: &str,
+        version: &str,
+        entries: &[MameMachine<'_>],
+    ) {
+        let mut xml = format!(
+            r#"<?xml version="1.0"?>
+<!DOCTYPE datafile PUBLIC "-//Logiqx//DTD ROM Management Datafile//EN" "http://www.logiqx.com/Dats/datafile.dtd">
+<datafile>
+	<header>
+		<name>{name}</name>
+		<description>{name}</description>
+		<version>{version}</version>
+		<date>{version}</date>
+		<author>Test</author>
+		<url>www.example.org</url>
+	</header>
+"#
+        );
+        for (entry, cloneof, disks) in entries {
+            let cloneof = cloneof
+                .map(|parent| format!(" cloneof=\"{parent}\""))
+                .unwrap_or_default();
+            xml.push_str(&format!(
+                "\t<{element} name=\"{entry}\"{cloneof}>\n\t\t<description>{entry}</description>\n"
+            ));
+            for (disk, sha1) in *disks {
+                xml.push_str(&format!(
+                    "\t\t<disk name=\"{disk}\" sha1=\"{sha1}\" status=\"verified\" />\n"
+                ));
+            }
+            xml.push_str(&format!("\t</{element}>\n"));
+        }
+        xml.push_str("</datafile>\n");
+        let path = self.tmp_directory.join(format!("{name}.dat"));
+        tokio::fs::write(&path, xml).await.unwrap();
+        self.run(&["import-dats", path.to_str().unwrap()])
+            .await
+            .unwrap();
+    }
+
+    /// Imports a fixture dat with each of `replacements` made in its text: a
+    /// later version of it renaming a game, or another system's listing the
+    /// same games.
+    #[cfg(unix)]
+    pub async fn import_dat_replacing(&mut self, dat: &str, replacements: &[(&str, &str)]) {
+        let mut xml = tokio::fs::read_to_string(fixtures().join(dat))
+            .await
+            .unwrap();
+        for (from, to) in replacements {
+            xml = xml.replace(from, to);
+        }
+        let path = self.tmp_directory.join(dat);
+        tokio::fs::write(&path, xml).await.unwrap();
+        self.run(&["import-dats", path.to_str().unwrap()])
+            .await
+            .unwrap();
     }
 
     /// The path of a fixture in `tests/`, read in place: for the rare
