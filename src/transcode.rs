@@ -2,17 +2,20 @@ use super::archive::AsArchive;
 use super::chd::{AsChd, ChdRomfile, ChdType};
 use super::common::*;
 use super::database::{find_romfile_by_id, find_roms_with_romfile_by_size_and_sha1_and_system_id};
-use super::mimetype::CHD_EXTENSION;
+use super::gdi::{AsGdi, GdiRomfile, is_gdi_name, parse_gdi_track_names, partition_gdi_roms};
+use super::mimetype::{ARCHIVE_EXTENSIONS, CHD_EXTENSION, CUE_EXTENSION};
 use super::model::{Rom, Romfile};
 use super::nsz::{AsNsz, NspRomfile, ToNsp};
+use super::progress::{print_warning, stop_action};
 use super::rvz::AsRvz;
 use super::xso::AsXso;
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 use indexmap::map::IndexMap;
 use indicatif::ProgressBar;
 use sqlx::SqliteConnection;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// A romfile decoded to a neutral format, along with the original file it came from.
@@ -397,4 +400,279 @@ pub async fn assemble_cue_bin(
         );
     }
     cue_romfile.as_cue_bin(bin_romfiles)
+}
+
+/// The value of `result`, or none once its error is shown as a warning: a game
+/// that cannot be read is skipped rather than stopping the run.
+pub fn or_skip_game<T>(progress_bar: &ProgressBar, result: Result<T>) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(error) => {
+            // the action that failed did not stop its own spinner
+            stop_action(progress_bar);
+            print_warning(progress_bar, &format!("{error:#}, skipping"));
+            None
+        }
+    }
+}
+
+/// [`or_skip_game`] for a GDI game, where the error of any other game stands.
+pub fn or_skip_gdi_game<T>(
+    progress_bar: &ProgressBar,
+    is_gdi: bool,
+    result: Result<T>,
+) -> Result<Option<T>> {
+    match is_gdi {
+        true => Ok(or_skip_game(progress_bar, result)),
+        false => result.map(Some),
+    }
+}
+
+/// Whether some of a game's `romfiles` are in the trash and others are not, as
+/// check-roms leaves a game with a bad file. What a conversion writes beside
+/// the trashed one would be purged with it, the good files it was made of gone.
+pub fn is_partly_in_trash<'a>(romfiles: impl IntoIterator<Item = &'a Romfile>) -> bool {
+    let (trashed, kept): (Vec<&Romfile>, Vec<&Romfile>) =
+        romfiles.into_iter().partition(|romfile| {
+            Path::new(&romfile.path)
+                .components()
+                .any(|component| component.as_os_str() == "Trash")
+        });
+    !trashed.is_empty() && !kept.is_empty()
+}
+
+/// Fails when `romfile` is no longer on disk.
+fn ensure_on_disk(romfile: &CommonRomfile) -> Result<()> {
+    if !romfile.path.is_file() {
+        bail!("\"{}\" not found", romfile.path.display());
+    }
+    Ok(())
+}
+
+/// The loose files of `extra_roms`, a GDI game's companions such as `IP.BIN`,
+/// all of them on disk.
+pub async fn companion_romfiles(
+    connection: &mut SqliteConnection,
+    romfiles_by_id: &HashMap<i64, Romfile>,
+    extra_roms: &[&Rom],
+) -> Result<Vec<CommonRomfile>> {
+    let mut extra_romfiles = Vec::with_capacity(extra_roms.len());
+    for extra_rom in extra_roms {
+        let extra_romfile_id = extra_rom
+            .romfile_id
+            .with_context(|| format!("Companion ROM \"{}\" has no romfile", extra_rom.name))?;
+        let extra_romfile = romfiles_by_id
+            .get(&extra_romfile_id)
+            .with_context(|| format!("Missing romfile {extra_romfile_id}"))?
+            .as_common(connection)
+            .await?;
+        // taken for the companion, the game's own archive would be packed into itself
+        let extension = extra_romfile.path.extension().and_then(OsStr::to_str);
+        if extension.is_some_and(|extension| ARCHIVE_EXTENSIONS.contains(&extension)) {
+            bail!(
+                "Companion ROM \"{}\" is in an archive, \"{}\"",
+                extra_rom.name,
+                extra_romfile.path.display()
+            );
+        }
+        ensure_on_disk(&extra_romfile)?;
+        extra_romfiles.push(extra_romfile);
+    }
+    Ok(extra_romfiles)
+}
+
+/// A GDI set extracted from an archive alongside its partitioned ROM metadata.
+pub struct ExtractedGdi<'a> {
+    pub decoded: Decoded<GdiRomfile>,
+    pub gdi_rom: &'a Rom,
+    pub track_roms: Vec<&'a Rom>,
+    pub extra_roms: Vec<&'a Rom>,
+}
+
+/// Extracts a GDI sheet and its referenced tracks from an archive into `tmp_directory`.
+pub async fn archive_to_gdi<'a>(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    roms: &'a [Rom],
+    romfile: &Romfile,
+    tmp_directory: &TempDir,
+) -> Result<ExtractedGdi<'a>> {
+    let mut gdi_roms = roms.iter().filter(|rom| is_gdi_name(&rom.name));
+    let gdi_rom = gdi_roms.next().context("No GDI ROM found in game")?;
+    if gdi_roms.next().is_some() {
+        bail!("Multiple GDI ROMs found in game");
+    }
+
+    let source = romfile.as_common(connection).await?;
+    let gdi_romfile = source
+        .clone()
+        .as_archive(progress_bar, Some(gdi_rom))
+        .await?
+        .pop()
+        .with_context(|| format!("GDI ROM \"{}\" not found in archive", gdi_rom.name))?
+        .to_common(progress_bar, &tmp_directory.path())
+        .await?;
+
+    let track_names = parse_gdi_track_names(&gdi_romfile.path)?;
+    let rom_refs: Vec<&Rom> = roms.iter().collect();
+    let partition = partition_gdi_roms(&rom_refs, &track_names)?;
+
+    let mut track_romfiles = Vec::with_capacity(partition.track_roms.len());
+    for track_rom in &partition.track_roms {
+        let track_romfile = source
+            .clone()
+            .as_archive(progress_bar, Some(track_rom))
+            .await?
+            .pop()
+            .with_context(|| format!("GDI track \"{}\" not found in archive", track_rom.name))?
+            .to_common(progress_bar, &tmp_directory.path())
+            .await?;
+        track_romfiles.push(track_romfile);
+    }
+
+    Ok(ExtractedGdi {
+        decoded: Decoded {
+            source,
+            inner: gdi_romfile.as_gdi(track_romfiles)?,
+        },
+        gdi_rom: partition.gdi_rom,
+        track_roms: partition.track_roms,
+        extra_roms: partition.extra_roms,
+    })
+}
+
+/// A loose GDI set assembled from disk alongside its partitioned ROM metadata.
+pub struct AssembledGdi<'a> {
+    pub gdi: GdiRomfile,
+    pub gdi_rom: &'a Rom,
+    pub track_roms: Vec<&'a Rom>,
+}
+
+/// Assembles a GDI set from loose `.gdi` and referenced track romfiles.
+pub async fn assemble_gdi<'a>(
+    connection: &mut SqliteConnection,
+    romfiles_by_id: &HashMap<i64, Romfile>,
+    roms: &'a [Rom],
+) -> Result<AssembledGdi<'a>> {
+    let mut gdi_roms = roms.iter().filter(|rom| is_gdi_name(&rom.name));
+    let gdi_rom = gdi_roms.next().context("No GDI ROM found in game")?;
+    if gdi_roms.next().is_some() {
+        bail!("Multiple GDI ROMs found in game");
+    }
+
+    let gdi_romfile_id = gdi_rom
+        .romfile_id
+        .with_context(|| format!("GDI ROM \"{}\" has no romfile", gdi_rom.name))?;
+    let gdi_romfile = romfiles_by_id
+        .get(&gdi_romfile_id)
+        .with_context(|| {
+            format!(
+                "Missing romfile {gdi_romfile_id} for GDI ROM \"{}\"",
+                gdi_rom.name
+            )
+        })?
+        .as_common(connection)
+        .await?;
+
+    let track_names = parse_gdi_track_names(&gdi_romfile.path)?;
+    let rom_refs: Vec<&Rom> = roms.iter().collect();
+    let partition = partition_gdi_roms(&rom_refs, &track_names)?;
+
+    let mut track_romfiles = Vec::with_capacity(partition.track_roms.len());
+    for track_rom in &partition.track_roms {
+        let track_romfile_id = track_rom
+            .romfile_id
+            .with_context(|| format!("GDI track \"{}\" has no romfile", track_rom.name))?;
+        let track_romfile = romfiles_by_id
+            .get(&track_romfile_id)
+            .with_context(|| {
+                format!(
+                    "Missing romfile {track_romfile_id} for GDI track \"{}\"",
+                    track_rom.name
+                )
+            })?
+            .as_common(connection)
+            .await?;
+        ensure_on_disk(&track_romfile)?;
+        track_romfiles.push(track_romfile);
+    }
+
+    Ok(AssembledGdi {
+        gdi: gdi_romfile.as_gdi(track_romfiles)?,
+        gdi_rom: partition.gdi_rom,
+        track_roms: partition.track_roms,
+    })
+}
+
+/// A CHD game's ROMs split by romfile membership and sheet role.
+pub struct ChdGameRoms<'a> {
+    pub chd_romfile: &'a Romfile,
+    pub cue_rom: Option<&'a Rom>,
+    pub gdi_rom: Option<&'a Rom>,
+    pub chd_roms: Vec<&'a Rom>,
+    pub extra_roms: Vec<&'a Rom>,
+}
+
+/// Partitions a CHD-backed game's ROMs into the CHD romfile, optional sheet,
+/// ROMs stored inside the CHD, and any loose companion ROMs.
+pub fn partition_chd_game_roms<'a>(
+    roms: &'a [Rom],
+    romfiles_by_id: &'a HashMap<i64, Romfile>,
+) -> Result<ChdGameRoms<'a>> {
+    let mut chd_romfile: Option<&'a Romfile> = None;
+    for rom in roms {
+        let romfile_id = rom
+            .romfile_id
+            .with_context(|| format!("ROM \"{}\" has no romfile", rom.name))?;
+        let romfile = romfiles_by_id
+            .get(&romfile_id)
+            .with_context(|| format!("Missing romfile {romfile_id} for ROM \"{}\"", rom.name))?;
+        let is_chd = Path::new(&romfile.path)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(CHD_EXTENSION));
+        if is_chd {
+            match chd_romfile {
+                Some(existing) if existing.id != romfile.id => bail!("Multiple CHDs found"),
+                None => chd_romfile = Some(romfile),
+                _ => {}
+            }
+        }
+    }
+    let chd_romfile = chd_romfile.context("No CHD romfile found")?;
+
+    let mut cue_rom: Option<&'a Rom> = None;
+    let mut gdi_rom: Option<&'a Rom> = None;
+    let mut chd_roms = Vec::new();
+    let mut extra_roms = Vec::new();
+
+    for rom in roms {
+        if rom.romfile_id == Some(chd_romfile.id) {
+            chd_roms.push(rom);
+        } else if is_gdi_name(&rom.name) {
+            if gdi_rom.is_some() {
+                bail!("Multiple GDI ROMs found in game");
+            }
+            gdi_rom = Some(rom);
+        } else if Path::new(&rom.name)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(CUE_EXTENSION))
+        {
+            if cue_rom.is_some() {
+                bail!("Multiple CUE ROMs found in game");
+            }
+            cue_rom = Some(rom);
+        } else {
+            extra_roms.push(rom);
+        }
+    }
+
+    Ok(ChdGameRoms {
+        chd_romfile,
+        cue_rom,
+        gdi_rom,
+        chd_roms,
+        extra_roms,
+    })
 }

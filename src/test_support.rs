@@ -842,6 +842,178 @@ impl TestEnv {
         SyntheticGdiSet { dat_path, games }
     }
 
+    /// An environment with a loose GDI game of ISO data tracks,
+    /// `Dreamcast Game (USA)`, its sheet named `gdi_name`, and a disc,
+    /// `z disc.iso`, that its system's ROMs, taken by name, put after it.
+    pub async fn with_loose_gdi_game_and_disc(gdi_name: &str) -> Self {
+        let (mut env, folder) = Self::with_disc_and_staged_gdi_game(gdi_name).await;
+        env.import_roms(&[&folder]).await;
+        env
+    }
+
+    /// The environment of [`TestEnv::with_loose_gdi_game_and_disc`], the
+    /// game's `track01.iso` in a CHD of its own.
+    pub async fn with_gdi_game_partly_in_chd_and_disc() -> Self {
+        use super::chd::ToChd;
+        use super::common::AsIso;
+
+        let (mut env, folder) = Self::with_disc_and_staged_gdi_game("disc.gdi").await;
+        let track_path = folder.join("track01.iso");
+        let chd = CommonRomfile::from_path(&track_path)
+            .unwrap()
+            .as_iso()
+            .unwrap()
+            .to_chd(&env.progress_bar, &env.tmp_directory, &[], &None, None)
+            .await
+            .unwrap();
+        std::fs::remove_file(&track_path).unwrap();
+        env.import_roms(&[&folder, &chd.romfile.path]).await;
+        env
+    }
+
+    /// The environment of [`TestEnv::with_loose_gdi_game_and_disc`] before
+    /// its GDI game is imported, and the folder to import it from.
+    async fn with_disc_and_staged_gdi_game(gdi_name: &str) -> (Self, PathBuf) {
+        let mut env = Self::new().await;
+        let set = env.create_synthetic_gdi_set(
+            "Test System",
+            &[SyntheticGdiSpec {
+                game_name: "Dreamcast Game (USA)",
+                gdi_name,
+                data_ext: "iso",
+                data_sector_size: 2048,
+                seed: 82,
+                ..Default::default()
+            }],
+        );
+        let disc_path = env.tmp_directory.join("z disc.iso");
+        let disc = std::fs::read(fixtures().join("Test Game (USA).iso")).unwrap();
+        std::fs::write(&disc_path, &disc).unwrap();
+        let dat = std::fs::read_to_string(&set.dat_path).unwrap().replace(
+            "</datafile>",
+            &format!(
+                "<game name=\"Test Game (USA)\"><description>Test Game (USA)</description>{}</game></datafile>",
+                rom_entry("z disc.iso", &disc)
+            ),
+        );
+        std::fs::write(&set.dat_path, dat).unwrap();
+        env.run(&["import-dats", set.dat_path.to_str().unwrap()])
+            .await
+            .unwrap();
+        env.import_roms(&[&disc_path]).await;
+        (env, set.games[0].folder.clone())
+    }
+
+    /// An environment with two GDI games, `Bad Game (USA)`, of which only the
+    /// `IP.BIN` is imported, in an archive of `format`, the `PREFER_FORMAT`,
+    /// and `Good Game (USA)`, in a CHD. Returns the folder to import the first
+    /// one's sheet and CHD from too.
+    pub async fn with_gdi_companion_in_archive(format: &str) -> (Self, PathBuf) {
+        use super::gdi::AsGdi;
+
+        let mut env = Self::new().await;
+        // other names than the second game's, for their sheets to differ
+        let track_names = ["bad01.bin", "bad02.raw", "bad03.bin"];
+        let set = env.create_synthetic_gdi_set(
+            "Sega - Dreamcast",
+            &[
+                SyntheticGdiSpec {
+                    game_name: "Bad Game (USA)",
+                    track_names: Some(track_names),
+                    companion_name: Some("IP.BIN"),
+                    seed: 73,
+                    ..Default::default()
+                },
+                SyntheticGdiSpec {
+                    game_name: "Good Game (USA)",
+                    companion_name: Some("IP.BIN"),
+                    seed: 74,
+                    ..Default::default()
+                },
+            ],
+        );
+        env.run(&["import-dats", set.dat_path.to_str().unwrap()])
+            .await
+            .unwrap();
+        env.import_roms(&[&set.games[1].zip_path]).await;
+        env.run(&["convert-roms", "-f", "CHD", "-a"]).await.unwrap();
+
+        let folder = set.games[0].folder.clone();
+        let track_paths = track_names.map(|name| folder.join(name));
+        let track_romfiles = track_paths
+            .iter()
+            .map(|path| CommonRomfile::from_path(path).unwrap())
+            .collect();
+        CommonRomfile::from_path(&folder.join("disc.gdi"))
+            .unwrap()
+            .as_gdi(track_romfiles)
+            .unwrap()
+            .to_chd_named(
+                &env.progress_bar,
+                &folder,
+                "Bad Game (USA)",
+                &[],
+                &None,
+                None,
+            )
+            .await
+            .unwrap();
+        for path in &track_paths {
+            std::fs::remove_file(path).unwrap();
+        }
+        env.run(&["config", "--set", "PREFER_FORMAT", format])
+            .await
+            .unwrap();
+        env.import_roms(&[&folder.join("IP.BIN")]).await;
+        (env, folder)
+    }
+
+    /// Imports a game of two ISOs, the disc fixtures, `Two Images (A).iso`
+    /// loose and `Two Images (B).iso` in a CHD; returns its system.
+    pub async fn import_iso_and_chd_game(&mut self) -> System {
+        use super::chd::ToChd;
+        use super::common::AsIso;
+
+        let staging = self.tmp_directory.join("staging");
+        std::fs::create_dir_all(&staging).unwrap();
+        let mut images = Vec::new();
+        let mut paths = Vec::new();
+        for (name, fixture) in [
+            ("Two Images (A).iso", "Test Game (USA, Europe) (Disc 1).iso"),
+            ("Two Images (B).iso", "Test Game (USA, Europe) (Disc 2).iso"),
+        ] {
+            let data = std::fs::read(fixtures().join(fixture)).unwrap();
+            let path = staging.join(name);
+            std::fs::write(&path, &data).unwrap();
+            images.push((name, data));
+            paths.push(path);
+        }
+        let roms: Vec<(&str, &[u8])> = images
+            .iter()
+            .map(|(name, data)| (*name, data.as_slice()))
+            .collect();
+        let dat_path = staging.join("Test System.dat");
+        std::fs::write(
+            &dat_path,
+            logiqx_dat("Test System", &[("Two Images", roms.as_slice())]),
+        )
+        .unwrap();
+        self.run(&["import-dats", dat_path.to_str().unwrap()])
+            .await
+            .unwrap();
+
+        let chd = CommonRomfile::from_path(&paths[1])
+            .unwrap()
+            .as_iso()
+            .unwrap()
+            .to_chd(&self.progress_bar, &self.tmp_directory, &[], &None, None)
+            .await
+            .unwrap();
+        std::fs::remove_file(&paths[1]).unwrap();
+        self.import_roms(&[&paths[0], &chd.romfile.path]).await;
+        self.system().await
+    }
+
     /// Runs a subcommand's `main` on these args, its first word naming
     /// the dispatch: the real CLI path, prompts included, so a test's
     /// `when` goes through the same doors as a user's command.
@@ -871,6 +1043,21 @@ impl TestEnv {
             other => unimplemented!("TestEnv::run does not dispatch \"{other}\" yet"),
         }
     }
+}
+
+/// A CHD's `bytes` with a hunk that no longer decompresses.
+pub fn damage_hunk(mut bytes: Vec<u8>) -> Vec<u8> {
+    let middle = bytes.len() / 2;
+    for byte in &mut bytes[middle..middle + 16] {
+        *byte ^= 0xFF;
+    }
+    bytes
+}
+
+/// A CHD's `bytes` cut to its header, as an interrupted copy leaves it.
+pub fn damage_header(mut bytes: Vec<u8>) -> Vec<u8> {
+    bytes.truncate(64);
+    bytes
 }
 
 /// Computes `(size, crc32_hex, md5_hex, sha1_hex)` for `data`.

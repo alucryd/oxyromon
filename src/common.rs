@@ -1299,7 +1299,10 @@ impl Playlist for Game {
 }
 
 /// The system's `GAME_SUBFOLDERS`, the global one where it sets none.
-async fn get_game_subfolders(connection: &mut SqliteConnection, system: &System) -> GameSubfolders {
+pub(crate) async fn get_game_subfolders(
+    connection: &mut SqliteConnection,
+    system: &System,
+) -> GameSubfolders {
     GameSubfolders::from_str(
         &get_string(connection, "GAME_SUBFOLDERS", Some(system.id))
             .await

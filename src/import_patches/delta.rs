@@ -5,6 +5,7 @@ use super::*;
 use crate::{
     archive::AsArchive,
     chd::{ChdType, ToRdsk, ToRiff},
+    gdi::{is_gdi_name, order_gdi_track_roms},
     nsz::{AsNsz, ToNsp},
     ore::{AsOre, ore_to_files},
     rvz::AsRvz,
@@ -55,13 +56,35 @@ async fn source(
                 ChdType::Ld => chd.to_riff(bar, &dir).await?.romfile,
                 ChdType::Cd => {
                     let tracks = find_roms_by_romfile_id(connection, id).await;
+                    let mut tracks: Vec<&Rom> = tracks.iter().collect();
+                    let game_roms = find_roms_by_game_id_no_parents(connection, rom.game_id).await;
+                    let files = match game_roms.iter().find(|rom| is_gdi_name(&rom.name)) {
+                        // a CUE/BIN extraction cuts a GDI set's tracks elsewhere, and only the
+                        // sheet tells their order
+                        Some(sheet) => {
+                            let sheet_id = sheet
+                                .romfile_id
+                                .context("the game's GDI sheet is missing")?;
+                            let sheet = find_romfile_by_id(connection, sheet_id)
+                                .await
+                                .as_common(connection)
+                                .await?;
+                            tracks = order_gdi_track_roms(&tracks, &sheet.path)?;
+                            chd.to_gdi(bar, &dir, Some(sheet), &tracks, true)
+                                .await?
+                                .track_romfiles
+                        }
+                        None => {
+                            chd.to_cue_bin(bar, &dir, None, &[], true)
+                                .await?
+                                .bin_romfiles
+                        }
+                    };
                     let index = tracks
                         .iter()
                         .position(|track| track.id == rom.id)
                         .context("track missing from its CHD")?;
-                    chd.to_cue_bin(bar, &dir, None, &[], true)
-                        .await?
-                        .bin_romfiles
+                    files
                         .into_iter()
                         .nth(index)
                         .context("track missing from its CHD")?
