@@ -7,6 +7,7 @@ mod patch_support;
 mod strip_header_support;
 mod test_amiga_disks_ore_to_original;
 mod test_cdn_without_ticket_to_cia;
+mod test_chd_without_cue_to_iso;
 mod test_cia_ore_to_cia;
 mod test_game_exact;
 mod test_merged_collision_to_original_and_zip;

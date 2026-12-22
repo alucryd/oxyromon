@@ -274,6 +274,13 @@ test_cases! {
         files: &["Test Game (USA, Europe) (CUE BIN).chd"],
         ..DEFAULT
     },
+    // DVDs: the CHD holds the ISO itself.
+    dvd_chd_to_iso: ExportCase {
+        roms: &["Test Game (USA, Europe) (ISO).chd"],
+        format: "ISO",
+        files: &["Test Game (USA, Europe) (ISO).iso"],
+        ..DEFAULT
+    },
     // Single track CDs: the archived and loose sets export to one ISO.
     single_track_chd_to_iso: ExportCase {
         roms: &[

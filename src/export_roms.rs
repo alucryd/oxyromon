@@ -3078,14 +3078,18 @@ async fn to_iso(
         }
         let tmp_directory = create_tmp_directory(connection).await?;
         let romfile = romfiles.first().unwrap();
-        let cue_romfile = romfiles_by_id
-            .get(&cue_roms.first().unwrap().romfile_id.unwrap())
-            .unwrap()
-            .as_common(connection)
-            .await?;
         let chd_romfile = romfile_as_chd(connection, romfile).await?;
         match chd_romfile.chd_type {
             ChdType::Cd => {
+                let Some(cue_rom) = cue_roms.first() else {
+                    print_warning(progress_bar, "No CUE file found");
+                    continue;
+                };
+                let cue_romfile = romfiles_by_id
+                    .get(&cue_rom.romfile_id.unwrap())
+                    .unwrap()
+                    .as_common(connection)
+                    .await?;
                 chd_romfile
                     .to_cue_bin(
                         progress_bar,
