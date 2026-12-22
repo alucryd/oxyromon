@@ -482,6 +482,490 @@ fn corrupt(what: &str) -> Error {
     Error::Corrupt(what.into())
 }
 
+/// The areas' indexes in disc order, and where the last ends: sorted by
+/// start, they must tile the disc.
+fn disc_order(areas: &[Area]) -> Result<(Vec<usize>, u64)> {
+    let mut by_start: Vec<usize> = (0..areas.len()).collect();
+    by_start.sort_by_key(|&i| areas[i].start);
+    let mut at = 0u64;
+    for &i in &by_start {
+        let area = &areas[i];
+        if area.start != at || area.len == 0 {
+            return Err(corrupt("areas do not tile the disc"));
+        }
+        at = area
+            .start
+            .checked_add(area.len)
+            .ok_or_else(|| corrupt("area too large"))?;
+    }
+    Ok((by_start, at))
+}
+
+/// A computed area's period, 0 for any other.
+fn area_period(area: &Area) -> Result<u64> {
+    // A repeat reads the disc a whole number of sectors before it,
+    // never itself
+    Ok(match (area.kind, area.period) {
+        (AreaKind::Repeat, Some(period))
+            if period > 0
+                && period.is_multiple_of(WIIU_SECTOR)
+                && period <= area.start
+                && area.records == 0 =>
+        {
+            period
+        }
+        (AreaKind::Repeat, _) => return Err(corrupt("a repeat of a bad period")),
+        // Hashes of whole blocks that all end before them
+        (AreaKind::Sha256Blocks, Some(period))
+            if area.len.is_multiple_of(32)
+                && period <= area.start
+                && (area.len / 32)
+                    .checked_mul(SHA256_BLOCK)
+                    .is_some_and(|hashed| hashed <= period)
+                && area.records == 0 =>
+        {
+            period
+        }
+        (AreaKind::Sha256Blocks, _) => {
+            return Err(corrupt("hashes of blocks not before them"));
+        }
+        _ => 0,
+    })
+}
+
+/// Check the hash source of a `sha256-ctr` area, which no other has, but
+/// for the areas it hashes: [`check_hash_stream`] does.
+fn check_hash_source(area: &Area, media: &Media) -> Result<()> {
+    if area.kind == AreaKind::Sha256Ctr {
+        let hash = area
+            .hash
+            .ok_or_else(|| corrupt("missing CTR hash source"))?;
+        let card = media.platform == "3ds" && media.class == MEDIA_ROM_CARTRIDGE;
+        let switch =
+            media.platform == "switch" && matches!(media.class, MEDIA_GAMECARD | MEDIA_CDN_TITLE);
+        if !(card || switch)
+            || area.records != 0
+            || area.period.is_some()
+            || area.keyreq.is_some()
+            || area.iv.as_ref().is_none_or(|iv| iv.len() != 16)
+            || area.title_key.as_ref().is_none_or(|key| key.len() != 16)
+            || !HashSource::valid_block(hash.block)
+            || hash.len == 0
+            || hash.len.div_ceil(hash.block) * 32 != area.len
+            || (switch && hash.source < area.start + area.len)
+            || (card
+                && (hash.block != SHA256_BLOCK
+                    || hash.pad
+                    || !hash.len.is_multiple_of(SHA256_BLOCK)))
+            || hash
+                .source
+                .checked_add(hash.len)
+                .is_none_or(|end| end > media.size)
+        {
+            return Err(corrupt(if card {
+                "invalid 3DS hash area"
+            } else {
+                "invalid Switch hash area"
+            }));
+        }
+    } else if area.hash.is_some() {
+        return Err(corrupt("unexpected hash source"));
+    }
+    Ok(())
+}
+
+/// A `ctr` region's cipher. It needs the IV its counter starts from and
+/// its key: the one it carries, a Switch NCA's title key, or else the one
+/// it names, a constant of the format, which the reader resolves for
+/// itself. Both, or a key on any other area, means the writer lied.
+fn area_ctr(area: &Area) -> Result<Option<Arc<pkg::Crypt>>> {
+    Ok(match (area.kind, &area.iv, &area.keyreq, &area.title_key) {
+        (AreaKind::Ctr, Some(iv), Some(_), None) | (AreaKind::Ctr, Some(iv), None, Some(_))
+            if iv.len() != 16 =>
+        {
+            return Err(corrupt(&format!(
+                "a ctr region keyed by {} bytes",
+                iv.len()
+            )));
+        }
+        (AreaKind::Ctr, Some(iv), Some(name), None) => {
+            let key = built_in_key(name)?;
+            Some(Arc::new(pkg::Crypt::new(
+                &key,
+                iv.as_slice().try_into().unwrap(),
+            )))
+        }
+        (AreaKind::Ctr | AreaKind::Sha256Ctr, Some(iv), None, Some(key)) => {
+            let key: &[u8; 16] = key
+                .as_slice()
+                .try_into()
+                .map_err(|_| corrupt("a ctr region's key not of 16 bytes"))?;
+            Some(Arc::new(pkg::Crypt::new(
+                key,
+                iv.as_slice().try_into().unwrap(),
+            )))
+        }
+        (AreaKind::Ctr, _, Some(_), Some(_)) => {
+            return Err(corrupt("a ctr region both carrying and naming its key"));
+        }
+        (AreaKind::Ctr, _, _, _) => {
+            return Err(corrupt("a ctr region without its IV and key"));
+        }
+        (AreaKind::VitaPfs, Some(iv), None, _) if iv.len() == 16 => None,
+        (AreaKind::VitaPfs, _, _, _) => {
+            return Err(corrupt("a PS Vita file without its mask of 16 bytes"));
+        }
+        (_, None, None, _) => None,
+        _ => {
+            return Err(corrupt(
+                "an IV or key request on an area that reads no cipher",
+            ));
+        }
+    })
+}
+
+/// The bytes of an area's stored stream.
+fn stored_len(area: &Area, map: Option<&SectorMap>) -> Result<u64> {
+    Ok(match area.kind {
+        AreaKind::Raw
+        | AreaKind::CdAudio
+        | AreaKind::Wiiu
+        | AreaKind::Ncch
+        | AreaKind::Ps3
+        | AreaKind::Ctr
+        | AreaKind::Xts
+        | AreaKind::VitaPfs => area.len,
+        AreaKind::Repeat | AreaKind::Sha256Blocks | AreaKind::Sha256Ctr => 0,
+        AreaKind::CdData => map.unwrap().stored_len(),
+        AreaKind::WiiPartition => {
+            if !area.len.is_multiple_of(BLOCK_TOTAL_SIZE) {
+                return Err(corrupt("a partition of partial blocks"));
+            }
+            area.len / BLOCK_TOTAL_SIZE * BLOCK_DATA_SIZE
+        }
+    })
+}
+
+/// The key of an area's own encryption.
+fn area_key(area: &Area) -> Result<Option<Key>> {
+    Ok(match (area.kind, &area.title_key) {
+        (
+            AreaKind::Raw
+            | AreaKind::CdData
+            | AreaKind::CdAudio
+            | AreaKind::Wiiu
+            | AreaKind::Ncch
+            | AreaKind::Repeat
+            | AreaKind::Ctr
+            | AreaKind::Xts
+            | AreaKind::Sha256Blocks
+            | AreaKind::Sha256Ctr,
+            _,
+        ) => None,
+        (AreaKind::WiiPartition | AreaKind::Ps3 | AreaKind::VitaPfs, Some(key)) => Some(
+            Key::try_from(key.as_slice()).map_err(|_| corrupt("a title key not of 16 bytes"))?,
+        ),
+        (AreaKind::WiiPartition | AreaKind::Ps3 | AreaKind::VitaPfs, None) => {
+            return Err(corrupt("a partition without its key"));
+        }
+    })
+}
+
+impl AreaIndex {
+    /// Check `area` on its own, against no other: its index, without its
+    /// records yet, and the bytes they must add up to.
+    fn new(area: &Area, media: &Media) -> Result<(Self, u64)> {
+        if matches!(area.kind, AreaKind::CdData | AreaKind::CdAudio)
+            && (!area.len.is_multiple_of(SECTOR as u64)
+                || area.frame.is_none_or(|frame| frame > u32::MAX as u64 / 2))
+        {
+            return Err(corrupt("a CD track of partial sectors"));
+        }
+        let map = match (area.kind, &area.sectors) {
+            (AreaKind::CdData, Some(sectors)) => Some(Arc::new(SectorMap::read(
+                sectors,
+                area.len / SECTOR as u64,
+            )?)),
+            (AreaKind::CdData, None) => return Err(corrupt("a CD data track without its map")),
+            _ => None,
+        };
+        let wiiu = match (area.kind, &area.wiiu, &area.ncch) {
+            (AreaKind::Wiiu, Some(wiiu), _) => Some(Arc::new(Layers::new(wiiu, area.len)?)),
+            (AreaKind::Wiiu, None, _) => {
+                return Err(corrupt("a Wii U region without its layers"));
+            }
+            (AreaKind::Ncch, _, Some(ncch)) => Some(Arc::new(Layers::ncch(ncch, area.len)?)),
+            (AreaKind::Ncch, _, None) => return Err(corrupt("a 3DS NCCH without its layers")),
+            _ => None,
+        };
+        let period = area_period(area)?;
+        if area.kind == AreaKind::Ps3
+            && !(area.start.is_multiple_of(PS3_SECTOR) && area.len.is_multiple_of(PS3_SECTOR))
+        {
+            return Err(corrupt("a PS3 region of partial sectors"));
+        }
+        if area.kind == AreaKind::Xts
+            && (media.platform != "switch"
+                || !matches!(media.class, MEDIA_GAMECARD | MEDIA_CDN_TITLE)
+                || area.len != crate::xts::HEADER as u64
+                || area.title_key.as_ref().is_none_or(|key| key.len() != 32)
+                || area.iv.is_some()
+                || area.keyreq.is_some())
+        {
+            return Err(corrupt("invalid Switch XTS header area"));
+        }
+        check_hash_source(area, media)?;
+        let ctr = area_ctr(area)?;
+        let stored_len = stored_len(area, map.as_deref())?;
+        let key = area_key(area)?;
+        let mut exceptions = HashMap::new();
+        for exception in &area.exceptions {
+            let hashes = HashBlock::try_from(exception.hashes.as_slice())
+                .map_err(|_| corrupt("a hash exception not of 1 KiB"))?;
+            exceptions.insert(exception.block, hashes);
+        }
+        let index = Self {
+            start: area.start,
+            len: area.len,
+            kind: area.kind,
+            frame: area.frame.unwrap_or(0) as u32,
+            map,
+            key,
+            ctr,
+            mask: match area.kind {
+                AreaKind::VitaPfs => area.iv.as_deref().map(|iv| iv.try_into().unwrap()),
+                _ => None,
+            },
+            exceptions,
+            wiiu,
+            period,
+            starts: Vec::new(),
+            records: Vec::new(),
+        };
+        Ok((index, stored_len))
+    }
+}
+
+/// The index's records, decoded in the order they come: each area's follow
+/// the last's in the order the metadata lists them, not the disc's.
+struct Records<'a> {
+    cursor: Cursor<'a>,
+    thin: bool,
+    /// The last store chunk's id, which the next one's counts from.
+    last_id: u64,
+    /// The length of each chunk stored so far.
+    stored_lens: Vec<u32>,
+}
+
+impl Records<'_> {
+    /// The next area's `count` records, which must add up to `stored_len`,
+    /// and where each starts, then where the last ends.
+    fn read(&mut self, count: u64, stored_len: u64) -> Result<(Vec<u64>, Vec<Record>)> {
+        let mut starts = Vec::with_capacity(count as usize + 1);
+        let mut records = Vec::with_capacity(count as usize);
+        let mut position = 0u64;
+        for _ in 0..count {
+            let kind = self.cursor.u8()?;
+            let len = self.cursor.uvarint()?;
+            if len == 0 || len > RECORD_MAX {
+                return Err(corrupt("a record of a bad length"));
+            }
+            let record = match kind {
+                KIND_ZERO => Record::Zero,
+                KIND_GENERATED => match self.cursor.u8()? {
+                    GEN_GC_WII_FILLER => {
+                        Record::Padding(Box::new(self.cursor.take(SEED_BYTES)?.try_into().unwrap()))
+                    }
+                    GEN_FILL => Record::Fill(self.cursor.u8()?),
+                    GEN_XBOX_FILLER => Record::XboxFiller(Box::new(
+                        self.cursor.take(STATE_BYTES)?.try_into().unwrap(),
+                    )),
+                    _ => return Err(Error::Unsupported("generator".into())),
+                },
+                KIND_STORE if self.thin => {
+                    self.last_id = self
+                        .last_id
+                        .checked_add_signed(unzigzag(self.cursor.uvarint()?))
+                        .ok_or_else(|| corrupt("a chunk id out of range"))?;
+                    Record::Store(self.last_id)
+                }
+                KIND_SOLID if !self.thin => {
+                    if len > GROUP_MAX {
+                        return Err(corrupt("a chunk larger than a group"));
+                    }
+                    self.stored_lens.push(len as u32);
+                    Record::Chunk(self.stored_lens.len() as u32 - 1)
+                }
+                KIND_DEDUP if !self.thin => {
+                    let target = self.cursor.uvarint()?;
+                    if target >= self.stored_lens.len() as u64
+                        || self.stored_lens[target as usize] as u64 != len
+                    {
+                        return Err(corrupt("a reference to a chunk not stored before it"));
+                    }
+                    Record::Chunk(target as u32)
+                }
+                _ => return Err(Error::Unsupported(format!("record kind {kind}"))),
+            };
+            starts.push(position);
+            records.push(record);
+            position += len;
+        }
+        starts.push(position);
+        if position != stored_len {
+            return Err(corrupt("an area's records do not add up to it"));
+        }
+        Ok((starts, records))
+    }
+
+    /// The groups the chunks lie in, and where each chunk does: what is
+    /// left of the index once every area's records are read.
+    fn groups(mut self, header: &Header) -> Result<(Vec<GroupAt>, Vec<ChunkAt>)> {
+        let count = self.cursor.uvarint()?;
+        let mut groups = Vec::new();
+        let mut chunks = Vec::with_capacity(self.stored_lens.len());
+        let mut position = u64::from(header.header_len);
+        let mut logical_offset = 0u64;
+        let mut next = self.stored_lens.iter();
+        for index in 0..count {
+            let group = Group {
+                codec: Codec::from_id(self.cursor.u8()?)?,
+                chunks: self.cursor.uvarint()?,
+                logical_len: self.cursor.uvarint()?,
+                stored_len: self.cursor.uvarint()?,
+            };
+            if group.logical_len > GROUP_MAX
+                || group.stored_len > 1 << 28
+                || group.stored_len < group.logical_len / 1024
+            {
+                return Err(corrupt("a group of a bad size"));
+            }
+            let mut offset = 0u64;
+            for _ in 0..group.chunks {
+                let len = *next
+                    .next()
+                    .ok_or_else(|| corrupt("groups hold more chunks than stored"))?;
+                chunks.push(ChunkAt {
+                    group: index as u32,
+                    offset: offset as u32,
+                });
+                offset += len as u64;
+            }
+            if offset != group.logical_len {
+                return Err(corrupt("a group's chunks do not add up to it"));
+            }
+            let envelope_len = envelope_len(logical_offset, group.stored_len);
+            groups.push(GroupAt {
+                offset: position,
+                envelope_len,
+                group,
+            });
+            position += envelope_len + group.stored_len;
+            logical_offset += group.logical_len;
+        }
+        if next.next().is_some() || !self.cursor.is_empty() {
+            return Err(corrupt("the index holds more than it describes"));
+        }
+        if position > header.index_offset {
+            return Err(corrupt("groups overlap the index"));
+        }
+        Ok((groups, chunks))
+    }
+}
+
+/// Check that the area at `pos` in disc order hashes the stored stream it
+/// belongs to: a 3DS table the area before it, a Switch one the next.
+fn check_hash_stream(
+    media: &Media,
+    by_start: &[usize],
+    pos: usize,
+    hash: &HashSource,
+) -> Result<()> {
+    let table = &media.areas[by_start[pos]];
+    if media.platform == "3ds" {
+        // Level 3 belongs to the last CTR piece immediately
+        // before level 2. Both use the same RomFS counter.
+        let prev = pos.checked_sub(1).map(|p| &media.areas[by_start[p]]);
+        let piece = prev
+            .filter(|a| a.kind == AreaKind::Ncch)
+            .and_then(|a| a.ncch.as_ref())
+            .filter(|n| n.outer.is_none())
+            .and_then(|n| n.pieces.last());
+        if !prev.zip(piece).is_some_and(|(a, p)| {
+            a.start + p.offset <= hash.source
+                && hash.source + hash.len <= table.start
+                && a.start + p.offset + p.len == table.start
+                && Some(&p.layer.key) == table.title_key.as_ref()
+                && p.counter_at(p.len).as_ref().map(|iv| iv.as_slice()) == table.iv.as_deref()
+        }) {
+            return Err(corrupt("3DS hash source outside its RomFS stream"));
+        }
+    } else {
+        // One following stored area, continuing the same CTR stream.
+        let next = by_start.get(pos + 1).map(|&j| &media.areas[j]);
+        let iv = |a: &Area| {
+            a.iv.as_deref()
+                .and_then(|v| v.try_into().ok())
+                .map(u128::from_be_bytes)
+        };
+        if !next.is_some_and(|a| {
+            a.kind == AreaKind::Ctr
+                && a.title_key == table.title_key
+                && iv(a) == iv(table).map(|v| v.wrapping_add(u128::from(table.len / 16)))
+                && hash.source + hash.len <= a.start + a.len
+        }) {
+            return Err(corrupt("Switch hash source outside its ctr stream"));
+        }
+    }
+    Ok(())
+}
+
+/// The spans the hash areas hash, sorted, each with its area.
+fn hash_spans(
+    media: &Media,
+    areas: &[AreaIndex],
+    by_start: &[usize],
+) -> Result<Vec<(u64, u64, usize)>> {
+    // A hash area hashes stored bytes only: through another one, or a
+    // repeat of one, metadata could make a read's cost grow without
+    // bound. The areas tile, so sorted by start they end in order too.
+    let computed: Vec<_> = by_start
+        .iter()
+        .map(|&i| &areas[i])
+        .filter(|area| {
+            matches!(
+                area.kind,
+                AreaKind::Sha256Blocks | AreaKind::Sha256Ctr | AreaKind::Repeat
+            )
+        })
+        .map(|area| (area.start, area.start + area.len))
+        .collect();
+    let mut hash_areas = Vec::new();
+    for (pos, &i) in by_start.iter().enumerate() {
+        let area = &areas[i];
+        let (from, to) = if let Some(hash) = &media.areas[i].hash {
+            check_hash_stream(media, by_start, pos, hash)?;
+            (hash.source, hash.source + hash.len)
+        } else if area.kind == AreaKind::Sha256Blocks {
+            let from = area.start - area.period;
+            (from, from + area.len / 32 * SHA256_BLOCK)
+        } else {
+            continue;
+        };
+        let next = computed.partition_point(|&(_, end)| end <= from);
+        if computed.get(next).is_some_and(|&(start, _)| start < to) {
+            return Err(corrupt("hashes of hashes or of a repeat"));
+        }
+        hash_areas.push((from, to, i));
+    }
+    // Nor do two hash the same block.
+    hash_areas.sort_unstable();
+    if hash_areas.windows(2).any(|pair| pair[1].0 < pair[0].1) {
+        return Err(corrupt("blocks two hash areas hash"));
+    }
+    Ok(hash_areas)
+}
+
 impl Reader {
     /// Open the ORE at `path`, and if it is thin, the store its chunks lie
     /// in: the nearest `.ore-store` up from its folder.
@@ -715,425 +1199,32 @@ impl Reader {
         {
             return Err(corrupt("a thin ORE names no store"));
         }
-        let mut last_id = 0u64;
 
-        // Records, area by area, the areas, once sorted, tiling the disc
-        let mut cursor = Cursor::new(&index);
+        // The areas tile the disc in its order, but their records come in
+        // the metadata's
+        let (by_start, end) = disc_order(&meta.media.areas)?;
+        let mut records = Records {
+            cursor: Cursor::new(&index),
+            thin,
+            last_id: 0,
+            stored_lens: Vec::new(),
+        };
         let mut areas = Vec::new();
-        let mut stored_lens: Vec<u32> = Vec::new();
         let mut records_seen = 0u64;
-        let mut by_start: Vec<usize> = (0..meta.media.areas.len()).collect();
-        by_start.sort_by_key(|&i| meta.media.areas[i].start);
-        let mut at = 0u64;
-        for &i in &by_start {
-            let area = &meta.media.areas[i];
-            if area.start != at || area.len == 0 {
-                return Err(corrupt("areas do not tile the disc"));
-            }
-            at = area
-                .start
-                .checked_add(area.len)
-                .ok_or_else(|| corrupt("area too large"))?;
-        }
         for area in &meta.media.areas {
-            if matches!(area.kind, AreaKind::CdData | AreaKind::CdAudio)
-                && (!area.len.is_multiple_of(SECTOR as u64)
-                    || area.frame.is_none_or(|frame| frame > u32::MAX as u64 / 2))
-            {
-                return Err(corrupt("a CD track of partial sectors"));
-            }
-            let map = match (area.kind, &area.sectors) {
-                (AreaKind::CdData, Some(sectors)) => Some(Arc::new(SectorMap::read(
-                    sectors,
-                    area.len / SECTOR as u64,
-                )?)),
-                (AreaKind::CdData, None) => return Err(corrupt("a CD data track without its map")),
-                _ => None,
-            };
-            let wiiu = match (area.kind, &area.wiiu, &area.ncch) {
-                (AreaKind::Wiiu, Some(wiiu), _) => Some(Arc::new(Layers::new(wiiu, area.len)?)),
-                (AreaKind::Wiiu, None, _) => {
-                    return Err(corrupt("a Wii U region without its layers"));
-                }
-                (AreaKind::Ncch, _, Some(ncch)) => Some(Arc::new(Layers::ncch(ncch, area.len)?)),
-                (AreaKind::Ncch, _, None) => return Err(corrupt("a 3DS NCCH without its layers")),
-                _ => None,
-            };
-            // A repeat reads the disc a whole number of sectors before it,
-            // never itself
-            let period = match (area.kind, area.period) {
-                (AreaKind::Repeat, Some(period))
-                    if period > 0
-                        && period.is_multiple_of(WIIU_SECTOR)
-                        && period <= area.start
-                        && area.records == 0 =>
-                {
-                    period
-                }
-                (AreaKind::Repeat, _) => return Err(corrupt("a repeat of a bad period")),
-                // Hashes of whole blocks that all end before them
-                (AreaKind::Sha256Blocks, Some(period))
-                    if area.len.is_multiple_of(32)
-                        && period <= area.start
-                        && (area.len / 32)
-                            .checked_mul(SHA256_BLOCK)
-                            .is_some_and(|hashed| hashed <= period)
-                        && area.records == 0 =>
-                {
-                    period
-                }
-                (AreaKind::Sha256Blocks, _) => {
-                    return Err(corrupt("hashes of blocks not before them"));
-                }
-                _ => 0,
-            };
-            if area.kind == AreaKind::Ps3
-                && !(area.start.is_multiple_of(PS3_SECTOR) && area.len.is_multiple_of(PS3_SECTOR))
-            {
-                return Err(corrupt("a PS3 region of partial sectors"));
-            }
-            if area.kind == AreaKind::Xts
-                && (meta.media.platform != "switch"
-                    || !matches!(meta.media.class, MEDIA_GAMECARD | MEDIA_CDN_TITLE)
-                    || area.len != crate::xts::HEADER as u64
-                    || area.title_key.as_ref().is_none_or(|key| key.len() != 32)
-                    || area.iv.is_some()
-                    || area.keyreq.is_some())
-            {
-                return Err(corrupt("invalid Switch XTS header area"));
-            }
-            if area.kind == AreaKind::Sha256Ctr {
-                let hash = area
-                    .hash
-                    .ok_or_else(|| corrupt("missing CTR hash source"))?;
-                let card = meta.media.platform == "3ds" && meta.media.class == MEDIA_ROM_CARTRIDGE;
-                let switch = meta.media.platform == "switch"
-                    && matches!(meta.media.class, MEDIA_GAMECARD | MEDIA_CDN_TITLE);
-                if !(card || switch)
-                    || area.records != 0
-                    || area.period.is_some()
-                    || area.keyreq.is_some()
-                    || area.iv.as_ref().is_none_or(|iv| iv.len() != 16)
-                    || area.title_key.as_ref().is_none_or(|key| key.len() != 16)
-                    || !HashSource::valid_block(hash.block)
-                    || hash.len == 0
-                    || hash.len.div_ceil(hash.block) * 32 != area.len
-                    || (switch && hash.source < area.start + area.len)
-                    || (card
-                        && (hash.block != SHA256_BLOCK
-                            || hash.pad
-                            || !hash.len.is_multiple_of(SHA256_BLOCK)))
-                    || hash
-                        .source
-                        .checked_add(hash.len)
-                        .is_none_or(|end| end > header.logical_size)
-                {
-                    return Err(corrupt(if card {
-                        "invalid 3DS hash area"
-                    } else {
-                        "invalid Switch hash area"
-                    }));
-                }
-            } else if area.hash.is_some() {
-                return Err(corrupt("unexpected hash source"));
-            }
-            // A ctr region needs the IV its counter starts from and its
-            // key: the one it carries, a Switch NCA's title key, or else
-            // the one it names, a constant of the format, which the reader
-            // resolves for itself. Both, or a key on any other area, means
-            // the writer lied.
-            let ctr = match (area.kind, &area.iv, &area.keyreq, &area.title_key) {
-                (AreaKind::Ctr, Some(iv), Some(_), None)
-                | (AreaKind::Ctr, Some(iv), None, Some(_))
-                    if iv.len() != 16 =>
-                {
-                    return Err(corrupt(&format!(
-                        "a ctr region keyed by {} bytes",
-                        iv.len()
-                    )));
-                }
-                (AreaKind::Ctr, Some(iv), Some(name), None) => {
-                    let key = built_in_key(name)?;
-                    Some(Arc::new(pkg::Crypt::new(
-                        &key,
-                        iv.as_slice().try_into().unwrap(),
-                    )))
-                }
-                (AreaKind::Ctr | AreaKind::Sha256Ctr, Some(iv), None, Some(key)) => {
-                    let key: &[u8; 16] = key
-                        .as_slice()
-                        .try_into()
-                        .map_err(|_| corrupt("a ctr region's key not of 16 bytes"))?;
-                    Some(Arc::new(pkg::Crypt::new(
-                        key,
-                        iv.as_slice().try_into().unwrap(),
-                    )))
-                }
-                (AreaKind::Ctr, _, Some(_), Some(_)) => {
-                    return Err(corrupt("a ctr region both carrying and naming its key"));
-                }
-                (AreaKind::Ctr, _, _, _) => {
-                    return Err(corrupt("a ctr region without its IV and key"));
-                }
-                (AreaKind::VitaPfs, Some(iv), None, _) if iv.len() == 16 => None,
-                (AreaKind::VitaPfs, _, _, _) => {
-                    return Err(corrupt("a PS Vita file without its mask of 16 bytes"));
-                }
-                (_, None, None, _) => None,
-                _ => {
-                    return Err(corrupt(
-                        "an IV or key request on an area that reads no cipher",
-                    ));
-                }
-            };
-            let stored_len = match area.kind {
-                AreaKind::Raw
-                | AreaKind::CdAudio
-                | AreaKind::Wiiu
-                | AreaKind::Ncch
-                | AreaKind::Ps3
-                | AreaKind::Ctr
-                | AreaKind::Xts
-                | AreaKind::VitaPfs => area.len,
-                AreaKind::Repeat | AreaKind::Sha256Blocks | AreaKind::Sha256Ctr => 0,
-                AreaKind::CdData => map.as_ref().unwrap().stored_len(),
-                AreaKind::WiiPartition => {
-                    if !area.len.is_multiple_of(BLOCK_TOTAL_SIZE) {
-                        return Err(corrupt("a partition of partial blocks"));
-                    }
-                    area.len / BLOCK_TOTAL_SIZE * BLOCK_DATA_SIZE
-                }
-            };
-            let key = match (area.kind, &area.title_key) {
-                (
-                    AreaKind::Raw
-                    | AreaKind::CdData
-                    | AreaKind::CdAudio
-                    | AreaKind::Wiiu
-                    | AreaKind::Ncch
-                    | AreaKind::Repeat
-                    | AreaKind::Ctr
-                    | AreaKind::Xts
-                    | AreaKind::Sha256Blocks
-                    | AreaKind::Sha256Ctr,
-                    _,
-                ) => None,
-                (AreaKind::WiiPartition | AreaKind::Ps3 | AreaKind::VitaPfs, Some(key)) => Some(
-                    Key::try_from(key.as_slice())
-                        .map_err(|_| corrupt("a title key not of 16 bytes"))?,
-                ),
-                (AreaKind::WiiPartition | AreaKind::Ps3 | AreaKind::VitaPfs, None) => {
-                    return Err(corrupt("a partition without its key"));
-                }
-            };
-            let mut exceptions = HashMap::new();
-            for exception in &area.exceptions {
-                let hashes = HashBlock::try_from(exception.hashes.as_slice())
-                    .map_err(|_| corrupt("a hash exception not of 1 KiB"))?;
-                exceptions.insert(exception.block, hashes);
-            }
-            records_seen += area.records;
-            if records_seen > header.chunk_count as u64 {
-                return Err(corrupt("more records than the header counts"));
-            }
-            let mut starts = Vec::with_capacity(area.records as usize + 1);
-            let mut records = Vec::with_capacity(area.records as usize);
-            let mut position = 0u64;
-            for _ in 0..area.records {
-                let kind = cursor.u8()?;
-                let len = cursor.uvarint()?;
-                if len == 0 || len > RECORD_MAX {
-                    return Err(corrupt("a record of a bad length"));
-                }
-                let record = match kind {
-                    KIND_ZERO => Record::Zero,
-                    KIND_GENERATED => match cursor.u8()? {
-                        GEN_GC_WII_FILLER => {
-                            Record::Padding(Box::new(cursor.take(SEED_BYTES)?.try_into().unwrap()))
-                        }
-                        GEN_FILL => Record::Fill(cursor.u8()?),
-                        GEN_XBOX_FILLER => Record::XboxFiller(Box::new(
-                            cursor.take(STATE_BYTES)?.try_into().unwrap(),
-                        )),
-                        _ => return Err(Error::Unsupported("generator".into())),
-                    },
-                    KIND_STORE if thin => {
-                        last_id = last_id
-                            .checked_add_signed(unzigzag(cursor.uvarint()?))
-                            .ok_or_else(|| corrupt("a chunk id out of range"))?;
-                        Record::Store(last_id)
-                    }
-                    KIND_SOLID if !thin => {
-                        if len > GROUP_MAX {
-                            return Err(corrupt("a chunk larger than a group"));
-                        }
-                        stored_lens.push(len as u32);
-                        Record::Chunk(stored_lens.len() as u32 - 1)
-                    }
-                    KIND_DEDUP if !thin => {
-                        let target = cursor.uvarint()?;
-                        if target >= stored_lens.len() as u64
-                            || stored_lens[target as usize] as u64 != len
-                        {
-                            return Err(corrupt("a reference to a chunk not stored before it"));
-                        }
-                        Record::Chunk(target as u32)
-                    }
-                    _ => return Err(Error::Unsupported(format!("record kind {kind}"))),
-                };
-                starts.push(position);
-                records.push(record);
-                position += len;
-            }
-            starts.push(position);
-            if position != stored_len {
-                return Err(corrupt("an area's records do not add up to it"));
-            }
-            areas.push(AreaIndex {
-                start: area.start,
-                len: area.len,
-                kind: area.kind,
-                frame: area.frame.unwrap_or(0) as u32,
-                map,
-                key,
-                ctr,
-                mask: match area.kind {
-                    AreaKind::VitaPfs => area.iv.as_deref().map(|iv| iv.try_into().unwrap()),
-                    _ => None,
-                },
-                exceptions,
-                wiiu,
-                period,
-                starts,
-                records,
-            });
+            let (mut index, stored_len) = AreaIndex::new(area, &meta.media)?;
+            records_seen = records_seen
+                .checked_add(area.records)
+                .filter(|&seen| seen <= header.chunk_count as u64)
+                .ok_or_else(|| corrupt("more records than the header counts"))?;
+            (index.starts, index.records) = records.read(area.records, stored_len)?;
+            areas.push(index);
         }
-        if at != header.logical_size || records_seen != header.chunk_count as u64 {
+        if end != header.logical_size || records_seen != header.chunk_count as u64 {
             return Err(corrupt("the areas do not cover the disc"));
         }
-        // A hash area hashes stored bytes only: through another one, or a
-        // repeat of one, metadata could make a read's cost grow without
-        // bound. The areas tile, so sorted by start they end in order too.
-        let computed: Vec<_> = by_start
-            .iter()
-            .map(|&i| &areas[i])
-            .filter(|area| {
-                matches!(
-                    area.kind,
-                    AreaKind::Sha256Blocks | AreaKind::Sha256Ctr | AreaKind::Repeat
-                )
-            })
-            .map(|area| (area.start, area.start + area.len))
-            .collect();
-        let mut hash_areas = Vec::new();
-        for (pos, &i) in by_start.iter().enumerate() {
-            let area = &areas[i];
-            let (from, to) = if let Some(hash) = meta.media.areas[i].hash {
-                let table = &meta.media.areas[i];
-                if meta.media.platform == "3ds" {
-                    // Level 3 belongs to the last CTR piece immediately
-                    // before level 2. Both use the same RomFS counter.
-                    let prev = pos.checked_sub(1).map(|p| &meta.media.areas[by_start[p]]);
-                    let piece = prev
-                        .filter(|a| a.kind == AreaKind::Ncch)
-                        .and_then(|a| a.ncch.as_ref())
-                        .filter(|n| n.outer.is_none())
-                        .and_then(|n| n.pieces.last());
-                    if !prev.zip(piece).is_some_and(|(a, p)| {
-                        a.start + p.offset <= hash.source
-                            && hash.source + hash.len <= table.start
-                            && a.start + p.offset + p.len == table.start
-                            && Some(&p.layer.key) == table.title_key.as_ref()
-                            && p.counter_at(p.len).as_ref().map(|iv| iv.as_slice())
-                                == table.iv.as_deref()
-                    }) {
-                        return Err(corrupt("3DS hash source outside its RomFS stream"));
-                    }
-                } else {
-                    // One following stored area, continuing the same CTR stream.
-                    let next = by_start.get(pos + 1).map(|&j| &meta.media.areas[j]);
-                    let iv = |a: &Area| {
-                        a.iv.as_deref()
-                            .and_then(|v| v.try_into().ok())
-                            .map(u128::from_be_bytes)
-                    };
-                    if !next.is_some_and(|a| {
-                        a.kind == AreaKind::Ctr
-                            && a.title_key == table.title_key
-                            && iv(a) == iv(table).map(|v| v.wrapping_add(u128::from(area.len / 16)))
-                            && hash.source + hash.len <= a.start + a.len
-                    }) {
-                        return Err(corrupt("Switch hash source outside its ctr stream"));
-                    }
-                }
-                (hash.source, hash.source + hash.len)
-            } else if area.kind == AreaKind::Sha256Blocks {
-                let from = area.start - area.period;
-                (from, from + area.len / 32 * SHA256_BLOCK)
-            } else {
-                continue;
-            };
-            let next = computed.partition_point(|&(_, end)| end <= from);
-            if computed.get(next).is_some_and(|&(start, _)| start < to) {
-                return Err(corrupt("hashes of hashes or of a repeat"));
-            }
-            hash_areas.push((from, to, i));
-        }
-        // Nor do two hash the same block.
-        hash_areas.sort_unstable();
-        if hash_areas.windows(2).any(|pair| pair[1].0 < pair[0].1) {
-            return Err(corrupt("blocks two hash areas hash"));
-        }
-
-        // Groups, then which chunk lies where
-        let count = cursor.uvarint()?;
-        let mut groups = Vec::new();
-        let mut chunks = Vec::with_capacity(stored_lens.len());
-        let mut position = u64::from(header.header_len);
-        let mut logical_offset = 0u64;
-        let mut next = stored_lens.iter();
-        for index in 0..count {
-            let group = Group {
-                codec: Codec::from_id(cursor.u8()?)?,
-                chunks: cursor.uvarint()?,
-                logical_len: cursor.uvarint()?,
-                stored_len: cursor.uvarint()?,
-            };
-            if group.logical_len > GROUP_MAX
-                || group.stored_len > 1 << 28
-                || group.stored_len < group.logical_len / 1024
-            {
-                return Err(corrupt("a group of a bad size"));
-            }
-            let mut offset = 0u64;
-            for _ in 0..group.chunks {
-                let len = *next
-                    .next()
-                    .ok_or_else(|| corrupt("groups hold more chunks than stored"))?;
-                chunks.push(ChunkAt {
-                    group: index as u32,
-                    offset: offset as u32,
-                });
-                offset += len as u64;
-            }
-            if offset != group.logical_len {
-                return Err(corrupt("a group's chunks do not add up to it"));
-            }
-            let envelope_len = envelope_len(logical_offset, group.stored_len);
-            groups.push(GroupAt {
-                offset: position,
-                envelope_len,
-                group,
-            });
-            position += envelope_len + group.stored_len;
-            logical_offset += group.logical_len;
-        }
-        if next.next().is_some() || !cursor.is_empty() {
-            return Err(corrupt("the index holds more than it describes"));
-        }
-        if position > header.index_offset {
-            return Err(corrupt("groups overlap the index"));
-        }
+        let hash_areas = hash_spans(&meta.media, &areas, &by_start)?;
+        let (groups, chunks) = records.groups(&header)?;
         Ok(Self {
             file,
             file_size,
@@ -2716,6 +2807,151 @@ mod tests {
 
     use super::*;
 
+    /// `ore` with its header, metadata and index edited by `change`, laid out
+    /// again after its groups with the CRCs made to match, so that only the
+    /// checks of what they say can refuse it.
+    fn forge(ore: &[u8], change: impl FnOnce(&mut Header, &mut Meta, &mut Vec<u8>)) -> Vec<u8> {
+        let mut header = Header::read(ore[..HEADER_LEN].try_into().unwrap()).unwrap();
+        let at = |offset: u64, len: u64| &ore[offset as usize..(offset + len) as usize];
+        let mut index = at(header.index_offset, header.index_len).to_vec();
+        let mut meta = from_cbor(at(header.meta_offset, header.meta_len as u64)).unwrap();
+        change(&mut header, &mut meta, &mut index);
+        let meta = to_cbor(&meta);
+        header.index_len = index.len() as u64;
+        header.index_crc = crc32c::crc32c(&index);
+        header.meta_offset = header.index_offset + header.index_len;
+        header.meta_len = meta.len() as u32;
+        header.meta_crc = crc32c::crc32c(&meta);
+        let groups = &ore[HEADER_LEN..header.index_offset as usize];
+        [&header.write()[..], groups, &index, &meta].concat()
+    }
+
+    fn open_bytes(ore: &[u8]) -> Result<Reader> {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), ore).unwrap();
+        Reader::open(file.path())
+    }
+
+    fn assert_refused(ore: &[u8], expected: &str) {
+        match open_bytes(ore) {
+            Err(Error::Corrupt(reason)) => assert_eq!(reason, expected),
+            Err(err) => panic!("unexpected error: {err}"),
+            Ok(_) => panic!("accepted, expected {expected}"),
+        }
+    }
+
+    const HEAD: u64 = 0x1000;
+    const TAIL: u64 = 0x2000;
+
+    /// A cartridge ORE with an area of 0x11 put before its own and one of
+    /// 0x22 after, listed tail, head, then its own; and what it reads as.
+    fn out_of_order() -> (Vec<u8>, Vec<u8>) {
+        let ore = include_bytes!("../spec/vectors/rom-flat.ore");
+        let mut original = open_bytes(ore).unwrap();
+        let mut disc = vec![0; original.size() as usize];
+        original.read_at(0, &mut disc).unwrap();
+        let expected = [vec![0x11; HEAD as usize], disc, vec![0x22; TAIL as usize]].concat();
+        let forged = forge(ore, |header, meta, index| {
+            let mut own = meta.media.areas.pop().unwrap();
+            assert!(meta.media.areas.is_empty() && own.kind == AreaKind::Raw);
+            own.start = HEAD;
+            let fill = |start, len| Area {
+                start,
+                len,
+                records: 1,
+                ..own.clone()
+            };
+            meta.media.areas = vec![fill(HEAD + own.len, TAIL), fill(0, HEAD), own];
+            meta.media.size += HEAD + TAIL;
+            header.logical_size = meta.media.size;
+            header.chunk_count += 2;
+            let mut records = Vec::new();
+            for (len, byte) in [(TAIL, 0x22), (HEAD, 0x11)] {
+                records.push(KIND_GENERATED);
+                put_uvarint(&mut records, len);
+                records.extend([GEN_FILL, byte]);
+            }
+            index.splice(..0, records);
+        });
+        (forged, expected)
+    }
+
+    #[test]
+    fn areas_listed_out_of_disc_order_read_in_disc_order() {
+        let (ore, expected) = out_of_order();
+        let mut reader = open_bytes(&ore).unwrap();
+        assert_eq!(reader.by_start, [1, 2, 0]);
+        let mut disc = vec![0; expected.len()];
+        reader.read_at(0, &mut disc).unwrap();
+        assert!(disc == expected);
+
+        // Records follow the list, not the disc
+        let swapped = forge(&ore, |_, meta, _| meta.media.areas.swap(0, 1));
+        assert_refused(&swapped, "an area's records do not add up to it");
+    }
+
+    #[test]
+    fn areas_with_gaps_or_overlaps_are_refused_at_open() {
+        let (ore, _) = out_of_order();
+        let check = |change: fn(&mut Header, &mut Meta), expected| {
+            assert_refused(&forge(&ore, |h, m, _| change(h, m)), expected);
+        };
+        let tile = "areas do not tile the disc";
+        check(|_, m| m.media.areas[0].start += 1, tile);
+        check(|_, m| m.media.areas[0].start -= 1, tile);
+        check(|_, m| m.media.areas[1].start = 1, tile);
+        check(|_, m| m.media.areas[1].len = 0, tile);
+        check(|_, m| m.media.areas[0].len = u64::MAX, "area too large");
+        let cover = "the areas do not cover the disc";
+        for grow in [true, false] {
+            let ore = forge(&ore, |h, m, _| {
+                m.media.size = m.media.size.wrapping_add_signed(if grow { 1 } else { -1 });
+                h.logical_size = m.media.size;
+            });
+            assert_refused(&ore, cover);
+        }
+        check(|h, _| h.chunk_count += 1, cover);
+        let count = "more records than the header counts";
+        check(|h, _| h.chunk_count -= 1, count);
+        // Past 64 bits, added to the area's before it
+        check(|_, m| m.media.areas[1].records = u64::MAX, count);
+    }
+
+    #[test]
+    fn an_index_of_more_or_less_than_its_groups_is_refused_at_open() {
+        let (ore, _) = out_of_order();
+        let reader = open_bytes(&ore).unwrap();
+        let count = reader.groups.len() as u8;
+        // The group table, written again to edit it
+        let mut table = vec![count];
+        for GroupAt { group, .. } in &reader.groups {
+            table.push(group.codec.id());
+            put_uvarint(&mut table, group.chunks);
+            put_uvarint(&mut table, group.logical_len);
+            put_uvarint(&mut table, group.stored_len);
+        }
+        let check = |groups: &[u8], expected| {
+            let ore = forge(&ore, |_, _, index| {
+                assert!(index.ends_with(&table));
+                index.truncate(index.len() - table.len());
+                index.extend(groups);
+            });
+            assert_refused(&ore, expected);
+        };
+        let extra = "the index holds more than it describes";
+        check(&[&table[..], &[0]].concat(), extra);
+        check(&[0], extra);
+        // One more group, of a chunk no record stored
+        let mut more = table.clone();
+        more[0] += 1;
+        more.extend([table[1], 1, 1, 1]);
+        check(&more, "groups hold more chunks than stored");
+        // One more, empty of chunks but not of bytes
+        let end = more.len() - 3;
+        more[end] = 0;
+        check(&more, "a group's chunks do not add up to it");
+    }
+
     #[test]
     fn read_ahead_stops_inside_a_dense_group() {
         let dir = tempfile::tempdir().unwrap();
@@ -2758,31 +2994,12 @@ mod tests {
         };
         crate::compress(&input, &ore, &options, &[], &mut |_| {}).unwrap();
         let original = std::fs::read(&ore).unwrap();
-        let valid = Reader::open(&ore).unwrap();
-        let mut header = Header::read(original[..HEADER_LEN].try_into().unwrap()).unwrap();
-        let mut check = |change: fn(&mut Area), expected: &str| {
-            let mut meta = valid.meta.clone();
-            let table = meta
-                .media
-                .areas
-                .iter_mut()
-                .find(|a| a.kind == AreaKind::Sha256Ctr)
-                .unwrap();
-            change(table);
-            // Keep the envelope valid so only the table check can reject it.
-            let bytes = to_cbor(&meta);
-            header.meta_crc = crc32c::crc32c(&bytes);
-            header.meta_len = bytes.len() as u32;
-            let mut forged = original[..header.meta_offset as usize].to_vec();
-            forged[..HEADER_LEN].copy_from_slice(&header.write());
-            forged.extend(bytes);
-            let path = dir.path().join("forged.ore");
-            std::fs::write(&path, forged).unwrap();
-            match Reader::open(&path) {
-                Err(Error::Corrupt(reason)) => assert_eq!(reason, expected),
-                Err(err) => panic!("unexpected error: {err}"),
-                Ok(_) => panic!("accepted malformed table, expected {expected}"),
-            }
+        let check = |change: fn(&mut Area), expected: &str| {
+            let forged = forge(&original, |_, meta, _| {
+                let mut areas = meta.media.areas.iter_mut();
+                change(areas.find(|a| a.kind == AreaKind::Sha256Ctr).unwrap());
+            });
+            assert_refused(&forged, expected);
         };
         let stream = "3DS hash source outside its RomFS stream";
         check(|a| a.iv.as_mut().unwrap()[15] ^= 1, stream);

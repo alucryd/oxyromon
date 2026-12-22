@@ -2,6 +2,7 @@
 
 ## Changes
 
+- Opening an ORE checks its areas, decodes their records and builds its group index in separate helpers, with new tests for areas listed out of disc order, gaps, overlaps and extra index data. What is accepted or refused is unchanged (#556)
 - Measured store writes for small alloys. Committing two 3DS undubs together halved store writes by saving one rewrite of both index copies (#534)
 - Benchmarked consecutive store IDs in thin OREs on two 3DS undubs and synthetic cards. ORE keeps individual STORE records for 1.0 (#533)
 - ORE read-ahead bounds the records it scans for the next compression group. Reading thousands of small files in order no longer scans the rest of a dense group for each file (#525)
@@ -102,6 +103,7 @@
 
 ## Fixes
 
+- An ORE whose areas claim more records than 64 bits count is refused as corrupt when opened, where it panicked (#556)
 - The reader rejects a Vita game partition past the dump and bounds the exFAT tables, directory buffers and listing (#512)
 - A thin ORE's reader loads only the records of its store's index its game uses, read where they lie, where each open loaded the whole index: an emulator opening a PS3 disc and its updates and DLC held 605 MiB per ORE against a 309 GiB store until the machine ran out, and now holds 41 MiB for the disc and a few more per update; the index's CRC is checked once a process for each version of the file, streamed through a small buffer
 - A thin ORE's reader whose clone met a store's compaction first reloads the new index too, rather than reading the old index's chunk ids out of the cache the clone refilled
