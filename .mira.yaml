@@ -15,6 +15,12 @@ filter:
     - "*.woff"
     - "*.woff2"
     - ".serena/*"
+    # Fixtures: by extension, as tests/ also holds the integration tests
+    - "tests/*.cue"
+    - "tests/*.dat"
+    - "tests/*.json"
+    - "tests/*.txt"
+    - "tests/*.xml"
     # Written by cargo sqlx prepare
     - ".sqlx/*"
     # Copies of the embedded crates, reviewed in crates/<name>: tests/crates.rs
