@@ -1213,10 +1213,10 @@ impl Reader {
         let mut records_seen = 0u64;
         for area in &meta.media.areas {
             let (mut index, stored_len) = AreaIndex::new(area, &meta.media)?;
-            records_seen += area.records;
-            if records_seen > header.chunk_count as u64 {
-                return Err(corrupt("more records than the header counts"));
-            }
+            records_seen = records_seen
+                .checked_add(area.records)
+                .filter(|&seen| seen <= header.chunk_count as u64)
+                .ok_or_else(|| corrupt("more records than the header counts"))?;
             (index.starts, index.records) = records.read(area.records, stored_len)?;
             areas.push(index);
         }
@@ -2911,10 +2911,10 @@ mod tests {
             assert_refused(&ore, cover);
         }
         check(|h, _| h.chunk_count += 1, cover);
-        check(
-            |h, _| h.chunk_count -= 1,
-            "more records than the header counts",
-        );
+        let count = "more records than the header counts";
+        check(|h, _| h.chunk_count -= 1, count);
+        // Past 64 bits, added to the area's before it
+        check(|_, m| m.media.areas[1].records = u64::MAX, count);
     }
 
     #[test]
