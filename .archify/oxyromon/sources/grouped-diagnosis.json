@@ -1,0 +1,153 @@
+{
+  "rust": {
+    "features": {
+      "oxyromon": [
+        "server"
+      ]
+    },
+    "offline": true
+  },
+  "exclude": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/target/**/*.java",
+    "**/target/**/*.kt",
+    "**/coverage/**",
+    "**/*.d.ts",
+    "**/venv/**",
+    "**/venv-*/**",
+    "**/.venv/**",
+    "**/site-packages/**",
+    "**/__pycache__/**",
+    "**/.pytest_cache/**",
+    "**/.git/**",
+    "**/_archive/**",
+    "**/target/**",
+    "**/.archify/**",
+    "**/.trail/**"
+  ],
+  "modules": {
+    "groups": {
+      "cli": [
+        "src/main.rs"
+      ],
+      "api": [
+        "src/server.rs",
+        "src/mutation.rs",
+        "src/query.rs",
+        "src/server/**",
+        "src/mutation/**"
+      ],
+      "mcp": [
+        "src/mcp.rs",
+        "src/mcp/**"
+      ],
+      "commands": [
+        "src/config.rs",
+        "src/info.rs",
+        "src/benchmark.rs",
+        "src/prompt.rs",
+        "src/progress.rs",
+        "src/validator.rs",
+        "src/config/**",
+        "src/info/**",
+        "src/prompt/**",
+        "src/validator/**"
+      ],
+      "catalog": [
+        "src/create_dats.rs",
+        "src/import_dats.rs",
+        "src/import_clone_lists.rs",
+        "src/import_metadata.rs",
+        "src/import_irds.rs",
+        "src/purge_irds.rs",
+        "src/create_dats/**",
+        "src/import_dats/**",
+        "src/import_clone_lists/**",
+        "src/import_metadata/**",
+        "src/import_irds/**",
+        "src/purge_irds/**"
+      ],
+      "library": [
+        "src/import_roms.rs",
+        "src/check_roms.rs",
+        "src/sort_roms.rs",
+        "src/purge_games.rs",
+        "src/purge_roms.rs",
+        "src/purge_systems.rs",
+        "src/generate_playlists.rs",
+        "src/import_keys.rs",
+        "src/compact_roms.rs",
+        "src/import_roms/**",
+        "src/check_roms/**",
+        "src/sort_roms/**",
+        "src/purge_games/**",
+        "src/purge_roms/**",
+        "src/purge_systems/**",
+        "src/generate_playlists/**",
+        "src/import_keys/**",
+        "src/compact_roms/**"
+      ],
+      "conversion": [
+        "src/convert_roms.rs",
+        "src/export_roms.rs",
+        "src/rebuild_roms.rs",
+        "src/import_patches.rs",
+        "src/transcode.rs",
+        "src/convert_roms/**",
+        "src/export_roms/**",
+        "src/rebuild_roms/**",
+        "src/import_patches/**"
+      ],
+      "formats": [
+        "src/alloy.rs",
+        "src/archive.rs",
+        "src/chd.rs",
+        "src/cia.rs",
+        "src/crc32.rs",
+        "src/gdi.rs",
+        "src/iso.rs",
+        "src/mimetype.rs",
+        "src/nsz.rs",
+        "src/nup.rs",
+        "src/ore.rs",
+        "src/ps3.rs",
+        "src/psv.rs",
+        "src/rvz.rs",
+        "src/wbfs.rs",
+        "src/wux.rs",
+        "src/xdelta.rs",
+        "src/xps.rs",
+        "src/xso.rs",
+        "src/alloy/**",
+        "src/archive/**",
+        "src/chd/**",
+        "src/crc32/**",
+        "src/mimetype/**",
+        "src/nsz/**",
+        "src/nup/**",
+        "src/ore/**",
+        "src/ps3/**",
+        "src/psv/**",
+        "src/xdelta/**",
+        "src/xps/**"
+      ],
+      "providers": [
+        "src/download_dats.rs",
+        "src/download_dats/**"
+      ],
+      "db": [
+        "src/database.rs",
+        "src/model.rs",
+        "src/database/**"
+      ],
+      "disk": [
+        "src/common.rs",
+        "src/util.rs",
+        "src/common/**",
+        "src/util/**"
+      ]
+    }
+  }
+}

@@ -39,6 +39,26 @@ Each is a library and a standalone command-line tool:
 cargo build --release -p chd-rs -p gdi-rs -p nsz-rs -p ird-rs -p rvz-rs -p wbfs-rs -p wux-rs -p xdelta-rs -p xps-rs -p xso-rs
 ```
 
+## Refresh the architecture diagram
+
+Run `./archify.py` from the repository root after pulling or committing an update.
+Open `.archify/oxyromon/architecture.html` and select a component to explore its findings or **Atlas** to inspect dependencies.
+Turn off **Code Analysis** to view the architecture on its own.
+
+The script needs Python 3.9+, Git, Node.js, Rust, Chromium and Archify.
+It looks for Archify at `~/.agents/skills/archify/bin/archify.mjs`.
+Set `ARCHIFY_CLI` to the script's full path if installed elsewhere.
+
+The diagnosis uses a clean local copy of `HEAD` with the server feature enabled.
+The frontend and desktop have separate Cargo workspaces and reports in `.archify/oxyromon/analysis/`.
+Keep generated reports private because they contain source excerpts.
+
+Edit the diagram and analysis settings in `.archify/oxyromon/sources/`.
+The script follows unchanged source passages when line numbers shift.
+If a cited passage changes, it stops before replacing the main page.
+Review the affected diagram, update its references and repository revision together, then rerun the script.
+The script refreshes the diagnosis and renders the reviewed layout. New components and connections need to be added to the diagram by hand.
+
 ## Features
 
 | Feature          | Description                                                  | Default |

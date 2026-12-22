@@ -1,0 +1,9 @@
+# Only the authored diagrams and configuration belong in Git.
+*
+!.gitignore
+!oxyromon/
+!oxyromon/sources/
+!oxyromon/sources/architecture.json
+!oxyromon/sources/grouped-diagnosis.json
+!oxyromon/sources/frontend-diagnosis.json
+!oxyromon/sources/module-map.json

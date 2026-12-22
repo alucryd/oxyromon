@@ -44,6 +44,7 @@
 
 ## Improvements
 
+- `./archify.py` refreshes the local architecture diagram and its interactive diagnosis from the current commit
 - ORE read-ahead bounds the records it scans for the next compression group. Reading thousands of small files in order no longer scans the rest of a dense group for each file (#525)
 - Writing a 3DS card as an ORE reads it once: its RomFS level 2 hashes are checked as it is encoded, about 0.9 GiB less read on a 1 GiB card (#507)
 - ORE uses less metadata for DS, 3DS, Vita and Switch games with many files. A store can reuse unchanged Switch files even when their position within an encryption block changes (#521)
@@ -55,18 +56,9 @@
 - Compressing to ORE moves its progress bar steadily rather than in bursts, and finishes sooner: each group compresses in the background while the next is read (#298)
 - ROMs in ZIP archives, Zstandard included, are hashed in memory in a single pass rather than extracted to temporary files, when importing them, checking them without a header, and telling apart same-named ROMs of a merged set in `check-roms`, `export-roms` and `rebuild-roms` (#436)
 - DAT imports keep Redump's serials and version for each game, and `import-irds` matches an IRD to its game by serial, then version, rather than by title alone, so releases sharing a title no longer need picking by hand
-- The ORE and Switch documentation give the Switch's ORE numbers, measured on a test library of 100 games and updates
-- The ORE documentation says what ORE is for, how much it saves per system, measured and across a whole library, and which libretro cores play it
-- The documentation has pages for GameCube and Wii, the 3DS, and the PlayStation, PS2 and PSP
-- The documentation has a Nintendo Switch page: creating DATs from XCI and NSP dumps, the split into games, updates and DLC, and importing and sorting them
-- The documentation's pages are wider, so its tables fit a wide screen, and every system's page gives its ORE numbers and the core that plays them alike
 
 ## Changes
 
-- Measured store writes for small alloys. Committing two 3DS undubs together halved store writes by saving one rewrite of both index copies (#534)
-- Benchmarked consecutive store IDs in thin OREs on two 3DS undubs and synthetic cards. ORE keeps individual STORE records for 1.0 (#533)
-- ORE hash tables stay regenerated one level deep. The levels above were 0.0023% of the hashed data on real 3DS cards and XCIs, and regenerating them would make a cold read hash up to a whole Switch section (#524)
-- Documented the metadata cost of Vita PFS files and Switch CTR sections. The shared-key benchmark found enough headroom to keep the current ORE encoding (#523)
 - The web UI's statistics card is a compact Library card showing the whole library rather than the selection, in three columns of rows: systems, games, ROMs, files and patches; the games' completion, a progress bar over complete, incomplete, wanted and ignored; and the sizes, each as declared → on disk, what conversion saved, and the stores' dedup savings and parity cost once one exists; a system's own figures are in its info modal. The server keeps each ORE's sizes between refreshes until the ORE or its store's index changes, so a refresh with nothing changed reads no ORE
 - The web UI uses Web Awesome 3.16.0, and its free-form list settings take tags in a `wa-tag-input`
 - `ELECTION_ORDER` replaces `LANGUAGE_FIRST` with the ordered criteria of the 1G1R election, `region`, `language` and `refresh_rate`, and `LANGUAGES` and `PREFERRED_LANGUAGES` are renamed to `LANGUAGES_ALL` and `LANGUAGES_ONE` to match `REGIONS_ALL` and `REGIONS_ONE`: `LANGUAGES_ALL` now filters every election, but demotes rather than drops a group's last releases, so a game whose only releases speak unwanted languages still makes 1G1R; a saved `LANGUAGE_FIRST` migrates to `language|region`, or to `region`, its default (#427)

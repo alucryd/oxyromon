@@ -1,0 +1,56 @@
+{
+  "cli": [
+    "cli"
+  ],
+  "api": [
+    "api"
+  ],
+  "mcp": [
+    "mcp"
+  ],
+  "commands": [
+    "commands"
+  ],
+  "catalog": [
+    "catalog"
+  ],
+  "library": [
+    "library"
+  ],
+  "conversion": [
+    "conversion"
+  ],
+  "formats": [
+    "formats",
+    "rust-crates-alloy-rs-cargo-toml-lib-alloy",
+    "rust-crates-cd-cargo-toml-lib-cd",
+    "rust-crates-chd-rs-cargo-toml-lib-chd_rs",
+    "rust-crates-cia-rs-cargo-toml-lib-cia_rs",
+    "rust-crates-gcwii-cargo-toml-lib-gcwii",
+    "rust-crates-gdi-rs-cargo-toml-lib-gdi_rs",
+    "rust-crates-ird-rs-cargo-toml-lib-ird_rs",
+    "rust-crates-nsz-rs-cargo-toml-lib-nsz_rs",
+    "rust-crates-nup-rs-cargo-toml-lib-nup_rs",
+    "rust-crates-ore-rs-cargo-toml-lib-ore_rs",
+    "rust-crates-ps3-cargo-toml-lib-ps3",
+    "rust-crates-psv-rs-cargo-toml-lib-psv_rs",
+    "rust-crates-rvz-rs-cargo-toml-lib-rvz_rs",
+    "rust-crates-switch-cargo-toml-lib-switch",
+    "rust-crates-vita-cargo-toml-lib-vita",
+    "rust-crates-wbfs-rs-cargo-toml-lib-wbfs_rs",
+    "rust-crates-wiiu-cargo-toml-lib-wiiu",
+    "rust-crates-wux-rs-cargo-toml-lib-wux_rs",
+    "rust-crates-xdelta-rs-cargo-toml-lib-xdelta_rs",
+    "rust-crates-xps-rs-cargo-toml-lib-xps_rs",
+    "rust-crates-xso-rs-cargo-toml-lib-xso_rs"
+  ],
+  "providers": [
+    "providers"
+  ],
+  "db": [
+    "db"
+  ],
+  "disk": [
+    "disk"
+  ]
+}
