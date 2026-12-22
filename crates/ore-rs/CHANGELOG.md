@@ -2,6 +2,7 @@
 
 ## Changes
 
+- Opening an ORE checks its areas, decodes their records and builds its group index in separate helpers, with new tests for areas listed out of disc order, gaps, overlaps and extra index data. What is accepted or refused is unchanged (#556)
 - Measured store writes for small alloys. Committing two 3DS undubs together halved store writes by saving one rewrite of both index copies (#534)
 - Benchmarked consecutive store IDs in thin OREs on two 3DS undubs and synthetic cards. ORE keeps individual STORE records for 1.0 (#533)
 - ORE read-ahead bounds the records it scans for the next compression group. Reading thousands of small files in order no longer scans the rest of a dense group for each file (#525)
