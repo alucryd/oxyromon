@@ -1,0 +1,26 @@
+# Mira's settings for this repository, over its server's. Its rules are in its
+# dashboard, and it reads the start of AGENTS.md.
+filter:
+  # This list replaces the server's rather than adding to it
+  exclude_patterns:
+    - "*.lock"
+    - "package-lock.json"
+    - "*.min.js"
+    - "*.svg"
+    - "*.png"
+    - "*.jpg"
+    - "*.jpeg"
+    - "*.webp"
+    - "*.ico"
+    - "*.woff"
+    - "*.woff2"
+    # Written by cargo sqlx prepare
+    - ".sqlx/*"
+    # Copies of the embedded crates, reviewed in crates/<name>: tests/crates.rs
+    # keeps them identical
+    - "crates/*-rs/src/cd/*"
+    - "crates/*-rs/src/gcwii/*"
+    - "crates/*-rs/src/ps3/*"
+    - "crates/*-rs/src/switch/*"
+    - "crates/*-rs/src/vita/*"
+    - "crates/*-rs/src/wiiu/*"
