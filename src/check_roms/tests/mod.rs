@@ -33,6 +33,7 @@ mod test_mame_chd_delta_stray_symlink;
 mod test_mame_chd_linked_to_incomplete_game;
 mod test_mame_chd_linked_to_two_disks;
 mod test_mame_chd_linked_to_unselected_game;
+mod test_mame_chd_metadata_corrupt;
 mod test_mame_chd_missing;
 #[cfg(unix)]
 mod test_mame_chd_symlink_loop;
