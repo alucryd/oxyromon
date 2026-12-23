@@ -2858,37 +2858,23 @@ async fn to_ore(
         else {
             continue;
         };
-        let set = Pending::Set {
-            roms: roms.iter().collect(),
-            sources,
-            ore,
-            path,
-            folder: own_folder.then_some(directory),
-        };
-        if let Some(sink) = sink.as_deref_mut() {
-            pending.push(set);
-            if sink.per_game {
-                persist_pending(
-                    connection,
-                    progress_bar,
-                    sink,
-                    &mut pending,
-                    check,
-                    header,
-                    diff,
-                )
-                .await?;
-            }
-            continue;
-        }
-        let mut transaction = begin_transaction(connection).await;
-        if let Some(leftovers) =
-            persist_set(&mut transaction, progress_bar, set, check, header, diff).await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        persist_or_queue(
+            connection,
+            progress_bar,
+            sink.as_deref_mut(),
+            &mut pending,
+            Pending::Set {
+                roms: roms.iter().collect(),
+                sources,
+                ore,
+                path,
+                folder: own_folder.then_some(directory),
+            },
+            check,
+            header,
+            diff,
+        )
+        .await?;
     }
 
     // convert PlayStation Network packages: the DAT entry's PKG, its
@@ -2945,37 +2931,23 @@ async fn to_ore(
         else {
             continue;
         };
-        let set = Pending::Set {
-            roms: roms.iter().collect(),
-            sources,
-            ore,
-            path,
-            folder: None,
-        };
-        if let Some(sink) = sink.as_deref_mut() {
-            pending.push(set);
-            if sink.per_game {
-                persist_pending(
-                    connection,
-                    progress_bar,
-                    sink,
-                    &mut pending,
-                    check,
-                    header,
-                    diff,
-                )
-                .await?;
-            }
-            continue;
-        }
-        let mut transaction = begin_transaction(connection).await;
-        if let Some(leftovers) =
-            persist_set(&mut transaction, progress_bar, set, check, header, diff).await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        persist_or_queue(
+            connection,
+            progress_bar,
+            sink.as_deref_mut(),
+            &mut pending,
+            Pending::Set {
+                roms: roms.iter().collect(),
+                sources,
+                ore,
+                path,
+                folder: None,
+            },
+            check,
+            header,
+            diff,
+        )
+        .await?;
     }
 
     // convert archives holding an ISO, a cartridge's ROM, a cue sheet and
@@ -3044,7 +3016,7 @@ async fn to_ore(
         let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let (source, ore_romfile) = if iso || cartridge {
+        if iso || cartridge {
             let decoded =
                 archive_to_common(&mut transaction, progress_bar, rom, romfile, &tmp_directory)
                     .await?;
@@ -3078,55 +3050,48 @@ async fn to_ore(
             let Some(ore_romfile) = skip_unsupported(progress_bar, ore_romfile)? else {
                 continue;
             };
-            if let Some(sink) = sink.as_deref_mut() {
-                drop(transaction);
-                pending.push(Pending::Game {
-                    roms: roms.iter().collect(),
+            drop(transaction);
+            persist_or_queue(
+                connection,
+                progress_bar,
+                sink.as_deref_mut(),
+                &mut pending,
+                Pending::Game {
+                    rom,
                     source: decoded.source,
                     ore: ore_romfile,
                     romfile_id: romfile.id,
-                });
-                if sink.per_game {
-                    persist_pending(
-                        connection,
-                        progress_bar,
-                        sink,
-                        &mut pending,
-                        check,
-                        header,
-                        diff,
-                    )
-                    .await?;
-                }
-                continue;
-            }
-            (decoded.source, ore_romfile)
-        } else {
-            let decoded = archive_to_cue_bin(
-                &mut transaction,
-                progress_bar,
-                cue_roms.first().unwrap(),
-                &bin_roms,
-                romfile,
-                &tmp_directory,
+                },
+                check,
+                header,
+                diff,
             )
             .await?;
-            let ore_romfile = decoded
-                .inner
-                .to_ore(
-                    progress_bar,
-                    &decoded.source.path.parent().unwrap(),
-                    compression_algorithm,
-                    profile,
-                )
-                .await?;
-            (decoded.source, ore_romfile)
-        };
+            continue;
+        }
+        let decoded = archive_to_cue_bin(
+            &mut transaction,
+            progress_bar,
+            cue_roms.first().unwrap(),
+            &bin_roms,
+            romfile,
+            &tmp_directory,
+        )
+        .await?;
+        let ore_romfile = decoded
+            .inner
+            .to_ore(
+                progress_bar,
+                &decoded.source.path.parent().unwrap(),
+                compression_algorithm,
+                profile,
+            )
+            .await?;
         if let Some(leftovers) = check_and_persist(
             &mut transaction,
             progress_bar,
             &roms.iter().collect::<Vec<&Rom>>(),
-            &source,
+            &decoded.source,
             &ore_romfile,
             romfile.id,
             check,
@@ -3243,46 +3208,23 @@ async fn to_ore(
         else {
             continue;
         };
-        if let Some(sink) = sink.as_deref_mut() {
-            drop(transaction);
-            pending.push(Pending::Game {
-                roms: roms.iter().collect(),
+        drop(transaction);
+        persist_or_queue(
+            connection,
+            progress_bar,
+            sink.as_deref_mut(),
+            &mut pending,
+            Pending::Game {
+                rom,
                 source: decoded.source,
                 ore: ore_romfile,
                 romfile_id: romfile.id,
-            });
-            if sink.per_game {
-                persist_pending(
-                    connection,
-                    progress_bar,
-                    sink,
-                    &mut pending,
-                    check,
-                    header,
-                    diff,
-                )
-                .await?;
-            }
-            continue;
-        }
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
-            progress_bar,
-            &[rom],
-            &decoded.source,
-            &ore_romfile,
-            romfile.id,
+            },
             check,
             header,
             diff,
-            false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // convert RVZs, through the ISO they hold
@@ -3309,46 +3251,23 @@ async fn to_ore(
         else {
             continue;
         };
-        if let Some(sink) = sink.as_deref_mut() {
-            drop(transaction);
-            pending.push(Pending::Game {
-                roms: roms.iter().collect(),
+        drop(transaction);
+        persist_or_queue(
+            connection,
+            progress_bar,
+            sink.as_deref_mut(),
+            &mut pending,
+            Pending::Game {
+                rom,
                 source: decoded.source,
                 ore: ore_romfile,
                 romfile_id: romfile.id,
-            });
-            if sink.per_game {
-                persist_pending(
-                    connection,
-                    progress_bar,
-                    sink,
-                    &mut pending,
-                    check,
-                    header,
-                    diff,
-                )
-                .await?;
-            }
-            continue;
-        }
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
-            progress_bar,
-            &[rom],
-            &decoded.source,
-            &ore_romfile,
-            romfile.id,
+            },
             check,
             header,
             diff,
-            false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // convert cartridges' ROMs, a game's one
@@ -3378,46 +3297,23 @@ async fn to_ore(
         else {
             continue;
         };
-        if let Some(sink) = sink.as_deref_mut() {
-            drop(transaction);
-            pending.push(Pending::Game {
-                roms: vec![rom],
+        drop(transaction);
+        persist_or_queue(
+            connection,
+            progress_bar,
+            sink.as_deref_mut(),
+            &mut pending,
+            Pending::Game {
+                rom,
                 source: decoded.source,
                 ore: ore_romfile,
                 romfile_id: romfile.id,
-            });
-            if sink.per_game {
-                persist_pending(
-                    connection,
-                    progress_bar,
-                    sink,
-                    &mut pending,
-                    check,
-                    header,
-                    diff,
-                )
-                .await?;
-            }
-            continue;
-        }
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
-            progress_bar,
-            &[rom],
-            &decoded.source,
-            &ore_romfile,
-            romfile.id,
+            },
             check,
             header,
             diff,
-            false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // convert Wii U WUXs, and lossless WUAs once their disc is rebuilt
@@ -3449,46 +3345,23 @@ async fn to_ore(
             sink.as_deref_mut(),
         )
         .await?;
-        if let Some(sink) = sink.as_deref_mut() {
-            drop(transaction);
-            pending.push(Pending::Game {
-                roms: roms.iter().collect(),
+        drop(transaction);
+        persist_or_queue(
+            connection,
+            progress_bar,
+            sink.as_deref_mut(),
+            &mut pending,
+            Pending::Game {
+                rom,
                 source,
                 ore: ore_romfile,
                 romfile_id: romfile.id,
-            });
-            if sink.per_game {
-                persist_pending(
-                    connection,
-                    progress_bar,
-                    sink,
-                    &mut pending,
-                    check,
-                    header,
-                    diff,
-                )
-                .await?;
-            }
-            continue;
-        }
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
-            progress_bar,
-            &[rom],
-            &source,
-            &ore_romfile,
-            romfile.id,
+            },
             check,
             header,
             diff,
-            false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // convert Wii U and 3DS titles, each NUS folder an ORE beside it, its
@@ -3846,11 +3719,12 @@ async fn to_ore(
     Ok(())
 }
 
-/// A game written into the store, checked and persisted once its batch is
-/// committed: its ORE, of one file or of a set of several.
+/// A game converted, yet to be checked and persisted, which one written into
+/// the store is once its batch is committed: its ORE, of one file or of a set
+/// of several.
 enum Pending<'a> {
     Game {
-        roms: Vec<&'a Rom>,
+        rom: &'a Rom,
         source: CommonRomfile,
         ore: OreRomfile,
         romfile_id: i64,
@@ -3867,6 +3741,30 @@ enum Pending<'a> {
     },
 }
 
+/// What converting an image or a set to an ORE ends with: `game` checked and
+/// persisted now, or, written into `sink`'s store, queued in `pending` until its batch
+/// is committed, which is now too when the store commits a game at a time.
+#[allow(clippy::too_many_arguments)]
+async fn persist_or_queue<'a>(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    sink: Option<&mut StoreSink>,
+    pending: &mut Vec<Pending<'a>>,
+    game: Pending<'a>,
+    check: bool,
+    header: &Option<Header>,
+    diff: bool,
+) -> Result<()> {
+    let Some(sink) = sink else {
+        return persist_game(connection, progress_bar, game, check, header, diff).await;
+    };
+    pending.push(game);
+    if sink.per_game {
+        persist_pending(connection, progress_bar, sink, pending, check, header, diff).await?;
+    }
+    Ok(())
+}
+
 /// Commit `sink`, landing the thin OREs of `pending`, then check and
 /// persist each game a transaction at a time, as a standalone ORE is.
 async fn persist_pending(
@@ -3880,50 +3778,80 @@ async fn persist_pending(
 ) -> Result<()> {
     sink.commit(progress_bar).await?;
     for game in pending.drain(..) {
-        let mut transaction = begin_transaction(connection).await;
-        let persisted = match game {
-            Pending::Game {
-                roms,
-                source,
-                ore,
-                romfile_id,
-            } => {
-                check_and_persist(
-                    &mut transaction,
-                    progress_bar,
-                    &roms,
-                    &source,
-                    &ore,
-                    romfile_id,
-                    check,
-                    header,
-                    diff,
-                    false,
-                )
-                .await?
-            }
-            set @ Pending::Set { .. } => {
-                persist_set(&mut transaction, progress_bar, set, check, header, diff).await?
-            }
-        };
-        if let Some(leftovers) = persisted {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        persist_game(connection, progress_bar, game, check, header, diff).await?;
     }
     Ok(())
 }
 
-/// Persist a game of several ROMs, `set`, as a title is: its ORE checked
-/// against its ROMs, which then point at it, the files it was made from left
-/// over for the caller to delete once committed, and the ORE named after the
-/// game, replacing a source already under that name.
+/// Check and persist `game` in a transaction of its own, then delete the
+/// files it was made from, which are kept when it fails its check.
+async fn persist_game(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    game: Pending<'_>,
+    check: bool,
+    header: &Option<Header>,
+    diff: bool,
+) -> Result<()> {
+    // checked before the transaction begins: decoding an ORE takes long enough
+    // for another connection's commit to stale the snapshot the writes would
+    // follow, or for its writes to time out waiting for the lock
+    if check {
+        let (ore, roms) = match &game {
+            Pending::Game { rom, ore, .. } => (ore, std::slice::from_ref(rom)),
+            Pending::Set { roms, ore, .. } => (ore, roms.as_slice()),
+        };
+        if ore
+            .check(connection, progress_bar, header, roms)
+            .await
+            .is_err()
+        {
+            print_error(progress_bar, "Integrity check failed, reverting conversion");
+            return ore.romfile.delete(progress_bar, false).await;
+        }
+    }
+    let mut transaction = begin_immediate_transaction(connection).await;
+    let persisted = match game {
+        Pending::Game {
+            rom,
+            source,
+            ore,
+            romfile_id,
+        } => {
+            check_and_persist(
+                &mut transaction,
+                progress_bar,
+                &[rom],
+                &source,
+                &ore,
+                romfile_id,
+                false,
+                header,
+                diff,
+                false,
+            )
+            .await?
+        }
+        set @ Pending::Set { .. } => {
+            persist_set(&mut transaction, progress_bar, set, header, diff).await?
+        }
+    };
+    if let Some(leftovers) = persisted {
+        leftovers
+            .commit_then_delete(transaction, progress_bar)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Persist a game of several ROMs, `set`, its ORE already checked, as a title
+/// is: its ROMs point at it, the files it was made from are left over for the
+/// caller to delete once committed, and the ORE is named after the game,
+/// replacing a source already under that name.
 async fn persist_set(
     transaction: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     set: Pending<'_>,
-    check: bool,
     header: &Option<Header>,
     diff: bool,
 ) -> Result<Option<Leftovers>> {
@@ -3944,7 +3872,7 @@ async fn persist_set(
         &sources,
         &ore,
         folder.as_deref(),
-        check,
+        false,
         header,
         diff,
     )
