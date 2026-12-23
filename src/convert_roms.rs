@@ -4,6 +4,7 @@ use super::chd::{AsRdsk, AsRiff, ChdType, ToChd, ToRdsk, ToRiff};
 use super::common::*;
 use super::config::*;
 use super::database::*;
+use super::gdi::is_gdi_name;
 use super::generate_playlists::DISC_REGEX;
 use super::mimetype::*;
 use super::model::*;
@@ -1355,6 +1356,15 @@ async fn image_to_archive(
     .await
 }
 
+/// Whether the game `roms` belong to is a GDI set. Its DAT tells: an import
+/// converts incomplete games too, whose sheet may not be among `roms`.
+async fn is_gdi_game(connection: &mut SqliteConnection, roms: &[Rom]) -> bool {
+    find_roms_by_game_id_no_parents(connection, roms.first().unwrap().game_id)
+        .await
+        .iter()
+        .any(|rom| is_gdi_name(&rom.name))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn to_chd(
     connection: &mut SqliteConnection,
@@ -1678,6 +1688,10 @@ async fn to_chd(
 
     // convert ISOs
     for roms in isos.values() {
+        if is_gdi_game(connection, roms).await {
+            print_warning(progress_bar, "GDI sets are not converted to CHD, skipping");
+            continue;
+        }
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
@@ -2131,6 +2145,16 @@ async fn to_xso(
 
     // convert ISOs
     for roms in isos.values() {
+        if is_gdi_game(connection, roms).await {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "GDI sets are not converted to {}, skipping",
+                    xso_type.extension().to_uppercase()
+                ),
+            );
+            continue;
+        }
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let decoded = common_as_source(connection, romfile).await?;
@@ -2957,6 +2981,10 @@ async fn to_ore(
 
     // convert ISOs
     for roms in isos.values() {
+        if is_gdi_game(connection, roms).await {
+            print_warning(progress_bar, "GDI sets are not converted to ORE, skipping");
+            continue;
+        }
         let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
@@ -3909,6 +3937,10 @@ async fn to_rvz(
 
     // convert ISOs
     for roms in isos.values() {
+        if is_gdi_game(connection, roms).await {
+            print_warning(progress_bar, "GDI sets are not converted to RVZ, skipping");
+            continue;
+        }
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let decoded = common_as_source(connection, romfile).await?;

@@ -57,6 +57,7 @@ mod test_force_library_patch_and_playlist;
 mod test_force_library_shared_rom;
 mod test_force_trash_restored;
 mod test_gb_ore;
+mod test_gdi_tracks_without_sheet_prefer_format;
 mod test_headered_prefer_format_converts_on_import;
 mod test_identical_tracks_archive;
 mod test_identical_tracks_chd;

@@ -61,6 +61,8 @@ pub const AMIGA_DAT: &str = "Commodore - Amiga (20261125).dat";
 pub const NSP_DAT: &str = "Test System (20261209) (NSP).dat";
 /// The dat for the hard disk cells.
 pub const HD_DAT: &str = "Test System (20261209) (HD).dat";
+/// The GDI game of [`TestEnv::with_loose_gdi_game_and_disc`].
+pub const GDI_GAME: &str = "Dreamcast Game (USA)";
 /// The dat for the LaserDisc cells: the AVI a CHD made from the fixture
 /// extracts to.
 pub const LD_DAT: &str = "Test System (20261209) (LD).dat";
@@ -173,6 +175,13 @@ pub async fn chd_sha1(path: &Path) -> String {
         .await
         .unwrap()
         .chd_sha1
+}
+
+pub fn dir_entry_names(directory: &Path) -> HashSet<String> {
+    std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
 }
 
 fn copy_tree_owned(from: PathBuf, to: PathBuf) -> Pin<Box<dyn Future<Output = ()> + Send>> {
@@ -712,6 +721,78 @@ impl TestEnv {
             .to_owned()
     }
 
+    /// An environment with a loose GDI game of ISO data tracks, [`GDI_GAME`],
+    /// its sheet named `gdi_name`, and a disc, `z disc.iso`, that its system's
+    /// ROMs, taken by name, put after it.
+    pub async fn with_loose_gdi_game_and_disc(gdi_name: &str) -> Self {
+        let (mut env, folder) = Self::with_disc_and_staged_gdi_game(gdi_name).await;
+        env.import_roms(&[&folder]).await;
+        env
+    }
+
+    /// The environment of [`TestEnv::with_loose_gdi_game_and_disc`], the
+    /// game's `track01.iso` in a CHD of its own.
+    pub async fn with_gdi_game_partly_in_chd_and_disc() -> Self {
+        use super::chd::ToChd;
+        use super::common::AsIso;
+
+        let (mut env, folder) = Self::with_disc_and_staged_gdi_game("disc.gdi").await;
+        let track_path = folder.join("track01.iso");
+        let chd = CommonRomfile::from_path(&track_path)
+            .unwrap()
+            .as_iso()
+            .unwrap()
+            .to_chd(&env.progress_bar, &env.tmp_directory, &[], &None, None)
+            .await
+            .unwrap();
+        std::fs::remove_file(&track_path).unwrap();
+        env.import_roms(&[&folder, &chd.romfile.path]).await;
+        env
+    }
+
+    /// The environment of [`TestEnv::with_loose_gdi_game_and_disc`] before
+    /// its GDI game is imported, and the folder to import it from.
+    pub async fn with_disc_and_staged_gdi_game(gdi_name: &str) -> (Self, PathBuf) {
+        let mut env = Self::new().await;
+        let track = |number: u8, sector_size: usize| -> Vec<u8> {
+            (0..16 * sector_size)
+                .map(|offset| (offset / 97) as u8 ^ number)
+                .collect()
+        };
+        let sheet = "3\n1 0 4 2048 track01.iso 0\n2 450 0 2352 track02.raw 0\n3 45000 4 2048 track03.iso 0\n";
+        let gdi_files = [
+            (gdi_name, sheet.as_bytes().to_vec()),
+            ("track01.iso", track(1, 2048)),
+            ("track02.raw", track(2, 2352)),
+            ("track03.iso", track(3, 2048)),
+        ];
+        let folder = env.tmp_directory.join("gdi");
+        std::fs::create_dir(&folder).unwrap();
+        for (name, data) in &gdi_files {
+            std::fs::write(folder.join(name), data).unwrap();
+        }
+        let disc = std::fs::read(fixtures().join("Test Game (USA).iso")).unwrap();
+        let disc_path = env.tmp_directory.join("z disc.iso");
+        std::fs::write(&disc_path, &disc).unwrap();
+
+        let gdi_roms: Vec<(&str, &[u8])> = gdi_files
+            .iter()
+            .map(|(name, data)| (*name, data.as_slice()))
+            .collect();
+        let disc_roms = [("z disc.iso", disc.as_slice())];
+        let dat = logiqx_dat(
+            "Test System",
+            &[(GDI_GAME, &gdi_roms), ("Test Game (USA)", &disc_roms)],
+        );
+        let dat_path = env.tmp_directory.join("Test System.dat");
+        std::fs::write(&dat_path, dat).unwrap();
+        env.run(&["import-dats", dat_path.to_str().unwrap()])
+            .await
+            .unwrap();
+        env.import_roms(&[&disc_path]).await;
+        (env, folder)
+    }
+
     /// As [`TestEnv::run`], while another connection commits all through it, as
     /// the server or a second command would.
     pub async fn run_beside_another_writer(&mut self, args: &[&str]) -> Result<()> {
@@ -795,7 +876,7 @@ fn logiqx_header(system_name: &str, version: &str) -> String {
          \t\t<version>{version}</version>\n\
          \t\t<date>{version}</date>\n\
          \t\t<author>Test</author>\n\
-         \t\t<url>www.example.org</url>\n\
+         \t\t<url>https://example.invalid</url>\n\
          \t</header>\n"
     )
 }

@@ -1835,6 +1835,10 @@ async fn to_chd(
 
     // export ISOs
     for roms in isos.values() {
+        if roms.iter().any(|rom| is_gdi_name(&rom.name)) {
+            print_warning(progress_bar, "GDI sets are not exported to CHD, skipping");
+            continue;
+        }
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
@@ -1990,6 +1994,16 @@ async fn to_xso(
 
     // export ISOs
     for roms in isos.values() {
+        if roms.iter().any(|rom| is_gdi_name(&rom.name)) {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "GDI sets are not exported to {}, skipping",
+                    xso_type.extension().to_uppercase()
+                ),
+            );
+            continue;
+        }
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         romfile
@@ -2529,6 +2543,10 @@ async fn to_rvz(
 
     // export ISOs
     for roms in isos.values() {
+        if roms.iter().any(|rom| is_gdi_name(&rom.name)) {
+            print_warning(progress_bar, "GDI sets are not exported to RVZ, skipping");
+            continue;
+        }
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         romfile
@@ -2610,6 +2628,10 @@ async fn to_wbfs(
 
     // export ISOs
     for roms in isos.values() {
+        if roms.iter().any(|rom| is_gdi_name(&rom.name)) {
+            print_warning(progress_bar, "GDI sets are not exported to WBFS, skipping");
+            continue;
+        }
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         romfile
@@ -3121,6 +3143,10 @@ async fn to_iso(
     }
 
     for roms in isos.values() {
+        if roms.iter().any(|rom| is_gdi_name(&rom.name)) {
+            print_warning(progress_bar, "GDI sets are not exported to ISO, skipping");
+            continue;
+        }
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         copy_file(

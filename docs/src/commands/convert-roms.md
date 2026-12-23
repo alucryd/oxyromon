@@ -32,6 +32,7 @@ oxyromon convert-roms --system "%PlayStation" --format ORIGINAL --all          #
 Games and systems are selected by case-insensitive name with SQL `LIKE` wildcards (`%` and `_`) using `-g`/`--game` and `-s`/`--system`, and both flags can be repeated.
 A name is matched whole: `%PlayStation` selects `Sony - PlayStation` but not `Sony - PlayStation 2`, and `PlayStation` alone selects neither.
 To target titles containing `%` or `_` unambiguously, pass `--game-exact <NAME>` instead; it matches the exact case-sensitive catalog title, cannot be combined with `--game`, and executes every matched game without prompting when repeated.
+A loose Dreamcast GDI set with `.iso` tracks is not converted to CHD, CSO, ZSO, RVZ or ORE: it is skipped with a warning.
 
 ## What happens to the original
 
