@@ -163,6 +163,36 @@ async fn test_stored_path_skips_non_utf8() {
     assert!(bad_path.exists(), "the file is left where it is");
 }
 
+/// The same guard on `Persist::update`: a row keeps the path it has.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn test_updated_path_skips_non_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+
+    // given an imported ROM whose file has been given such a name
+    let mut env = TestEnv::with_dat("Test System (20200721).dat").await;
+    let rom = env.fixture("Test Game (USA, Europe).rom").await;
+    env.import_roms(&[&rom]).await;
+    let romfile = env.single_romfile().await;
+    let path = env.romfile_path(&romfile);
+    let bad_path = path.with_file_name(std::ffi::OsStr::from_bytes(b"\xff\xfe.rom"));
+    std::fs::rename(&path, &bad_path).unwrap();
+
+    // when its row is updated
+    let error = CommonRomfile::from_path(&bad_path)
+        .unwrap()
+        .update(&mut env.connection, &env.progress_bar, romfile.id)
+        .await
+        .expect_err("a name that is not valid UTF-8 cannot be stored");
+
+    // then
+    assert!(
+        format!("{error:#}").contains("not valid UTF-8"),
+        "unexpected error: {error:#}"
+    );
+    assert_eq!(env.single_romfile().await.path, romfile.path);
+}
+
 /// A file sent to the trash keeps its original bytes in the name: a lossy
 /// stand-in would name a different file. The hash is appended all the same,
 /// and only the database persist skips, because it stores text.

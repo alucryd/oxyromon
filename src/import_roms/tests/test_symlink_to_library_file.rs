@@ -140,3 +140,26 @@ async fn file_in_place_not_imported_yet() {
     // when, then
     check_target_becomes_the_roms(&mut env, &system.name, &folder, &path).await;
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn name_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+
+    // given a library file, and a symlink to it whose name is not valid UTF-8
+    let (mut env, folder, link) = setup().await;
+    let bad_link = folder.join(std::ffi::OsStr::from_bytes(b"\xff\xfe.rom"));
+    std::fs::rename(&link, &bad_link).unwrap();
+    let romfile = env.single_romfile().await;
+    let path = env.romfile_path(&romfile);
+
+    // when the symlink is imported with the file cut short, then with it empty,
+    // then both stay
+    for size in [100, 0] {
+        env.truncate(&path, size).await;
+        for flags in [&[][..], &["-t"], &["-d"], &["-f", "-d"]] {
+            env.assert_import_keeps_library(flags, &folder).await;
+            assert!(bad_link.is_symlink(), "{size} {flags:?}");
+        }
+    }
+}
