@@ -3793,7 +3793,24 @@ async fn persist_game(
     header: &Option<Header>,
     diff: bool,
 ) -> Result<()> {
-    let mut transaction = begin_transaction(connection).await;
+    // checked before the transaction begins: decoding an ORE takes long enough
+    // for another connection's commit to stale the snapshot the writes would
+    // follow, or for its writes to time out waiting for the lock
+    if check {
+        let (ore, roms) = match &game {
+            Pending::Game { rom, ore, .. } => (ore, std::slice::from_ref(rom)),
+            Pending::Set { roms, ore, .. } => (ore, roms.as_slice()),
+        };
+        if ore
+            .check(connection, progress_bar, header, roms)
+            .await
+            .is_err()
+        {
+            print_error(progress_bar, "Integrity check failed, reverting conversion");
+            return ore.romfile.delete(progress_bar, false).await;
+        }
+    }
+    let mut transaction = begin_immediate_transaction(connection).await;
     let persisted = match game {
         Pending::Game {
             rom,
@@ -3808,7 +3825,7 @@ async fn persist_game(
                 &source,
                 &ore,
                 romfile_id,
-                check,
+                false,
                 header,
                 diff,
                 false,
@@ -3816,7 +3833,7 @@ async fn persist_game(
             .await?
         }
         set @ Pending::Set { .. } => {
-            persist_set(&mut transaction, progress_bar, set, check, header, diff).await?
+            persist_set(&mut transaction, progress_bar, set, header, diff).await?
         }
     };
     if let Some(leftovers) = persisted {
@@ -3827,15 +3844,14 @@ async fn persist_game(
     Ok(())
 }
 
-/// Persist a game of several ROMs, `set`, as a title is: its ORE checked
-/// against its ROMs, which then point at it, the files it was made from left
-/// over for the caller to delete once committed, and the ORE named after the
-/// game, replacing a source already under that name.
+/// Persist a game of several ROMs, `set`, its ORE already checked, as a title
+/// is: its ROMs point at it, the files it was made from are left over for the
+/// caller to delete once committed, and the ORE is named after the game,
+/// replacing a source already under that name.
 async fn persist_set(
     transaction: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     set: Pending<'_>,
-    check: bool,
     header: &Option<Header>,
     diff: bool,
 ) -> Result<Option<Leftovers>> {
@@ -3856,7 +3872,7 @@ async fn persist_set(
         &sources,
         &ore,
         folder.as_deref(),
-        check,
+        false,
         header,
         diff,
     )

@@ -48,6 +48,7 @@ mod test_nus_ore_recompress_with_kept_ticket;
 mod test_nus_sevenzip_to_original;
 mod test_nus_to_ore_to_original;
 mod test_nus_to_sevenzip;
+mod test_ore_persisted_beside_another_writer;
 mod test_ore_store_batch_keeps_a_failed_games_source;
 mod test_ore_store_recompress_keeps_the_sizes;
 mod test_ore_store_to_original_removes_the_store;
