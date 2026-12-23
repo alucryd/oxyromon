@@ -34,7 +34,7 @@ async fn assert_chd_kept(flag: &str) {
 
     // then
     assert!(chd_path.is_file());
-    assert!(romfiles_on_disk(&mut env).await.is_empty());
+    assert_eq!(romfiles_on_disk(&mut env).await, 0);
 }
 
 #[tokio::test]

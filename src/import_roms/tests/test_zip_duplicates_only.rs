@@ -36,8 +36,12 @@ async fn import_duplicates(flag: &str, entries: &[(&str, &[u8])]) -> TestEnv {
 async fn assert_trashed(mut env: TestEnv) {
     let (_, crc, ..) = rom_hashes(FILES[0].1);
     let trash = env.rom_directory.join("Trash").join("Duplicate");
-    assert_eq!(file_names(&trash), [format!("dump [crc:{crc}].zip")]);
-    assert_eq!(romfiles_on_disk(&mut env).await.len(), 3);
+    let names: Vec<_> = std::fs::read_dir(trash)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, [format!("dump [crc:{crc}].zip").as_str()]);
+    assert_eq!(romfiles_on_disk(&mut env).await, 3);
 }
 
 #[tokio::test]
@@ -54,12 +58,12 @@ async fn test_trash_with_unknown_file() {
 #[tokio::test]
 async fn test_delete() {
     let mut env = import_duplicates("-d", &FILES).await;
-    assert_eq!(romfiles_on_disk(&mut env).await.len(), 2);
+    assert_eq!(romfiles_on_disk(&mut env).await, 2);
 }
 
 #[tokio::test]
 async fn test_delete_with_unknown_file() {
     let entries = [("readme.txt", b"readme".as_slice()), FILES[0]];
     let mut env = import_duplicates("-d", &entries).await;
-    assert_eq!(romfiles_on_disk(&mut env).await.len(), 2);
+    assert_eq!(romfiles_on_disk(&mut env).await, 2);
 }

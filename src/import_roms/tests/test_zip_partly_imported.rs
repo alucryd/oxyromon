@@ -28,7 +28,7 @@ async fn assert_others_imported(flag: &str) {
     for (name, data) in files {
         assert_eq!(std::fs::read(system_directory.join(name)).unwrap(), data);
     }
-    assert_eq!(romfiles_on_disk(&mut env).await.len(), 3);
+    assert_eq!(romfiles_on_disk(&mut env).await, 3);
     let games = find_games_by_system_id(&mut env.connection, system.id).await;
     assert_eq!(games[0].completion, 2);
 }

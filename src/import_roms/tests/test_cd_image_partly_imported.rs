@@ -24,6 +24,7 @@ async fn assert_image_kept(image: &str, flag: &str) {
         let (_, _, md5, sha1) = rom_hashes(track);
         dat = dat.replace(&format!(" md5=\"{md5}\" sha1=\"{sha1}\""), "");
     }
+    assert!(!dat.contains("md5=") && !dat.contains("sha1="));
     let dat_path = env.tmp_directory.join("Test System.dat");
     std::fs::write(&dat_path, dat).unwrap();
     env.run(&["import-dats", dat_path.to_str().unwrap()])
@@ -61,7 +62,7 @@ async fn assert_image_kept(image: &str, flag: &str) {
 
     // then
     assert!(image_path.is_file());
-    assert_eq!(romfiles_on_disk(&mut env).await.len(), 1);
+    assert_eq!(romfiles_on_disk(&mut env).await, 1);
 }
 
 #[tokio::test]

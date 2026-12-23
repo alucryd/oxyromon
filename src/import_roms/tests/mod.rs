@@ -7,6 +7,7 @@ mod test_cd_image_partly_imported;
 mod test_chd_skipped_track;
 #[cfg(unix)]
 mod test_chd_symlink_in_second_system;
+mod test_chd_unknown_first_track;
 mod test_cia;
 mod test_cia_already_imported;
 mod test_cia_multi_version;
@@ -14,7 +15,9 @@ mod test_cia_multi_version_missing;
 mod test_cia_multi_version_same_size;
 mod test_cia_partly_imported;
 mod test_cia_skipped_content;
+mod test_cia_skipped_tmd;
 mod test_cia_unknown;
+mod test_cia_unknown_content;
 mod test_cso;
 mod test_disk_chd_already_a_redump_game;
 mod test_disk_chd_destination_taken;
@@ -512,8 +515,8 @@ async fn library_with_files(
     env
 }
 
-/// Each romfile's path and system, all of them on disk.
-async fn romfiles_on_disk(env: &mut crate::test_support::TestEnv) -> Vec<(String, Option<i64>)> {
+/// How many romfiles there are, all of them on disk.
+async fn romfiles_on_disk(env: &mut crate::test_support::TestEnv) -> usize {
     let romfiles = env.romfiles().await;
     for romfile in &romfiles {
         assert!(
@@ -522,17 +525,5 @@ async fn romfiles_on_disk(env: &mut crate::test_support::TestEnv) -> Vec<(String
             romfile.path
         );
     }
-    romfiles
-        .into_iter()
-        .map(|romfile| (romfile.path, romfile.system_id))
-        .collect()
-}
-
-fn file_names(folder: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(folder)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    names
+    romfiles.len()
 }

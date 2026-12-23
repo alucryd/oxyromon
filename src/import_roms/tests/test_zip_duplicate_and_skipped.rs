@@ -31,7 +31,7 @@ async fn assert_zip_kept(flag: &str) {
 
     // then
     assert!(zip_path.is_file());
-    assert_eq!(romfiles_on_disk(&mut env).await.len(), 1);
+    assert_eq!(romfiles_on_disk(&mut env).await, 1);
 }
 
 #[tokio::test]

@@ -2606,7 +2606,7 @@ async fn import_cia(
                 // its other hashes may match: a DAT need not list all three
                 MatchState::Invalid => {}
                 // the user or the unattended mode already chose to leave the file be
-                MatchState::Skipped => return Ok((new_system_ids, new_game_ids)),
+                MatchState::Skipped => return Ok((HashSet::new(), HashSet::new())),
             }
         }
         saw_unknown_file |= is_unknown;
