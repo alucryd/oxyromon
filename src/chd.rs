@@ -248,6 +248,13 @@ impl Check for ChdRomfile {
                 let cue_bin_romfile = self
                     .to_cue_bin(progress_bar, &tmp_directory.path(), None, roms, true)
                     .await?;
+                if cue_bin_romfile.bin_romfiles.len() != roms.len() {
+                    bail!(
+                        "CHD track count mismatch: expected {}, got {}",
+                        roms.len(),
+                        cue_bin_romfile.bin_romfiles.len()
+                    );
+                }
                 for (rom, bin_romfile) in roms.iter().zip(cue_bin_romfile.bin_romfiles) {
                     bin_romfile
                         .check(connection, progress_bar, header, &[rom])

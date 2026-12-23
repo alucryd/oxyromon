@@ -52,6 +52,7 @@ mod test_mame_chd_wrong_sha1;
 mod test_merged_crc_collision_and_single_game;
 mod test_missing_same_crc_clone_member_fails;
 mod test_multiple_tracks_chd;
+mod test_multiple_tracks_chd_missing_track;
 mod test_multiple_tracks_ore;
 mod test_non_arcade_rejects_extra_duplicate_member;
 mod test_nup;

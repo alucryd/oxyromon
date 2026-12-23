@@ -29,6 +29,7 @@ mod test_images_to_archives;
 mod test_iso_chd_to_ore_should_skip;
 mod test_iso_to_chd_parents;
 mod test_leftovers_commit_before_delete;
+mod test_multiple_tracks_chd_recompress_bad_track;
 mod test_multiple_tracks_chd_to_chd;
 mod test_multiple_tracks_chd_to_cso_should_do_nothing;
 mod test_multiple_tracks_chd_to_cue_bin;
