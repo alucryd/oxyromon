@@ -307,6 +307,12 @@ impl TestEnv {
         self.import_disk_dat(name, "game", "20250101", games).await;
     }
 
+    /// [`TestEnv::import_game_disk_dat`] as a later version of the DAT, which
+    /// updates the system `name`.
+    pub async fn update_game_disk_dat(&mut self, name: &str, games: &[MameMachine<'_>]) {
+        self.import_disk_dat(name, "game", "20250102", games).await;
+    }
+
     async fn import_disk_dat(
         &mut self,
         name: &str,

@@ -281,31 +281,32 @@ impl Check for ChdRomfile {
 }
 
 impl ChdRomfile {
-    /// Verifies the CHD of a disk. Linked to several disks, it keeps those whose
-    /// SHA-1 it has and lets go of the others, failing only when it has none.
-    /// Returns the games of the disks it let go of, which may be other systems'.
-    pub async fn check_disk(
+    /// Verifies the CHD of a disk, and returns the disks of `roms` whose SHA-1
+    /// it does not have.
+    pub async fn check_disk<'a>(
+        &self,
+        progress_bar: &ProgressBar,
+        roms: &[&'a Rom],
+    ) -> Result<Vec<&'a Rom>> {
+        print_action(progress_bar, &format!("Checking \"{}\"", self.romfile));
+        let chd_sha1 = self.verify(progress_bar).await?;
+        Ok(roms
+            .iter()
+            .copied()
+            .filter(|rom| compare_hash_and_size(rom, &chd_sha1, 0, &HashAlgorithm::Sha1).is_err())
+            .collect())
+    }
+
+    /// Lets go of the disks the CHD does not hold, which then read as missing.
+    /// Returns their games, which may be other systems'.
+    pub async fn unlink_disks(
         &self,
         connection: &mut SqliteConnection,
         progress_bar: &ProgressBar,
         roms: &[&Rom],
-    ) -> Result<Vec<i64>> {
-        print_action(progress_bar, &format!("Checking \"{}\"", self.romfile));
-        let chd_sha1 = self.verify(progress_bar).await?;
-        let mut mismatches = Vec::new();
+    ) -> Vec<i64> {
+        let mut game_ids = Vec::with_capacity(roms.len());
         for rom in roms {
-            if let Err(error) = compare_hash_and_size(rom, &chd_sha1, 0, &HashAlgorithm::Sha1) {
-                mismatches.push((rom, error));
-            }
-        }
-        if mismatches.len() == roms.len() {
-            return match mismatches.into_iter().next() {
-                Some((_, error)) => Err(error),
-                None => Ok(Vec::new()),
-            };
-        }
-        let mut game_ids = Vec::with_capacity(mismatches.len());
-        for (rom, _) in mismatches {
             print_warning(
                 progress_bar,
                 &format!(
@@ -321,7 +322,7 @@ impl ChdRomfile {
             update_rom_romfile(connection, rom.id, None).await;
             game_ids.push(rom.game_id);
         }
-        Ok(game_ids)
+        game_ids
     }
 
     /// Verifies every hunk against the header's SHA-1s, and returns the overall one.

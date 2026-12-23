@@ -1,3 +1,4 @@
+use super::damage_dvd_metadata;
 use crate::check_roms::check_chd;
 use crate::database::find_roms_with_romfile_by_system_id;
 use crate::test_support::{RecordingTerm, TestEnv, chd_sha1};
@@ -26,12 +27,7 @@ async fn test() {
     let system_directory = env.system_directory(&system).await;
     let damaged_path = system_directory.join("gamea").join("diska.chd");
     let good_path = system_directory.join("gameb").join("diskb.chd");
-    let mut data = tokio::fs::read(&damaged_path).await.unwrap();
-    // flip the one byte of data the DVD metadata holds: past the 16 bytes its
-    // entry starts with, at the offset byte 48 of the CHD's header gives
-    let metadata_offset = u64::from_be_bytes(data[48..56].try_into().unwrap()) as usize;
-    data[metadata_offset + 16] ^= 0xFF;
-    tokio::fs::write(&damaged_path, &data).await.unwrap();
+    damage_dvd_metadata(&damaged_path).await;
     let romfiles = env.romfiles().await;
     let romfile = romfiles
         .iter()

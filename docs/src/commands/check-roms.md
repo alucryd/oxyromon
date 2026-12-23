@@ -12,7 +12,7 @@ A MAME `<disk>` [CHD](../arcade.md#importing-roms) is checked in place with chd-
 A clone's delta CHD is read through its parent's CHD, in the same folder or its parent's.
 A corrupt CHD, or one whose SHA-1 is not the DAT's, fails like any other ROM file.
 So does an uncompressed CHD put in place of an imported disk's: it records no SHA-1, so it cannot be verified, nor imported as a disk in the first place.
-A CHD linked to several disks, as an earlier `import-roms` left two disks of one name saved to the same file, is the disk whose SHA-1 it has, even one of a game that is incomplete or that `-g` leaves out: the others let go of it with a warning and read as missing, their games no longer complete in whichever system lists them, and it fails only when it is none of them.
+A CHD linked to several disks, as an earlier `import-roms` left two disks of one name saved to the same file, is the disk whose SHA-1 it has, even one of a game that is incomplete or that `-g` leaves out: the others let go of it with a warning and read as missing, their games no longer complete in whichever system lists them, and it fails only when it is none of them; linked to a game's image too, a Redump game's that a software list also lists as a disk, it stays as long as it holds that image.
 
 Any CHD whose file is read and does not open as a CHD, cut short or with a damaged header or map, fails too.
 A CHD whose file is not there, deleted or behind a symlink that leads nowhere, is neither checked nor moved: it is skipped with a warning, and [`purge-roms -m`](purge-roms.md) forgets it.

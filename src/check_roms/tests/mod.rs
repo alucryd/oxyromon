@@ -7,7 +7,7 @@ use crate::model::Completion;
 use crate::test_support::{TestEnv, chd_sha1};
 use crate::util::compute_system_completion;
 use ::test_support::switch;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 mod test_arcade_unsafe_unclaimed_member_fails;
 mod test_arcade_warns_unregistered_member;
@@ -21,6 +21,7 @@ mod test_mame_chd_corrupt_beside_missing_disk;
 #[cfg(unix)]
 mod test_mame_chd_dangling_symlink;
 mod test_mame_chd_delta_clone_corrupt;
+mod test_mame_chd_delta_image_and_stale_disk;
 mod test_mame_chd_delta_parent_copy_empty;
 mod test_mame_chd_delta_parent_copy_missing;
 mod test_mame_chd_delta_parent_missing;
@@ -30,6 +31,10 @@ mod test_mame_chd_delta_parent_truncated;
 mod test_mame_chd_delta_stale;
 #[cfg(unix)]
 mod test_mame_chd_delta_stray_symlink;
+mod test_mame_chd_image_and_disk;
+mod test_mame_chd_image_and_disk_corrupt;
+mod test_mame_chd_image_and_stale_disk;
+mod test_mame_chd_image_and_stale_disk_of_other_system;
 mod test_mame_chd_linked_to_incomplete_game;
 mod test_mame_chd_linked_to_two_disks;
 mod test_mame_chd_linked_to_unselected_game;
@@ -37,6 +42,7 @@ mod test_mame_chd_metadata_corrupt;
 mod test_mame_chd_missing;
 #[cfg(unix)]
 mod test_mame_chd_symlink_loop;
+mod test_mame_chd_tracks_and_disk;
 mod test_mame_chd_truncated;
 mod test_mame_chd_uncompressed;
 mod test_mame_chd_unlinked_in_other_system;
@@ -248,6 +254,89 @@ pub async fn check_gamea_linked_to_gameb_chd(
     assert_eq!(roms.len(), 1);
     assert_eq!(roms[0].game_id, games[1].id);
     assert_eq!(roms[0].romfile_id, Some(romfile.id));
+}
+
+/// Imports `Test System (20200721).dat` as `version`, its `game` listing a
+/// `<disk>` named `disk`, of the CHD SHA-1 `sha1`, beside its image.
+pub async fn import_image_and_disk_dat(
+    env: &mut TestEnv,
+    version: &str,
+    game: &str,
+    disk: &str,
+    sha1: &str,
+) {
+    let xml = std::fs::read_to_string(env.fixture_source("Test System (20200721).dat")).unwrap();
+    let start = xml.find(&format!("<game name=\"{game}\"")).unwrap();
+    let end = start + xml[start..].find("</game>").unwrap();
+    let xml = format!(
+        "{}\t<disk name=\"{disk}\" sha1=\"{sha1}\" status=\"verified\" />\n\t{}",
+        &xml[..end],
+        &xml[end..]
+    )
+    .replace("20200721", version);
+    let path = env
+        .tmp_directory
+        .join(format!("Test System ({version}).dat"));
+    std::fs::write(&path, xml).unwrap();
+    env.run(&["import-dats", path.to_str().unwrap()])
+        .await
+        .unwrap();
+}
+
+/// A test environment whose system lists `game` with a `<disk>` named `disk`
+/// beside its image, and the CHD `fixture`, which holds both, imported as the
+/// disk, then as the image by an import of the system's folder: one file,
+/// linked to both, whose path is returned too.
+pub async fn import_chd_as_image_and_disk(
+    game: &str,
+    disk: &str,
+    fixture: &str,
+) -> (TestEnv, PathBuf) {
+    let mut env = TestEnv::new().await;
+    let sha1 = chd_sha1(&env.fixture_source(fixture)).await;
+    import_image_and_disk_dat(&mut env, "20200721", game, disk, &sha1).await;
+    let chd_path = env.fixture(fixture).await;
+    env.import_roms(&[&chd_path]).await;
+    let system = env.system().await;
+    let system_directory = env.system_directory(&system).await;
+    env.run(&["import-roms", "-f", system_directory.to_str().unwrap()])
+        .await
+        .unwrap();
+    let romfile = env.single_romfile().await;
+    let roms = env.roms_with_romfiles(&system).await;
+    assert!(roms.iter().any(|rom| rom.disk) && roms.iter().any(|rom| !rom.disk));
+    assert!(roms.iter().all(|rom| rom.romfile_id == Some(romfile.id)));
+    let path = env.romfile_path(&romfile);
+    (env, path)
+}
+
+/// The completion of the game `name`, and the names of the ROMs of its system
+/// that have a file.
+pub async fn completion_and_linked_roms(env: &mut TestEnv, name: &str) -> (i64, Vec<String>) {
+    let system = env.system().await;
+    let game = find_games_by_system_id(&mut env.connection, system.id)
+        .await
+        .into_iter()
+        .find(|game| game.name == name)
+        .unwrap();
+    let mut names: Vec<String> = env
+        .roms_with_romfiles(&system)
+        .await
+        .into_iter()
+        .map(|rom| rom.name)
+        .collect();
+    names.sort();
+    (game.completion, names)
+}
+
+/// Flips the one byte of data the DVD metadata of the CHD at `path` holds,
+/// which its overall SHA-1 covers and its raw one does not: past the 16 bytes
+/// its entry starts with, at the offset byte 48 of the CHD's header gives.
+pub async fn damage_dvd_metadata(path: &Path) {
+    let mut data = tokio::fs::read(path).await.unwrap();
+    let metadata_offset = u64::from_be_bytes(data[48..56].try_into().unwrap()) as usize;
+    data[metadata_offset + 16] ^= 0xFF;
+    tokio::fs::write(path, &data).await.unwrap();
 }
 
 /// An uncompressed hard disk CHD in the temporary directory.
