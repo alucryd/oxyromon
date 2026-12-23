@@ -2969,24 +2969,25 @@ async fn to_ore(
                 diff,
             )
             .await?;
-            let mut transaction = begin_transaction(connection).await;
-            if let Some((_, leftovers)) = persist_title(
+            let roms: Vec<&Rom> = roms.iter().collect();
+            if check && !passes_check(connection, progress_bar, header, &roms, &ore_romfile).await?
+            {
+                continue;
+            }
+            let mut transaction = begin_immediate_transaction(connection).await;
+            let (_, leftovers) = persist_title(
                 &mut transaction,
                 progress_bar,
-                &roms.iter().collect::<Vec<&Rom>>(),
+                &roms,
                 &[(romfile.id, archive)],
                 &ore_romfile,
                 None,
-                check,
-                header,
                 diff,
             )
-            .await?
-            {
-                leftovers
-                    .commit_then_delete(transaction, progress_bar)
-                    .await?;
-            }
+            .await?;
+            leftovers
+                .commit_then_delete(transaction, progress_bar)
+                .await?;
             continue;
         }
         let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
@@ -3074,14 +3075,20 @@ async fn to_ore(
                 profile,
             )
             .await?;
+        drop(transaction);
+        let roms: Vec<&Rom> = roms.iter().collect();
+        if check && !passes_check(connection, progress_bar, header, &roms, &ore_romfile).await? {
+            continue;
+        }
+        let mut transaction = begin_immediate_transaction(connection).await;
         if let Some(leftovers) = check_and_persist(
             &mut transaction,
             progress_bar,
-            &roms.iter().collect::<Vec<&Rom>>(),
+            &roms,
             &decoded.source,
             &ore_romfile,
             romfile.id,
-            check,
+            false,
             header,
             diff,
             false,
@@ -3096,12 +3103,11 @@ async fn to_ore(
 
     // convert CUE/BINs, the cue sheet into the ORE with its tracks
     for roms in cue_bins.values() {
-        let mut transaction = begin_transaction(connection).await;
         let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
             .iter()
             .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
         let cue_bin_romfile = assemble_cue_bin(
-            &mut transaction,
+            connection,
             &romfiles_by_id,
             cue_roms.first().unwrap(),
             &bin_roms,
@@ -3117,16 +3123,10 @@ async fn to_ore(
             .await?;
         let roms: Vec<&Rom> = roms.iter().collect();
 
-        if check
-            && ore_romfile
-                .check(&mut transaction, progress_bar, header, &roms)
-                .await
-                .is_err()
-        {
-            print_error(progress_bar, "Integrity check failed, reverting conversion");
-            ore_romfile.romfile.delete(progress_bar, false).await?;
+        if check && !passes_check(connection, progress_bar, header, &roms, &ore_romfile).await? {
             continue;
         }
+        let mut transaction = begin_immediate_transaction(connection).await;
 
         if diff {
             let romfiles = [
@@ -3447,25 +3447,25 @@ async fn to_ore(
             diff,
         )
         .await?;
-        let mut transaction = begin_transaction(connection).await;
-        if let Some((_, leftovers)) = persist_title(
+        let roms: Vec<&Rom> = roms.iter().collect();
+        if check && !passes_check(connection, progress_bar, header, &roms, &ore_romfile).await? {
+            continue;
+        }
+        let mut transaction = begin_immediate_transaction(connection).await;
+        let (_, leftovers) = persist_title(
             &mut transaction,
             progress_bar,
-            &roms.iter().collect::<Vec<&Rom>>(),
+            &roms,
             &sources,
             &ore_romfile,
             // a CIA's folder is the system's, never the title's alone
             cia.is_none().then_some(folder.as_path()),
-            check,
-            header,
             diff,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
+        leftovers
+            .commit_then_delete(transaction, progress_bar)
+            .await?;
     }
 
     // convert CHDs: a DVD's ISO, or a CD's tracks with the cue sheet beside it
@@ -3588,11 +3588,10 @@ async fn to_ore(
     if recompress {
         for roms in ores.values() {
             let tmp_directory = create_tmp_directory(connection).await?;
-            let mut transaction = begin_transaction(connection).await;
             let romfile = romfiles_by_id
                 .get(&roms.first().unwrap().romfile_id.unwrap())
                 .unwrap();
-            let source = romfile.as_common(&mut transaction).await?.as_ore()?;
+            let source = romfile.as_common(connection).await?.as_ore()?;
             let new_ore_romfile = if source.is_title()? {
                 // its NUS folder, under the ORE's name, written again: with
                 // the ticket kept for it since, if the ORE has none
@@ -3601,7 +3600,7 @@ async fn to_ore(
                     .join(source.romfile.path.file_stem().unwrap());
                 source.extract_files(progress_bar, &folder).await?;
                 title_to_ore(
-                    &mut transaction,
+                    connection,
                     progress_bar,
                     &folder,
                     None,
@@ -3668,24 +3667,26 @@ async fn to_ore(
                     )
                     .await?
             };
-            if let Some(leftovers) = check_and_persist(
-                &mut transaction,
+            let roms: Vec<&Rom> = roms.iter().collect();
+            if check
+                && !passes_check(connection, progress_bar, header, &roms, &new_ore_romfile).await?
+            {
+                continue;
+            }
+            // replaces the old ORE under its path, perhaps by a long copy: its
+            // row, whose size alone changes, is updated without a transaction,
+            // which would keep other connections from writing until then
+            finish_conversion(
+                connection,
                 progress_bar,
-                &roms.iter().collect::<Vec<&Rom>>(),
-                &source.romfile,
                 &new_ore_romfile,
                 romfile.id,
-                check,
-                header,
-                diff,
+                None,
+                diff.then_some((roms.as_slice(), &[&source.romfile])),
+                &[&source.romfile],
                 true,
             )
-            .await?
-            {
-                leftovers
-                    .commit_then_delete(transaction, progress_bar)
-                    .await?;
-            }
+            .await?;
         }
     }
 
@@ -3770,6 +3771,29 @@ async fn persist_pending(
     Ok(())
 }
 
+/// Whether `ore` holds its `roms`; one that does not is deleted. To be asked
+/// before the transaction that persists it begins: decoding an ORE takes long
+/// enough for another connection's commit to stale the snapshot the writes
+/// would follow, or for its writes to time out waiting for the lock.
+async fn passes_check(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    header: &Option<Header>,
+    roms: &[&Rom],
+    ore: &OreRomfile,
+) -> Result<bool> {
+    if ore
+        .check(connection, progress_bar, header, roms)
+        .await
+        .is_ok()
+    {
+        return Ok(true);
+    }
+    print_error(progress_bar, "Integrity check failed, reverting conversion");
+    ore.romfile.delete(progress_bar, false).await?;
+    Ok(false)
+}
+
 /// Check and persist `game` in a transaction of its own, then delete the
 /// files it was made from, which are kept when it fails its check.
 async fn persist_game(
@@ -3780,21 +3804,13 @@ async fn persist_game(
     header: &Option<Header>,
     diff: bool,
 ) -> Result<()> {
-    // checked before the transaction begins: decoding an ORE takes long enough
-    // for another connection's commit to stale the snapshot the writes would
-    // follow, or for its writes to time out waiting for the lock
     if check {
         let (ore, roms) = match &game {
             Pending::Game { rom, ore, .. } => (ore, std::slice::from_ref(rom)),
             Pending::Set { roms, ore, .. } => (ore, roms.as_slice()),
         };
-        if ore
-            .check(connection, progress_bar, header, roms)
-            .await
-            .is_err()
-        {
-            print_error(progress_bar, "Integrity check failed, reverting conversion");
-            return ore.romfile.delete(progress_bar, false).await;
+        if !passes_check(connection, progress_bar, header, roms, ore).await? {
+            return Ok(());
         }
     }
     let mut transaction = begin_immediate_transaction(connection).await;
@@ -3820,7 +3836,7 @@ async fn persist_game(
             .await?
         }
         set @ Pending::Set { .. } => {
-            persist_set(&mut transaction, progress_bar, set, header, diff).await?
+            Some(persist_set(&mut transaction, progress_bar, set, diff).await?)
         }
     };
     if let Some(leftovers) = persisted {
@@ -3839,9 +3855,8 @@ async fn persist_set(
     transaction: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     set: Pending<'_>,
-    header: &Option<Header>,
     diff: bool,
-) -> Result<Option<Leftovers>> {
+) -> Result<Leftovers> {
     let Pending::Set {
         roms,
         sources,
@@ -3852,21 +3867,16 @@ async fn persist_set(
     else {
         unreachable!("a set")
     };
-    let Some((ore_romfile_id, mut leftovers)) = persist_title(
+    let (ore_romfile_id, mut leftovers) = persist_title(
         transaction,
         progress_bar,
         &roms,
         &sources,
         &ore,
         folder.as_deref(),
-        false,
-        header,
         diff,
     )
-    .await?
-    else {
-        return Ok(None);
-    };
+    .await?;
     if ore.romfile.path != path {
         // a source under the game's name, as an ORE of its first ROM an
         // earlier version wrote, is replaced by the rename in one step
@@ -3891,7 +3901,7 @@ async fn persist_set(
             }
         }
     }
-    Ok(Some(leftovers))
+    Ok(leftovers)
 }
 
 /// A Wii U title's NUS `folder` into an ORE in `destination_directory`;
@@ -3945,11 +3955,11 @@ async fn title_to_ore(
     Ok(ore_romfile)
 }
 
-/// Check a Wii U title's ORE, or a set's, against its `roms`, then point
-/// them at it and drop the rows of the files it was made from, `sources`, by
+/// Point the `roms` of a Wii U title, or of a set, at their ORE, already
+/// checked, and drop the rows of the files it was made from, `sources`, by
 /// romfile ID. The ORE's romfile ID and those files left over, with the
 /// title's ticket when the ORE holds it and their `folder` once empty, for
-/// the caller to delete once committed; or none when it failed its check.
+/// the caller to delete once committed.
 #[allow(clippy::too_many_arguments)]
 async fn persist_title(
     transaction: &mut SqliteConnection,
@@ -3958,24 +3968,12 @@ async fn persist_title(
     sources: &[(i64, CommonRomfile)],
     ore_romfile: &OreRomfile,
     folder: Option<&Path>,
-    check: bool,
-    header: &Option<Header>,
     diff: bool,
-) -> Result<Option<(i64, Leftovers)>> {
+) -> Result<(i64, Leftovers)> {
     let system_id = match roms.first() {
         Some(rom) => Some(find_game_by_id(transaction, rom.game_id).await.system_id),
         None => None,
     };
-    if check
-        && ore_romfile
-            .check(transaction, progress_bar, header, roms)
-            .await
-            .is_err()
-    {
-        print_error(progress_bar, "Integrity check failed, reverting conversion");
-        ore_romfile.romfile.delete(progress_bar, false).await?;
-        return Ok(None);
-    }
     if diff {
         print_diff(
             transaction,
@@ -4011,7 +4009,7 @@ async fn persist_title(
         folder: folder.map(Path::to_path_buf),
         tree: None,
     };
-    Ok(Some((ore_romfile_id, leftovers)))
+    Ok((ore_romfile_id, leftovers))
 }
 
 /// Whether `name` is a cartridge's ROM ORE takes, by its extension.
