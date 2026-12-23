@@ -25,6 +25,7 @@ mod test_headered_original_to_sevenzip;
 mod test_headered_original_to_zip;
 mod test_headered_sevenzip_to_original;
 mod test_headered_sevenzip_to_zip;
+mod test_images_to_archives;
 mod test_iso_chd_to_ore_should_skip;
 mod test_iso_to_chd_parents;
 mod test_leftovers_commit_before_delete;
