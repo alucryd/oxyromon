@@ -33,7 +33,7 @@ async fn test() {
         .check(&mut env.connection, &env.progress_bar, &None, &roms[..1])
         .await;
 
-    // then the track no ROM stands for fails it
+    // then it fails, as the second track has no ROM
     let error = result.unwrap_err();
     assert!(
         format!("{error:#}").contains("expected 1, got 2"),

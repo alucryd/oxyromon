@@ -15,6 +15,7 @@ So does an uncompressed CHD put in place of an imported disk's: it records no SH
 A CHD linked to several disks, as an earlier `import-roms` left two disks of one name saved to the same file, is the disk whose SHA-1 it has, even one of a game that is incomplete or that `-g` leaves out: the others let go of it with a warning and read as missing, their games no longer complete in whichever system lists them, and it fails only when it is none of them; linked to a game's image too, a Redump game's that a software list also lists as a disk, it stays as long as it holds that image.
 
 Any CHD whose file is read and does not open as a CHD, cut short or with a damaged header or map, fails too.
+The CHD of a CD whose DAT lists its tracks is checked track by track, and fails too when it holds more or fewer than the DAT lists.
 A CHD whose file is not there, deleted or behind a symlink that leads nowhere, is neither checked nor moved: it is skipped with a warning, and [`purge-roms -m`](purge-roms.md) forgets it.
 Nor is one whose file the operating system will not open, for want of a permission or through a symlink that loops: nothing was read that shows it corrupt, and it is skipped with a warning that gives the error.
 A delta CHD whose parent's CHD is not in the collection cannot be verified: it is skipped with a warning, neither failed nor moved.

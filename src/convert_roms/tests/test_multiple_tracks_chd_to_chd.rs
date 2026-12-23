@@ -38,7 +38,7 @@ async fn test() {
     let old_mtime = fs::metadata(
         &romfiles_by_id
             .values()
-            .next()
+            .find(|romfile| romfile.path.ends_with(CHD_EXTENSION))
             .unwrap()
             .as_common(&mut env.connection)
             .await
