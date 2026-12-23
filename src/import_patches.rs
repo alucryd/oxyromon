@@ -99,7 +99,7 @@ pub async fn main(
 pub async fn parse_patch<P: AsRef<Path>>(path: &P) -> Result<Option<PatchType>> {
     // TOML has no magic bytes to find it by; a stored recipe is numbered
     // after the base's other patches, as .toml1
-    if is_recipe(path.as_ref()) || crate::wux::has_extension(path.as_ref(), ZIP_EXTENSION) {
+    if is_recipe(path.as_ref()) || has_extension(path.as_ref(), ZIP_EXTENSION) {
         return Ok(Some(PatchType::Alloy));
     }
     let mimetype = get_mimetype(path).await?;
@@ -121,7 +121,7 @@ pub async fn import_patch<P: AsRef<Path>>(
     if *patch_format == PatchType::Alloy {
         let mut path = patch_path.as_ref().to_owned();
         let directory;
-        if crate::wux::has_extension(&path, ZIP_EXTENSION) {
+        if has_extension(&path, ZIP_EXTENSION) {
             directory = create_tmp_directory(connection).await?;
             let root = directory.path().to_owned();
             path = tokio::task::spawn_blocking(move || payload::unpack(&path, &root)).await??;

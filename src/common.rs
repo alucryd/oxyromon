@@ -556,8 +556,8 @@ impl CommonFile for CommonRomfile {
         // container as an archive is: a JB folder's or a NUS title's sits where its game's would
         let is_archive = extension.is_some_and(|ext| ARCHIVE_EXTENSIONS.contains(&ext));
         // a CIA imported for a CDN title holds all its ROMs, named after its game as import names it
-        let is_title_cia = extension == Some(CIA_EXTENSION)
-            && !super::wux::has_extension(Path::new(&rom.name), CIA_EXTENSION);
+        let is_title_cia =
+            extension == Some(CIA_EXTENSION) && !has_extension(Path::new(&rom.name), CIA_EXTENSION);
         let is_container = is_archive || extension == Some(ORE_EXTENSION) || is_title_cia;
         // a game of several MAME disks keeps each CHD in its folder under the disk's name, as
         // arcade does, so that one disk does not take another's place

@@ -162,6 +162,12 @@ fn init_matcher() -> Infer {
     matcher
 }
 
+/// Whether `path` has this extension, without its dot, in any case.
+pub fn has_extension(path: &Path, extension: &str) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+}
+
 pub async fn get_mimetype<P: AsRef<Path>>(path: &P) -> Result<Option<Type>> {
     let matcher = &*MATCHER;
     matcher

@@ -9,10 +9,7 @@ use std::io::Read;
 pub fn folder(recipe: &Path) -> PathBuf {
     // All a ROM's patches have the same stem. Reserve the plain stem for
     // the first and give each numbered recipe its own folder.
-    if recipe
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case(TOML_EXTENSION))
-    {
+    if has_extension(recipe, TOML_EXTENSION) {
         recipe.with_extension("")
     } else {
         recipe.with_added_extension("files")
@@ -130,7 +127,7 @@ pub(crate) fn unpack_within(
         let path = entry.enclosed_name().context("Unsafe recipe ZIP path")?;
         if entry.is_file()
             && path.parent() == Some(Path::new(""))
-            && crate::wux::has_extension(&path, TOML_EXTENSION)
+            && has_extension(&path, TOML_EXTENSION)
         {
             if recipe.is_some() {
                 bail!("Multiple recipes in ZIP");

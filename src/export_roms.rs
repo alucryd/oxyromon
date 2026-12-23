@@ -23,8 +23,8 @@ use super::transcode::*;
 use super::util::*;
 use super::wbfs::ToWbfs;
 use super::wux::{
-    AsWua, AsWud, AsWux, ToNus, ToWua, ToWux, add_stored_ticket, disc_to_wud, has_extension,
-    is_nus_title, is_tmd_name, to_plain_wua, write_missing_h3,
+    AsWua, AsWud, AsWux, ToNus, ToWua, ToWux, add_stored_ticket, disc_to_wud, is_nus_title,
+    is_tmd_name, to_plain_wua, write_missing_h3,
 };
 use super::xdelta::AsXdelta;
 use super::xps::AsXps;

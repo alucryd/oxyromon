@@ -396,11 +396,7 @@ pub async fn isos_to_jbfolders(
         let iso_romfile = find_romfile_by_id(connection, iso_romfile_id).await;
         let iso = iso_romfile.as_common(connection).await?;
         print_subheader(progress_bar, &format!("Extracting \"{}\"", iso_rom.name));
-        if !iso
-            .path
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case(ISO_EXTENSION))
-        {
+        if !super::mimetype::has_extension(&iso.path, ISO_EXTENSION) {
             print_warning(
                 progress_bar,
                 "Not a plain ISO, convert it to ORIGINAL first, skipping",

@@ -2,13 +2,13 @@ use super::alloy::{imported_recipes, is_recipe, payload, warn_unbuildable};
 use super::common::*;
 use super::config::*;
 use super::database::*;
-use super::mimetype::WUA_EXTENSION;
+use super::mimetype::{ORE_EXTENSION, WUA_EXTENSION, has_extension};
 use super::model::{Romfile, RomfileType};
 use super::ore::recount_store;
 use super::progress::*;
 use super::prompt::*;
 use super::util::*;
-use super::wux::{STORE_DIR, has_extension};
+use super::wux::STORE_DIR;
 use anyhow::{Context, Result};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use indicatif::ProgressBar;
@@ -439,8 +439,7 @@ async fn purge_unused_update_partitions(
 /// a thin ORE names its store in its header, but a deleted file cannot be
 /// read, so the nearest store above its path stands in. Only OREs ask.
 fn store_of_ore(path: &Path) -> Option<PathBuf> {
-    path.extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("ore"))
+    has_extension(path, ORE_EXTENSION)
         .then(|| ore_rs::find_store(path))
         .flatten()
 }

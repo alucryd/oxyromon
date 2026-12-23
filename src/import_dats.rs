@@ -129,10 +129,7 @@ pub async fn main(
         .get_many::<PathBuf>("DATS")
         .unwrap()
         .cloned()
-        .partition(|path| {
-            path.extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case(ZIP_EXTENSION))
-        });
+        .partition(|path| has_extension(path, ZIP_EXTENSION));
 
     let tmp_directory = create_tmp_directory(connection).await?;
     for zip_path in zip_paths {
@@ -144,12 +141,7 @@ pub async fn main(
         // walk the extracted tree to find all .dat files, including in subdirectories
         let walker = WalkDir::new(tmp_directory.path()).into_iter();
         for entry in walker.filter_map(|e| e.ok()) {
-            if entry.path().is_file()
-                && entry
-                    .path()
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case(DAT_EXTENSION))
-            {
+            if entry.path().is_file() && has_extension(entry.path(), DAT_EXTENSION) {
                 dat_paths.push(entry.path().to_path_buf());
             }
         }
@@ -1564,9 +1556,7 @@ pub async fn process_dat_upload(
 ) -> Vec<Result<ImportDatResult>> {
     let mut results = vec![];
 
-    let is_zip = file_path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case(ZIP_EXTENSION));
+    let is_zip = has_extension(file_path, ZIP_EXTENSION);
 
     if is_zip {
         let tmp_dir = match create_tmp_directory(connection).await {
@@ -1597,12 +1587,7 @@ pub async fn process_dat_upload(
         let mut dat_paths: Vec<PathBuf> = WalkDir::new(tmp_dir.path())
             .into_iter()
             .filter_map(|e| e.ok())
-            .filter(|e| {
-                e.path().is_file()
-                    && e.path()
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case(DAT_EXTENSION))
-            })
+            .filter(|e| e.path().is_file() && has_extension(e.path(), DAT_EXTENSION))
             .map(|e| e.path().to_path_buf())
             .collect();
         dat_paths.sort();

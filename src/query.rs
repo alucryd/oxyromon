@@ -1,7 +1,7 @@
 use super::common::AsCommon;
 use super::database::*;
 use super::download_dats::find_redump_systems;
-use super::mimetype::ORE_EXTENSION;
+use super::mimetype::{ORE_EXTENSION, has_extension};
 use super::model::*;
 use async_graphql::dataloader::{DataLoader, Loader};
 use async_graphql::{ComplexObject, Context, Error, Object, Result};
@@ -1044,7 +1044,7 @@ impl QueryRoot {
         let Some(romfile) = find_romfile_by_id_opt(&mut connection, romfile_id).await? else {
             return Ok(None);
         };
-        if !crate::wux::has_extension(Path::new(&romfile.path), ORE_EXTENSION) {
+        if !has_extension(Path::new(&romfile.path), ORE_EXTENSION) {
             return Ok(None);
         }
         let game = find_game_by_id(&mut connection, rom.game_id).await;

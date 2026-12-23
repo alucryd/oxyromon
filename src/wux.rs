@@ -900,11 +900,6 @@ impl AsWua for CommonRomfile {
     }
 }
 
-pub fn has_extension(path: &Path, extension: &str) -> bool {
-    path.extension()
-        .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(extension))
-}
-
 /// Whether a ROM is a NUS title's TMD, named by a downloader (`title.tmd`)
 /// or as No-Intro keeps the CDN's names (`tmd`, `tmd.<version>`).
 pub fn is_tmd_name(name: &str) -> bool {

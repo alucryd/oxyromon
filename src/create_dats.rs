@@ -2,7 +2,7 @@ use super::common::{CommonRomfile, FromPath, to_hex};
 use super::crc32::Crc32;
 use super::mimetype::{
     IMG_EXTENSION, ISO_EXTENSION, NSP_EXTENSION, NSZ_EXTENSION, NUP_EXTENSION, PSV_EXTENSION,
-    VCI_EXTENSION, WUA_EXTENSION, WUX_EXTENSION, XCI_EXTENSION,
+    VCI_EXTENSION, WUA_EXTENSION, WUX_EXTENSION, XCI_EXTENSION, has_extension,
 };
 use super::model::*;
 use super::nsz::{AsNsz, ToNsp, load_keys};
@@ -10,7 +10,6 @@ use super::nup;
 use super::progress::*;
 use super::psv;
 use super::util::*;
-use super::wux::has_extension;
 use anyhow::{Context, Result};
 use chrono::prelude::*;
 use clap::value_parser;

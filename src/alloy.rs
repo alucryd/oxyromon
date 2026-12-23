@@ -489,7 +489,7 @@ async fn thin_sink(
         return Ok(None);
     };
     let romfile = find_romfile_by_id(connection, romfile_id).await;
-    if !crate::wux::has_extension(Path::new(&romfile.path), ORE_EXTENSION) {
+    if !has_extension(Path::new(&romfile.path), ORE_EXTENSION) {
         return Ok(None);
     }
     StoreSink::open(connection, system).await
