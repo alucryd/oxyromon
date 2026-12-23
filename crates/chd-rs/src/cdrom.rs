@@ -984,7 +984,23 @@ fn parse_cue(tocfname: &str) -> Result<(Toc, Vec<TrackInput>)> {
     toc.numtrks = numtrks;
     toc.numsessions = (sessionnum + 1) as u32;
 
-    // the lengths, now that every file is known
+    layout_tracks(&mut toc, &mut info, is_multibin)?;
+    if is_gdrom {
+        strip_gdrom_pregaps(&mut toc, &mut info);
+        adjust_high_density_area(&mut toc);
+    }
+    Ok(finish(toc, info))
+}
+
+/// The bytes a frame of the track takes in its file.
+fn frame_bytes(track: &TrackInfo) -> u32 {
+    track.datasize.wrapping_add(track.subsize)
+}
+
+/// The second pass of `parse_cue`: the length of each track and its offset
+/// in its file, now that every file is known.
+fn layout_tracks(toc: &mut Toc, info: &mut [TrackInput], is_multibin: bool) -> Result<()> {
+    let numtrks = toc.numtrks;
     for t in 0..numtrks {
         if info[t].idx[1] == -1 {
             return Err(Error::Corrupt(format!(
@@ -1000,7 +1016,6 @@ fn parse_cue(tocfname: &str) -> Result<(Toc, Vec<TrackInput>)> {
         if info[t].offset != 0 {
             continue;
         }
-        let bytes = |track: &TrackInfo| track.datasize.wrapping_add(track.subsize);
         if t + 1 >= numtrks && t > 0 && info[t].fname == info[t - 1].fname {
             // the last track, sharing the previous track's file
             let tlen = get_file_size(&info[t].fname);
@@ -1010,9 +1025,9 @@ fn parse_cue(tocfname: &str) -> Result<(Toc, Vec<TrackInput>)> {
             let previous = toc.tracks[t - 1];
             info[t].offset = info[t - 1]
                 .offset
-                .wrapping_add((previous.frames as u32).wrapping_mul(bytes(&previous)));
+                .wrapping_add((previous.frames as u32).wrapping_mul(frame_bytes(&previous)));
             toc.tracks[t].frames = (tlen.wrapping_sub(u64::from(info[t].offset))
-                / u64::from(bytes(&toc.tracks[t]))) as i32;
+                / u64::from(frame_bytes(&toc.tracks[t]))) as i32;
         } else if t + 1 < numtrks && info[t].fname == info[t + 1].fname {
             // a track sharing the next track's file
             toc.tracks[t].frames = info[t + 1].idx[0].wrapping_sub(info[t].idx[0]);
@@ -1026,7 +1041,7 @@ fn parse_cue(tocfname: &str) -> Result<(Toc, Vec<TrackInput>)> {
                 let previous = toc.tracks[t - 1];
                 info[t].offset = info[t - 1]
                     .offset
-                    .wrapping_add((previous.frames as u32).wrapping_mul(bytes(&previous)));
+                    .wrapping_add((previous.frames as u32).wrapping_mul(frame_bytes(&previous)));
             }
         } else if toc.tracks[t].frames == 0 {
             // a file of its own
@@ -1034,81 +1049,83 @@ fn parse_cue(tocfname: &str) -> Result<(Toc, Vec<TrackInput>)> {
             if tlen == 0 {
                 return Err(missing_bin(&info[t].fname));
             }
-            toc.tracks[t].frames = (tlen / u64::from(bytes(&toc.tracks[t]))) as i32;
+            toc.tracks[t].frames = (tlen / u64::from(frame_bytes(&toc.tracks[t]))) as i32;
             info[t].offset = 0;
         }
 
         if toc.flags & FLAG_MULTISESSION != 0 {
-            if is_multibin {
-                if info[t].leadout == -1
-                    && t + 1 < numtrks
-                    && toc.tracks[t].session != toc.tracks[t + 1].session
-                {
-                    // a standard lead-out before the session changes, the
-                    // first one (1m30s) longer than the rest (30s)
-                    info[t].leadout = if toc.tracks[t].session == 0 {
-                        6750
-                    } else {
-                        2250
-                    };
-                }
-                if info[t].leadin == -1
-                    && t > 0
-                    && toc.tracks[t].session != toc.tracks[t - 1].session
-                {
-                    // a standard lead-in (1m) opening a new session
-                    info[t].leadin = 4500;
-                }
+            layout_session_gaps(toc, info, t, is_multibin);
+        }
+    }
+    Ok(())
+}
+
+/// The lead-in and lead-out around track `t` of a multisession disc, part of
+/// `layout_tracks`' pass: the next track's offset builds on what it changes.
+fn layout_session_gaps(toc: &mut Toc, info: &mut [TrackInput], t: usize, is_multibin: bool) {
+    let numtrks = toc.numtrks;
+    if is_multibin {
+        if info[t].leadout == -1
+            && t + 1 < numtrks
+            && toc.tracks[t].session != toc.tracks[t + 1].session
+        {
+            // a standard lead-out before the session changes, the
+            // first one (1m30s) longer than the rest (30s)
+            info[t].leadout = if toc.tracks[t].session == 0 {
+                6750
             } else {
-                if info[t].leadout != -1 {
-                    // the lead-out time trims the track, rather than the
-                    // next track's index 0
-                    let endframes = info[t].leadout.wrapping_sub(info[t].idx[0]);
-                    if toc.tracks[t].frames as u32 >= endframes as u32 {
-                        toc.tracks[t].frames = endframes;
-                        if t + 1 < numtrks {
-                            // what remains is the gap up to the next pregap
-                            info[t].leadout = info[t + 1].idx[0].wrapping_sub(info[t].leadout);
-                        }
-                    }
-                }
-                if t > 0 && info[t - 1].leadout != -1 {
-                    // ImgBurn pads a BIN between the lead-out and the next
-                    // track, DiscImageCreator's IMG does not
-                    if !ends_with_ignore_case(&info[t - 1].fname, ".img") {
-                        let leadout = info[t - 1].leadout;
-                        toc.tracks[t - 1].padframes =
-                            toc.tracks[t - 1].padframes.wrapping_add(leadout);
-                        toc.tracks[t].frames = toc.tracks[t].frames.wrapping_sub(leadout);
-                        info[t].offset = info[t]
-                            .offset
-                            .wrapping_add((leadout as u32).wrapping_mul(bytes(&toc.tracks[t])));
-                    }
+                2250
+            };
+        }
+        if info[t].leadin == -1 && t > 0 && toc.tracks[t].session != toc.tracks[t - 1].session {
+            // a standard lead-in (1m) opening a new session
+            info[t].leadin = 4500;
+        }
+    } else {
+        if info[t].leadout != -1 {
+            // the lead-out time trims the track, rather than the
+            // next track's index 0
+            let endframes = info[t].leadout.wrapping_sub(info[t].idx[0]);
+            if toc.tracks[t].frames as u32 >= endframes as u32 {
+                toc.tracks[t].frames = endframes;
+                if t + 1 < numtrks {
+                    // what remains is the gap up to the next pregap
+                    info[t].leadout = info[t + 1].idx[0].wrapping_sub(info[t].leadout);
                 }
             }
         }
-    }
-
-    if is_gdrom {
-        #[allow(clippy::needless_range_loop)] // the C's indices, kept
-        // the Redump pregaps stripped into the previous track, read from
-        // the next file, to match the TOSEC layout
-        for t in 1..numtrks {
-            let pregap = toc.tracks[t].pregap as u32;
-            let bytes = toc.tracks[t].datasize.wrapping_add(toc.tracks[t].subsize);
-            let previous = &mut toc.tracks[t - 1];
-            previous.frames = (previous.frames as u32).wrapping_add(pregap) as i32;
-            previous.splitframes = (previous.splitframes as u32).wrapping_add(pregap) as i32;
-            info[t].offset = info[t].offset.wrapping_add(pregap.wrapping_mul(bytes));
-            info[t].idx[1] = (info[t].idx[1] as u32).wrapping_sub(pregap) as i32;
-            let track = &mut toc.tracks[t];
-            track.frames = (track.frames as u32).wrapping_sub(pregap) as i32;
-            track.pregap = 0;
-            track.pgtype = 0;
+        if t > 0 && info[t - 1].leadout != -1 {
+            // ImgBurn pads a BIN between the lead-out and the next
+            // track, DiscImageCreator's IMG does not
+            if !ends_with_ignore_case(&info[t - 1].fname, ".img") {
+                let leadout = info[t - 1].leadout;
+                toc.tracks[t - 1].padframes = toc.tracks[t - 1].padframes.wrapping_add(leadout);
+                toc.tracks[t].frames = toc.tracks[t].frames.wrapping_sub(leadout);
+                info[t].offset = info[t]
+                    .offset
+                    .wrapping_add((leadout as u32).wrapping_mul(frame_bytes(&toc.tracks[t])));
+            }
         }
-        adjust_high_density_area(&mut toc);
     }
-    Ok(finish(toc, info))
+}
+
+/// The Redump pregaps of a GD-ROM stripped into the previous track, read
+/// from the next file, to match the TOSEC layout: `parse_cue`'s third pass.
+fn strip_gdrom_pregaps(toc: &mut Toc, info: &mut [TrackInput]) {
+    #[allow(clippy::needless_range_loop)] // the C's indices, kept
+    for t in 1..toc.numtrks {
+        let pregap = toc.tracks[t].pregap as u32;
+        let bytes = frame_bytes(&toc.tracks[t]);
+        let previous = &mut toc.tracks[t - 1];
+        previous.frames = (previous.frames as u32).wrapping_add(pregap) as i32;
+        previous.splitframes = (previous.splitframes as u32).wrapping_add(pregap) as i32;
+        info[t].offset = info[t].offset.wrapping_add(pregap.wrapping_mul(bytes));
+        info[t].idx[1] = (info[t].idx[1] as u32).wrapping_sub(pregap) as i32;
+        let track = &mut toc.tracks[t];
+        track.frames = (track.frames as u32).wrapping_sub(pregap) as i32;
+        track.pregap = 0;
+        track.pgtype = 0;
+    }
 }
 
 fn missing_bin(fname: &str) -> Error {
@@ -1669,5 +1686,181 @@ mod tests {
         assert_eq!(entries[0].0, u32::from_be_bytes(*b"CHT2"));
         assert_eq!(entries[0].2, b"TRACK:1 TYPE:AUDIO SUBTYPE:RW_RAW FRAMES:75 PREGAP:0 PGTYPE:MODE1 PGSUB:RW POSTGAP:0\0");
         assert_eq!(entries[1].2, b"TRACK:2 TYPE:AUDIO SUBTYPE:RW_RAW FRAMES:75 PREGAP:0 PGTYPE:VMODE1 PGSUB:RW POSTGAP:0\0");
+    }
+
+    /// Parses `cue` beside zero-filled files of the given lengths.
+    fn parse(cue: &str, bins: &[(&str, u64)]) -> (Toc, Vec<TrackInput>) {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, len) in bins {
+            let file = File::create(dir.path().join(name)).unwrap();
+            file.set_len(*len).unwrap();
+        }
+        let path = dir.path().join("disc.cue");
+        std::fs::write(&path, cue).unwrap();
+        parse_toc(&path).unwrap()
+    }
+
+    /// Each track's frames, pad frames and byte offset in its file.
+    fn layout(toc: &Toc, info: &[TrackInput]) -> Vec<(i32, i32, u32)> {
+        toc.tracks
+            .iter()
+            .zip(info)
+            .map(|(track, input)| (track.frames, track.padframes, input.offset))
+            .collect()
+    }
+
+    #[test]
+    fn cue_tracks_sharing_a_bin() {
+        // the first track's frames are smaller than the others'
+        let (toc, info) = parse(
+            "FILE \"disc.bin\" BINARY\n\
+             TRACK 01 MODE1/2048\nINDEX 01 00:00:00\n\
+             TRACK 02 AUDIO\nINDEX 00 00:02:00\nINDEX 01 00:03:00\n\
+             TRACK 03 AUDIO\nPREGAP 00:02:00\nINDEX 01 00:06:00\nPOSTGAP 00:01:00\n",
+            &[("disc.bin", 150 * 2048 + (300 + 151) * 2352)],
+        );
+        assert_eq!(
+            layout(&toc, &info),
+            [
+                (150, 0, 0),
+                (300, 0, 150 * 2048),
+                (151, 0, 150 * 2048 + 300 * 2352)
+            ]
+        );
+        let gaps: Vec<_> = toc.tracks.iter().map(|t| (t.pregap, t.postgap)).collect();
+        assert_eq!(gaps, [(0, 0), (75, 0), (150, 75)]);
+    }
+
+    #[test]
+    fn cue_wav_track_skips_the_header() {
+        let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0".to_vec();
+        wav.extend_from_slice(&44100u32.to_le_bytes());
+        wav.extend_from_slice(&(44100u32 * 4).to_le_bytes());
+        wav.extend_from_slice(b"\x04\0\x10\0data");
+        wav.extend_from_slice(&(120u32 * 2352).to_le_bytes());
+        assert_eq!(wav.len(), 44);
+        wav.resize(44 + 120 * 2352, 0);
+        let riff_size = (wav.len() - 8) as u32;
+        wav[4..8].copy_from_slice(&riff_size.to_le_bytes());
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("t1.bin"), vec![0; 50 * 2048]).unwrap();
+        std::fs::write(dir.path().join("t2.wav"), wav).unwrap();
+        let path = dir.path().join("disc.cue");
+        std::fs::write(
+            &path,
+            "FILE \"t1.bin\" BINARY\nTRACK 01 MODE1/2048\nINDEX 01 00:00:00\n\
+             FILE \"t2.wav\" WAVE\nTRACK 02 AUDIO\nINDEX 01 00:00:00\n",
+        )
+        .unwrap();
+        let (toc, info) = parse_toc(&path).unwrap();
+        assert_eq!(layout(&toc, &info), [(50, 0, 0), (120, 0, 44)]);
+        assert!(info[1].swap);
+    }
+
+    #[test]
+    fn cue_sessions_in_their_own_bins() {
+        // the second session's pregap stands in for the standard lead-in
+        let (toc, info) = parse(
+            "REM SESSION 01\nFILE \"t1.bin\" BINARY\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n\
+             REM SESSION 02\nREM PREGAP 00:02:00\n\
+             FILE \"t2.bin\" BINARY\nTRACK 02 MODE1/2352\nINDEX 01 00:00:00\n\
+             REM SESSION 03\nFILE \"t3.bin\" BINARY\nTRACK 03 MODE1/2352\nINDEX 01 00:00:00\n",
+            &[
+                ("t1.bin", 40 * 2352),
+                ("t2.bin", 25 * 2352),
+                ("t3.bin", 10 * 2352),
+            ],
+        );
+        assert_eq!(layout(&toc, &info), [(40, 0, 0), (25, 0, 0), (10, 0, 0)]);
+        let leads: Vec<_> = info.iter().map(|i| (i.leadin, i.leadout)).collect();
+        assert_eq!(leads, [(-1, 6750), (150, 2250), (4500, -1)]);
+        assert_eq!(toc.numsessions, 3);
+    }
+
+    #[test]
+    fn cue_sessions_sharing_a_bin() {
+        let parse = |name: &str| {
+            let cue = format!(
+                "REM SESSION 01\nFILE \"{name}\" BINARY\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n\
+                 REM LEAD-OUT 00:04:00\nREM SESSION 02\n\
+                 TRACK 02 MODE2/2352\nINDEX 00 00:06:00\nINDEX 01 00:08:00\n"
+            );
+            let (toc, info) = parse(&cue, &[(name, 900 * 2352)]);
+            assert_eq!(toc.tracks[1].pregap, 150);
+            layout(&toc, &info)
+        };
+        // a BIN is padded from the lead-out to the next track, an IMG is not
+        assert_eq!(parse("disc.bin"), [(300, 150, 0), (450, 0, 450 * 2352)]);
+        assert_eq!(parse("disc.img"), [(300, 0, 0), (600, 0, 300 * 2352)]);
+    }
+
+    #[test]
+    fn cue_redump_gdrom() {
+        let (toc, info) = parse(
+            "REM SINGLE-DENSITY AREA\n\
+             FILE \"t1.bin\" BINARY\nTRACK 01 MODE1/2352\nINDEX 01 00:00:00\n\
+             FILE \"t2.bin\" BINARY\nTRACK 02 AUDIO\nINDEX 00 00:00:00\nINDEX 01 00:02:00\n\
+             REM HIGH-DENSITY AREA\n\
+             FILE \"t3.bin\" BINARY\nTRACK 03 MODE1/2352\nINDEX 01 00:00:00\n",
+            &[
+                ("t1.bin", 300 * 2352),
+                ("t2.bin", 375 * 2352),
+                ("t3.bin", 220 * 2352),
+            ],
+        );
+        // track 2's pregap moves into track 1, then track 2 is padded up to
+        // the high-density area
+        assert_eq!(
+            layout(&toc, &info),
+            [(450, 0, 0), (225 + 44325, 44325, 150 * 2352), (220, 0, 0)]
+        );
+        let starts: Vec<_> = toc
+            .tracks
+            .iter()
+            .map(|t| (t.physframeofs, t.splitframes, t.pregap))
+            .collect();
+        assert_eq!(starts, [(0, 150, 0), (450, 0, 0), (45000, 0, 0)]);
+        assert_eq!(info[1].idx[1], 0);
+    }
+
+    #[test]
+    fn layout_of_a_shared_bin_without_a_cue() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("disc.bin");
+        std::fs::write(&path, vec![0; 10 * 2048 + 20 * 2448 + 5 * 2352]).unwrap();
+        let track = |trktype, datasize, subsize| TrackInfo {
+            trktype,
+            datasize,
+            subsize,
+            ..Default::default()
+        };
+        let mut toc = Toc {
+            numtrks: 3,
+            numsessions: 1,
+            flags: 0,
+            tracks: vec![
+                track(TRACK_MODE1, 2048, 0),
+                track(TRACK_MODE1_RAW, 2352, 96),
+                track(TRACK_AUDIO, 2352, 0),
+            ],
+        };
+        let mut info = [0, 10, 30].map(|start| {
+            let mut input = TrackInput {
+                fname: path.to_string_lossy().into_owned(),
+                ..Default::default()
+            };
+            input.idx[..2].fill(start);
+            input
+        });
+        layout_tracks(&mut toc, &mut info, false).unwrap();
+        assert_eq!(
+            layout(&toc, &info),
+            [
+                (10, 0, 0),
+                (20, 0, 10 * 2048),
+                (5, 0, 10 * 2048 + 20 * 2448)
+            ]
+        );
     }
 }
