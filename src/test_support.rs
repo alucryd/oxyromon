@@ -320,20 +320,7 @@ impl TestEnv {
         version: &str,
         entries: &[MameMachine<'_>],
     ) {
-        let mut xml = format!(
-            r#"<?xml version="1.0"?>
-<!DOCTYPE datafile PUBLIC "-//Logiqx//DTD ROM Management Datafile//EN" "http://www.logiqx.com/Dats/datafile.dtd">
-<datafile>
-	<header>
-		<name>{name}</name>
-		<description>{name}</description>
-		<version>{version}</version>
-		<date>{version}</date>
-		<author>Test</author>
-		<url>www.example.org</url>
-	</header>
-"#
-        );
+        let mut xml = logiqx_header(name, version);
         for (entry, cloneof, disks) in entries {
             let cloneof = cloneof
                 .map(|parent| format!(" cloneof=\"{parent}\""))
@@ -760,6 +747,42 @@ pub fn rom_hashes(data: &[u8]) -> (usize, String, String, String) {
     let md5 = super::common::to_hex(&md5::Md5::digest(data));
     let sha1 = super::common::to_hex(&sha1::Sha1::digest(data));
     (data.len(), crc, md5, sha1)
+}
+
+/// A game of a DAT: its name, and its ROMs' names and contents.
+pub type DatGame<'a> = (&'a str, &'a [(&'a str, &'a [u8])]);
+
+/// A Logiqx DAT up to its games.
+fn logiqx_header(system_name: &str, version: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\"?>\n\
+         <!DOCTYPE datafile PUBLIC \"-//Logiqx//DTD ROM Management Datafile//EN\" \"http://www.logiqx.com/Dats/datafile.dtd\">\n\
+         <datafile>\n\
+         \t<header>\n\
+         \t\t<name>{system_name}</name>\n\
+         \t\t<description>{system_name}</description>\n\
+         \t\t<version>{version}</version>\n\
+         \t\t<date>{version}</date>\n\
+         \t\t<author>Test</author>\n\
+         \t\t<url>https://example.invalid</url>\n\
+         \t</header>\n"
+    )
+}
+
+/// A Logiqx DAT of `games`.
+pub fn logiqx_dat(system_name: &str, games: &[DatGame<'_>]) -> String {
+    let mut dat = logiqx_header(system_name, "20261221");
+    for (game_name, roms) in games {
+        dat.push_str(&format!(
+            "\t<game name=\"{game_name}\">\n\t\t<description>{game_name}</description>\n"
+        ));
+        for (name, data) in *roms {
+            dat.push_str(&rom_entry(name, data));
+        }
+        dat.push_str("\t</game>\n");
+    }
+    dat.push_str("</datafile>\n");
+    dat
 }
 
 /// A DAT's `<rom>` line for `data`, named `name`, with its hashes.
