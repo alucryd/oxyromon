@@ -438,7 +438,7 @@ pub async fn build(
         &output,
     )
     .await?;
-    import_rom(
+    let (_, game_ids) = import_rom(
         connection,
         progress_bar,
         &Some(system),
@@ -451,8 +451,13 @@ pub async fn build(
         false,
     )
     .await?;
-    // as import-roms does once its files are in
+    // as import-roms does, and when the output is refused too: the game's
+    // own file may be gone
     compute_system_completion(connection, progress_bar, system).await?;
+    // the output goes with the temporary directory
+    if game_ids.is_empty() {
+        bail!("\"{}\" was built but could not be imported", recipe.name);
+    }
     print_success(progress_bar, &format!("Built \"{}\"", recipe.name));
     Ok(())
 }

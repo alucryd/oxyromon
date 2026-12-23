@@ -213,6 +213,10 @@ pub struct LegacyRows {
 /// and its `<disk>`s as `(name, CHD SHA-1)`.
 pub type MameMachine<'a> = (&'a str, Option<&'a str>, &'a [(&'a str, &'a str)]);
 
+/// A `<game>` of [`TestEnv::import_games_dat`]: its name, and its ROMs as
+/// `(name, bytes)`.
+pub type GameRoms<'a> = (&'a str, &'a [(&'a str, &'a [u8])]);
+
 /// A test's whole world: its own database, its own ROM and temporary
 /// directories under one scratch root outside the fixtures, its hidden
 /// progress bar, and the settings pointing at them.
@@ -360,6 +364,30 @@ impl TestEnv {
         self.run(&["import-dats", path.to_str().unwrap()])
             .await
             .unwrap();
+    }
+
+    /// Imports a DAT of this `version` for the `system`, whose `games` list
+    /// ROMs of these names and bytes.
+    pub async fn import_games_dat(&mut self, system: &str, version: &str, games: &[GameRoms<'_>]) {
+        let games: String = games
+            .iter()
+            .map(|(game, roms)| {
+                let roms: String = roms
+                    .iter()
+                    .map(|(name, data)| rom_entry(name, data))
+                    .collect();
+                format!("\t<game name=\"{game}\">\n\t\t<description>{game}</description>\n{roms}\t</game>\n")
+            })
+            .collect();
+        let path = self.tmp_directory.join(format!("{system}.dat"));
+        let xml = format!(
+            "<?xml version=\"1.0\"?>\n<datafile>\n\t<header>\n\t\t<name>{system}</name>\n\t\t<description>{system}</description>\n\t\t<version>{version}</version>\n\t</header>\n{games}</datafile>\n"
+        );
+        std::fs::write(&path, xml).unwrap();
+        self.run(&["import-dats", path.to_str().unwrap()])
+            .await
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// The path of a fixture in `tests/`, read in place: for the rare

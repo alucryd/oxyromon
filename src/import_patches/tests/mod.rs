@@ -5,6 +5,7 @@ pub use super::*;
 mod test_alloy;
 mod test_alloy_changed;
 mod test_alloy_missing_input;
+mod test_alloy_onto_another_file;
 mod test_alloy_payload;
 mod test_alloy_payload_check;
 mod test_alloy_payload_invalid;

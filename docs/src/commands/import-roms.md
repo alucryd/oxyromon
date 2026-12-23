@@ -18,6 +18,7 @@ oxyromon import-roms --trash --unattended skip /path/to/dumps  # without asking,
 Files are moved as they are, except archives holding several games, which are extracted.
 When the system has a `PREFER_FORMAT`, imported ROMs are then converted to it, unless you pass `--as-is`.
 Files the database already lists are skipped, unless you pass `-f`, which imports them again.
+An imported file never replaces another one with other bytes at its place in the library, be it another game's of the same name, that of a system sharing the directory, or one the database does not know: both are left where they are, and the output says so.
 Duplicates and files nothing matches are left where they are, moved to `Trash` with `-t` or deleted with `-d`.
 Outside `Trash`, a file the library uses, an imported ROM's, a playlist or a patch, is left where it is, as is a symlink to it, even with `-f` on the library itself: a damaged one is for [check-roms](check-roms.md) to deal with. A file the library reaches through a symlink, or whose name on disk differs from the database's in case, or in how an HFS+ disk stores its accents, may not be recognised when it is damaged or empty, or when another system lists it by other hashes; nor may a symlink to a library file in that last case.
 Files needing a choice, such as JB folders or ambiguous matches, prompt by default, and `-u` skips them or picks the first match instead.
