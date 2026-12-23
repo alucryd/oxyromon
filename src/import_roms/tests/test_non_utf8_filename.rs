@@ -194,6 +194,7 @@ async fn test_trash_keeps_the_bytes() {
         true,
         false,
         UnattendedMode::Skip,
+        false,
     )
     .await;
 

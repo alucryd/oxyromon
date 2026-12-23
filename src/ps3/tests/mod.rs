@@ -8,12 +8,16 @@ mod test_iso_to_jbfolder;
 mod test_iso_to_ore;
 mod test_iso_to_ore_unreadable_ird;
 mod test_jbfolder_missing_update;
+#[cfg(unix)]
+mod test_jbfolder_of_another_system;
 mod test_jbfolder_to_iso;
 mod test_jbfolder_to_ore;
 mod test_jbfolder_wrong_file;
 mod test_psn_missing_license_to_ore;
 mod test_psn_to_ore;
 mod test_psn_to_ore_store;
+mod test_pup_force_library;
+mod test_pup_of_another_system;
 mod test_pup_shared;
 
 pub const GAME: &str = "Test Game (USA)";

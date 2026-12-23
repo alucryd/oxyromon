@@ -11,7 +11,7 @@ use super::common::*;
 use super::config::HashAlgorithm;
 use super::database::*;
 use super::import_keys::{PS3_KEYS_FILE, parse_key};
-use super::import_roms::create_or_update_romfile;
+use super::import_roms::{create_or_update_romfile, is_used_file, must_stay};
 use super::mimetype::ISO_EXTENSION;
 use super::model::*;
 use super::progress::*;
@@ -25,7 +25,9 @@ use std::path::{Path, PathBuf};
 
 /// Put the system update at `path`, of this size and MD5, where it goes, for
 /// every JB folder of `system` listing it without a file yet; if it is kept
-/// already, link them to that file and delete this one. Returns their games.
+/// already, link them to that file and delete this one. Returns their games,
+/// none when the update is another ROM's file. A file the library uses is
+/// neither moved nor deleted.
 pub async fn place_update(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -33,6 +35,7 @@ pub async fn place_update(
     path: &Path,
     size: u64,
     md5: &str,
+    relocating: bool,
 ) -> Result<HashSet<i64>> {
     let roms = find_child_roms_without_romfile_by_name_and_size_and_md5(
         connection,
@@ -57,7 +60,9 @@ pub async fn place_update(
             for rom in &roms {
                 update_rom_romfile(connection, rom.id, Some(romfile_id)).await;
             }
-            romfile.delete(progress_bar, false).await?;
+            if !is_used_file(connection, progress_bar, &romfile, Some(md5)).await? {
+                romfile.delete(progress_bar, false).await?;
+            }
         }
         None => {
             let version = ird_rs::pup_version(path)
@@ -69,8 +74,20 @@ pub async fn place_update(
                     new_path.display()
                 );
             }
-            romfile.rename(progress_bar, &new_path, false).await?;
             let roms: Vec<&Rom> = roms.iter().collect();
+            if must_stay(
+                connection,
+                progress_bar,
+                &romfile,
+                &roms,
+                &new_path,
+                relocating,
+            )
+            .await
+            {
+                return Ok(HashSet::new());
+            }
+            romfile.rename(progress_bar, &new_path, false).await?;
             create_or_update_romfile(connection, progress_bar, &new_path, &roms, Some(system.id))
                 .await?;
         }
@@ -85,6 +102,7 @@ pub async fn import_pup(
     progress_bar: &ProgressBar,
     system: &Option<&System>,
     romfile: &CommonRomfile,
+    relocating: bool,
 ) -> Result<Option<(HashSet<i64>, HashSet<i64>)>> {
     let (md5, size) = romfile
         .get_hash_and_size(connection, progress_bar, 1, 1, &HashAlgorithm::Md5)
@@ -115,8 +133,19 @@ pub async fn import_pup(
     };
     let game = find_game_by_id(connection, rom.game_id).await;
     let system = find_system_by_id(connection, game.system_id).await;
-    let game_ids =
-        place_update(connection, progress_bar, &system, &romfile.path, size, &md5).await?;
+    let game_ids = place_update(
+        connection,
+        progress_bar,
+        &system,
+        &romfile.path,
+        size,
+        &md5,
+        relocating,
+    )
+    .await?;
+    if game_ids.is_empty() {
+        return Ok(Some((HashSet::new(), HashSet::new())));
+    }
     print_success(
         progress_bar,
         &format!(
@@ -457,6 +486,7 @@ pub async fn isos_to_jbfolders(
                     &path,
                     file.size(),
                     &to_hex(md5),
+                    false,
                 )
                 .await?;
                 continue;

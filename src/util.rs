@@ -114,12 +114,35 @@ pub async fn copy_file<P: AsRef<Path>, Q: AsRef<Path>>(
     Ok(())
 }
 
+/// Whether `path` is a symlink that leads to the same file as `destination`,
+/// and not `destination` itself, which the same name in another case can be.
+fn is_symlink_to(path: &Path, destination: &Path) -> bool {
+    std::fs::read_link(path).is_ok_and(|target| {
+        std::fs::read_link(destination).ok() != Some(target)
+            && paths_refer_to_same_file(path, destination)
+    })
+}
+
+/// Moves a file. A symlink to what is at the destination already stays where it
+/// is: moved there, it would replace its own target and lead nowhere.
 pub async fn rename_file<P: AsRef<Path>, Q: AsRef<Path>>(
     progress_bar: &ProgressBar,
     old_path: &P,
     new_path: &Q,
     quiet: bool,
 ) -> Result<()> {
+    if is_symlink_to(old_path.as_ref(), new_path.as_ref()) {
+        if !quiet {
+            print_skip(
+                progress_bar,
+                &format!(
+                    "Symlink to \"{}\", leaving both",
+                    new_path.as_ref().display()
+                ),
+            );
+        }
+        return Ok(());
+    }
     if old_path.as_ref() != new_path.as_ref() {
         let new_directory = new_path.as_ref().parent().unwrap();
         if !new_directory.is_dir() {

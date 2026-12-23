@@ -53,6 +53,8 @@ mod test_dat_updated_renamed_disk_chd_place_taken;
 mod test_dat_updated_renamed_linked_disk_chd;
 #[cfg(unix)]
 mod test_dat_updated_renamed_linked_redump_chd;
+#[cfg(unix)]
+mod test_dat_updated_renamed_linked_rom;
 mod test_dat_updated_renamed_subfolder;
 mod test_dat_updated_trashed_subfolder;
 mod test_dat_updated_undeletable_subfolder;

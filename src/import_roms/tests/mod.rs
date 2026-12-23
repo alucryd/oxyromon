@@ -37,6 +37,18 @@ mod test_disk_chd_symlink_to_another_games_disk;
 mod test_disk_chd_symlink_to_destination;
 #[cfg(unix)]
 mod test_disk_chd_two_games_symlinked_system;
+mod test_duplicate_outside_the_library;
+mod test_force_library_archive;
+mod test_force_library_cue_into_ore;
+mod test_force_library_damaged;
+mod test_force_library_empty_file;
+mod test_force_library_folder_named_trash;
+mod test_force_library_formats;
+mod test_force_library_loose;
+mod test_force_library_other_hashes;
+mod test_force_library_patch_and_playlist;
+mod test_force_library_shared_rom;
+mod test_force_trash_restored;
 mod test_gb_ore;
 mod test_headered_prefer_format_converts_on_import;
 mod test_identical_tracks_archive;
@@ -64,6 +76,11 @@ mod test_iso_chd;
 mod test_iso_chd_duplicate_delete;
 mod test_iso_chd_duplicate_trash;
 mod test_iso_chd_unknown;
+#[cfg(unix)]
+mod test_library_in_symlinked_system_directory;
+#[cfg(unix)]
+mod test_library_symlink_target;
+mod test_library_update_partitions;
 mod test_mame;
 mod test_mame_cd_chd;
 mod test_mame_cd_chd_copy_matches_redump;
@@ -88,6 +105,7 @@ mod test_non_arcade_disk_chds_same_name;
 mod test_non_utf8_filename;
 mod test_none_selected;
 mod test_nus;
+mod test_nus_altered_ticket;
 mod test_nus_dsi_multi_version_missing;
 mod test_nus_dsi_multi_version_zip;
 mod test_nus_dsi_multi_version_zip_per_system_rom_directory;
@@ -126,6 +144,8 @@ mod test_sevenzip_single_file_headered;
 mod test_single_track_chd;
 mod test_skips_only_its_own_row;
 mod test_skips_only_its_own_row_with_system;
+#[cfg(unix)]
+mod test_symlink_to_library_file;
 mod test_unattended_first_closest;
 mod test_unknown_system;
 mod test_wua;

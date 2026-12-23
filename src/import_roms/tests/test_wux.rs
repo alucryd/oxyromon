@@ -27,6 +27,7 @@ async fn test() {
         true,
         false,
         UnattendedMode::Skip,
+        false,
     )
     .await
     .unwrap();
