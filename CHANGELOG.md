@@ -69,6 +69,7 @@
 
 ## Fixes
 
+- `convert-roms` to ORE no longer fails with "database is locked" when another process, or the server, writes to the database while a new ORE of several files is being checked
 - `export-roms --format ISO` no longer panics on a CHD without a cue sheet, which ended the run: a game kept as an ISO in a CHD exports as that ISO, and a hard disk, a LaserDisc or a CD whose DAT lists no cue sheet is skipped
 - `convert-roms` to ORE removes a title's ticket from its folder, and the folder with it, once the ORE holds it: a 3DS title back from ORE to its CDN folder and then to ORE again left the folder behind with its `cetk`, which No-Intro's DATs don't list
 - `sort-roms` moves an imported 3DS CIA once, named after its game as `import-roms` names it, instead of trying to move it once per content and TMD into a title folder and failing
