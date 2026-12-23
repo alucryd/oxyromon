@@ -711,29 +711,22 @@ async fn to_archive(
                     }
                     ChdType::Cd => unreachable!(),
                 };
-                let archive_romfile = extracted
-                    .to_archive(
-                        progress_bar,
-                        &tmp_directory.path(),
-                        &chd_romfile.romfile.path.parent().unwrap(),
-                        &game.name,
-                        &archive_type,
-                        compression,
-                        solid,
-                    )
-                    .await?;
-
-                let diff_roms = roms.iter().collect::<Vec<&Rom>>();
-                let old_romfiles = [&chd_romfile.romfile];
-                let Some(leftovers) = finish_conversion(
+                let Some(leftovers) = image_to_archive(
                     &mut transaction,
                     progress_bar,
-                    &archive_romfile,
+                    &chd_romfile.romfile,
+                    &extracted,
+                    tmp_directory.path(),
+                    game,
+                    roms,
+                    bin_roms.first().unwrap(),
                     romfile.id,
-                    check.then(|| (header, std::slice::from_ref(bin_roms.first().unwrap()))),
-                    diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
-                    &[&chd_romfile.romfile],
-                    false,
+                    &archive_type,
+                    compression,
+                    solid,
+                    check,
+                    header,
+                    diff,
                 )
                 .await?
                 else {
@@ -756,34 +749,23 @@ async fn to_archive(
         let rom = roms.first().unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let cso_romfile = romfile.as_common(&mut transaction).await?.as_xso().await?;
-        let archive_romfile = cso_romfile
-            .to_iso(progress_bar, &tmp_directory.path())
-            .await?
-            .romfile
-            .to_archive(
-                progress_bar,
-                &tmp_directory.path(),
-                &cso_romfile.romfile.path.parent().unwrap(),
-                &game.name,
-                &archive_type,
-                compression,
-                solid,
-            )
-            .await?;
-
-        let check_roms = [rom];
-        let diff_roms = roms.iter().collect::<Vec<&Rom>>();
-        let old_romfiles = [&cso_romfile.romfile];
-        let Some(leftovers) = finish_conversion(
+        let decoded = xso_to_iso(&mut transaction, progress_bar, romfile, &tmp_directory).await?;
+        let Some(leftovers) = image_to_archive(
             &mut transaction,
             progress_bar,
-            &archive_romfile,
+            &decoded.source,
+            &decoded.inner.romfile,
+            tmp_directory.path(),
+            game,
+            roms,
+            rom,
             romfile.id,
-            check.then_some((header, check_roms.as_slice())),
-            diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
-            &[&cso_romfile.romfile],
-            false,
+            &archive_type,
+            compression,
+            solid,
+            check,
+            header,
+            diff,
         )
         .await?
         else {
@@ -802,34 +784,23 @@ async fn to_archive(
         let rom = roms.first().unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let nsz_romfile = romfile.as_common(&mut transaction).await?.as_nsz()?;
-        let archive_romfile = nsz_romfile
-            .to_nsp(progress_bar, &tmp_directory.path())
-            .await?
-            .romfile
-            .to_archive(
-                progress_bar,
-                &tmp_directory.path(),
-                &nsz_romfile.romfile.path.parent().unwrap(),
-                &game.name,
-                &archive_type,
-                compression,
-                solid,
-            )
-            .await?;
-
-        let check_roms = [rom];
-        let diff_roms = roms.iter().collect::<Vec<&Rom>>();
-        let old_romfiles = [&nsz_romfile.romfile];
-        let Some(leftovers) = finish_conversion(
+        let decoded = nsz_to_nsp(&mut transaction, progress_bar, romfile, &tmp_directory).await?;
+        let Some(leftovers) = image_to_archive(
             &mut transaction,
             progress_bar,
-            &archive_romfile,
+            &decoded.source,
+            &decoded.inner.romfile,
+            tmp_directory.path(),
+            game,
+            roms,
+            rom,
             romfile.id,
-            check.then_some((header, check_roms.as_slice())),
-            diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
-            &[&nsz_romfile.romfile],
-            false,
+            &archive_type,
+            compression,
+            solid,
+            check,
+            header,
+            diff,
         )
         .await?
         else {
@@ -849,36 +820,28 @@ async fn to_archive(
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let source = romfile.as_common(&mut transaction).await?;
-        let archive_romfile = disc_to_wud(
+        let wud_romfile = disc_to_wud(
             progress_bar,
             source.clone(),
             &tmp_directory.path().join(&rom.name),
         )
-        .await?
-        .romfile
-        .to_archive(
+        .await?;
+        let Some(leftovers) = image_to_archive(
+            &mut transaction,
             progress_bar,
-            &tmp_directory.path(),
-            &source.path.parent().unwrap(),
-            &game.name,
+            &source,
+            &wud_romfile.romfile,
+            tmp_directory.path(),
+            game,
+            roms,
+            rom,
+            romfile.id,
             &archive_type,
             compression,
             solid,
-        )
-        .await?;
-
-        let check_roms = [rom];
-        let diff_roms = roms.iter().collect::<Vec<&Rom>>();
-        let old_romfiles = [&source];
-        let Some(leftovers) = finish_conversion(
-            &mut transaction,
-            progress_bar,
-            &archive_romfile,
-            romfile.id,
-            check.then_some((header, check_roms.as_slice())),
-            diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
-            &[&source],
-            false,
+            check,
+            header,
+            diff,
         )
         .await?
         else {
@@ -1049,34 +1012,23 @@ async fn to_archive(
         let rom = roms.first().unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let rvz_romfile = romfile.as_common(&mut transaction).await?.as_rvz()?;
-        let archive_romfile = rvz_romfile
-            .to_iso(progress_bar, &tmp_directory.path())
-            .await?
-            .romfile
-            .to_archive(
-                progress_bar,
-                &tmp_directory.path(),
-                &rvz_romfile.romfile.path.parent().unwrap(),
-                &game.name,
-                &archive_type,
-                compression,
-                solid,
-            )
-            .await?;
-
-        let check_roms = [rom];
-        let diff_roms = roms.iter().collect::<Vec<&Rom>>();
-        let old_romfiles = [&rvz_romfile.romfile];
-        let Some(leftovers) = finish_conversion(
+        let decoded = rvz_to_iso(&mut transaction, progress_bar, romfile, &tmp_directory).await?;
+        let Some(leftovers) = image_to_archive(
             &mut transaction,
             progress_bar,
-            &archive_romfile,
+            &decoded.source,
+            &decoded.inner.romfile,
+            tmp_directory.path(),
+            game,
+            roms,
+            rom,
             romfile.id,
-            check.then_some((header, check_roms.as_slice())),
-            diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
-            &[&rvz_romfile.romfile],
-            false,
+            &archive_type,
+            compression,
+            solid,
+            check,
+            header,
+            diff,
         )
         .await?
         else {
@@ -1095,34 +1047,23 @@ async fn to_archive(
         let rom = roms.first().unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let zso_romfile = romfile.as_common(&mut transaction).await?.as_xso().await?;
-        let archive_romfile = zso_romfile
-            .to_iso(progress_bar, &tmp_directory.path())
-            .await?
-            .romfile
-            .to_archive(
-                progress_bar,
-                &tmp_directory.path(),
-                &zso_romfile.romfile.path.parent().unwrap(),
-                &game.name,
-                &archive_type,
-                compression,
-                solid,
-            )
-            .await?;
-
-        let check_roms = [rom];
-        let diff_roms = roms.iter().collect::<Vec<&Rom>>();
-        let old_romfiles = [&zso_romfile.romfile];
-        let Some(leftovers) = finish_conversion(
+        let decoded = xso_to_iso(&mut transaction, progress_bar, romfile, &tmp_directory).await?;
+        let Some(leftovers) = image_to_archive(
             &mut transaction,
             progress_bar,
-            &archive_romfile,
+            &decoded.source,
+            &decoded.inner.romfile,
+            tmp_directory.path(),
+            game,
+            roms,
+            rom,
             romfile.id,
-            check.then_some((header, check_roms.as_slice())),
-            diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
-            &[&zso_romfile.romfile],
-            false,
+            &archive_type,
+            compression,
+            solid,
+            check,
+            header,
+            diff,
         )
         .await?
         else {
@@ -1430,6 +1371,52 @@ async fn to_archive(
     }
 
     Ok(())
+}
+
+/// Archives `image`, decoded from `source` into `directory`, beside `source`,
+/// then checks and persists it through `finish_conversion`: the source comes
+/// back as leftovers, or none when `rom` fails its check.
+#[allow(clippy::too_many_arguments)]
+async fn image_to_archive(
+    transaction: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    source: &CommonRomfile,
+    image: &CommonRomfile,
+    directory: &Path,
+    game: &Game,
+    roms: &[Rom],
+    rom: &Rom,
+    romfile_id: i64,
+    archive_type: &archive::ArchiveType,
+    compression: &ArchiveCompression,
+    solid: bool,
+    check: bool,
+    header: &Option<Header>,
+    diff: bool,
+) -> Result<Option<Leftovers>> {
+    let archive_romfile = image
+        .to_archive(
+            progress_bar,
+            &directory,
+            &source.path.parent().unwrap(),
+            &game.name,
+            archive_type,
+            compression,
+            solid,
+        )
+        .await?;
+    let diff_roms = roms.iter().collect::<Vec<&Rom>>();
+    finish_conversion(
+        transaction,
+        progress_bar,
+        &archive_romfile,
+        romfile_id,
+        check.then_some((header, &[rom])),
+        diff.then_some((&diff_roms, &[source])),
+        &[source],
+        false,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
