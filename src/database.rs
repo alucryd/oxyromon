@@ -4004,6 +4004,140 @@ pub async fn find_linked_chd_romfile_candidates(
     .expect("Error while finding linked CHD romfiles")
 }
 
+/// The romfiles in use that may be a given file, by its name, or its size and
+/// the hash it matched by: those of a ROM of any system, a playlist, a patch or
+/// a clone stub, that is all but orphans and trashed duplicates. The case of the
+/// name does not matter, as some file systems ignore it. It reads every row: a
+/// name is only the end of a path. The subqueries depend on no outer row, so
+/// SQLite runs each once whatever its statistics say of the indexes.
+pub async fn find_used_romfile_candidates(
+    connection: &mut SqliteConnection,
+    file_names: [Option<&str>; 2],
+    file_size: u64,
+    hash: Option<&str>,
+) -> Vec<Romfile> {
+    let [file_name, other_file_name] = file_names;
+    let file_size = i64::try_from(file_size).unwrap();
+    let hash = hash.map(str::to_lowercase);
+    sqlx::query_as!(
+        Romfile,
+        "
+        SELECT *
+        FROM romfiles rf
+        WHERE (
+            lower(substr(rf.path, -length(?1))) = lower(?1)
+            OR lower(substr(rf.path, -length(?2))) = lower(?2)
+            OR (
+                rf.size = ?3
+                AND rf.id IN (
+                    SELECT r.romfile_id
+                    FROM roms r
+                    WHERE ?4 IN (r.crc, r.md5, r.sha1)
+                )
+            )
+        )
+        AND (
+            rf.romfile_type = 3
+            OR rf.id IN (SELECT r.romfile_id FROM roms r)
+            OR rf.id IN (SELECT g.playlist_id FROM games g)
+            OR rf.id IN (SELECT p.romfile_id FROM patches p)
+            OR (
+                rf.romfile_type = 2
+                AND rf.parent_id IN (SELECT p.romfile_id FROM patches p)
+            )
+        )
+        ORDER BY rf.id
+        ",
+        file_name,
+        other_file_name,
+        file_size,
+        hash,
+    )
+    .fetch_all(connection)
+    .await
+    .expect("Error while finding used romfiles")
+}
+
+/// The romfiles in use, as [`find_used_romfile_candidates`] tells, stored at one
+/// of `paths` outside the trash.
+pub async fn find_used_romfiles_by_paths(
+    connection: &mut SqliteConnection,
+    paths: &[String],
+) -> Vec<Romfile> {
+    let paths = serde_json::to_string(paths).unwrap();
+    sqlx::query_as!(
+        Romfile,
+        "
+        SELECT *
+        FROM romfiles rf
+        WHERE rf.path IN (SELECT value FROM json_each(?))
+        AND '/' || replace(rf.path, '\\', '/') NOT GLOB '*/Trash/*'
+        AND (
+            rf.romfile_type = 3
+            OR EXISTS (
+                SELECT r.id
+                FROM roms r
+                WHERE r.romfile_id = rf.id
+            )
+            OR EXISTS (
+                SELECT g.id
+                FROM games g
+                WHERE g.playlist_id = rf.id
+            )
+            OR EXISTS (
+                SELECT p.id
+                FROM patches p
+                WHERE p.romfile_id = rf.id
+                OR (rf.romfile_type = 2 AND p.romfile_id = rf.parent_id)
+            )
+        )
+        ORDER BY rf.id
+        ",
+        paths,
+    )
+    .fetch_all(connection)
+    .await
+    .expect("Error while finding used romfiles by paths")
+}
+
+/// The romfiles outside the trash of the ROMs of any system with the size of
+/// `rom` and one of its hashes. Its indexes are named: with statistics from when
+/// `roms` held a few rows, the planner would read the whole table.
+pub async fn find_romfiles_of_identical_roms(
+    connection: &mut SqliteConnection,
+    rom: &Rom,
+) -> Vec<Romfile> {
+    sqlx::query_as!(
+        Romfile,
+        "
+        SELECT *
+        FROM romfiles
+        WHERE id IN (
+            SELECT romfile_id
+            FROM roms INDEXED BY roms_size_crc
+            WHERE size = ?1 AND crc = ?2
+            UNION ALL
+            SELECT romfile_id
+            FROM roms INDEXED BY roms_size_md5
+            WHERE size = ?1 AND md5 = ?3
+            UNION ALL
+            SELECT romfile_id
+            FROM roms INDEXED BY roms_size_sha1
+            WHERE size = ?1 AND sha1 = ?4
+        )
+        AND '/' || replace(path, '\\', '/') NOT GLOB '*/Trash/*'
+        ORDER BY id
+        ",
+        rom.size,
+        rom.crc,
+        rom.md5,
+        rom.sha1,
+    )
+    .fetch_all(connection)
+    .await
+    .expect("Error while finding romfiles of identical ROMs")
+}
+
 pub async fn find_romfile_by_id(connection: &mut SqliteConnection, id: i64) -> Romfile {
     sqlx::query_as!(
         Romfile,

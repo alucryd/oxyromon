@@ -10,7 +10,7 @@ use super::config::{
 use super::convert_roms;
 use super::create_dats;
 use super::database::{
-    establish_connection, find_romfiles, find_romfiles_by_system_id,
+    establish_connection, find_games, find_romfiles, find_romfiles_by_system_id,
     find_roms_with_romfile_by_system_id, find_systems, update_romfile,
 };
 use super::download_dats;
@@ -359,7 +359,6 @@ impl TestEnv {
     /// Imports a fixture dat with each of `replacements` made in its text: a
     /// later version of it renaming a game, or another system's listing the
     /// same games.
-    #[cfg(unix)]
     pub async fn import_dat_replacing(&mut self, dat: &str, replacements: &[(&str, &str)]) {
         let mut xml = tokio::fs::read_to_string(fixtures().join(dat))
             .await
@@ -402,6 +401,52 @@ impl TestEnv {
         self.run(&argv).await.unwrap();
     }
 
+    /// Imports `path`, files of the library, with `flags` and `-u first`, and
+    /// asserts that the library is as it was: every file where it was, every
+    /// ROM's row still leading to it, and every game as complete.
+    pub async fn assert_import_keeps_library(&mut self, flags: &[&str], path: &Path) {
+        let files = snapshot(&self.rom_directory);
+        let rows = self.rows().await;
+        let completions = self.completions().await;
+
+        let mut argv = vec!["import-roms", "-u", "first"];
+        argv.extend(flags);
+        argv.push(path.to_str().unwrap());
+        self.run(&argv).await.unwrap();
+
+        assert_eq!(snapshot(&self.rom_directory), files, "{flags:?}");
+        assert_eq!(self.rows().await, rows, "{flags:?}");
+        assert_eq!(self.completions().await, completions, "{flags:?}");
+    }
+
+    /// Every game's id and completion.
+    async fn completions(&mut self) -> Vec<(i64, i64)> {
+        find_games(&mut self.connection)
+            .await
+            .into_iter()
+            .map(|game| (game.id, game.completion))
+            .collect()
+    }
+
+    /// Every romfile's id and path, and every ROM that has one, by its id, with
+    /// that romfile's.
+    async fn rows(&mut self) -> (Vec<(i64, String)>, Vec<(i64, Option<i64>)>) {
+        let romfiles = self.romfiles().await;
+        let mut roms = Vec::new();
+        for system in find_systems(&mut self.connection).await {
+            roms.extend(self.roms_with_romfiles(&system).await);
+        }
+        (
+            romfiles
+                .into_iter()
+                .map(|romfile| (romfile.id, romfile.path))
+                .collect(),
+            roms.into_iter()
+                .map(|rom| (rom.id, rom.romfile_id))
+                .collect(),
+        )
+    }
+
     /// Copies a fixture into the temporary directory under another name,
     /// then imports it into `system` with `import_other`, asserting a match.
     pub async fn import_other(&mut self, system: &System, fixture: &str, name: &str) {
@@ -419,6 +464,7 @@ impl TestEnv {
             true,
             false,
             import_roms::UnattendedMode::Skip,
+            false,
         )
         .await
         .unwrap();

@@ -225,6 +225,7 @@ async fn rebuild_system(
                 false,
                 false,
                 UnattendedMode::Skip,
+                false,
             )
             .await?;
         }

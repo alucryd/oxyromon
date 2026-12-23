@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT *\n        FROM romfiles\n        WHERE id IN (\n            SELECT romfile_id\n            FROM roms INDEXED BY roms_size_crc\n            WHERE size = ?1 AND crc = ?2\n            UNION ALL\n            SELECT romfile_id\n            FROM roms INDEXED BY roms_size_md5\n            WHERE size = ?1 AND md5 = ?3\n            UNION ALL\n            SELECT romfile_id\n            FROM roms INDEXED BY roms_size_sha1\n            WHERE size = ?1 AND sha1 = ?4\n        )\n        AND '/' || replace(path, '\\', '/') NOT GLOB '*/Trash/*'\n        ORDER BY id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "romfiles",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "path",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "romfiles",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "size",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "romfiles",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "name": "parent_id",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "romfiles",
+            "name": "parent_id"
+          }
+        }
+      },
+      {
+        "name": "romfile_type",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "romfiles",
+            "name": "romfile_type"
+          }
+        }
+      },
+      {
+        "name": "system_id",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "romfiles",
+            "name": "system_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "5395d98121d096dc4e53ccbbfd9481f17c888bff8a7a6c32c050b781fdf84a4a"
+}

@@ -348,8 +348,12 @@ pub async fn main(
                     let mut walker = WalkDir::new(&path).into_iter();
                     while let Some(entry) = walker.next() {
                         let Ok(entry) = entry else { continue };
-                        // an ORE store, its thin OREs'
-                        if entry.path().is_dir() && entry.file_name() == ore_rs::STORE_DIR {
+                        // an ORE store, its thin OREs', or the update partitions of
+                        // legacy lossless WUAs
+                        if entry.path().is_dir()
+                            && (entry.file_name() == ore_rs::STORE_DIR
+                                || entry.file_name() == wux_rs::STORE_DIR)
+                        {
                             walker.skip_current_dir();
                             continue;
                         }
@@ -590,6 +594,10 @@ async fn import_rom_with_options<P: AsRef<Path>>(
     if size == 0 {
         if in_place.is_some() {
             print_skip(progress_bar, "Empty file, skipping");
+        } else if !relocating
+            && is_used_file(&mut transaction, progress_bar, &romfile, None).await?
+        {
+            print_skip(progress_bar, "Empty file, in use by the library");
         } else {
             print_skip(progress_bar, "Empty file, deleting");
             romfile.delete(progress_bar, false).await?;
@@ -661,6 +669,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
             trash,
             delete,
             unattended_mode,
+            relocating,
         )
         .await?;
         system_ids.extend(new_system_ids);
@@ -692,6 +701,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
             trash,
             delete,
             unattended_mode,
+            relocating,
         )
         .await?;
         system_ids.extend(new_system_ids);
@@ -706,6 +716,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
             trash,
             delete,
             unattended_mode,
+            relocating,
         )
         .await?
         {
@@ -722,6 +733,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
             trash,
             delete,
             unattended_mode,
+            relocating,
         )
         .await?
         {
@@ -740,6 +752,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
                 trash,
                 delete,
                 unattended_mode,
+                relocating,
             )
             .await?
         } else if ore_romfile.is_title()? {
@@ -749,6 +762,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
                 system,
                 ore_romfile,
                 unattended_mode,
+                relocating,
             )
             .await?
         } else if ore_romfile.is_set()? {
@@ -759,6 +773,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
                 &game_ids,
                 ore_romfile,
                 unattended_mode,
+                relocating,
             )
             .await?
         } else {
@@ -772,6 +787,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
                 trash,
                 delete,
                 unattended_mode,
+                relocating,
             )
             .await?
         };
@@ -789,6 +805,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
             trash,
             delete,
             unattended_mode,
+            relocating,
         )
         .await?
         {
@@ -812,6 +829,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
             trash,
             delete,
             unattended_mode,
+            relocating,
         )
         .await?
         {
@@ -829,6 +847,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
             trash,
             delete,
             unattended_mode,
+            relocating,
         )
         .await?
         {
@@ -850,6 +869,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
             trash,
             delete,
             unattended_mode,
+            relocating,
         )
         .await?
         {
@@ -866,6 +886,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
             trash,
             delete,
             unattended_mode,
+            relocating,
         )
         .await?
         {
@@ -875,7 +896,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
     } else if PUP_EXTENSION == extension
         && !as_is
         && let Some((new_system_ids, new_game_ids)) =
-            ps3::import_pup(&mut transaction, progress_bar, system, &romfile).await?
+            ps3::import_pup(&mut transaction, progress_bar, system, &romfile, relocating).await?
     {
         system_ids.extend(new_system_ids);
         game_ids.extend(new_game_ids);
@@ -889,6 +910,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
         trash,
         delete,
         unattended_mode,
+        relocating,
     )
     .await?
     {
@@ -945,6 +967,18 @@ async fn import_nus<P: AsRef<Path>>(
             let new_path = romfile
                 .get_sorted_path(&mut transaction, &system, &game, &rom, &None, &None)
                 .await?;
+            if must_stay(
+                &mut transaction,
+                progress_bar,
+                &romfile,
+                &[&rom],
+                &new_path,
+                false,
+            )
+            .await
+            {
+                continue;
+            }
             romfile.rename(progress_bar, &new_path, false).await?;
             create_or_update_romfile(
                 &mut transaction,
@@ -1121,6 +1155,7 @@ async fn import_ore_title(
     system: &Option<&System>,
     ore_romfile: OreRomfile,
     unattended_mode: UnattendedMode,
+    relocating: bool,
 ) -> Result<Option<[i64; 2]>> {
     let tmp_directory = create_tmp_directory(connection).await?;
     let folder = tmp_directory.path().join("title");
@@ -1142,7 +1177,17 @@ async fn import_ore_title(
     let roms: Vec<&Rom> = matched.iter().map(|(_, rom)| rom).collect();
     let system_directory = get_system_directory(connection, &system).await?;
     let new_ore_path = system_directory.join(format!("{}.{}", game.name, ORE_EXTENSION));
-    if is_taken(progress_bar, &ore_romfile.romfile, &new_ore_path) {
+    if is_taken(progress_bar, &ore_romfile.romfile, &new_ore_path)
+        || must_stay(
+            connection,
+            progress_bar,
+            &ore_romfile.romfile,
+            &roms,
+            &new_ore_path,
+            relocating,
+        )
+        .await
+    {
         return Ok(None);
     }
     ore_romfile
@@ -1171,6 +1216,7 @@ async fn import_ore_set(
     game_ids: &HashSet<i64>,
     ore_romfile: OreRomfile,
     unattended_mode: UnattendedMode,
+    relocating: bool,
 ) -> Result<Option<[i64; 2]>> {
     let tmp_directory = create_tmp_directory(connection).await?;
     let folder = tmp_directory.path().join("set");
@@ -1250,16 +1296,26 @@ async fn import_ore_set(
         );
         return Ok(None);
     }
+    let roms: Vec<&Rom> = matched.iter().map(|(rom, ..)| rom).collect();
     let system_directory = get_system_directory(connection, system).await?;
     let new_ore_path = system_directory.join(format!("{}.{}", game.name, ORE_EXTENSION));
-    if is_taken(progress_bar, &ore_romfile.romfile, &new_ore_path) {
+    if is_taken(progress_bar, &ore_romfile.romfile, &new_ore_path)
+        || must_stay(
+            connection,
+            progress_bar,
+            &ore_romfile.romfile,
+            &roms,
+            &new_ore_path,
+            relocating,
+        )
+        .await
+    {
         return Ok(None);
     }
     ore_romfile
         .romfile
         .rename(progress_bar, &new_ore_path, false)
         .await?;
-    let roms: Vec<&Rom> = matched.iter().map(|(rom, ..)| rom).collect();
     create_or_update_romfile(
         connection,
         progress_bar,
@@ -1291,13 +1347,16 @@ async fn keep_unlisted_ticket(
     if !for_title {
         return Ok(());
     }
-    let (sha1, size) = CommonRomfile::from_path(&ticket_path)?
+    let ticket = CommonRomfile::from_path(&ticket_path)?;
+    let (sha1, size) = ticket
         .get_hash_and_size(connection, progress_bar, 1, 1, &HashAlgorithm::Sha1)
         .await?;
     if !find_roms_without_romfile_by_size_and_sha1(connection, size, &sha1)
         .await
         .is_empty()
         || count_roms_with_romfile_by_size_and_sha1(connection, size, &sha1).await > 0
+        // the imported ticket of this title, altered since
+        || is_used_file(connection, progress_bar, &ticket, Some(&sha1)).await?
     {
         return Ok(());
     }
@@ -1449,6 +1508,7 @@ async fn import_jbfolder<P: AsRef<Path>>(
                                 entry.path(),
                                 size,
                                 &md5,
+                                false,
                             )
                             .await?;
                             continue;
@@ -1456,6 +1516,19 @@ async fn import_jbfolder<P: AsRef<Path>>(
 
                         // put JB files in subdirectories
                         let new_path = system_directory.join(&game.name).join(&rom.name);
+
+                        if must_stay(
+                            &mut transaction,
+                            progress_bar,
+                            &original_romfile,
+                            &[rom],
+                            &new_path,
+                            false,
+                        )
+                        .await
+                        {
+                            continue;
+                        }
 
                         // move file if needed
                         rename_file(progress_bar, &entry.path(), &new_path, false).await?;
@@ -1506,6 +1579,7 @@ async fn import_archive(
     trash: bool,
     delete: bool,
     unattended_mode: UnattendedMode,
+    relocating: bool,
 ) -> Result<(HashSet<i64>, HashSet<i64>)> {
     let tmp_directory = create_tmp_directory(connection).await?;
     let hash_algorithms = HashAlgorithm::iter().collect::<Vec<HashAlgorithm>>();
@@ -1665,12 +1739,6 @@ async fn import_archive(
             let system = &roms_games_systems_archive_romfiles.first().unwrap().2;
             let system_directory = get_system_directory(connection, system).await?;
 
-            for (rom, _game, _system, archive_romfile) in &roms_games_systems_archive_romfiles {
-                if archive_romfile.path != rom.name {
-                    archive_romfile.rename_file(progress_bar, &rom.name).await?;
-                }
-            }
-
             let new_path = match roms_games_systems_archive_romfiles.len() {
                 1 => {
                     let rom = &roms_games_systems_archive_romfiles.first().unwrap().0;
@@ -1690,22 +1758,35 @@ async fn import_archive(
                 }
                 _ => system_directory.join(format!("{}.{}", game.name, romfile_extension)),
             };
+            let roms: Vec<&Rom> = roms_games_systems_archive_romfiles
+                .iter()
+                .map(|(rom, _, _, _)| rom)
+                .collect();
+            if must_stay(
+                connection,
+                progress_bar,
+                &romfile,
+                &roms,
+                &new_path,
+                relocating,
+            )
+            .await
+            {
+                return Ok((HashSet::new(), HashSet::new()));
+            }
+
+            for (rom, _game, _system, archive_romfile) in &roms_games_systems_archive_romfiles {
+                if archive_romfile.path != rom.name {
+                    archive_romfile.rename_file(progress_bar, &rom.name).await?;
+                }
+            }
 
             // move file
             romfile.rename(progress_bar, &new_path, false).await?;
 
             // persist in database
-            create_or_update_romfile(
-                connection,
-                progress_bar,
-                &new_path,
-                &roms_games_systems_archive_romfiles
-                    .iter()
-                    .map(|(rom, _, _, _)| rom)
-                    .collect::<Vec<&Rom>>(),
-                Some(system.id),
-            )
-            .await?;
+            create_or_update_romfile(connection, progress_bar, &new_path, &roms, Some(system.id))
+                .await?;
 
             return Ok((new_system_ids, new_game_ids));
         }
@@ -1835,8 +1916,9 @@ async fn find_disk_chd_candidate(
     }
 }
 
-/// Whether an imported ROM's row, in any system, leads to this CHD. Unlike
-/// [`find_romfile_by_file`], it sees through symlinks and symlinked folders.
+/// Whether an imported ROM's row, in any system, leads to this CHD, as
+/// [`is_used_file`] tells for any file. The SHA-1s in its header also find the
+/// row of one whose size and name have both changed.
 async fn is_imported_chd(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -1858,16 +1940,7 @@ async fn is_imported_chd(
         Some(chd_romfile.sha1.as_str()).filter(|sha1| !sha1.is_empty()),
     )
     .await;
-    let mut rom_directories = RomDirectories::default();
-    for romfile in romfiles {
-        let romfile_path = rom_directories
-            .resolve(connection, romfile.system_id, &romfile.path)
-            .await;
-        if paths_refer_to_same_file(&romfile_path, path) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(is_any_romfile_at(connection, &romfiles, path).await)
 }
 
 enum ChdDiskMatch {
@@ -2446,6 +2519,7 @@ async fn import_cia(
     trash: bool,
     delete: bool,
     unattended_mode: UnattendedMode,
+    relocating: bool,
 ) -> Result<(HashSet<i64>, HashSet<i64>)> {
     let tmp_directory = create_tmp_directory(connection).await?;
     let cia_infos = cia::parse_cia(progress_bar, &romfile.path).await?;
@@ -2546,6 +2620,18 @@ async fn import_cia(
             let system_directory = get_system_directory(connection, system).await?;
 
             let new_path = system_directory.join(format!("{}.cia", game.name));
+            if must_stay(
+                connection,
+                progress_bar,
+                &romfile,
+                &roms,
+                &new_path,
+                relocating,
+            )
+            .await
+            {
+                return Ok((HashSet::new(), HashSet::new()));
+            }
 
             // move file
             romfile.rename(progress_bar, &new_path, false).await?;
@@ -2601,6 +2687,7 @@ async fn import_cso(
     trash: bool,
     delete: bool,
     unattended_mode: UnattendedMode,
+    relocating: bool,
 ) -> Result<Option<[i64; 2]>> {
     let cso_romfile = romfile.as_xso().await?;
     let mut invalid_match_results: Vec<MatchResult> = vec![];
@@ -2637,6 +2724,18 @@ async fn import_cso(
                 let new_path = system_directory
                     .join(&rom.name)
                     .with_extension(CSO_EXTENSION);
+                if must_stay(
+                    connection,
+                    progress_bar,
+                    &cso_romfile.romfile,
+                    &[&rom],
+                    &new_path,
+                    relocating,
+                )
+                .await
+                {
+                    return Ok(None);
+                }
                 // move CSO if needed
                 cso_romfile
                     .romfile
@@ -2699,6 +2798,7 @@ async fn import_nsz(
     trash: bool,
     delete: bool,
     unattended_mode: UnattendedMode,
+    relocating: bool,
 ) -> Result<Option<[i64; 2]>> {
     let nsz_romfile = romfile.as_nsz()?;
     let mut invalid_match_results: Vec<MatchResult> = vec![];
@@ -2735,6 +2835,18 @@ async fn import_nsz(
                 let new_nsz_path = system_directory
                     .join(&rom.name)
                     .with_extension(NSZ_EXTENSION);
+                if must_stay(
+                    connection,
+                    progress_bar,
+                    &nsz_romfile.romfile,
+                    &[&rom],
+                    &new_nsz_path,
+                    relocating,
+                )
+                .await
+                {
+                    return Ok(None);
+                }
                 // move NSZ if needed
                 nsz_romfile
                     .romfile
@@ -2800,6 +2912,7 @@ async fn import_ore_cd(
     trash: bool,
     delete: bool,
     unattended_mode: UnattendedMode,
+    relocating: bool,
 ) -> Result<Option<[i64; 2]>> {
     let tmp_directory = create_tmp_directory(connection).await?;
     let hash_algorithms = HashAlgorithm::iter().rev().collect::<Vec<HashAlgorithm>>(); // SHA1 first
@@ -2882,16 +2995,26 @@ async fn import_ore_cd(
                 "Its cue sheet is not the DAT's: import the DAT's to put it in the ORE",
             );
         }
+        let roms: Vec<&Rom> = matches.iter().map(|(rom, _, _)| rom).collect();
         let system_directory = get_system_directory(connection, system).await?;
         let new_ore_path = system_directory.join(format!("{}.{}", game.name, ORE_EXTENSION));
-        if is_taken(progress_bar, &ore_romfile.romfile, &new_ore_path) {
+        if is_taken(progress_bar, &ore_romfile.romfile, &new_ore_path)
+            || must_stay(
+                connection,
+                progress_bar,
+                &ore_romfile.romfile,
+                &roms,
+                &new_ore_path,
+                relocating,
+            )
+            .await
+        {
             return Ok(None);
         }
         ore_romfile
             .romfile
             .rename(progress_bar, &new_ore_path, false)
             .await?;
-        let roms: Vec<&Rom> = matches.iter().map(|(rom, _, _)| rom).collect();
         create_or_update_romfile(
             connection,
             progress_bar,
@@ -2934,6 +3057,7 @@ async fn import_rvz(
     trash: bool,
     delete: bool,
     unattended_mode: UnattendedMode,
+    relocating: bool,
 ) -> Result<Option<[i64; 2]>> {
     let rvz_romfile = romfile.as_rvz()?;
     let mut invalid_match_results: Vec<MatchResult> = vec![];
@@ -2970,6 +3094,18 @@ async fn import_rvz(
                 let new_rvz_path = system_directory
                     .join(&rom.name)
                     .with_extension(RVZ_EXTENSION);
+                if must_stay(
+                    connection,
+                    progress_bar,
+                    &rvz_romfile.romfile,
+                    &[&rom],
+                    &new_rvz_path,
+                    relocating,
+                )
+                .await
+                {
+                    return Ok(None);
+                }
                 // move RVZ if needed
                 rvz_romfile
                     .romfile
@@ -3037,6 +3173,7 @@ async fn import_disc<T: HashAndSize + GetRomfile>(
     trash: bool,
     delete: bool,
     unattended_mode: UnattendedMode,
+    relocating: bool,
 ) -> Result<Option<[i64; 2]>> {
     let mut invalid_match_results: Vec<MatchResult> = vec![];
     for hash_algorithm in HashAlgorithm::iter() {
@@ -3070,6 +3207,18 @@ async fn import_disc<T: HashAndSize + GetRomfile>(
                 let rom = match_result.rom.unwrap();
                 let system_directory = get_system_directory(connection, &system).await?;
                 let new_wux_path = system_directory.join(&rom.name).with_extension(extension);
+                if must_stay(
+                    connection,
+                    progress_bar,
+                    wux_romfile.romfile(),
+                    &[&rom],
+                    &new_wux_path,
+                    relocating,
+                )
+                .await
+                {
+                    return Ok(None);
+                }
                 // move it if needed
                 wux_romfile
                     .romfile()
@@ -3146,6 +3295,7 @@ async fn import_zso(
     trash: bool,
     delete: bool,
     unattended_mode: UnattendedMode,
+    relocating: bool,
 ) -> Result<Option<[i64; 2]>> {
     let zso_romfile = romfile.as_xso().await?;
     let mut invalid_match_results: Vec<MatchResult> = vec![];
@@ -3182,6 +3332,18 @@ async fn import_zso(
                 let new_zso_path = system_directory
                     .join(&rom.name)
                     .with_extension(ZSO_EXTENSION);
+                if must_stay(
+                    connection,
+                    progress_bar,
+                    &zso_romfile.romfile,
+                    &[&rom],
+                    &new_zso_path,
+                    relocating,
+                )
+                .await
+                {
+                    return Ok(None);
+                }
                 // move ZSO if needed
                 zso_romfile
                     .romfile
@@ -3266,6 +3428,7 @@ pub async fn import_other(
     trash: bool,
     delete: bool,
     unattended_mode: UnattendedMode,
+    relocating: bool,
 ) -> Result<Option<[i64; 2]>> {
     let hash_algorithms = HashAlgorithm::iter().collect::<Vec<HashAlgorithm>>();
     let mut invalid_match_results: Vec<MatchResult> = vec![];
@@ -3327,7 +3490,11 @@ pub async fn import_other(
                     {
                         Ok(()) => {
                             update_rom_romfile(connection, rom.id, Some(ore_romfile_id)).await;
-                            romfile.delete(progress_bar, false).await?;
+                            if !is_used_file(connection, progress_bar, &romfile, Some(&hash))
+                                .await?
+                            {
+                                romfile.delete(progress_bar, false).await?;
+                            }
                             return Ok(Some([system.id, game.id]));
                         }
                         Err(error) => print_warning(progress_bar, &format!("{error:#}")),
@@ -3336,6 +3503,18 @@ pub async fn import_other(
                 let new_path = romfile
                     .get_sorted_path(connection, &system, &game, &rom, &None, &None)
                     .await?;
+                if must_stay(
+                    connection,
+                    progress_bar,
+                    &romfile,
+                    &[&rom],
+                    &new_path,
+                    relocating,
+                )
+                .await
+                {
+                    return Ok(None);
+                }
                 // move file if needed
                 romfile.rename(progress_bar, &new_path, false).await?;
                 // persist in database
@@ -3982,6 +4161,102 @@ pub(crate) async fn create_or_update_romfile<P: AsRef<Path>>(
     Ok(())
 }
 
+/// Every end of `path` that starts at one of its names: a row's path is one of
+/// them, whichever folder above the file is its `ROM_DIRECTORY`. On Windows, a
+/// row whose ROM is in a folder mixes both separators, and is none of them.
+fn path_endings(path: &Path) -> Vec<String> {
+    let names: Vec<&OsStr> = path.iter().collect();
+    (0..names.len())
+        .filter_map(|start| {
+            let ending: PathBuf = names[start..].iter().collect();
+            ending.to_str().map(str::to_string)
+        })
+        .collect()
+}
+
+/// Whether one of these rows leads to the file at `path`, through symlinks too.
+/// A symlink to a library file counts as that file: moved to where the file is,
+/// it would replace it, and a row can lead to the file through the symlink.
+async fn is_any_romfile_at(
+    connection: &mut SqliteConnection,
+    romfiles: &[Romfile],
+    path: &Path,
+) -> bool {
+    let size_and_time = |path: &Path| {
+        std::fs::metadata(path)
+            .ok()
+            .map(|metadata| (metadata.len(), metadata.modified().ok()))
+    };
+    let file = size_and_time(path);
+    let mut rom_directories = RomDirectories::default();
+    for romfile in romfiles {
+        let romfile_path = rom_directories
+            .resolve(connection, romfile.system_id, &romfile.path)
+            .await;
+        // many games can share a file, and comparing paths reads every folder
+        // above it: only files that look the same are compared
+        if size_and_time(&romfile_path) == file && paths_refer_to_same_file(&romfile_path, path) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the library uses this file, matched by `hash` if it was: the row of
+/// a ROM in any system, a playlist or a patch leads to it, and would lead
+/// nowhere without it. Unlike [`find_romfile_by_file`], it sees through symlinks
+/// and symlinked folders, and leaves out orphans and trashed duplicates, which
+/// may be imported again. To be asked before a file is deleted, not of every
+/// file: it reads all the rows.
+pub(crate) async fn is_used_file(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    romfile: &CommonRomfile,
+    hash: Option<&str>,
+) -> Result<bool> {
+    let canonicalized_path = get_canonicalized_path(&romfile.path).await?;
+    let file_size = romfile.get_size(connection, progress_bar).await?;
+    let romfiles = find_used_romfile_candidates(
+        connection,
+        [&romfile.path, &canonicalized_path].map(|path| path.file_name().and_then(OsStr::to_str)),
+        file_size,
+        hash,
+    )
+    .await;
+    Ok(is_any_romfile_at(connection, &romfiles, &romfile.path).await)
+}
+
+/// Whether `romfile`, which holds `roms`, must be left where it is rather than
+/// moved to `new_path`: another row leads to it, and would then lead nowhere.
+/// That row is looked for by the file's path, as its DAT may list the file by
+/// other hashes, and by the hashes of `roms`, as symlinks can give the file
+/// another path than its row's. A file can always be moved out of the trash,
+/// where check-roms and sort-roms leave its row. One being relocated follows
+/// its game whatever other row leads to it.
+pub(crate) async fn must_stay(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    romfile: &CommonRomfile,
+    roms: &[&Rom],
+    new_path: &Path,
+    relocating: bool,
+) -> bool {
+    if relocating || is_own_place(&romfile.path, new_path) {
+        return false;
+    }
+    let mut romfiles = find_used_romfiles_by_paths(connection, &path_endings(&romfile.path)).await;
+    for rom in roms {
+        romfiles.extend(find_romfiles_of_identical_roms(connection, rom).await);
+    }
+    let must_stay = is_any_romfile_at(connection, &romfiles, &romfile.path).await;
+    if must_stay {
+        print_skip(progress_bar, "In use by the library, leaving it");
+    }
+    must_stay
+}
+
+/// Trashes or deletes a duplicate or a file nothing matches, as asked. A file
+/// the library uses is always left, even damaged: check-roms deals with it.
 async fn trash_or_delete_romfile(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -3990,6 +4265,21 @@ async fn trash_or_delete_romfile(
     delete: bool,
     match_result: &MatchResult,
 ) -> Result<()> {
+    if (trash || delete)
+        && is_used_file(
+            connection,
+            progress_bar,
+            romfile,
+            match_result.hash.as_deref(),
+        )
+        .await?
+    {
+        // the matcher has said so of a duplicate
+        if match_result.state != MatchState::Duplicate {
+            print_skip(progress_bar, "In use by the library, leaving it");
+        }
+        return Ok(());
+    }
     if delete {
         romfile.delete(progress_bar, false).await?;
     } else if trash {

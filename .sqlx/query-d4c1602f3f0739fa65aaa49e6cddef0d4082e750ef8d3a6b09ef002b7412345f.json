@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT *\n        FROM romfiles rf\n        WHERE (\n            lower(substr(rf.path, -length(?1))) = lower(?1)\n            OR lower(substr(rf.path, -length(?2))) = lower(?2)\n            OR (\n                rf.size = ?3\n                AND rf.id IN (\n                    SELECT r.romfile_id\n                    FROM roms r\n                    WHERE ?4 IN (r.crc, r.md5, r.sha1)\n                )\n            )\n        )\n        AND (\n            rf.romfile_type = 3\n            OR rf.id IN (SELECT r.romfile_id FROM roms r)\n            OR rf.id IN (SELECT g.playlist_id FROM games g)\n            OR rf.id IN (SELECT p.romfile_id FROM patches p)\n            OR (\n                rf.romfile_type = 2\n                AND rf.parent_id IN (SELECT p.romfile_id FROM patches p)\n            )\n        )\n        ORDER BY rf.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "romfiles",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "path",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "romfiles",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "size",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "romfiles",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "name": "parent_id",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "romfiles",
+            "name": "parent_id"
+          }
+        }
+      },
+      {
+        "name": "romfile_type",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "romfiles",
+            "name": "romfile_type"
+          }
+        }
+      },
+      {
+        "name": "system_id",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "romfiles",
+            "name": "system_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "d4c1602f3f0739fa65aaa49e6cddef0d4082e750ef8d3a6b09ef002b7412345f"
+}
