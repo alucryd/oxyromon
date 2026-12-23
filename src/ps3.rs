@@ -11,7 +11,6 @@ use super::common::*;
 use super::config::HashAlgorithm;
 use super::database::*;
 use super::import_keys::{PS3_KEYS_FILE, parse_key};
-use super::import_roms::{create_or_update_romfile, is_used_file, must_stay};
 use super::mimetype::ISO_EXTENSION;
 use super::model::*;
 use super::progress::*;

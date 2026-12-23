@@ -132,7 +132,6 @@ mod test_records_system;
 mod test_redump_cd_chd_no_spurious_warning;
 mod test_relink_global_relative_row;
 mod test_relink_records_system;
-mod test_relink_skips_another_files_row;
 mod test_rvz;
 mod test_rvz_as_is;
 mod test_sevenzip_multiple_files_full_game;
