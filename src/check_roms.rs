@@ -2,6 +2,7 @@ use super::archive::{
     ArchiveHashCache, AsArchive, crc_matches, entry_matches, hash_archive_entry,
     parse_archive_entries, resolve_rom_entry_cached,
 };
+use super::chd::{AsChd, ChdRomfile};
 use super::common::*;
 use super::config::*;
 use super::database::*;
@@ -24,6 +25,7 @@ use indexmap::IndexMap;
 use indicatif::ProgressBar;
 use sqlx::sqlite::SqliteConnection;
 use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
 
 pub fn subcommand() -> Command {
     Command::new("check-roms")
@@ -117,11 +119,15 @@ async fn check_system(
     games: Vec<Game>,
     size: bool,
 ) -> Result<()> {
-    let roms = find_original_roms_with_romfile_by_game_ids(
+    let roms: Vec<Rom> = find_roms_with_romfile_by_game_ids(
         connection,
         &games.iter().map(|game| game.id).collect::<Vec<i64>>(),
     )
-    .await;
+    .await
+    .into_iter()
+    // a MAME `<disk>` is not original, being a CHD, and is checked all the same
+    .filter(|rom| rom.original || rom.disk)
+    .collect();
     let payloads_failed =
         crate::alloy::check_payloads(connection, progress_bar, system, &roms).await?;
     let romfiles = find_romfiles_by_ids(
@@ -145,6 +151,9 @@ async fn check_system(
     let mut transaction = begin_transaction(connection).await;
 
     let mut errors = 0;
+    let mut skipped = 0;
+    // the games of the disks a CHD let go of, in whichever system lists them
+    let mut unlinked_game_ids: Vec<i64> = vec![];
 
     for romfile in &romfiles {
         let romfile_path = romfile.as_common(&mut transaction).await?.path;
@@ -175,10 +184,42 @@ async fn check_system(
             )
             .await
         } else if CHD_EXTENSION == romfile_extension {
-            let chd_romfile = romfile_as_chd(&mut transaction, romfile).await?;
-            chd_romfile
-                .check(&mut transaction, progress_bar, &header, &romfile_roms)
-                .await
+            match check_chd(
+                &mut transaction,
+                progress_bar,
+                &header,
+                romfile,
+                &romfile_roms,
+            )
+            .await
+            {
+                Ok(result) => result.map(|game_ids| unlinked_game_ids.extend(game_ids)),
+                Err(unverifiable) => {
+                    skipped += 1;
+                    let file_name = romfile_path.file_name().unwrap().to_string_lossy();
+                    print_warning(
+                        progress_bar,
+                        &match unverifiable {
+                            UnverifiableChd::Missing => {
+                                format!("The file of \"{}\" is missing, skipping it", file_name)
+                            }
+                            UnverifiableChd::Unreadable(error) => format!(
+                                "The file of \"{}\" cannot be read ({}), skipping it",
+                                file_name, error
+                            ),
+                            UnverifiableChd::ParentMissing => format!(
+                                "The parent CHD of \"{}\" is not in the collection, skipping it",
+                                file_name
+                            ),
+                            UnverifiableChd::ParentUnverified => format!(
+                                "\"{}\" cannot be verified as its parent CHD is missing, cannot be read or failed its check, skipping it",
+                                file_name
+                            ),
+                        },
+                    );
+                    continue;
+                }
+            }
         } else if CSO_EXTENSION == romfile_extension {
             romfile
                 .as_common(&mut transaction)
@@ -298,22 +339,47 @@ async fn check_system(
         }
     }
 
-    let checked = romfiles.len();
+    let checked = romfiles.len() - skipped;
     let passed = checked - errors;
+    let skipped_note = match skipped {
+        0 => String::new(),
+        skipped => format!(", {} skipped", skipped),
+    };
     if errors > 0 {
         print_warning(
             progress_bar,
             &format!(
-                "{}/{} files passed, {} moved to trash",
-                passed, checked, errors
+                "{}/{} files passed, {} moved to trash{}",
+                passed, checked, errors, skipped_note
             ),
         );
-        compute_system_completion(&mut transaction, progress_bar, system).await?;
+    } else if skipped > 0 {
+        print_warning(
+            progress_bar,
+            &format!("{} files passed integrity check{}", checked, skipped_note),
+        );
     } else {
         print_success(
             progress_bar,
             &format!("All {} files passed integrity check", checked),
         );
+    }
+    // a disk its CHD let go of is missing from its game, though no file failed
+    if errors > 0 || !unlinked_game_ids.is_empty() {
+        compute_system_completion(&mut transaction, progress_bar, system).await?;
+    }
+    // in another system too, when its disk was linked to the CHD of this one's
+    let mut other_system_ids: Vec<i64> = find_games_by_ids(&mut transaction, &unlinked_game_ids)
+        .await
+        .into_iter()
+        .map(|game| game.system_id)
+        .filter(|system_id| *system_id != system.id)
+        .collect();
+    other_system_ids.sort_unstable();
+    other_system_ids.dedup();
+    for system_id in other_system_ids {
+        let other_system = find_system_by_id(&mut transaction, system_id).await;
+        compute_system_completion(&mut transaction, progress_bar, &other_system).await?;
     }
 
     commit_transaction(transaction).await;
@@ -322,6 +388,173 @@ async fn check_system(
         bail!("{payloads_failed} alloy recipes failed their check");
     }
     Ok(())
+}
+
+/// Why a CHD is skipped, neither failed nor moved: nothing read shows it to be corrupt.
+enum UnverifiableChd {
+    /// Its file is not there: `purge-roms -m` forgets it
+    Missing,
+    /// Its file cannot be opened: a missing permission, a symlink loop
+    Unreadable(std::io::Error),
+    /// A delta whose parent's CHD is not in the collection
+    ParentMissing,
+    /// A delta whose parent's CHD is missing, cannot be read or failed its own check
+    ParentUnverified,
+}
+
+/// Checks a CHD, a delta through its parent's, against the images and disks
+/// linked to it. The outer error skips it, the inner one fails it; the games
+/// returned are those of the disks it let go of.
+async fn check_chd(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    header: &Option<Header>,
+    romfile: &Romfile,
+    roms: &[&Rom],
+) -> Result<Result<Vec<i64>>, UnverifiableChd> {
+    // a file that cannot be opened is skipped, not failed: nothing read shows it
+    // to be corrupt. A directory, which only Unix opens, goes on to fail.
+    if let Ok(common_romfile) = romfile.as_common(connection).await
+        && !common_romfile.path.is_dir()
+        && let Err(error) = std::fs::File::open(&common_romfile.path)
+    {
+        return Err(match error.kind() {
+            ErrorKind::NotFound => UnverifiableChd::Missing,
+            _ => UnverifiableChd::Unreadable(error),
+        });
+    }
+    let chd_romfile = match romfile_as_chd(connection, romfile).await {
+        Ok(chd_romfile) => chd_romfile,
+        Err(error) => {
+            // a delta converted with CHD_PARENTS opens through the CHD it was
+            // converted against: when it opens on its own, that CHD is what failed
+            if romfile.parent_id.is_some()
+                && let Ok(delta) = romfile.as_common(connection).await
+                && delta.as_chd().await.is_ok()
+            {
+                return Err(UnverifiableChd::ParentUnverified);
+            }
+            return Ok(Err(error));
+        }
+    };
+    let linked_roms = find_roms_by_romfile_id(connection, romfile.id).await;
+    // a delta whose own header has the SHA-1 of none of its disks, as a DAT
+    // update can leave it, is the wrong CHD whatever state its parent's is in,
+    // unless an image is linked to it too, which only reading it can tell
+    if linked_roms.iter().all(|rom| !rom.original)
+        && chd_romfile.parent_sha1.is_some()
+        && !linked_roms.iter().filter(|rom| rom.disk).any(|rom| {
+            compare_hash_and_size(rom, &chd_romfile.chd_sha1, 0, &HashAlgorithm::Sha1).is_ok()
+        })
+    {
+        return Ok(Err(anyhow!("Checksum mismatch")));
+    }
+    if chd_romfile.parent_sha1.is_some() && chd_romfile.parent_romfile.is_none() {
+        return Err(UnverifiableChd::ParentMissing);
+    }
+    let result = check_chd_roms(
+        connection,
+        progress_bar,
+        header,
+        &chd_romfile,
+        roms,
+        &linked_roms,
+    )
+    .await;
+    if result.is_err()
+        && chd_romfile.parent_romfile.is_some()
+        && !chd_parent_passes(connection, progress_bar, &chd_romfile).await
+    {
+        return Err(UnverifiableChd::ParentUnverified);
+    }
+    Ok(result)
+}
+
+/// Checks the images among `roms` by what the CHD extracts to and, when `roms`
+/// has a disk, the disks linked to the CHD by its SHA-1. It fails when an image
+/// does, or when it holds no ROM linked to it; a disk it does not hold is let
+/// go of, and the games of those disks returned.
+async fn check_chd_roms(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    header: &Option<Header>,
+    chd_romfile: &ChdRomfile,
+    roms: &[&Rom],
+    linked_roms: &[Rom],
+) -> Result<Vec<i64>> {
+    // a disk is no image: a CD's tracks are matched with the images in order
+    let images: Vec<&Rom> = roms.iter().copied().filter(|rom| rom.original).collect();
+    if !images.is_empty() {
+        chd_romfile
+            .check(connection, progress_bar, header, &images)
+            .await?;
+    }
+    if !roms.iter().any(|rom| rom.disk) {
+        return Ok(Vec::new());
+    }
+    // the disk a CHD holds may be of a game left out of `roms`, by `-g` or as it
+    // is incomplete: it is compared with every disk linked to it
+    let disks: Vec<&Rom> = linked_roms.iter().filter(|rom| rom.disk).collect();
+    let not_held = chd_romfile.check_disk(progress_bar, &disks).await?;
+    if not_held.len() == disks.len()
+        && images.is_empty()
+        && !chd_holds_image(connection, progress_bar, chd_romfile, linked_roms).await
+    {
+        bail!("Checksum mismatch");
+    }
+    Ok(chd_romfile
+        .unlink_disks(connection, progress_bar, &not_held)
+        .await)
+}
+
+/// Whether a CHD holds the images of a game linked to it, in whichever system.
+/// It is extracted to tell, so this is asked once it holds none of its disks.
+async fn chd_holds_image(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    chd_romfile: &ChdRomfile,
+    linked_roms: &[Rom],
+) -> bool {
+    // a game at a time: a CD's tracks are matched with its ROMs in order, and
+    // those of two games come mixed, by name
+    let mut images_by_game_id: IndexMap<i64, Vec<&Rom>> = IndexMap::new();
+    for rom in linked_roms.iter().filter(|rom| rom.original) {
+        images_by_game_id.entry(rom.game_id).or_default().push(rom);
+    }
+    for (game_id, images) in images_by_game_id {
+        let game = find_game_by_id(connection, game_id).await;
+        let header = find_header_by_system_id(connection, game.system_id).await;
+        if chd_romfile
+            .check(connection, progress_bar, &header, &images)
+            .await
+            .is_ok()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a delta's parent CHD verifies and is the one the delta's header names.
+async fn chd_parent_passes(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    chd_romfile: &ChdRomfile,
+) -> bool {
+    let Some(parent) = &chd_romfile.parent_romfile else {
+        return true;
+    };
+    let parent_chd = match find_romfile_by_file(connection, parent.system_id, &parent.path).await {
+        Ok(Some(parent_romfile)) => romfile_as_chd(connection, &parent_romfile).await,
+        _ => parent.clone().as_chd().await,
+    };
+    match parent_chd {
+        Ok(parent_chd) => parent_chd
+            .verify(progress_bar)
+            .await
+            .is_ok_and(|chd_sha1| chd_romfile.parent_sha1.as_ref() == Some(&chd_sha1)),
+        Err(_) => false,
+    }
 }
 
 async fn check_archive(

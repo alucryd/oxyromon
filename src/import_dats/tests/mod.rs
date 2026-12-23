@@ -48,6 +48,11 @@ mod test_dat_updated_renamed_cue_identical_tracks;
 mod test_dat_updated_renamed_cue_mismatch;
 mod test_dat_updated_renamed_cue_same_game;
 mod test_dat_updated_renamed_cue_shared_track;
+mod test_dat_updated_renamed_disk_chd_place_taken;
+#[cfg(unix)]
+mod test_dat_updated_renamed_linked_disk_chd;
+#[cfg(unix)]
+mod test_dat_updated_renamed_linked_redump_chd;
 mod test_dat_updated_renamed_subfolder;
 mod test_dat_updated_trashed_subfolder;
 mod test_dat_updated_undeletable_subfolder;

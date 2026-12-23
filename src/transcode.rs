@@ -1,7 +1,7 @@
 use super::archive::AsArchive;
 use super::chd::{AsChd, ChdRomfile, ChdType};
 use super::common::*;
-use super::database::find_romfile_by_id;
+use super::database::{find_romfile_by_id, find_roms_with_romfile_by_size_and_sha1_and_system_id};
 use super::mimetype::CHD_EXTENSION;
 use super::model::{Rom, Romfile};
 use super::nsz::{AsNsz, NspRomfile, ToNsp};
@@ -76,7 +76,49 @@ pub async fn romfile_as_chd(
                 .as_chd_with_parent(parent_chd_romfile)
                 .await
         }
-        None => romfile.as_common(connection).await?.as_chd().await,
+        None => {
+            let mut chd_romfile = romfile.as_common(connection).await?.as_chd().await?;
+            // a split arcade set keeps the CHD a clone's delta reads from in its
+            // parent's folder, where as_chd does not look: find it by its `<disk>`
+            // row and, when several games list that disk, take the file that is that CHD
+            if chd_romfile.parent_romfile.is_none()
+                && let Some(system_id) = romfile.system_id
+                && let Some(parent_sha1) = &chd_romfile.parent_sha1
+            {
+                let parent_romfile_ids = find_roms_with_romfile_by_size_and_sha1_and_system_id(
+                    connection,
+                    0,
+                    parent_sha1,
+                    system_id,
+                )
+                .await
+                .into_iter()
+                .filter_map(|rom| rom.romfile_id);
+                let mut is_there = false;
+                for parent_romfile_id in parent_romfile_ids {
+                    let candidate = find_romfile_by_id(connection, parent_romfile_id)
+                        .await
+                        .as_common(connection)
+                        .await?;
+                    let is_parent = candidate
+                        .parse_chd()
+                        .await
+                        .is_ok_and(|(.., chd_sha1, _, _)| chd_sha1 == *parent_sha1);
+                    let candidate_is_there = candidate.path.exists();
+                    if is_parent
+                        || chd_romfile.parent_romfile.is_none()
+                        || (candidate_is_there && !is_there)
+                    {
+                        chd_romfile.parent_romfile = Some(candidate);
+                        is_there = candidate_is_there;
+                    }
+                    if is_parent {
+                        break;
+                    }
+                }
+            }
+            Ok(chd_romfile)
+        }
     }
 }
 

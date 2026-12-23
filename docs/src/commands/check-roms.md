@@ -8,6 +8,20 @@ Unregistered members inside an archive fail the check and move it to `Trash`, ex
 
 A [NUP](../switch.md#nup) is also checked inside, each of its files against its SHA-256, so a NUP already corrupt when its DAT was made fails too.
 
+A MAME `<disk>` [CHD](../arcade.md#importing-roms) is checked in place with chd-rs: every hunk is read and its overall SHA-1 computed again, then matched against the CHD SHA-1 its DAT lists.
+A clone's delta CHD is read through its parent's CHD, in the same folder or its parent's.
+A corrupt CHD, or one whose SHA-1 is not the DAT's, fails like any other ROM file.
+So does an uncompressed CHD put in place of an imported disk's: it records no SHA-1, so it cannot be verified, nor imported as a disk in the first place.
+A CHD linked to several disks, as an earlier `import-roms` left two disks of one name saved to the same file, is the disk whose SHA-1 it has, even one of a game that is incomplete or that `-g` leaves out: the others let go of it with a warning and read as missing, their games no longer complete in whichever system lists them, and it fails only when it is none of them; linked to a game's image too, a Redump game's that a software list also lists as a disk, it stays as long as it holds that image.
+
+Any CHD whose file is read and does not open as a CHD, cut short or with a damaged header or map, fails too.
+A CHD whose file is not there, deleted or behind a symlink that leads nowhere, is neither checked nor moved: it is skipped with a warning, and [`purge-roms -m`](purge-roms.md) forgets it.
+Nor is one whose file the operating system will not open, for want of a permission or through a symlink that loops: nothing was read that shows it corrupt, and it is skipped with a warning that gives the error.
+A delta CHD whose parent's CHD is not in the collection cannot be verified: it is skipped with a warning, neither failed nor moved.
+Nor can one whose parent's CHD is missing, cannot be read or fails its own check: the parent is skipped or fails in its own turn, and the delta is skipped with a warning.
+Either still fails when the SHA-1 its own header records is not the DAT's, as after a DAT update that lists a new dump.
+The summary counts the files skipped.
+
 A system's [ORE store](../ore.md#stores) is checked whole too, what its parity covers repaired, and the check fails naming the games past repair.
 The store check reports its chunk count, what its dedup saved and what its parity costs.
 After the check, the store's chunk references are counted again: a store whose sizes drifted while games were rewritten or purged heals without a compaction, and a store no game uses any more is deleted.

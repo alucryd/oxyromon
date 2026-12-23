@@ -1,11 +1,12 @@
 use super::common::*;
 use super::config::*;
+use super::database::update_rom_romfile;
 use super::mimetype::*;
 use super::model::*;
 use super::progress::*;
 use super::util::*;
 use anyhow::{Context, Result, bail};
-use chd_rs::Chd;
+use chd_rs::{Chd, VerifyOutcome};
 use indicatif::ProgressBar;
 use sqlx::SqliteConnection;
 use std::ffi::OsString;
@@ -120,6 +121,8 @@ pub struct ChdRomfile {
     pub size: u64,
     pub sha1: String,
     pub chd_sha1: String,
+    /// The CHD SHA-1 of the CHD this one is a delta of, as its header names it
+    pub parent_sha1: Option<String>,
     pub track_count: usize,
 }
 
@@ -277,6 +280,104 @@ impl Check for ChdRomfile {
     }
 }
 
+impl ChdRomfile {
+    /// Verifies the CHD of a disk, and returns the disks of `roms` whose SHA-1
+    /// it does not have.
+    pub async fn check_disk<'a>(
+        &self,
+        progress_bar: &ProgressBar,
+        roms: &[&'a Rom],
+    ) -> Result<Vec<&'a Rom>> {
+        print_action(progress_bar, &format!("Checking \"{}\"", self.romfile));
+        let chd_sha1 = self.verify(progress_bar).await?;
+        Ok(roms
+            .iter()
+            .copied()
+            .filter(|rom| compare_hash_and_size(rom, &chd_sha1, 0, &HashAlgorithm::Sha1).is_err())
+            .collect())
+    }
+
+    /// Lets go of the disks the CHD does not hold, which then read as missing.
+    /// Returns their games, which may be other systems'.
+    pub async fn unlink_disks(
+        &self,
+        connection: &mut SqliteConnection,
+        progress_bar: &ProgressBar,
+        roms: &[&Rom],
+    ) -> Vec<i64> {
+        let mut game_ids = Vec::with_capacity(roms.len());
+        for rom in roms {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "\"{}\" does not hold \"{}\", which is now missing",
+                    self.romfile
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy(),
+                    rom.name
+                ),
+            );
+            update_rom_romfile(connection, rom.id, None).await;
+            game_ids.push(rom.game_id);
+        }
+        game_ids
+    }
+
+    /// Verifies every hunk against the header's SHA-1s, and returns the overall one.
+    pub async fn verify(&self, progress_bar: &ProgressBar) -> Result<String> {
+        start_action(progress_bar, Some("Checking chd"));
+
+        let input = self.romfile.path.clone();
+        let parent_path = self
+            .parent_romfile
+            .as_ref()
+            .map(|parent| parent.path.clone());
+        let chd_result = tokio::task::spawn_blocking(move || match parent_path {
+            Some(parent) => Chd::open_with_parent(&input, &parent),
+            None => Chd::open(&input),
+        })
+        .await
+        .context("Failed to read CHD");
+        let mut chd = match chd_result {
+            Ok(Ok(chd)) => chd,
+            Ok(Err(err)) => {
+                stop_action(progress_bar);
+                return Err(err).with_context(|| {
+                    format!("Failed to open \"{}\"", self.romfile.path.display())
+                });
+            }
+            Err(err) => {
+                stop_action(progress_bar);
+                return Err(err);
+            }
+        };
+
+        let info = chd.info();
+        let length = info.logical_size;
+        let verified_sha1 = info.sha1;
+        let outcome = run_blocking(progress_bar, length, move |progress| {
+            chd.verify_with(progress)
+        })
+        .await
+        .with_context(|| format!("Failed to verify \"{}\"", self.romfile.path.display()));
+        stop_action(progress_bar);
+
+        match outcome? {
+            VerifyOutcome::Ok => {}
+            VerifyOutcome::RawMismatch { .. } => bail!("CHD raw SHA1 mismatch"),
+            VerifyOutcome::OverallMismatch { .. } => bail!("CHD overall SHA1 mismatch"),
+            VerifyOutcome::Uncompressed => bail!("Cannot verify uncompressed CHD"),
+            VerifyOutcome::NoChecksum => bail!("CHD has no checksum"),
+        }
+
+        verified_sha1
+            .map(|sha1| chd_rs::sha1_hex(&sha1))
+            .context("CHD has no overall SHA1")
+    }
+}
+
 pub trait ToChd {
     async fn to_chd<P: AsRef<Path>>(
         &self,
@@ -315,6 +416,7 @@ impl ToChd for CueBinRomfile {
             size: 0,
             sha1: String::new(),
             chd_sha1: String::new(),
+            parent_sha1: None,
             track_count: self.bin_romfiles.len(),
         })
     }
@@ -347,6 +449,7 @@ impl ToChd for IsoRomfile {
             size: 0,
             sha1: String::new(),
             chd_sha1: String::new(),
+            parent_sha1: None,
             track_count: 1,
         })
     }
@@ -379,6 +482,7 @@ impl ToChd for RiffRomfile {
             size: 0,
             sha1: String::new(),
             chd_sha1: String::new(),
+            parent_sha1: None,
             track_count: 1,
         })
     }
@@ -411,6 +515,7 @@ impl ToChd for RdskRomfile {
             size: 0,
             sha1: String::new(),
             chd_sha1: String::new(),
+            parent_sha1: None,
             track_count: 1,
         })
     }
@@ -608,8 +713,11 @@ impl AsChd for CommonRomfile {
                         if entry_path == self.path {
                             continue;
                         }
-                        // Check if it's a CHD file
-                        let mimetype = get_mimetype(&entry_path).await?;
+                        // Check if it's a CHD file, which one that can't be read,
+                        // such as a dangling symlink, is not
+                        let Ok(mimetype) = get_mimetype(&entry_path).await else {
+                            continue;
+                        };
                         if mimetype.is_none() || mimetype.unwrap().extension() != CHD_EXTENSION {
                             continue;
                         }
@@ -650,6 +758,7 @@ impl AsChd for CommonRomfile {
             size,
             sha1,
             chd_sha1,
+            parent_sha1,
             track_count,
         })
     }
@@ -661,10 +770,10 @@ impl AsChd for CommonRomfile {
         let (chd_type, size, sha1, chd_sha1, parent_sha1, track_count) = self.parse_chd().await?;
 
         // Verify that the provided parent's SHA1 matches the expected parent_sha1
-        if let Some(parent_sha1) = parent_sha1 {
+        if let Some(parent_sha1) = &parent_sha1 {
             let (_chd_type, _size, _sha1, chd_sha1, _parent_sha1, _track_count) =
                 parent_romfile.romfile.parse_chd().await?;
-            if chd_sha1 != parent_sha1 {
+            if chd_sha1 != *parent_sha1 {
                 bail!(
                     "Parent CHD SHA1 mismatch: expected {}, got {}",
                     parent_sha1,
@@ -680,6 +789,7 @@ impl AsChd for CommonRomfile {
             size,
             sha1,
             chd_sha1,
+            parent_sha1,
             track_count,
         })
     }

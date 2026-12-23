@@ -34,6 +34,18 @@ pub async fn get_canonicalized_path<P: AsRef<Path>>(path: &P) -> Result<PathBuf>
     Ok(canonicalized_path)
 }
 
+/// Whether both paths lead to one file, through a symlink or, where the file
+/// system ignores case, under another case. Two hard links are two files.
+pub fn paths_refer_to_same_file(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 pub async fn open_file<P: AsRef<Path>>(path: &P) -> Result<File> {
     let file = File::open(path.as_ref())
@@ -483,8 +495,9 @@ async fn create_missing_empty_files(
         let missing_roms = find_roms_without_romfile_by_game_ids(connection, &[game.id]).await;
 
         for rom in missing_roms {
-            // Only create files for empty ROMs (size = 0)
-            if rom.size == 0 && rom.crc.is_none() {
+            // Only create files for empty ROMs (size = 0), not for a MAME
+            // `<disk>`, whose size its DAT leaves out
+            if rom.size == 0 && rom.crc.is_none() && !rom.disk {
                 // Create a temporary romfile to get the proper sorted path
                 let tmp_path = create_tmp_directory(connection)
                     .await?

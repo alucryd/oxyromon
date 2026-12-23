@@ -3951,6 +3951,59 @@ pub async fn find_romfiles_by_path(connection: &mut SqliteConnection, path: &str
     romfiles
 }
 
+/// The linked CHD romfiles of any system that may be a given file, by its size,
+/// its name or its SHA-1s. It selects more than the size alone would, as a row
+/// holds the size its file had when imported, or 0 from before sizes were recorded.
+pub async fn find_linked_chd_romfile_candidates(
+    connection: &mut SqliteConnection,
+    file_size: u64,
+    file_names: [Option<&str>; 2],
+    chd_sha1: Option<&str>,
+    data_size: u64,
+    data_sha1: Option<&str>,
+) -> Vec<Romfile> {
+    let file_size = i64::try_from(file_size).unwrap();
+    let [file_name, other_file_name] = file_names;
+    // read from the CHD's header, which may be damaged
+    let data_size = i64::try_from(data_size).ok();
+    sqlx::query_as!(
+        Romfile,
+        "
+        SELECT *
+        FROM romfiles rf
+        WHERE rf.path LIKE '%.chd'
+        AND (
+            rf.size = ?1
+            OR rf.size = 0
+            OR substr(rf.path, -length(?2)) = ?2
+            OR substr(rf.path, -length(?3)) = ?3
+            -- a disk's size is 0; the index on the SHA-1 starts with the size
+            OR rf.id IN (
+                SELECT r.romfile_id
+                FROM roms r
+                WHERE (r.size = 0 AND r.sha1 = ?4)
+                OR (r.size = ?5 AND r.sha1 = ?6)
+            )
+        )
+        AND EXISTS (
+            SELECT r.id
+            FROM roms r
+            WHERE r.romfile_id = rf.id
+        )
+        ORDER BY rf.id
+        ",
+        file_size,
+        file_name,
+        other_file_name,
+        chd_sha1,
+        data_size,
+        data_sha1,
+    )
+    .fetch_all(connection)
+    .await
+    .expect("Error while finding linked CHD romfiles")
+}
+
 pub async fn find_romfile_by_id(connection: &mut SqliteConnection, id: i64) -> Romfile {
     sqlx::query_as!(
         Romfile,

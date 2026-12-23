@@ -18,6 +18,7 @@ ${ROM_DIRECTORY}
 
 Under either of the last two, the discs of a game share one folder with their playlist, named after the game without its `(Disc N)` tag, as frontends such as RomM read a multi-disc game.
 Arcade games stored as archives stay as they are.
+A game whose DAT lists several MAME `<disk>`s is in a folder whatever the setting, even with only one of them imported, each CHD named after its disk, as an arcade game is.
 
 `REGIONS_ALL_SUBFOLDERS` and `REGIONS_ONE_SUBFOLDERS`, set to `alpha`, sort a system's games and its 1G1R games into folders by their first letter, `A` to `Z`, and `#` for the rest.
 
