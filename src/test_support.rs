@@ -911,7 +911,7 @@ fn logiqx_header(system_name: &str, version: &str) -> String {
          \t\t<version>{version}</version>\n\
          \t\t<date>{version}</date>\n\
          \t\t<author>Test</author>\n\
-         \t\t<url>https://example.invalid</url>\n\
+         \t\t<url>www.example.org</url>\n\
          \t</header>\n"
     )
 }
