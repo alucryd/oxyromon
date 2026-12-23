@@ -4,7 +4,6 @@ use super::chd::{AsRdsk, AsRiff, ChdType, ToChd, ToRdsk, ToRiff};
 use super::common::*;
 use super::config::*;
 use super::database::*;
-use super::gdi::is_gdi_name;
 use super::generate_playlists::DISC_REGEX;
 use super::mimetype::*;
 use super::model::*;
@@ -1362,7 +1361,7 @@ async fn is_gdi_game(connection: &mut SqliteConnection, roms: &[Rom]) -> bool {
     find_roms_by_game_id_no_parents(connection, roms.first().unwrap().game_id)
         .await
         .iter()
-        .any(|rom| is_gdi_name(&rom.name))
+        .any(|rom| has_extension(Path::new(&rom.name), GDI_EXTENSION))
 }
 
 #[allow(clippy::too_many_arguments)]

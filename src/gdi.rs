@@ -8,13 +8,6 @@ use anyhow::{Context, Result, bail};
 use indicatif::ProgressBar;
 use std::path::Path;
 
-pub fn is_gdi_name(name: &str) -> bool {
-    Path::new(name)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case(GDI_EXTENSION))
-}
-
 #[derive(Clone)]
 pub struct GdiRomfile {
     pub gdi_romfile: CommonRomfile,
@@ -103,6 +96,3 @@ impl ToGdi for CueBinRomfile {
         })
     }
 }
-
-#[cfg(test)]
-mod tests;

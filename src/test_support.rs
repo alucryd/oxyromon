@@ -31,6 +31,7 @@ use super::purge_systems;
 use super::rebuild_roms;
 use super::sort_roms;
 use super::util::get_system_directory;
+use super::xso::XsoType;
 use anyhow::Result;
 use indicatif::{ProgressBar, ProgressDrawTarget, TermLike};
 use sqlx::Connection;
@@ -61,8 +62,6 @@ pub const AMIGA_DAT: &str = "Commodore - Amiga (20261125).dat";
 pub const NSP_DAT: &str = "Test System (20261209) (NSP).dat";
 /// The dat for the hard disk cells.
 pub const HD_DAT: &str = "Test System (20261209) (HD).dat";
-/// The GDI game of [`TestEnv::with_loose_gdi_game_and_disc`].
-pub const GDI_GAME: &str = "Dreamcast Game (USA)";
 /// The dat for the LaserDisc cells: the AVI a CHD made from the fixture
 /// extracts to.
 pub const LD_DAT: &str = "Test System (20261209) (LD).dat";
@@ -721,9 +720,9 @@ impl TestEnv {
             .to_owned()
     }
 
-    /// An environment with a loose GDI game of ISO data tracks, [`GDI_GAME`],
-    /// its sheet named `gdi_name`, and a disc, `z disc.iso`, that its system's
-    /// ROMs, taken by name, put after it.
+    /// An environment with a loose GDI game of ISO data tracks, its sheet named
+    /// `gdi_name`, and a disc, `z disc.iso`, that its system's ROMs, taken by
+    /// name, put after it.
     pub async fn with_loose_gdi_game_and_disc(gdi_name: &str) -> Self {
         let (mut env, folder) = Self::with_disc_and_staged_gdi_game(gdi_name).await;
         env.import_roms(&[&folder]).await;
@@ -747,6 +746,39 @@ impl TestEnv {
             .unwrap();
         std::fs::remove_file(&track_path).unwrap();
         env.import_roms(&[&folder, &chd.romfile.path]).await;
+        assert!(
+            env.romfiles()
+                .await
+                .iter()
+                .any(|romfile| romfile.path.ends_with(".chd"))
+        );
+        env
+    }
+
+    /// The environment of [`TestEnv::with_loose_gdi_game_and_disc`], the
+    /// game's `track01.iso` in a CSO or ZSO.
+    pub async fn with_gdi_game_partly_in_xso_and_disc(gdi_name: &str, xso_type: XsoType) -> Self {
+        use super::common::AsIso;
+        use super::xso::ToXso;
+
+        let (mut env, folder) = Self::with_disc_and_staged_gdi_game(gdi_name).await;
+        let track_path = folder.join("track01.iso");
+        CommonRomfile::from_path(&track_path)
+            .unwrap()
+            .as_iso()
+            .unwrap()
+            .to_xso(&env.progress_bar, &folder, xso_type)
+            .await
+            .unwrap();
+        std::fs::remove_file(&track_path).unwrap();
+        env.import_roms(&[&folder]).await;
+        let extension = xso_type.extension();
+        assert!(
+            env.romfiles()
+                .await
+                .iter()
+                .any(|romfile| romfile.path.ends_with(extension))
+        );
         env
     }
 
@@ -782,7 +814,10 @@ impl TestEnv {
         let disc_roms = [("z disc.iso", disc.as_slice())];
         let dat = logiqx_dat(
             "Test System",
-            &[(GDI_GAME, &gdi_roms), ("Test Game (USA)", &disc_roms)],
+            &[
+                ("Dreamcast Game (USA)", &gdi_roms),
+                ("Test Game (USA)", &disc_roms),
+            ],
         );
         let dat_path = env.tmp_directory.join("Test System.dat");
         std::fs::write(&dat_path, dat).unwrap();

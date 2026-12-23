@@ -15,7 +15,7 @@ The output directory must exist.
 An ORE, thin or not, exports as the files it holds to `ORIGINAL`, `7Z` and `ZIP`, as its ISO or cue sheet and tracks to `ISO` and `CHD`, and as a standalone ORE to `ORE`, a thin one detached from its store; `ORE` exports OREs only.
 `PSV` writes a PS Vita VCI dump as a PSVgameSD one, as described in [PlayStation Vita](../vita.md#exporting-a-vci-dump-to-psv), and `NONPDRM` a PSVgameSD or VCI dump as a NoNpDrm folder, as described [there too](../vita.md#exporting-to-nonpdrm).
 `ISO`, `WBFS`, `WUA` and `NUS` are described in [Formats](../formats.md#notes-per-format) and [Wii U](../wii-u.md), and `CIA` in [Nintendo 3DS](../3ds.md#exporting-to-cia).
-A loose Dreamcast GDI set with `.iso` tracks is not exported to `CHD`, `CSO`, `ZSO`, `RVZ`, `WBFS` or `ISO`: it is skipped with a warning.
+Dreamcast GDI sets are not exported to `CHD`, `CSO`, `ZSO`, `RVZ`, `WBFS` or `ISO`; a loose one with `.iso` tracks gives a warning.
 
 ## Selecting games
 

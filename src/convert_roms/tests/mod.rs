@@ -84,75 +84,53 @@ mod test_wua_to_wux;
 mod test_wud_to_ore_to_original;
 mod test_zip_to_zip_should_do_nothing;
 
-/// Each ROM of `game_name` with the path of the romfile holding it, if any, and
-/// those files as they are on disk.
-async fn game_state(
+/// The library without `disc`: its files as they are on disk, and the paths of
+/// its romfiles.
+async fn library_without(
     env: &mut crate::test_support::TestEnv,
-    system: &System,
-    game_name: &str,
-) -> (
-    Vec<(PathBuf, u64, std::time::SystemTime)>,
-    Vec<(String, Option<String>)>,
-) {
-    let game = find_games_by_system_id(&mut env.connection, system.id)
-        .await
-        .into_iter()
-        .find(|game| game.name == game_name)
-        .unwrap();
-    let mut rows = Vec::new();
-    for rom in find_roms_by_game_id_no_parents(&mut env.connection, game.id).await {
-        let path = match rom.romfile_id {
-            Some(romfile_id) => Some(
-                find_romfile_by_id(&mut env.connection, romfile_id)
-                    .await
-                    .path,
-            ),
-            None => None,
-        };
-        rows.push((rom.name, path));
-    }
-    rows.sort();
+    disc: &str,
+) -> (Vec<(PathBuf, u64, std::time::SystemTime)>, Vec<String>) {
     let mut files = crate::test_support::snapshot(&env.rom_directory);
-    files.retain(|(file, ..)| {
-        rows.iter()
-            .filter_map(|(_, path)| path.as_ref())
-            .any(|path| *file == env.rom_directory.join(path))
-    });
-    (files, rows)
+    files.retain(|(path, ..)| path.is_file() && !path.ends_with(disc));
+    let mut paths: Vec<String> = env.romfiles().await.into_iter().map(|r| r.path).collect();
+    paths.retain(|path| !path.ends_with(disc));
+    paths.sort();
+    (files, paths)
 }
 
-/// Converts to `format` a loose GDI game of ISO data tracks, its sheet named
-/// `gdi_name`, and a disc after it, and checks the GDI game alone is skipped.
-async fn assert_loose_gdi_game_not_converted(format: &str, gdi_name: &str) {
+/// Converts to `format` a GDI game and a disc after it, and checks the GDI game
+/// alone is skipped.
+async fn assert_gdi_game_not_converted(mut env: crate::test_support::TestEnv, format: &str) {
     // given
-    let mut env = crate::test_support::TestEnv::with_loose_gdi_game_and_disc(gdi_name).await;
-    let system = env.system().await;
-    let before = game_state(&mut env, &system, crate::test_support::GDI_GAME).await;
+    let before = library_without(&mut env, "z disc.iso").await;
     assert_eq!((before.0.len(), before.1.len()), (4, 4));
-    assert!(before.1.iter().all(|(_, path)| path.is_some()));
-
-    // when
     let (progress_bar, term) = crate::test_support::RecordingTerm::progress_bar();
     env.progress_bar = progress_bar;
+
+    // when
     env.run(&["convert-roms", "-f", format, "-a"])
         .await
         .unwrap();
 
     // then
-    assert_eq!(
-        game_state(&mut env, &system, crate::test_support::GDI_GAME).await,
-        before
-    );
+    let disc = format!("z disc.{}", format.to_lowercase());
+    assert_eq!(library_without(&mut env, &disc).await, before);
     let output = term.contents();
     assert!(
         output.contains(&format!("GDI sets are not converted to {format}, skipping")),
         "{output}"
     );
-    let disc = format!("z disc.{}", format.to_lowercase());
     assert!(
         env.romfiles()
             .await
             .iter()
             .any(|romfile| romfile.path.ends_with(&disc))
     );
+}
+
+/// [`assert_gdi_game_not_converted`] with a loose GDI game of ISO data tracks,
+/// its sheet named `gdi_name`.
+async fn assert_loose_gdi_game_not_converted(format: &str, gdi_name: &str) {
+    let env = crate::test_support::TestEnv::with_loose_gdi_game_and_disc(gdi_name).await;
+    assert_gdi_game_not_converted(env, format).await;
 }

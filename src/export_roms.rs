@@ -1598,6 +1598,13 @@ async fn to_archive(
     Ok(())
 }
 
+/// Whether `roms` are a GDI set. Only complete games are exported, so its
+/// sheet is among them.
+fn is_gdi_set(roms: &[Rom]) -> bool {
+    roms.iter()
+        .any(|rom| has_extension(Path::new(&rom.name), GDI_EXTENSION))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn to_chd(
     connection: &mut SqliteConnection,
@@ -1835,7 +1842,7 @@ async fn to_chd(
 
     // export ISOs
     for roms in isos.values() {
-        if roms.iter().any(|rom| is_gdi_name(&rom.name)) {
+        if is_gdi_set(roms) {
             print_warning(progress_bar, "GDI sets are not exported to CHD, skipping");
             continue;
         }
@@ -1994,7 +2001,7 @@ async fn to_xso(
 
     // export ISOs
     for roms in isos.values() {
-        if roms.iter().any(|rom| is_gdi_name(&rom.name)) {
+        if is_gdi_set(roms) {
             print_warning(
                 progress_bar,
                 &format!(
@@ -2543,7 +2550,7 @@ async fn to_rvz(
 
     // export ISOs
     for roms in isos.values() {
-        if roms.iter().any(|rom| is_gdi_name(&rom.name)) {
+        if is_gdi_set(roms) {
             print_warning(progress_bar, "GDI sets are not exported to RVZ, skipping");
             continue;
         }
@@ -2628,7 +2635,7 @@ async fn to_wbfs(
 
     // export ISOs
     for roms in isos.values() {
-        if roms.iter().any(|rom| is_gdi_name(&rom.name)) {
+        if is_gdi_set(roms) {
             print_warning(progress_bar, "GDI sets are not exported to WBFS, skipping");
             continue;
         }
@@ -3118,6 +3125,10 @@ async fn to_iso(
 
     // export CSOs
     for roms in csos.values() {
+        if is_gdi_set(roms) {
+            print_warning(progress_bar, "GDI sets are not exported to ISO, skipping");
+            continue;
+        }
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         romfile
@@ -3131,6 +3142,10 @@ async fn to_iso(
 
     // export ZSOs
     for roms in zsos.values() {
+        if is_gdi_set(roms) {
+            print_warning(progress_bar, "GDI sets are not exported to ISO, skipping");
+            continue;
+        }
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         romfile
@@ -3143,7 +3158,7 @@ async fn to_iso(
     }
 
     for roms in isos.values() {
-        if roms.iter().any(|rom| is_gdi_name(&rom.name)) {
+        if is_gdi_set(roms) {
             print_warning(progress_bar, "GDI sets are not exported to ISO, skipping");
             continue;
         }

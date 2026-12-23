@@ -16,6 +16,7 @@ mod test_gdi_loose_to_rvz_skips_game;
 mod test_gdi_loose_to_wbfs_skips_game;
 mod test_gdi_loose_to_xso_skips_game;
 mod test_gdi_partly_in_chd_to_chd_skips_game;
+mod test_gdi_partly_in_xso_to_iso_skips_game;
 mod test_merged_collision_to_original_and_zip;
 mod test_merged_collision_zip_to_7z;
 mod test_merged_to_original;
@@ -93,11 +94,10 @@ mod test_wux_with_ticketless_update_to_wua;
 mod test_wux_with_update_in_per_system_rom_directory_to_wua;
 mod test_wux_with_update_to_wua;
 
-/// Exports to `format` a loose GDI game of ISO data tracks, its sheet named
-/// `gdi_name`, and a disc after it, and checks the GDI game alone is skipped.
-async fn assert_loose_gdi_game_not_exported(format: &str, gdi_name: &str) {
+/// Exports to `format` a GDI game and a disc after it, and checks the GDI game
+/// alone is skipped.
+async fn assert_gdi_game_not_exported(mut env: crate::test_support::TestEnv, format: &str) {
     // given
-    let mut env = crate::test_support::TestEnv::with_loose_gdi_game_and_disc(gdi_name).await;
     let destination = env.tmp_directory.join("export");
     std::fs::create_dir(&destination).unwrap();
     let (progress_bar, term) = crate::test_support::RecordingTerm::progress_bar();
@@ -124,6 +124,13 @@ async fn assert_loose_gdi_game_not_exported(format: &str, gdi_name: &str) {
     );
     assert_eq!(
         crate::test_support::dir_entry_names(&destination),
-        std::collections::HashSet::from([format!("z disc.{}", format.to_lowercase())])
+        HashSet::from([format!("z disc.{}", format.to_lowercase())])
     );
+}
+
+/// [`assert_gdi_game_not_exported`] with a loose GDI game of ISO data tracks,
+/// its sheet named `gdi_name`.
+async fn assert_loose_gdi_game_not_exported(format: &str, gdi_name: &str) {
+    let env = crate::test_support::TestEnv::with_loose_gdi_game_and_disc(gdi_name).await;
+    assert_gdi_game_not_exported(env, format).await;
 }
