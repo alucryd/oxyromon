@@ -20,6 +20,7 @@
 
 use super::common::to_hex;
 use super::config::*;
+use super::mimetype::has_extension;
 use super::progress::*;
 use anyhow::{Context, Result, bail};
 use clap::{Arg, ArgMatches, Command, value_parser};
@@ -128,10 +129,7 @@ fn import_keys(
         print_action(progress_bar, &format!("Reading \"{}\"", path.display()));
         // a .dkey is one bare hex key, as a line of Cemu's keys.txt: only its
         // extension tells it apart
-        if path
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("dkey"))
-        {
+        if has_extension(path, "dkey") {
             let text = std::fs::read_to_string(path)
                 .with_context(|| format!("Failed to read \"{}\"", path.display()))?;
             match parse_key(text.trim()) {

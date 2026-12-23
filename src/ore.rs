@@ -771,8 +771,8 @@ async fn compress(
             OreCompressionAlgorithm::Lzma2 => Codec::Lzma2,
         },
         platform,
-        switch_keys: match super::wux::has_extension(source, NSP_EXTENSION)
-            || super::wux::has_extension(source, XCI_EXTENSION)
+        switch_keys: match has_extension(source, NSP_EXTENSION)
+            || has_extension(source, XCI_EXTENSION)
         {
             true => match super::nsz::load_ore_keys() {
                 Ok(Some(keys)) => Some(Arc::new(keys)),
@@ -797,8 +797,8 @@ async fn compress(
         },
         // a BlackFin dump has no header, and so no card secret: its files
         // stay encrypted, keys or not
-        vita_keys: match super::wux::has_extension(source, PSV_EXTENSION)
-            || super::wux::has_extension(source, VCI_EXTENSION)
+        vita_keys: match has_extension(source, PSV_EXTENSION)
+            || has_extension(source, VCI_EXTENSION)
         {
             true => load_keys(
                 progress_bar,

@@ -20,7 +20,7 @@ use super::psv::AsPsv;
 use super::rvz::{AsRvz, RvzCompressionAlgorithm, ToRvz};
 use super::transcode::*;
 use super::util::*;
-use super::wux::{AsWua, AsWud, ToWux, disc_to_wud, has_extension, is_tmd_name, stored_ticket};
+use super::wux::{AsWua, AsWud, ToWux, disc_to_wud, is_tmd_name, stored_ticket};
 use super::xso::{AsXso, ToXso, XsoType};
 use anyhow::{Context, Result, bail};
 use clap::builder::PossibleValuesParser;
@@ -3364,7 +3364,7 @@ async fn to_ore(
         // A CIA's ROMs share its file
         sources.dedup_by_key(|(id, _)| *id);
         let cia = match sources.as_slice() {
-            [(_, source)] if super::wux::has_extension(&source.path, CIA_EXTENSION) => {
+            [(_, source)] if has_extension(&source.path, CIA_EXTENSION) => {
                 Some(source.path.clone())
             }
             _ => None,

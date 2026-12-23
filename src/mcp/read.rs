@@ -16,7 +16,7 @@ use crate::common::AsCommon;
 use crate::config::{get_rom_directory, get_tmp_directory};
 use crate::database::*;
 use crate::download_dats::find_redump_systems;
-use crate::mimetype::ORE_EXTENSION;
+use crate::mimetype::{ORE_EXTENSION, has_extension};
 use crate::model::{Game, Rom, Romfile, System};
 use itertools::Itertools;
 use rmcp::handler::server::wrapper::Parameters;
@@ -303,7 +303,7 @@ impl OxyromonMcp {
             .ok_or_else(|| internal("game points at a missing system"))?;
         let mut ores = Vec::new();
         for romfile in find_romfiles_by_game_id(connection, game.id).await {
-            if !crate::wux::has_extension(std::path::Path::new(&romfile.path), ORE_EXTENSION) {
+            if !has_extension(std::path::Path::new(&romfile.path), ORE_EXTENSION) {
                 continue;
             }
             let path = romfile.as_common(connection).await.map_err(internal)?.path;

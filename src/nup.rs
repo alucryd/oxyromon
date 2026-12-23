@@ -5,6 +5,7 @@
 
 use super::common::*;
 use super::config::HashAlgorithm;
+use super::mimetype::{NUP_EXTENSION, has_extension};
 use super::model::*;
 use super::progress::*;
 use anyhow::{Result, bail};
@@ -75,12 +76,7 @@ pub trait AsNup {
 
 impl AsNup for CommonRomfile {
     fn as_nup(self) -> Result<NupRomfile> {
-        if !self
-            .path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| extension.eq_ignore_ascii_case(super::mimetype::NUP_EXTENSION))
-        {
+        if !has_extension(&self.path, NUP_EXTENSION) {
             bail!("Not a valid nup");
         }
         Ok(NupRomfile { romfile: self })
