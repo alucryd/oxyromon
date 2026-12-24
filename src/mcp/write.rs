@@ -17,9 +17,7 @@ use super::resources::system_uri;
 use super::{OxyromonMcp, internal};
 use crate::check_roms;
 use crate::compact_roms;
-use crate::config::{
-    self, BOOLEANS, LISTS, NULLABLES, PATHS, REGION_LISTS, choice_options, integer_range,
-};
+use crate::config::{self, BOOLEANS, NULLABLES, PATHS, choice_options, integer_range};
 use crate::convert_roms;
 use crate::database::*;
 use crate::download_dats::download_redump_systems;
@@ -507,7 +505,7 @@ impl OxyromonMcp {
     }
 
     #[tool(
-        description = "Set or unset an oxyromon setting (same keys and values as `oxyromon config`). Omit value to unset a nullable setting. For list settings, value is the full desired comma-separated list — missing entries are added, extra ones removed.",
+        description = "Set or unset an oxyromon setting (same keys and values as `oxyromon config`). Omit value to unset a nullable setting. For list settings, value is the full desired comma-separated list — it replaces the current one, in the order given where the order matters.",
         annotations(read_only_hint = false, idempotent_hint = true)
     )]
     async fn set_setting(
@@ -578,17 +576,7 @@ impl OxyromonMcp {
                             )));
                         }
                     }
-                } else if REGION_LISTS.contains(&key.as_str()) {
-                    // before anything is removed from the list
-                    if let Some(error) = value
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|item| !item.is_empty())
-                        .find_map(|item| config::parse_regions(item).err())
-                    {
-                        return Ok(tool_error(error.to_string()));
-                    }
-                } else if !LISTS.contains(&key.as_str()) {
+                } else if !config::is_list(&key) {
                     return Ok(tool_error(format!(
                         "unknown setting \"{key}\"; get_settings lists the keys in use"
                     )));
@@ -607,40 +595,14 @@ impl OxyromonMcp {
                 move |connection, progress_bar| {
                     Box::pin(async move {
                         match &closure_value {
-                            Some(value) if LISTS.contains(&closure_key.as_str()) => {
-                                // Replace the list wholesale: what the caller asked
-                                // for minus what is there, and the other way.
-                                let desired: Vec<String> = value
+                            Some(value) if config::is_list(&closure_key) => {
+                                let values: Vec<&str> = value
                                     .split(',')
-                                    .map(|item| item.trim().to_string())
-                                    .filter(|item| !item.is_empty())
+                                    .map(str::trim)
+                                    .filter(|value| !value.is_empty())
                                     .collect();
-                                let current =
-                                    config::get_list(connection, &closure_key, system_id).await;
-                                for item in &current {
-                                    if !desired.contains(item) {
-                                        config::remove_from_list(
-                                            connection,
-                                            progress_bar,
-                                            &closure_key,
-                                            item,
-                                            system_id,
-                                        )
-                                        .await?;
-                                    }
-                                }
-                                for item in &desired {
-                                    if !current.contains(item) {
-                                        config::add_to_list(
-                                            connection,
-                                            progress_bar,
-                                            &closure_key,
-                                            item,
-                                            system_id,
-                                        )
-                                        .await?;
-                                    }
-                                }
+                                config::replace_list(connection, &closure_key, &values, system_id)
+                                    .await?
                             }
                             Some(value) => {
                                 config::set_setting(
