@@ -103,6 +103,7 @@ mod test_mame_dvd_chd_delta_imported_other_system;
 mod test_mame_hd_chd_duplicate;
 mod test_mame_mixed;
 mod test_multiple_tracks_chd;
+mod test_multiple_tracks_chd_symlinked_recompressed;
 mod test_multiple_tracks_ore;
 mod test_multiple_tracks_ore_dump_cue;
 mod test_multiple_tracks_ore_onto_a_file;

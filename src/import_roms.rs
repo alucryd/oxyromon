@@ -2149,6 +2149,8 @@ enum ChdDiscard<'a> {
 /// Trashes, deletes or leaves a CHD that is no game's file. A file an imported
 /// ROM's row leads to is always left, as that row would then lead nowhere:
 /// nothing else in [`import_chd_with_options`] may trash or delete a CHD.
+/// `content_sizes` are those its ROMs can have, or empty when they are unknown.
+#[allow(clippy::too_many_arguments)]
 async fn discard_chd(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -2156,8 +2158,24 @@ async fn discard_chd(
     is_imported_file: bool,
     trash: bool,
     delete: bool,
+    content_sizes: &[u64],
     discard: ChdDiscard<'_>,
 ) -> Result<()> {
+    // the size and name of a row may no longer be its file's, but recompressing a CHD leaves its
+    // contents alone: only the rows of ROMs of their sizes are compared, which reads the disk. A
+    // disk's ROM has no size, and is only found by the SHA-1 an uncompressed CHD does not record
+    let is_imported_file = is_imported_file
+        || if trash || delete {
+            let content_sizes = if chd_romfile.chd_sha1.is_empty() {
+                &[]
+            } else {
+                content_sizes
+            };
+            let romfiles = find_linked_chd_romfiles(connection, content_sizes).await;
+            is_any_romfile_at(connection, &romfiles, &chd_romfile.romfile.path).await
+        } else {
+            false
+        };
     if is_imported_file {
         if !matches!(discard, ChdDiscard::Duplicate(_)) {
             print_skip(progress_bar, "Already imported");
@@ -2282,6 +2300,7 @@ async fn import_chd_with_options(
                     is_imported_file,
                     trash,
                     delete,
+                    &[],
                     ChdDiscard::DiskDuplicate,
                 )
                 .await?;
@@ -2375,6 +2394,19 @@ async fn import_chd_with_options(
                 let game = games.first().unwrap();
                 let new_chd_path =
                     system_directory.join(format!("{}.{}", game.name, CHD_EXTENSION));
+                // is_imported_file misses a CD whose row has another name and size
+                if must_stay(
+                    connection,
+                    progress_bar,
+                    &chd_romfile.romfile,
+                    &roms,
+                    &new_chd_path,
+                    relocating,
+                )
+                .await
+                {
+                    return Ok(None);
+                }
                 let placed = place_chd(
                     connection,
                     progress_bar,
@@ -2389,6 +2421,12 @@ async fn import_chd_with_options(
                 return Ok(placed.then_some([system.id, game.id]));
             }
             if saw_unknown_track {
+                let mut content_sizes = vec![];
+                for bin_romfile in &cue_bin_romfile.bin_romfiles {
+                    content_sizes.push(bin_romfile.get_size(connection, progress_bar).await?);
+                }
+                // a DAT may list the whole disc as one BIN
+                content_sizes.push(content_sizes.iter().sum());
                 discard_chd(
                     connection,
                     progress_bar,
@@ -2396,6 +2434,7 @@ async fn import_chd_with_options(
                     is_imported_file,
                     trash,
                     delete,
+                    &content_sizes,
                     if disk_duplicate {
                         ChdDiscard::DiskDuplicate
                     } else {
@@ -2407,6 +2446,10 @@ async fn import_chd_with_options(
             Ok(None)
         }
         ChdType::Dvd | ChdType::Hd | ChdType::Ld => {
+            let content_sizes: &[u64] = match &chd_romfile.size {
+                0 => &[],
+                size => std::slice::from_ref(size),
+            };
             // a copy of an imported disk is matched by the data SHA-1 in its header alone: the
             // other hashes would extract the whole image of what is almost always a duplicate
             let hash_algorithms = if !disk_duplicate && !(is_lone_delta && is_imported_file) {
@@ -2419,6 +2462,7 @@ async fn import_chd_with_options(
                     is_imported_file,
                     trash,
                     delete,
+                    content_sizes,
                     ChdDiscard::DiskDuplicate,
                 )
                 .await?;
@@ -2485,6 +2529,7 @@ async fn import_chd_with_options(
                             is_imported_file,
                             trash,
                             delete,
+                            content_sizes,
                             ChdDiscard::Duplicate(&match_result),
                         )
                         .await?;
@@ -2508,6 +2553,7 @@ async fn import_chd_with_options(
                     is_imported_file,
                     trash,
                     delete,
+                    content_sizes,
                     if disk_duplicate {
                         ChdDiscard::DiskDuplicate
                     } else {
