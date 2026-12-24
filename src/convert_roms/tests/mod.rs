@@ -2,7 +2,9 @@
 //! file's `use super::*;` pointing at the subcommand's namespace.
 pub use super::*;
 
-use crate::test_support::{DAT, HD_DAT, LD_DAT, RecordingTerm, TestEnv, snapshot};
+use crate::test_support::{
+    DAT, GameRoms, HD_DAT, LD_DAT, RecordingTerm, TestEnv, dir_entry_names, snapshot,
+};
 use sqlx::Connection;
 
 /// A library of one game kept in a CHD that extracts to a single file, of
@@ -48,6 +50,60 @@ async fn chd_of_one_file(extension: &str) -> (TestEnv, PathBuf) {
     let system_directory = env.system_directory(&system).await;
     assert!(system_directory.join(format!("{name}.chd")).is_file());
     (env, system_directory.join(format!("{name}.{extension}")))
+}
+
+/// A library of `games`, their files loose, and its system's directory.
+async fn loose_games(games: &[GameRoms<'_>]) -> (TestEnv, PathBuf) {
+    let mut env = TestEnv::new().await;
+    env.import_games_dat("Test System", "20261224", games).await;
+    for (_, roms) in games {
+        for (name, data) in *roms {
+            let path = env.tmp_directory.join(name);
+            std::fs::write(&path, data).unwrap();
+            env.run(&["import-roms", "-u", "first", path.to_str().unwrap()])
+                .await
+                .unwrap();
+        }
+    }
+    let system = env.system().await;
+    let system_directory = env.system_directory(&system).await;
+    (env, system_directory)
+}
+
+/// Has `check-roms` move the good file at `path` to `Trash`, as it does one it
+/// can't read at that moment.
+async fn trash_good_file(env: &mut TestEnv, path: &Path) {
+    let system = env.system().await;
+    let trash = env.system_directory(&system).await.join("Trash");
+    let data = std::fs::read(path).unwrap();
+    env.corrupt(path).await;
+    env.run(&["check-roms", "-a"]).await.unwrap();
+    let trashed_path = trash.join(path.file_name().unwrap());
+    assert!(trashed_path.is_file());
+    std::fs::write(trashed_path, data).unwrap();
+}
+
+/// Empties `Trash`, then checks that every ROM of the only game left whole is in
+/// the archive at `path`, which passes `check-roms`.
+async fn assert_archive_outlives_purge(env: &mut TestEnv, path: &Path, roms: usize) {
+    env.run(&["purge-roms", "-t", "-y"]).await.unwrap();
+    env.run(&["check-roms", "-a"]).await.unwrap();
+    let stored_path = env.stored_path(path);
+    let romfile = env
+        .romfiles()
+        .await
+        .into_iter()
+        .find(|romfile| romfile.path == stored_path)
+        .unwrap();
+    assert!(path.is_file());
+    let system = env.system().await;
+    let archived = env
+        .roms_with_romfiles(&system)
+        .await
+        .iter()
+        .filter(|rom| rom.romfile_id == Some(romfile.id))
+        .count();
+    assert_eq!(archived, roms);
 }
 
 /// Converts the library of `env` to `ORIGINAL` and checks that this prints
@@ -153,6 +209,12 @@ mod test_original_to_zip_updates_existing_archive;
 mod test_original_to_zip_with_correct_name;
 mod test_original_to_zip_with_incorrect_name;
 mod test_original_to_zip_zstd;
+mod test_partly_in_trash_arcade_to_zip;
+mod test_partly_in_trash_nus_to_sevenzip;
+mod test_partly_in_trash_shared_file;
+mod test_partly_in_trash_to_archive;
+mod test_partly_in_trash_to_ore;
+mod test_partly_in_trash_when_imported;
 mod test_per_system_rom_directory;
 mod test_persisted_beside_another_writer;
 mod test_records_system;
@@ -165,6 +227,7 @@ mod test_sevenzip_multiple_tracks_cue_bin_to_chd;
 mod test_sevenzip_to_zip_multiple_files;
 mod test_single_image_to_ore_in_every_store_mode;
 mod test_switch_nsp_to_ore_to_original;
+mod test_whole_in_trash_to_archive;
 mod test_wua_rejected;
 mod test_wua_to_ore_to_original;
 mod test_wua_to_original;
