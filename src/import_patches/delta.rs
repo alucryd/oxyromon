@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     archive::AsArchive,
-    chd::{ChdType, ToRdsk, ToRiff},
+    chd::{ChdRomfile, ChdType, GDI_SET_SHEETS, ToRdsk, ToRiff, find_gdi_rom, find_track},
     nsz::{AsNsz, ToNsp},
     ore::{AsOre, ore_to_files},
     rvz::AsRvz,
@@ -13,7 +13,38 @@ use crate::{
     xso::AsXso,
 };
 use alloy::delta::EXTENSION as FLUX_EXTENSION;
-use anyhow::bail;
+use anyhow::{anyhow, bail};
+
+/// Extracts in `dir` the track of a GDI set's CHD that is `rom`. It is told by its
+/// size and hash: the names of a GDI set's tracks need not be in the disc's order.
+async fn gdi_track(
+    connection: &mut SqliteConnection,
+    bar: &ProgressBar,
+    chd: &ChdRomfile,
+    rom: &Rom,
+    dir: &Path,
+) -> Result<CommonRomfile> {
+    let mut first_error = None;
+    for sheet_extension in GDI_SET_SHEETS {
+        // dropped before the next extraction: a disc is large
+        let extracted = create_tmp_directory_in(dir).await?;
+        let error = match chd.to_tracks(bar, &extracted.path(), sheet_extension).await {
+            Ok(mut tracks) => {
+                if let Some(index) = find_track(connection, bar, &None, rom, &tracks).await? {
+                    // removed with `dir`, by the caller
+                    let _ = extracted.keep();
+                    return Ok(tracks.swap_remove(index));
+                }
+                anyhow!("no track of its CHD is {:?}", rom.name)
+            }
+            // damage may lie in sectors the other extraction leaves out
+            Err(error) => error,
+        };
+        // the GDI tracks' error is the one to report
+        first_error.get_or_insert(error);
+    }
+    Err(first_error.expect("there are sheets to extract with"))
+}
 
 async fn source(
     connection: &mut SqliteConnection,
@@ -53,6 +84,9 @@ async fn source(
                 ChdType::Dvd => chd.to_iso(bar, &dir).await?.romfile,
                 ChdType::Hd => chd.to_rdsk(bar, &dir).await?.romfile,
                 ChdType::Ld => chd.to_riff(bar, &dir).await?.romfile,
+                ChdType::Cd if find_gdi_rom(connection, rom.game_id).await.is_some() => {
+                    gdi_track(connection, bar, &chd, rom, dir).await?
+                }
                 ChdType::Cd => {
                     let tracks = find_roms_by_romfile_id(connection, id).await;
                     let index = tracks

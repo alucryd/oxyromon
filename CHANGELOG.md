@@ -77,6 +77,7 @@
 - `check-roms` includes MAME `<disk>` CHDs and verifies them in place against their CHD SHA-1 instead of skipping them, a clone's delta CHD through its parent's CHD, in the same folder or its parent's; a delta CHD whose parent's CHD is not in the collection, is missing, cannot be read or fails its own check, cannot be verified, and is skipped with a warning rather than failed, the summary counting it
 - `check-roms` fails a CHD that does not open as one, cut short or with a damaged header or map, and moves it to `Trash`, instead of stopping the whole check on it
 - `check-roms` fails the CHD of a CD that holds more or fewer tracks than its game, and moves it to `Trash`, instead of passing it when the tracks it compared were right, and `convert-roms -f CHD --recompress` checks every track of the new CHD rather than the first
+- `check-roms` checks the CHD of a Dreamcast GDI set by its tracks extracted as GDI, then as CUE/BIN if those do not match, instead of moving a good one to `Trash` for its `.raw` or `.iso` tracks. The tracks must be in the order of the `.gdi` sheet, unless it is archived or damaged; a damaged sheet goes to `Trash` alone
 - `check-roms` skips a CHD whose file is not there, deleted or behind a symlink that leads nowhere, with a warning, neither checked nor moved, instead of stopping the whole check on it: `purge-roms -m` forgets it
 - `check-roms` skips a CHD whose file the operating system will not open, for want of a permission or through a symlink that loops, with a warning that gives the error, instead of stopping the whole check on it
 - `check-roms` keeps a CHD linked to several disks, as `import-roms` left one that it saved two disks of one name to, as the disk it holds, and lets go of the others, which then read as missing, their games no longer complete in whichever system lists them; one linked to a game's image too, a Redump game's that a software list also lists as a disk, stays as long as it holds that image
@@ -127,6 +128,7 @@
 - Fixed `config` exiting successfully when it refused a change, such as `--set` on a list, an unknown setting or an invalid choice
 - Fixed `sort-roms`, `check-roms`, `convert-roms`, `export-roms`, `purge-games` and `purge-systems` silently doing nothing when `--system` matched no system: like `import-roms`, they now fail and name it
 - Fixed `convert-roms` and `export-roms` taking a loose Dreamcast GDI set with `.iso` tracks for a single ISO: converting it to CHD, CSO, ZSO, RVZ or ORE, or exporting it to CHD, CSO, ZSO, RVZ, WBFS or ISO, could stop the run or write one of its files alone, which a conversion to CHD, CSO, ZSO or RVZ then replaced in the library; such a set is now skipped with a warning, as are, under a `PREFER_FORMAT`, tracks imported without their sheet
+- Fixed `import-patches` building the delta of a patch for a track of a Dreamcast GDI set's CHD from another track, or from one cut elsewhere: it takes the track whose size and hash are the ROM's, and builds none, with a warning, when the CHD holds no such track
 
 # 0.26.0
 
