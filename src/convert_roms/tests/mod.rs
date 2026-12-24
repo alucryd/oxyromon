@@ -2,8 +2,10 @@
 //! file's `use super::*;` pointing at the subcommand's namespace.
 pub use super::*;
 
+use crate::import_roms::tests::merged_fixture::*;
 use crate::test_support::{
-    DAT, GameRoms, HD_DAT, LD_DAT, RecordingTerm, TestEnv, dir_entry_names, snapshot,
+    DAT, GameRoms, HD_DAT, LD_DAT, RecordingTerm, TestEnv, dir_entry_names, rom_entry, snapshot,
+    write_zip,
 };
 use sqlx::Connection;
 
@@ -126,6 +128,133 @@ async fn assert_not_converted(env: &mut TestEnv, message: &str) {
     assert_eq!(env.rows().await, rows);
 }
 
+/// The ROMs of the merged arcade set, by the game that lists them.
+const MERGED_SET_ROMS: [(&str, &str, &[u8]); 7] = [
+    ("bios", "bios.rom", BIOS_ROM),
+    ("parent", "shared.rom", SHARED_ROM),
+    ("parent", "prog.rom", PARENT_PROG_ROM),
+    ("clone_sub", "prog.rom", CLONE_SUB_PROG_ROM),
+    ("clone_sub", "clone_only.rom", CLONE_ONLY_ROM),
+    ("clone_shared", "clone_only.rom", CLONE_ONLY_ROM),
+    ("clone_shared", "extra.rom", CLONE_SHARED_EXTRA_ROM),
+];
+
+const MERGED_ZIP: [(&str, &[u8]); 5] = [
+    ("shared.rom", SHARED_ROM),
+    ("prog.rom", PARENT_PROG_ROM),
+    ("clone_sub/prog.rom", CLONE_SUB_PROG_ROM),
+    ("clone_only.rom", CLONE_ONLY_ROM),
+    ("extra.rom", CLONE_SHARED_EXTRA_ROM),
+];
+
+/// A library of a merged arcade set, the ROMs of a parent and its two clones in
+/// a `parent.zip` of `entries`, and its directory.
+async fn merged_set(entries: &[(&str, &[u8])]) -> (TestEnv, PathBuf) {
+    let mut env = TestEnv::new().await;
+    let dat = write_merged_arcade_dat(&env.tmp_directory, "FBNeo Test");
+    env.run(&["import-dats", "--arcade", dat.to_str().unwrap()])
+        .await
+        .unwrap();
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    write_zstd_zip(&directory.join("parent.zip"), entries);
+    write_zstd_zip(&directory.join("bios.zip"), &[("bios.rom", BIOS_ROM)]);
+    let path = directory.to_str().unwrap();
+    env.run(&["import-roms", "-s", &system.name, "--in-place", path])
+        .await
+        .unwrap();
+    (env, directory)
+}
+
+/// A library of an arcade game `parent`, of one `shared.rom`, and of its clone
+/// `zclone`, which lists `clone_roms` as its own, with `entries` in a
+/// `parent.zip`, and its directory.
+async fn parent_and_clone(
+    clone_roms: &[(&str, &[u8])],
+    entries: &[(&str, &[u8])],
+) -> (TestEnv, PathBuf) {
+    let mut env = TestEnv::new().await;
+    let clone_roms: String = clone_roms
+        .iter()
+        .map(|(name, data)| rom_entry(name, data))
+        .collect();
+    let dat = format!(
+        r#"<?xml version="1.0"?>
+<datafile>
+<header><name>Test</name><description>Test</description><version>1</version></header>
+<machine name="parent"><description>parent</description>{}</machine>
+<machine name="zclone" cloneof="parent" romof="parent"><description>zclone</description>{clone_roms}</machine>
+</datafile>"#,
+        rom_entry("shared.rom", SHARED_ROM)
+    );
+    let dat_path = env.tmp_directory.join("Test.dat");
+    std::fs::write(&dat_path, dat).unwrap();
+    env.run(&["import-dats", "--arcade", dat_path.to_str().unwrap()])
+        .await
+        .unwrap();
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    write_zstd_zip(&directory.join("parent.zip"), entries);
+    let path = directory.to_str().unwrap();
+    env.run(&["import-roms", "-s", "Test", "--in-place", path])
+        .await
+        .unwrap();
+    (env, directory)
+}
+
+/// A library of the games `games`, whose ROMs are all in one `Games.zip` of
+/// `entries`, and its directory.
+async fn one_archive(games: &[GameRoms<'_>], entries: &[(&str, &[u8])]) -> (TestEnv, PathBuf) {
+    let mut env = TestEnv::new().await;
+    env.import_games_dat("Test System", "1", games).await;
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("Games.zip");
+    write_zip(&path, entries, zip::CompressionMethod::Stored);
+    let roms = find_roms(&mut env.connection).await;
+    let roms: Vec<&Rom> = roms.iter().collect();
+    create_or_update_romfile(
+        &mut env.connection,
+        &env.progress_bar,
+        &path,
+        &roms,
+        Some(system.id),
+    )
+    .await
+    .unwrap();
+    compute_system_completion(&mut env.connection, &env.progress_bar, &system)
+        .await
+        .unwrap();
+    (env, directory)
+}
+
+/// Checks that the database leads from each of `roms`, a game, a ROM of it and
+/// its bytes, to a file that holds it.
+async fn assert_roms_kept(env: &mut TestEnv, roms: &[(&str, &str, &[u8])]) {
+    for (game_name, name, data) in roms {
+        let game = find_games(&mut env.connection)
+            .await
+            .into_iter()
+            .find(|game| game.name == *game_name)
+            .unwrap();
+        let rom = find_roms_by_game_id_no_parents(&mut env.connection, game.id)
+            .await
+            .into_iter()
+            .find(|rom| rom.name == *name)
+            .unwrap();
+        let romfile_id = rom.romfile_id.unwrap();
+        let romfile = find_romfile_by_id(&mut env.connection, romfile_id).await;
+        let path = env.romfile_path(&romfile);
+        let bytes = if has_extension(&path, ZIP_EXTENSION) {
+            archive::read_rom(&path, &rom).await.unwrap()
+        } else {
+            std::fs::read(&path).unwrap()
+        };
+        assert_eq!(bytes, *data, "{game_name}: {name} in {}", path.display());
+    }
+}
+
 /// Another connection to the database of `env`, as another process has.
 async fn other_connection(env: &mut TestEnv) -> SqliteConnection {
     let database: String = sqlx::query_scalar("SELECT file FROM pragma_database_list")
@@ -146,6 +275,7 @@ mod test_arcade_in_trash_to_zip;
 mod test_arcade_to_zip_folder;
 mod test_arcade_to_zip_keeps_disk_chd;
 mod test_arcade_to_zip_keeps_other_systems_chd;
+mod test_archive_of_another_name_to_original;
 mod test_chd_children_to_ore_before_parents;
 mod test_chd_parents_to_chd_should_not_touch_parent;
 mod test_chd_parents_to_iso;
@@ -177,6 +307,11 @@ mod test_iso_chd_to_ore_should_skip;
 mod test_iso_to_chd_parents;
 mod test_leftovers_commit_before_delete;
 mod test_leftovers_folder_gone;
+mod test_merged_set_last_game_to_original;
+mod test_merged_set_partly_to_original;
+mod test_merged_set_partly_to_zip;
+mod test_merged_set_recompress;
+mod test_merged_set_to_original;
 mod test_multiple_tracks_chd_recompress_bad_track;
 mod test_multiple_tracks_chd_to_chd;
 mod test_multiple_tracks_chd_to_cso_should_do_nothing;
@@ -198,6 +333,7 @@ mod test_nus_ore_recompress_with_kept_ticket;
 mod test_nus_sevenzip_to_original;
 mod test_nus_to_ore_to_original;
 mod test_nus_to_sevenzip;
+mod test_one_archive_of_two_games;
 mod test_ore_store_batch_keeps_a_failed_games_source;
 mod test_ore_store_recompress_keeps_the_sizes;
 mod test_ore_store_to_original_removes_the_store;
