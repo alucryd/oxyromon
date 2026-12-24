@@ -2012,13 +2012,17 @@ async fn or_delete(
     stored: Result<()>,
 ) -> Result<()> {
     if stored.is_err() && is_row_unchanged(connection, romfile).await {
-        for file in files {
-            if let Err(error) = file.delete(progress_bar, false).await {
-                print_warning(progress_bar, &format!("{error:#}"));
-            }
-        }
+        delete_or_warn(progress_bar, files).await;
     }
     stored
+}
+
+async fn delete_or_warn(progress_bar: &ProgressBar, files: &[CommonRomfile]) {
+    for file in files {
+        if let Err(error) = file.delete(progress_bar, false).await {
+            print_warning(progress_bar, &format!("{error:#}"));
+        }
+    }
 }
 
 /// Begins the transaction that stores the rows of the new `files`, extracted
@@ -2048,10 +2052,10 @@ async fn begin_storing<'a>(
         .await
         .is_empty()
     {
+        // a slow or failed deletion neither holds the write lock nor stops the run
+        transaction.rollback().await?;
         print_skip(progress_bar, "CHD has children, skipping");
-        for file in files {
-            file.delete(progress_bar, false).await?;
-        }
+        delete_or_warn(progress_bar, files).await;
         return Ok(None);
     }
     Ok(Some(transaction))
