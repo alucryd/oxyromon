@@ -25,6 +25,7 @@ A CHD linked to several disks, as an earlier `import-roms` left two disks of one
 
 Any CHD whose file is read and does not open as a CHD, cut short or with a damaged header or map, fails too.
 The CHD of a CD whose DAT lists its tracks is checked track by track, and fails too when it holds more or fewer than the DAT lists.
+That of a Dreamcast GDI set must hold its tracks in the order of its loose `.gdi` sheet, or in any order when the sheet is archived or damaged: a damaged sheet goes to `Trash` alone.
 A CHD whose file is not there, deleted or behind a symlink that leads nowhere, is neither checked nor moved: it is skipped with a warning, and [`purge-roms -m`](purge-roms.md) forgets it.
 Nor is one whose file the operating system will not open, for want of a permission or through a symlink that loops: nothing was read that shows it corrupt, and it is skipped with a warning that gives the error.
 A delta CHD whose parent's CHD is not in the collection cannot be verified: it is skipped with a warning, neither failed nor moved.

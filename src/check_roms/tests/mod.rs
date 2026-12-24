@@ -4,7 +4,7 @@ use crate::database::{
     find_roms_without_romfile_by_size_and_sha1, update_rom_romfile,
 };
 use crate::model::Completion;
-use crate::test_support::{TestEnv, chd_sha1};
+use crate::test_support::{GdiGameInChd, SyntheticGdiSpec, TestEnv, chd_sha1};
 use crate::util::compute_system_completion;
 use ::test_support::switch;
 use std::path::{Path, PathBuf};
@@ -14,6 +14,14 @@ mod test_arcade_warns_unregistered_member;
 mod test_chd_parents_parent_truncated;
 mod test_check_by_name;
 mod test_cso;
+mod test_gdi_chd;
+mod test_gdi_chd_and_disk;
+mod test_gdi_chd_corrupt_sheet;
+mod test_gdi_chd_corrupt_sheet_unsorted_tracks;
+mod test_gdi_chd_from_cue_bin;
+mod test_gdi_chd_sheet_with_fewer_tracks;
+mod test_gdi_chd_sheet_with_swapped_tracks;
+mod test_gdi_chd_truncated;
 mod test_iso_chd;
 mod test_mame_chd;
 mod test_mame_chd_corrupt;
@@ -392,4 +400,49 @@ pub async fn check_nup(file_name: &str, bytes: Vec<u8>) -> bool {
     env.run(&["check-roms", "-a"]).await.unwrap();
 
     !env.single_romfile().await.path.contains("/Trash/")
+}
+
+/// The only game of the library, a GDI set of three tracks from `seed` in a CHD,
+/// its sheet loose.
+pub async fn gdi_chd_with_sheet(env: &mut TestEnv, game_name: &str, seed: u8) -> GdiGameInChd {
+    gdi_chd_with_sheet_of(
+        env,
+        SyntheticGdiSpec {
+            game_name,
+            seed,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+/// As [`gdi_chd_with_sheet`], of the GDI set `spec` describes.
+pub async fn gdi_chd_with_sheet_of(env: &mut TestEnv, spec: SyntheticGdiSpec<'_>) -> GdiGameInChd {
+    let game_name = spec.game_name;
+    let set = env.create_synthetic_gdi_set("Sega - Dreamcast", &[spec]);
+    env.run(&["import-dats", set.dat_path.to_str().unwrap()])
+        .await
+        .unwrap();
+    env.store_gdi_game_in_chd(&set.games[0].folder, game_name)
+        .await
+}
+
+/// Checks that check-roms trashed the sheet of `game` and kept its CHD.
+pub async fn assert_only_sheet_trashed(env: &mut TestEnv, game: &GdiGameInChd) {
+    let romfiles = env.romfiles().await;
+    let gdi_romfile = romfiles
+        .iter()
+        .find(|rf| rf.id == game.gdi_romfile_id)
+        .unwrap();
+    let chd_romfile = romfiles
+        .iter()
+        .find(|rf| rf.id == game.chd_romfile_id)
+        .unwrap();
+    assert!(gdi_romfile.path.contains("/Trash/"), "{}", gdi_romfile.path);
+    assert!(
+        !chd_romfile.path.contains("/Trash/"),
+        "{}",
+        chd_romfile.path
+    );
+    assert!(game.chd_path.is_file());
 }

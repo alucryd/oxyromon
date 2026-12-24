@@ -1,6 +1,7 @@
 use super::common::*;
 use super::config::*;
-use super::database::update_rom_romfile;
+use super::database::{find_romfile_by_id, find_roms_by_game_id_no_parents, update_rom_romfile};
+use super::gdi::order_gdi_track_roms;
 use super::mimetype::*;
 use super::model::*;
 use super::progress::*;
@@ -14,6 +15,11 @@ use std::path::{Path, PathBuf};
 use strum::{Display, EnumString, VariantNames};
 
 pub const CHD_HUNK_SIZE_RANGE: [usize; 2] = [16, 1048576];
+
+/// The sheets to extract a GDI set's CHD with until one gives the set's tracks.
+/// chd-rs moves the pregaps of a GD-ROM made from a CUE/BIN, and only an
+/// extraction to CUE/BIN moves them back.
+pub const GDI_SET_SHEETS: [&str; 2] = [GDI_EXTENSION, CUE_EXTENSION];
 
 #[derive(Display, PartialEq, EnumString, VariantNames)]
 #[strum(serialize_all = "lowercase")]
@@ -252,13 +258,22 @@ impl Check for ChdRomfile {
                         self.track_count
                     );
                 }
-                let cue_bin_romfile = self
-                    .to_cue_bin(progress_bar, &tmp_directory.path(), None, roms, true)
-                    .await?;
-                for (rom, bin_romfile) in roms.iter().zip(cue_bin_romfile.bin_romfiles) {
-                    bin_romfile
-                        .check(connection, progress_bar, header, &[rom])
+                let gdi_rom = match roms.first() {
+                    Some(rom) => find_gdi_rom(connection, rom.game_id).await,
+                    None => None,
+                };
+                if let Some(gdi_rom) = gdi_rom {
+                    self.check_gdi_tracks(connection, progress_bar, header, roms, &gdi_rom)
                         .await?;
+                } else {
+                    let cue_bin_romfile = self
+                        .to_cue_bin(progress_bar, &tmp_directory.path(), None, roms, true)
+                        .await?;
+                    for (rom, bin_romfile) in roms.iter().zip(cue_bin_romfile.bin_romfiles) {
+                        bin_romfile
+                            .check(connection, progress_bar, header, &[rom])
+                            .await?;
+                    }
                 }
             }
             ChdType::Dvd => {
@@ -287,7 +302,126 @@ impl Check for ChdRomfile {
     }
 }
 
+/// The sheet a game's DAT lists, when the game is a GDI set.
+pub async fn find_gdi_rom(connection: &mut SqliteConnection, game_id: i64) -> Option<Rom> {
+    find_roms_by_game_id_no_parents(connection, game_id)
+        .await
+        .into_iter()
+        .find(|rom| has_extension(Path::new(&rom.name), GDI_EXTENSION))
+}
+
+/// Returns the index of the first of `track_romfiles` that is `rom`, by its size
+/// and hash.
+pub async fn find_track(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    header: &Option<Header>,
+    rom: &Rom,
+    track_romfiles: &[CommonRomfile],
+) -> Result<Option<usize>> {
+    for (index, track_romfile) in track_romfiles.iter().enumerate() {
+        // spares hashing every track for every ROM; the DAT's size may leave a header out
+        if header.is_none()
+            && rom.size > 0
+            && track_romfile.get_size(connection, progress_bar).await? != rom.size as u64
+        {
+            continue;
+        }
+        if track_romfile
+            .check(connection, progress_bar, header, &[rom])
+            .await
+            .is_ok()
+        {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
+/// Puts `roms`, those of a CHD's tracks, in the order of the game's sheet.
+/// Returns none when nothing tells that order: only a loose sheet that is still
+/// its own ROM, `gdi_rom`, is trusted, or a damaged one would fail a good CHD.
+async fn order_by_sheet<'a>(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    header: &Option<Header>,
+    gdi_rom: &Rom,
+    roms: &[&'a Rom],
+) -> Option<Vec<&'a Rom>> {
+    let gdi_romfile = find_romfile_by_id(connection, gdi_rom.romfile_id?)
+        .await
+        .as_common(connection)
+        .await
+        .ok()?;
+    gdi_romfile
+        .check(connection, progress_bar, header, &[gdi_rom])
+        .await
+        .ok()?;
+    let sheet = tokio::fs::read_to_string(&gdi_romfile.path).await.ok()?;
+    order_gdi_track_roms(roms, &sheet)
+}
+
+/// Checks that `track_romfiles` are `roms`, each of them once, in their order when
+/// `is_ordered`.
+async fn check_tracks(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    header: &Option<Header>,
+    roms: &[&Rom],
+    is_ordered: bool,
+    mut track_romfiles: Vec<CommonRomfile>,
+) -> Result<()> {
+    for rom in roms {
+        let candidates = if is_ordered {
+            track_romfiles.get(..1).unwrap_or_default()
+        } else {
+            &track_romfiles
+        };
+        let index = find_track(connection, progress_bar, header, rom, candidates)
+            .await?
+            .with_context(|| format!("CHD track mismatch: \"{}\"", rom.name))?;
+        track_romfiles.remove(index);
+    }
+    Ok(())
+}
+
 impl ChdRomfile {
+    /// Checks that the CHD's tracks are `roms`, which are as many, each of them
+    /// once, in the order of the game's sheet when it can be trusted.
+    async fn check_gdi_tracks(
+        &self,
+        connection: &mut SqliteConnection,
+        progress_bar: &ProgressBar,
+        header: &Option<Header>,
+        roms: &[&Rom],
+        gdi_rom: &Rom,
+    ) -> Result<()> {
+        let ordered_roms = order_by_sheet(connection, progress_bar, header, gdi_rom, roms).await;
+        let mut result = Ok(());
+        for sheet_extension in GDI_SET_SHEETS {
+            // dropped before the next extraction: a disc is large
+            let tmp_directory = create_tmp_directory(connection).await?;
+            let track_romfiles = self
+                .to_tracks(progress_bar, &tmp_directory.path(), sheet_extension)
+                .await?;
+            let checked = check_tracks(
+                connection,
+                progress_bar,
+                header,
+                ordered_roms.as_deref().unwrap_or(roms),
+                ordered_roms.is_some(),
+                track_romfiles,
+            )
+            .await;
+            if checked.is_ok() {
+                return Ok(());
+            }
+            // the first error, the GDI tracks', is the one to report
+            result = result.and(checked);
+        }
+        result
+    }
+
     /// Verifies the CHD of a disk, and returns the disks of `roms` whose SHA-1
     /// it does not have.
     pub async fn check_disk<'a>(
@@ -528,6 +662,35 @@ impl ToChd for RdskRomfile {
     }
 }
 
+impl ChdRomfile {
+    /// Extracts the CHD's tracks, in the order of the disc, cut as a sheet of
+    /// `sheet_extension` cuts them.
+    pub async fn to_tracks<P: AsRef<Path>>(
+        &self,
+        progress_bar: &ProgressBar,
+        destination_directory: &P,
+        sheet_extension: &str,
+    ) -> Result<Vec<CommonRomfile>> {
+        let (_, outputs) = extract_chd(
+            progress_bar,
+            &self.romfile.path,
+            destination_directory,
+            BIN_EXTENSION,
+            Some(sheet_extension),
+            &self.chd_type,
+            &self.parent_romfile,
+            true,
+        )
+        .await?;
+        // the sheet comes first
+        outputs
+            .iter()
+            .skip(1)
+            .map(CommonRomfile::from_path)
+            .collect()
+    }
+}
+
 impl ToCueBin for ChdRomfile {
     async fn to_cue_bin<P: AsRef<Path>>(
         &self,
@@ -538,16 +701,20 @@ impl ToCueBin for ChdRomfile {
         quiet: bool,
     ) -> Result<CueBinRomfile> {
         let split = self.track_count > 1;
-        let (bin_path, cue_path) = extract_chd(
+        let (bin_path, outputs) = extract_chd(
             progress_bar,
             &self.romfile.path,
             destination_directory,
             BIN_EXTENSION,
+            Some(CUE_EXTENSION),
             &self.chd_type,
             &self.parent_romfile,
             split,
         )
         .await?;
+        let cue_path = outputs
+            .first()
+            .context("CHD extraction produced no CUE sheet")?;
 
         let mut bin_romfiles: Vec<CommonRomfile> = vec![];
 
@@ -581,12 +748,12 @@ impl ToCueBin for ChdRomfile {
 
         match cue_romfile {
             Some(cue_romfile) => {
-                CommonRomfile::from_path(&cue_path.unwrap())?
+                CommonRomfile::from_path(cue_path)?
                     .delete(progress_bar, true)
                     .await?;
                 cue_romfile.as_cue_bin(bin_romfiles)
             }
-            None => CommonRomfile::from_path(&cue_path.unwrap())?.as_cue_bin(bin_romfiles),
+            None => CommonRomfile::from_path(cue_path)?.as_cue_bin(bin_romfiles),
         }
     }
 }
@@ -602,6 +769,7 @@ impl ToIso for ChdRomfile {
             &self.romfile.path,
             destination_directory,
             ISO_EXTENSION,
+            None,
             &self.chd_type,
             &self.parent_romfile,
             false,
@@ -622,6 +790,7 @@ impl ToRiff for ChdRomfile {
             &self.romfile.path,
             destination_directory,
             RIFF_EXTENSION,
+            None,
             &self.chd_type,
             &self.parent_romfile,
             false,
@@ -642,6 +811,7 @@ impl ToRdsk for ChdRomfile {
             &self.romfile.path,
             destination_directory,
             RDSK_EXTENSION,
+            None,
             &self.chd_type,
             &self.parent_romfile,
             false,
@@ -915,15 +1085,21 @@ async fn create_chd<P: AsRef<Path>, Q: AsRef<Path>>(
     Ok(chd_path)
 }
 
+/// Extracts a CHD in `destination_directory`, a CD with a sheet of
+/// `sheet_extension`, which picks the layout of its tracks. Returns the path given
+/// to chd-rs, whose name those of split tracks are made from, and the files of a
+/// CD, the sheet first.
+#[allow(clippy::too_many_arguments)]
 async fn extract_chd<P: AsRef<Path>, Q: AsRef<Path>>(
     progress_bar: &ProgressBar,
     path: &P,
     destination_directory: &Q,
     extension: &str,
+    sheet_extension: Option<&str>,
     chd_type: &ChdType,
     parent_romfile: &Option<CommonRomfile>,
     split: bool,
-) -> Result<(PathBuf, Option<PathBuf>)> {
+) -> Result<(PathBuf, Vec<PathBuf>)> {
     start_action(progress_bar, Some("Extracting chd"));
 
     let bin_path = destination_directory
@@ -952,19 +1128,19 @@ async fn extract_chd<P: AsRef<Path>, Q: AsRef<Path>>(
         );
     }
 
-    // the CUE is hidden: a caller keeping the original sheet deletes it.
+    // the sheet is hidden: a caller keeping the original sheet deletes it.
     // the name is built from the raw bytes: a lossy stand-in would hide
     // a file under a different name than the one being cleaned up
-    let cue_path = (*chd_type == ChdType::Cd).then(|| {
+    let sheet_path = sheet_extension.map(|sheet_extension| {
         let mut hidden = OsString::from(".");
         hidden.push(path.as_ref().file_name().unwrap());
         destination_directory
             .as_ref()
             .join(hidden)
-            .with_extension(CUE_EXTENSION)
+            .with_extension(sheet_extension)
     });
 
-    {
+    let outputs = {
         let input = path.as_ref().to_path_buf();
         let parent_path = parent_romfile.as_ref().map(|parent| parent.path.clone());
         let chd = tokio::task::spawn_blocking(move || match parent_path {
@@ -975,25 +1151,25 @@ async fn extract_chd<P: AsRef<Path>, Q: AsRef<Path>>(
         .context("Failed to read CHD")?
         .with_context(|| format!("Failed to open \"{}\"", path.as_ref().display()))?;
         let length = chd.info().logical_size;
-        let (bin, cue) = (bin_path.clone(), cue_path.clone());
+        let (bin, sheet) = (bin_path.clone(), sheet_path);
         let chd_type = *chd_type;
         run_blocking(progress_bar, length, move |progress| {
             let mut chd = chd;
-            match cue {
-                Some(cue) => {
-                    chd_rs::extract_cd(&mut chd, &cue, Some(&bin), split, progress).map(|_| ())
+            match sheet {
+                Some(sheet) => chd_rs::extract_cd(&mut chd, &sheet, Some(&bin), split, progress),
+                None if chd_type == ChdType::Ld => {
+                    chd_rs::extract_ld(&mut chd, &bin, progress).map(|()| Vec::new())
                 }
-                None if chd_type == ChdType::Ld => chd_rs::extract_ld(&mut chd, &bin, progress),
-                None => chd.extract(&bin, progress),
+                None => chd.extract(&bin, progress).map(|()| Vec::new()),
             }
         })
         .await
-        .with_context(|| format!("Failed to extract \"{}\"", path.as_ref().display()))?;
-    }
+        .with_context(|| format!("Failed to extract \"{}\"", path.as_ref().display()))?
+    };
 
     stop_action(progress_bar);
 
-    Ok((bin_path, cue_path))
+    Ok((bin_path, outputs))
 }
 
 /// The codec names, laid out in the four compression slots of a header:

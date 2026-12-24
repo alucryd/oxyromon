@@ -10,8 +10,9 @@ use super::config::{
 use super::convert_roms;
 use super::create_dats;
 use super::database::{
-    establish_connection, find_games, find_romfiles, find_romfiles_by_system_id,
-    find_roms_with_romfile_by_system_id, find_systems, update_romfile,
+    create_romfile, establish_connection, find_games, find_romfiles, find_romfiles_by_system_id,
+    find_roms_by_game_id_no_parents, find_roms_with_romfile_by_system_id, find_systems,
+    update_rom_romfile, update_romfile,
 };
 use super::download_dats;
 use super::export_roms;
@@ -23,14 +24,14 @@ use super::import_keys;
 use super::import_metadata;
 use super::import_patches;
 use super::import_roms;
-use super::model::{Romfile, System};
+use super::model::{Romfile, RomfileType, System};
 use super::purge_games;
 use super::purge_irds;
 use super::purge_roms;
 use super::purge_systems;
 use super::rebuild_roms;
 use super::sort_roms;
-use super::util::get_system_directory;
+use super::util::{compute_system_completion, get_system_directory};
 use super::xso::XsoType;
 use anyhow::Result;
 use indicatif::{ProgressBar, ProgressDrawTarget, TermLike};
@@ -39,7 +40,7 @@ use sqlx::Connection;
 use sqlx::SqlitePool;
 use sqlx::pool::PoolConnection;
 use sqlx::sqlite::{Sqlite, SqliteConnection};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -195,6 +196,58 @@ fn copy_tree_owned(from: PathBuf, to: PathBuf) -> Pin<Box<dyn Future<Output = ()
             tokio::fs::copy(&from, &to).await.unwrap();
         }
     })
+}
+
+/// Parameters describing one synthetic 3-track GD-ROM game for tests.
+pub struct SyntheticGdiSpec<'a> {
+    pub game_name: &'a str,
+    pub data_ext: &'a str,
+    /// The tracks' names, in the sheet's order, when not `track01` and so on.
+    pub track_names: Option<[&'a str; 3]>,
+    pub data_sector_size: u16,
+    pub seed: u8,
+}
+
+impl Default for SyntheticGdiSpec<'_> {
+    fn default() -> Self {
+        Self {
+            game_name: "",
+            data_ext: "bin",
+            track_names: None,
+            data_sector_size: 2352,
+            seed: 0,
+        }
+    }
+}
+
+/// Files and metadata produced for one game by [`TestEnv::create_synthetic_gdi_set`].
+pub struct SyntheticGdiGame {
+    pub folder: PathBuf,
+    pub zip_path: PathBuf,
+    pub gdi_content: Vec<u8>,
+    pub file_hashes: HashMap<String, (u64, String)>,
+}
+
+/// A Logiqx DAT and staged loose/zipped fixtures from [`TestEnv::create_synthetic_gdi_set`].
+pub struct SyntheticGdiSet {
+    pub dat_path: PathBuf,
+    pub games: Vec<SyntheticGdiGame>,
+}
+
+/// `len` bytes of noise, a different stream for each `seed` and `salt`.
+pub fn synthetic_bytes(len: usize, seed: u8, salt: u8) -> Vec<u8> {
+    let mut state = ((u32::from(seed) << 8) | u32::from(salt)) ^ 0xA5A5_5A5A;
+    if state == 0 {
+        state = 1;
+    }
+    let mut out = vec![0u8; len];
+    for (i, byte) in out.iter_mut().enumerate() {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        *byte = (state >> 16) as u8 ^ (i as u8).wrapping_mul(31);
+    }
+    out
 }
 
 /// One romfile for each way a system whose `ROM_DIRECTORY` lies inside the
@@ -748,6 +801,103 @@ impl TestEnv {
             .to_owned()
     }
 
+    /// Builds minimal valid 3-track GD-ROM fixtures (tracks at LBA 0, 450, and
+    /// 45000 with 16 sectors each), writes loose files under
+    /// `<tmp>/staging/<game>/` and `<tmp>/staging/<game>.zip`, and writes a
+    /// Logiqx DAT XML at `<tmp>/staging/<system_name>.dat`.
+    pub fn create_synthetic_gdi_set(
+        &self,
+        system_name: &str,
+        specs: &[SyntheticGdiSpec<'_>],
+    ) -> SyntheticGdiSet {
+        const SECTORS_PER_TRACK: usize = 16;
+        const AUDIO_SECTOR_SIZE: usize = 2352;
+
+        let staging = self.tmp_directory.join("staging");
+        std::fs::create_dir_all(&staging).unwrap();
+
+        let mut games = Vec::with_capacity(specs.len());
+        let mut dat_games = Vec::with_capacity(specs.len());
+        for spec in specs {
+            assert!(
+                matches!(spec.data_sector_size, 2048 | 2352),
+                "unsupported synthetic GDI data sector size: {}",
+                spec.data_sector_size
+            );
+            let data_size = SECTORS_PER_TRACK * usize::from(spec.data_sector_size);
+            let audio_size = SECTORS_PER_TRACK * AUDIO_SECTOR_SIZE;
+            let [track1_name, track2_name, track3_name] = match spec.track_names {
+                Some(track_names) => track_names.map(str::to_owned),
+                None => [
+                    format!("track01.{}", spec.data_ext),
+                    "track02.raw".to_owned(),
+                    format!("track03.{}", spec.data_ext),
+                ],
+            };
+
+            let gdi_content = format!(
+                "3\n1 0 4 {} {track1_name} 0\n2 450 0 {AUDIO_SECTOR_SIZE} {track2_name} 0\n3 45000 4 {} {track3_name} 0\n",
+                spec.data_sector_size, spec.data_sector_size
+            )
+            .into_bytes();
+
+            let track1_data = synthetic_bytes(data_size, spec.seed, 1);
+            let track2_data = synthetic_bytes(audio_size, spec.seed, 2);
+            let track3_data = synthetic_bytes(data_size, spec.seed, 3);
+
+            let files = vec![
+                ("disc.gdi".to_owned(), gdi_content.clone()),
+                (track1_name, track1_data),
+                (track2_name, track2_data),
+                (track3_name, track3_data),
+            ];
+
+            let folder = staging.join(spec.game_name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let mut file_hashes = HashMap::with_capacity(files.len());
+            for (name, data) in &files {
+                std::fs::write(folder.join(name), data).unwrap();
+                let (size, _, _, sha1) = rom_hashes(data);
+                file_hashes.insert(name.clone(), (size as u64, sha1));
+            }
+
+            let zip_path = staging.join(format!("{}.zip", spec.game_name));
+            let zip_entries: Vec<(&str, &[u8])> = files
+                .iter()
+                .map(|(name, data)| (name.as_str(), data.as_slice()))
+                .collect();
+            write_zip(&zip_path, &zip_entries, zip::CompressionMethod::Stored);
+
+            dat_games.push((spec.game_name, files));
+
+            games.push(SyntheticGdiGame {
+                folder,
+                zip_path,
+                gdi_content,
+                file_hashes,
+            });
+        }
+
+        let dat_roms: Vec<Vec<(&str, &[u8])>> = dat_games
+            .iter()
+            .map(|(_, files)| {
+                files
+                    .iter()
+                    .map(|(name, data)| (name.as_str(), data.as_slice()))
+                    .collect()
+            })
+            .collect();
+        let dat_games: Vec<DatGame<'_>> = dat_games
+            .iter()
+            .zip(&dat_roms)
+            .map(|((game_name, _), roms)| (*game_name, roms.as_slice()))
+            .collect();
+        let dat_path = staging.join(format!("{system_name}.dat"));
+        std::fs::write(&dat_path, logiqx_dat(system_name, &dat_games)).unwrap();
+
+        SyntheticGdiSet { dat_path, games }
+    }
+
     /// An environment with a loose GDI game of ISO data tracks, its sheet named
     /// `gdi_name`, and a disc, `z disc.iso`, that its system's ROMs, taken by
     /// name, put after it.
@@ -856,6 +1006,111 @@ impl TestEnv {
         (env, folder)
     }
 
+    /// Puts the GDI set in `folder`, its sheet named `disc.gdi`, in the library
+    /// as the files of `game_name`: the sheet loose in the game's folder, its
+    /// tracks in a CHD beside that folder.
+    pub async fn store_gdi_game_in_chd(&mut self, folder: &Path, game_name: &str) -> GdiGameInChd {
+        let system = self.system().await;
+        let game = find_games(&mut self.connection)
+            .await
+            .into_iter()
+            .find(|game| game.name == game_name)
+            .unwrap();
+        let system_directory = self.system_directory(&system).await;
+        let gdi_path = system_directory.join(game_name).join("disc.gdi");
+        std::fs::create_dir_all(gdi_path.parent().unwrap()).unwrap();
+        std::fs::copy(folder.join("disc.gdi"), &gdi_path).unwrap();
+        let chd_path = system_directory.join(format!("{game_name}.chd"));
+        create_cd_chd(&folder.join("disc.gdi"), &chd_path).await;
+
+        let mut romfile_ids = Vec::new();
+        for path in [&gdi_path, &chd_path] {
+            let stored_path = self.stored_path(path);
+            let romfile_id = create_romfile(
+                &mut self.connection,
+                &stored_path,
+                path.metadata().unwrap().len(),
+                RomfileType::Romfile,
+                Some(system.id),
+            )
+            .await
+            .unwrap();
+            romfile_ids.push(romfile_id);
+        }
+        let (gdi_romfile_id, chd_romfile_id) = (romfile_ids[0], romfile_ids[1]);
+        for rom in find_roms_by_game_id_no_parents(&mut self.connection, game.id).await {
+            let romfile_id = if rom.name == "disc.gdi" {
+                gdi_romfile_id
+            } else {
+                chd_romfile_id
+            };
+            update_rom_romfile(&mut self.connection, rom.id, Some(romfile_id)).await;
+        }
+        compute_system_completion(&mut self.connection, &self.progress_bar, &system)
+            .await
+            .unwrap();
+        GdiGameInChd {
+            gdi_path,
+            chd_path,
+            gdi_romfile_id,
+            chd_romfile_id,
+        }
+    }
+
+    /// An environment with a GD-ROM game whose DAT lists a sheet, `disc.gdi`, and
+    /// the tracks as Redump cuts them, a pregap at the start of the second. The
+    /// sheet is imported, and a CHD made from the game's CUE/BIN. Returns the
+    /// folder of that CUE/BIN too, its sheet `disc.cue`.
+    pub async fn with_gdi_game_in_cue_bin_chd() -> (Self, PathBuf) {
+        const CUE: &str = "REM SINGLE-DENSITY AREA
+FILE \"track01.bin\" BINARY
+  TRACK 01 MODE1/2352
+    INDEX 01 00:00:00
+FILE \"track02.bin\" BINARY
+  TRACK 02 AUDIO
+    INDEX 00 00:00:00
+    INDEX 01 00:02:00
+REM HIGH-DENSITY AREA
+FILE \"track03.bin\" BINARY
+  TRACK 03 MODE1/2352
+    INDEX 01 00:00:00
+";
+        const GDI: &str = "3
+1 0 4 2352 track01.bin 0
+2 450 0 2352 track02.bin 352800
+3 45000 4 2352 track03.bin 0
+";
+        let mut env = Self::new().await;
+        let folder = env.tmp_directory.join("staging");
+        std::fs::create_dir(&folder).unwrap();
+        let tracks = [(1, 450), (2, 400), (3, 500)]
+            .map(|(number, sectors)| synthetic_bytes(sectors * 2352, 41, number));
+        let files: [(&str, &[u8]); 4] = [
+            ("disc.gdi", GDI.as_bytes()),
+            ("track01.bin", &tracks[0]),
+            ("track02.bin", &tracks[1]),
+            ("track03.bin", &tracks[2]),
+        ];
+        for (name, data) in files {
+            std::fs::write(folder.join(name), data).unwrap();
+        }
+        std::fs::write(folder.join("disc.cue"), CUE).unwrap();
+        let system_name = "Sega - Dreamcast";
+        let dat_path = env.tmp_directory.join(format!("{system_name}.dat"));
+        std::fs::write(&dat_path, logiqx_dat(system_name, &[("Game", &files)])).unwrap();
+        env.run(&["import-dats", dat_path.to_str().unwrap()])
+            .await
+            .unwrap();
+
+        let chd_path = env.tmp_directory.join("Game.chd");
+        create_cd_chd(&folder.join("disc.cue"), &chd_path).await;
+        env.import_roms(&[&folder.join("disc.gdi"), &chd_path])
+            .await;
+        let system = env.system().await;
+        assert_eq!(env.roms_with_romfiles(&system).await.len(), files.len());
+        (env, folder)
+    }
+
     /// As [`TestEnv::run`], while another connection commits all through it, as
     /// the server or a second command would.
     pub async fn run_beside_another_writer(&mut self, args: &[&str]) -> Result<()> {
@@ -913,6 +1168,32 @@ impl TestEnv {
             other => unimplemented!("TestEnv::run does not dispatch \"{other}\" yet"),
         }
     }
+}
+
+/// A GDI game's loose sheet and its CHD, in the library.
+pub struct GdiGameInChd {
+    pub gdi_path: PathBuf,
+    pub chd_path: PathBuf,
+    pub gdi_romfile_id: i64,
+    pub chd_romfile_id: i64,
+}
+
+/// Packs the tracks of the CUE or GDI sheet at `sheet_path` in a CHD at `chd_path`.
+pub async fn create_cd_chd(sheet_path: &Path, chd_path: &Path) {
+    let (sheet_path, chd_path) = (sheet_path.to_owned(), chd_path.to_owned());
+    tokio::task::spawn_blocking(move || {
+        chd_rs::create_cd(
+            &sheet_path,
+            &chd_path,
+            8 * chd_rs::CD_FRAME_SIZE,
+            [u32::from_be_bytes(*b"cdzl"), 0, 0, 0],
+            None,
+            &mut |_| {},
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
 }
 
 /// Computes `(size, crc32_hex, md5_hex, sha1_hex)` for `data`.
