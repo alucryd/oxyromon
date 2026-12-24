@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "What happens to the original when convert-roms runs",
+    "locale": "en",
+    "output": "conversion.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "components": [
+    {
+      "id": "original",
+      "type": "database",
+      "icon": "bucket",
+      "label": "Original",
+      "sublabel": "In your library",
+      "pos": [
+        40,
+        40
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "new",
+      "type": "messagebus",
+      "icon": "sync",
+      "label": "New file",
+      "sublabel": "In the new format",
+      "pos": [
+        316,
+        40
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "check",
+      "type": "backend",
+      "icon": "search",
+      "label": "Integrity check",
+      "sublabel": "Against the DAT",
+      "pos": [
+        592,
+        40
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "record",
+      "type": "database",
+      "icon": "database",
+      "label": "Database",
+      "sublabel": "New path stored",
+      "pos": [
+        868,
+        40
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "reverted",
+      "type": "security",
+      "icon": "failure",
+      "label": "Reverted",
+      "sublabel": "The original stays",
+      "pos": [
+        592,
+        190
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "deleted",
+      "type": "backend",
+      "icon": "success",
+      "label": "Original deleted",
+      "sublabel": "Only now",
+      "pos": [
+        868,
+        190
+      ],
+      "size": [
+        176,
+        64
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "original-new",
+      "from": "original",
+      "to": "new",
+      "label": "Convert",
+      "variant": "emphasis"
+    },
+    {
+      "id": "new-check",
+      "from": "new",
+      "to": "check",
+      "label": "Read back",
+      "variant": "emphasis"
+    },
+    {
+      "id": "check-record",
+      "from": "check",
+      "to": "record",
+      "label": "Match",
+      "variant": "emphasis"
+    },
+    {
+      "id": "check-reverted",
+      "from": "check",
+      "to": "reverted",
+      "label": "Mismatch",
+      "variant": "security"
+    },
+    {
+      "id": "record-deleted",
+      "from": "record",
+      "to": "deleted",
+      "label": "Saved",
+      "variant": "emphasis"
+    }
+  ]
+}

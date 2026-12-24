@@ -24,5 +24,6 @@ oxyROMon comes in three flavors, all driving the same code and the same database
 </p>
 
 New here? [Install it](installation.md), then follow the [quick start](quick-start.md).
+[How it works](how-it-works.md) shows what becomes of a file, from the dump to the sorted library.
 
 oxyROMon is free software, under the GPL-3.0 or later, developed on [GitHub](https://github.com/alucryd/oxyromon), where issues and pull requests are welcome.
