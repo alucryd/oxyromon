@@ -3,6 +3,7 @@
 pub use super::*;
 
 pub(crate) mod merged_fixture;
+mod test_another_games_file_of_the_same_name;
 mod test_cd_image_partly_imported;
 mod test_chd_skipped_track;
 #[cfg(unix)]
@@ -143,6 +144,7 @@ mod test_relink_global_relative_row;
 mod test_relink_records_system;
 mod test_rvz;
 mod test_rvz_as_is;
+mod test_same_file_at_the_destination;
 mod test_sevenzip_multiple_files_full_game;
 mod test_sevenzip_multiple_files_headered_mixed_games;
 mod test_sevenzip_multiple_files_mixed_games;
@@ -155,6 +157,7 @@ mod test_skips_only_its_own_row_with_system;
 #[cfg(unix)]
 mod test_symlink_to_library_file;
 mod test_unattended_first_closest;
+mod test_unknown_file_at_the_destination;
 mod test_unknown_system;
 mod test_wua;
 mod test_wux;

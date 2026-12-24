@@ -20,6 +20,12 @@ async fn test() {
         .await
         .unwrap();
 
+    let system_b = find_system_by_name(&mut env.connection, system_b_name)
+        .await
+        .unwrap();
+    // in a directory of its own, where System A's ROM does not have its place
+    env.set_bool("GROUP_SUBSYSTEMS", false, system_b.id).await;
+
     let other_rom_src = env.tmp_directory.join(EXPORTED_NES_ROM);
     std::fs::write(&other_rom_src, &other_payload).unwrap();
     env.run(&[
@@ -31,9 +37,6 @@ async fn test() {
     .await
     .unwrap();
 
-    let system_b = find_system_by_name(&mut env.connection, system_b_name)
-        .await
-        .unwrap();
     let system_b_romfiles = find_romfiles_by_system_id(&mut env.connection, system_b.id).await;
     assert_eq!(system_b_romfiles.len(), 1);
     let system_b_rom = env.romfile_path(&system_b_romfiles[0]);
