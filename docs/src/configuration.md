@@ -5,21 +5,37 @@ Settings are stored in the database and managed with the [`config`](commands/con
 ```sh
 oxyromon config --list                         # every setting
 oxyromon config --get REGIONS_ONE              # one setting
-oxyromon config --set REGIONS_ONE US,EU        # set one
+oxyromon config --set PREFER_FORMAT 7Z         # set one
 oxyromon config --add DISCARD_FLAGS "Virtual Console"  # add an entry to a list
-oxyromon config --system "Game Boy" --set PREFER_FORMAT 7Z
+oxyromon config --system "%PlayStation" --set PREFER_FORMAT CHD  # for one system only
 ```
 
 Settings are global by default.
 Pass `-n/--system` to override one for a single system, which then falls back to the global value when unset.
 The [web UI](web-ui.md) edits global and per-system settings too.
 
-The settings are described where they matter:
+## Lists
+
+Settings that hold several values, such as `REGIONS_ONE`, take them one at a time:
+
+```sh
+oxyromon config --add REGIONS_ONE EU
+oxyromon config --add REGIONS_ONE US
+oxyromon config --get REGIONS_ONE     # EU|US
+oxyromon config --remove REGIONS_ONE US
+```
+
+`REGIONS_ONE`, `LANGUAGES_ONE`, `ELECTION_ORDER` and the CHD codecs are ordered, best first: a new value goes last, so to change the order, remove the values and add them again.
+The other lists have no order.
+
+## Where each setting is described
+
 
 - The directories, below.
 - The sorting settings in [Sorting and 1G1R](sorting.md#settings).
 - The format settings in [Formats](formats.md#settings).
-- `GROUP_SUBSYSTEMS` and `GAME_SUBFOLDERS` in [Directory layout](directory-layout.md).
+- The settings that shape directories in [Directory layout](directory-layout.md).
+- The arcade settings in [Arcade](arcade.md#sorting).
 
 ## Directories
 
@@ -33,7 +49,12 @@ Changing it moves no files: oxyROMon looks for them under the new directory, and
 
 ## Environment variables
 
-The database lives in the platform's data directory, under `oxyromon`.
+The database, `oxyromon.db`, lives in the platform's data directory, under `oxyromon`:
+
+- **Linux:** `~/.local/share/oxyromon`
+- **macOS:** `~/Library/Application Support/oxyromon`
+- **Windows:** `%APPDATA%\oxyromon`
+
 These environment variables change where things go:
 
 | Variable                  | Purpose                                                           |

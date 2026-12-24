@@ -3,9 +3,29 @@
 ```text
 ${ROM_DIRECTORY}
 ├── ${SYSTEM_NAME}  # each system's games, from the regions you keep
+│   ├── .ore-store  # what its OREs share, with ORE_STORE on
 │   ├── 1G1R        # its 1G1R games
 │   └── Trash       # its discarded games
 └── Trash           # files import-roms -t matched to no system
+```
+
+For example, with 1G1R games in folders by letter:
+
+```text
+Emulation
+├── Nintendo - Game Boy
+│   ├── 1G1R
+│   │   ├── A
+│   │   │   └── Another Game (Europe).7z
+│   │   └── G
+│   │       └── Game (USA, Europe).7z
+│   ├── Game (Japan).7z
+│   └── Trash
+│       └── Game (USA) (Beta).7z
+└── Sony - PlayStation
+    └── 1G1R
+        └── R
+            └── RPG (Europe) (Disc 1).chd
 ```
 
 `GROUP_SUBSYSTEMS`, on by default, controls `${SYSTEM_NAME}`: when on, every variant of a system shares one directory.

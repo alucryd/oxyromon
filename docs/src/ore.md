@@ -185,6 +185,9 @@ for the costs of listing, reading and storing files.
 ## Stores
 
 With `ORE_STORE` on for a system, `convert-roms --format ORE` puts its OREs' chunks in one store, `.ore-store` in the system's directory, and each game becomes a thin ORE naming its chunks there.
+
+![Three releases of a game are thin OREs that all point into one store, which holds every chunk once, with parity. check-roms verifies and repairs the store, compact-roms drops the chunks no game uses, and export-roms detaches a game from it.](diagrams/store.svg)
+
 A chunk that regional versions, revisions or a game's discs share is stored once, with Reed-Solomon parity that [`check-roms`](commands/check-roms.md) repairs from.
 On the Game Boy libraries this was 11-34% under their 7z files, against about the same as 7z an ORE a game.
 

@@ -43,16 +43,19 @@ A system is created from a Logiqx DAT file:
 Then the usual loop is:
 
 ```sh
-oxyromon config -s ROM_DIRECTORY /path/to/Emulation  # where your library lives
-oxyromon config -s REGIONS_ALL US,EU,JP              # regions to keep
-oxyromon config -s REGIONS_ONE US,EU                 # 1G1R regions, by preference
+oxyromon config --set ROM_DIRECTORY /path/to/Emulation  # where your library lives
+oxyromon config --add REGIONS_ALL US                    # regions to keep, one at a time
+oxyromon config --add REGIONS_ALL EU
+oxyromon config --add REGIONS_ALL JP
+oxyromon config --add REGIONS_ONE US                    # 1G1R regions, by preference
+oxyromon config --add REGIONS_ONE EU
 oxyromon import-dats "Nintendo - Game Boy (20260101-000000).dat"
 oxyromon import-roms ~/Downloads/roms
-oxyromon sort-roms --system "Game Boy"
+oxyromon sort-roms --system "%Game Boy"
 ```
 
 ROM files that match the database are moved into their system's directory, the rest are left alone.
-`sort-roms` then distributes them according to your settings, and needs at least one region in `REGIONS_ALL` or `REGIONS_ONE`.
+`sort-roms` then distributes them according to your settings, after showing you every move and asking.
 
 The [quick start](https://alucryd.github.io/oxyromon/quick-start.html) walks through it, and from there, `convert-roms` switches formats, `check-roms` verifies integrity, and `purge-roms` empties the `Trash` directories and forgets files you deleted by hand.
 
@@ -81,7 +84,7 @@ The [user documentation](https://alucryd.github.io/oxyromon/) covers configurati
 | 1G1R and region preferences      | ✔, with Retool's clone lists            | ✔                              |                             | With a filtered DAT                  | With a filtered DAT                                 |
 | Writes                           | ZIP, 7Z, CHD, RVZ, CSO, ZSO, NSZ, WUX, ORE | ZIP, TorrentZip            |                             | ZIP, TorrentZip, 7Z, CHD             | ZIP, 7Z                                             |
 | Wii U discs and titles, PS3 from IRDs | ✔                                  |                                |                             |                                      |                                                     |
-| Patches                          | Kept for RetroArch's softpatching       | Applied, 14 formats            | Applied in the browser      |                                      |                                                     |
+| Patches                          | Kept for RetroArch's softpatching, or applied on export | Applied, 14 formats            | Applied in the browser      |                                      |                                                     |
 | Metadata, box art, play in browser |                                       |                                | ✔                           |                                      |                                                     |
 | Users and sign-in                |                                         |                                | ✔, OIDC                     |                                      |                                                     |
 | License                          | GPL-3.0+                                | GPL-3.0                        | AGPL-3.0                    | Free                                 | Freeware, closed source                             |

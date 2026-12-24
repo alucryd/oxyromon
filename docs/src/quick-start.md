@@ -12,9 +12,12 @@ oxyROMon organizes a library one system at a time, and a system is created from 
 ## 2. Tell oxyROMon where your library lives and what to keep
 
 ```sh
-oxyromon config -s ROM_DIRECTORY /path/to/Emulation  # where your library lives
-oxyromon config -s REGIONS_ALL US,EU,JP              # regions to keep
-oxyromon config -s REGIONS_ONE US,EU                 # 1G1R regions, by preference
+oxyromon config --set ROM_DIRECTORY /path/to/Emulation  # where your library lives
+oxyromon config --add REGIONS_ALL US                    # regions to keep, one at a time
+oxyromon config --add REGIONS_ALL EU
+oxyromon config --add REGIONS_ALL JP
+oxyromon config --add REGIONS_ONE US                    # 1G1R regions, by preference
+oxyromon config --add REGIONS_ONE EU
 ```
 
 Regions use TOSEC's [two-letter codes](https://www.tosecdev.org/tosec-naming-convention).
@@ -25,17 +28,20 @@ Regions use TOSEC's [two-letter codes](https://www.tosecdev.org/tosec-naming-con
 ```sh
 oxyromon import-dats "Nintendo - Game Boy (20260101-000000).dat"
 oxyromon import-roms ~/Downloads/roms
-oxyromon sort-roms --system "Game Boy"
+oxyromon sort-roms --system "%Game Boy"
 ```
 
-ROM files that match the database are moved into their system's directory, the rest are left alone.
-`sort-roms` then distributes them according to your settings, and needs at least one region in `REGIONS_ALL` or `REGIONS_ONE`.
+ROM files that match the database are **moved** into their system's directory, the rest are left alone: import from a copy if the source must stay as it is.
+`sort-roms` then distributes them according to your settings, after showing you every move and asking.
+With no region set, it keeps every complete game in the system directory.
 Add `--wanted` to see which games you are still missing.
 
 ## Where to go from there
 
+- [How it works](how-it-works.md) explains the words used here and what happens to each file.
 - [`convert-roms`](commands/convert-roms.md) switches formats, to save space or to suit your emulators, and `PREFER_FORMAT` does it as ROMs are imported: see [Formats](formats.md).
 - [`check-roms`](commands/check-roms.md) verifies integrity.
 - [`purge-roms`](commands/purge-roms.md) empties the `Trash` directories and forgets files you deleted by hand.
 - [`export-roms`](commands/export-roms.md) writes copies for real hardware, leaving your library untouched.
 - [`oxyromon server`](web-ui.md) does much of this from a browser.
+- [Keeping a library up to date](maintenance.md) covers new DATs, checks and backups, and [Troubleshooting](troubleshooting.md) what can go wrong.
