@@ -76,3 +76,36 @@ async fn test_system_not_listing_it() {
         assert_kept(LINK, &["-s", "Test System (WUD)", flag]).await;
     }
 }
+
+/// Only the CHDs whose ROMs have the sizes of a file's contents are compared
+/// with it, all of them when these sizes are unknown.
+#[tokio::test]
+async fn test_compared_by_contents() {
+    // given
+    let mut env = TestEnv::with_dat(DAT).await;
+    let chd_path = env
+        .fixture("Test Game (USA, Europe) (Multiple Tracks).chd")
+        .await;
+    env.import_roms(&[&chd_path]).await;
+    let romfile = env.single_romfile().await;
+    let roms = find_roms_by_romfile_id(&mut env.connection, romfile.id).await;
+    assert!(roms.len() > 1);
+
+    // when, then
+    for rom in &roms {
+        let size = u64::try_from(rom.size).unwrap();
+        let romfiles = find_linked_chd_romfiles(&mut env.connection, &[1, size]).await;
+        assert_eq!(romfiles.len(), 1);
+    }
+    assert!(
+        find_linked_chd_romfiles(&mut env.connection, &[1])
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        find_linked_chd_romfiles(&mut env.connection, &[])
+            .await
+            .len(),
+        1
+    );
+}

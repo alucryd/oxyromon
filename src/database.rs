@@ -3951,8 +3951,13 @@ pub async fn find_romfiles_by_path(connection: &mut SqliteConnection, path: &str
     romfiles
 }
 
-/// The linked CHD romfiles of every system.
-pub async fn find_linked_chd_romfiles(connection: &mut SqliteConnection) -> Vec<Romfile> {
+/// The CHD romfiles of any system linked to a ROM of one of `rom_sizes`, or to
+/// any ROM when there are none.
+pub async fn find_linked_chd_romfiles(
+    connection: &mut SqliteConnection,
+    rom_sizes: &[u64],
+) -> Vec<Romfile> {
+    let rom_sizes = (!rom_sizes.is_empty()).then(|| serde_json::to_string(rom_sizes).unwrap());
     sqlx::query_as!(
         Romfile,
         "
@@ -3963,9 +3968,11 @@ pub async fn find_linked_chd_romfiles(connection: &mut SqliteConnection) -> Vec<
             SELECT r.id
             FROM roms r
             WHERE r.romfile_id = rf.id
+            AND (?1 IS NULL OR r.size IN (SELECT value FROM json_each(?1)))
         )
         ORDER BY rf.id
         ",
+        rom_sizes,
     )
     .fetch_all(connection)
     .await

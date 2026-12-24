@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n        SELECT *\n        FROM romfiles rf\n        WHERE rf.path LIKE '%.chd'\n        AND EXISTS (\n            SELECT r.id\n            FROM roms r\n            WHERE r.romfile_id = rf.id\n        )\n        ORDER BY rf.id\n        ",
+  "query": "\n        SELECT *\n        FROM romfiles rf\n        WHERE rf.path LIKE '%.chd'\n        AND EXISTS (\n            SELECT r.id\n            FROM roms r\n            WHERE r.romfile_id = rf.id\n            AND (?1 IS NULL OR r.size IN (SELECT value FROM json_each(?1)))\n        )\n        ORDER BY rf.id\n        ",
   "describe": {
     "columns": [
       {
@@ -71,7 +71,7 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
       false,
@@ -82,5 +82,5 @@
       true
     ]
   },
-  "hash": "fe12cd62bfa1142647b5b77312099a3713d0485df5a94dd07def8877711c17d2"
+  "hash": "e291aacaf4119c89ca07aa890e6b76fc84edcae87f08090a7f2b3c4ecb59f53f"
 }
