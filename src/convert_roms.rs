@@ -576,7 +576,6 @@ async fn to_archive(
             continue;
         }
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
             .iter()
             .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
@@ -584,7 +583,7 @@ async fn to_archive(
         let romfile = romfiles_by_id
             .get(&bin_roms.first().unwrap().romfile_id.unwrap())
             .unwrap();
-        if !find_romfiles_by_parent_id(&mut transaction, romfile.id)
+        if !find_romfiles_by_parent_id(connection, romfile.id)
             .await
             .is_empty()
             || lineage.has_children(romfile.id)
@@ -592,14 +591,14 @@ async fn to_archive(
             print_skip(progress_bar, "CHD has children, skipping");
             continue;
         }
-        let chd_romfile = romfile_as_chd(&mut transaction, romfile).await?;
-        let leftovers = match chd_romfile.chd_type {
+        let chd_romfile = romfile_as_chd(connection, romfile).await?;
+        match chd_romfile.chd_type {
             ChdType::Cd => {
                 let cue_rom = cue_roms.first().unwrap();
                 let cue_romfile = romfiles_by_id
                     .get(&cue_rom.romfile_id.unwrap())
                     .unwrap()
-                    .as_common(&mut transaction)
+                    .as_common(connection)
                     .await?;
                 let cue_bin_romfile = chd_romfile
                     .to_cue_bin(
@@ -646,7 +645,7 @@ async fn to_archive(
                     let roms = [cue_roms.as_slice(), bin_roms.as_slice()].concat();
                     for (archive_romfile, rom) in archive_romfiles.iter().zip(roms) {
                         if archive_romfile
-                            .check(&mut transaction, progress_bar, header, &[rom])
+                            .check(connection, progress_bar, header, &[rom])
                             .await
                             .is_err()
                         {
@@ -666,6 +665,18 @@ async fn to_archive(
                     }
                 }
 
+                if diff {
+                    print_diff(
+                        connection,
+                        progress_bar,
+                        &roms.iter().collect::<Vec<&Rom>>(),
+                        &[&cue_bin_romfile.cue_romfile, &chd_romfile.romfile],
+                        &[&archive_romfiles.first().unwrap().romfile],
+                    )
+                    .await?;
+                }
+
+                let mut transaction = begin_immediate_transaction(connection).await;
                 archive_romfiles
                     .first()
                     .unwrap()
@@ -676,18 +687,9 @@ async fn to_archive(
                 update_rom_romfile(&mut transaction, cue_rom.id, Some(romfile.id)).await;
                 delete_romfile_by_id(&mut transaction, cue_rom.romfile_id.unwrap()).await;
 
-                if diff {
-                    print_diff(
-                        &mut transaction,
-                        progress_bar,
-                        &roms.iter().collect::<Vec<&Rom>>(),
-                        &[&cue_bin_romfile.cue_romfile, &chd_romfile.romfile],
-                        &[&archive_romfiles.first().unwrap().romfile],
-                    )
-                    .await?;
-                }
-
                 Leftovers::of(&[&cue_bin_romfile.cue_romfile, &chd_romfile.romfile])
+                    .commit_then_delete(transaction, progress_bar)
+                    .await?;
             }
             ChdType::Dvd | ChdType::Hd | ChdType::Ld => {
                 let extracted = match chd_romfile.chd_type {
@@ -711,8 +713,8 @@ async fn to_archive(
                     }
                     ChdType::Cd => unreachable!(),
                 };
-                let Some(leftovers) = image_to_archive(
-                    &mut transaction,
+                image_to_archive(
+                    connection,
                     progress_bar,
                     &chd_romfile.romfile,
                     &extracted,
@@ -728,30 +730,20 @@ async fn to_archive(
                     header,
                     diff,
                 )
-                .await?
-                else {
-                    continue;
-                };
-                update_romfile_parent(&mut transaction, romfile.id, None).await;
-                leftovers
+                .await?;
             }
-        };
-
-        leftovers
-            .commit_then_delete(transaction, progress_bar)
-            .await?;
+        }
     }
 
     // convert CSOs
     for roms in csos.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let decoded = xso_to_iso(&mut transaction, progress_bar, romfile, &tmp_directory).await?;
-        let Some(leftovers) = image_to_archive(
-            &mut transaction,
+        let decoded = xso_to_iso(connection, progress_bar, romfile, &tmp_directory).await?;
+        image_to_archive(
+            connection,
             progress_bar,
             &decoded.source,
             &decoded.inner.romfile,
@@ -767,26 +759,18 @@ async fn to_archive(
             header,
             diff,
         )
-        .await?
-        else {
-            continue;
-        };
-
-        leftovers
-            .commit_then_delete(transaction, progress_bar)
-            .await?;
+        .await?;
     }
 
     // convert NSZs
     for roms in nszs.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let decoded = nsz_to_nsp(&mut transaction, progress_bar, romfile, &tmp_directory).await?;
-        let Some(leftovers) = image_to_archive(
-            &mut transaction,
+        let decoded = nsz_to_nsp(connection, progress_bar, romfile, &tmp_directory).await?;
+        image_to_archive(
+            connection,
             progress_bar,
             &decoded.source,
             &decoded.inner.romfile,
@@ -802,32 +786,24 @@ async fn to_archive(
             header,
             diff,
         )
-        .await?
-        else {
-            continue;
-        };
-
-        leftovers
-            .commit_then_delete(transaction, progress_bar)
-            .await?;
+        .await?;
     }
 
     // convert WUXs and WUAs
     for roms in wuxs.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let source = romfile.as_common(&mut transaction).await?;
+        let source = romfile.as_common(connection).await?;
         let wud_romfile = disc_to_wud(
             progress_bar,
             source.clone(),
             &tmp_directory.path().join(&rom.name),
         )
         .await?;
-        let Some(leftovers) = image_to_archive(
-            &mut transaction,
+        image_to_archive(
+            connection,
             progress_bar,
             &source,
             &wud_romfile.romfile,
@@ -843,24 +819,16 @@ async fn to_archive(
             header,
             diff,
         )
-        .await?
-        else {
-            continue;
-        };
-
-        leftovers
-            .commit_then_delete(transaction, progress_bar)
-            .await?;
+        .await?;
     }
 
     // convert OREs
     for roms in ores.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let ore_romfile = romfile.as_common(&mut transaction).await?.as_ore()?;
+        let ore_romfile = romfile.as_common(connection).await?.as_ore()?;
         // as a PSV or VCI dump is, an ORE of one is no image to archive
         if ore_romfile.is_headered_card()? {
             continue;
@@ -876,7 +844,7 @@ async fn to_archive(
                 // a disk not converted yet, as a run that failed leaves it
                 mixed |= !other.path.ends_with(ORE_EXTENSION);
                 if !mixed {
-                    others.push((id, other.as_common(&mut transaction).await?.as_ore()?));
+                    others.push((id, other.as_common(connection).await?.as_ore()?));
                 }
             }
         }
@@ -952,7 +920,7 @@ async fn to_archive(
             let mut error = false;
             for (archive_romfile, (_, rom)) in archive_romfiles.iter().zip(&files) {
                 if archive_romfile
-                    .check(&mut transaction, progress_bar, header, &[rom])
+                    .check(connection, progress_bar, header, &[rom])
                     .await
                     .is_err()
                 {
@@ -973,15 +941,11 @@ async fn to_archive(
         }
 
         let archive_romfile = &archive_romfiles.first().unwrap().romfile;
-        archive_romfile
-            .update(&mut transaction, progress_bar, romfile.id)
-            .await?;
-
         if diff {
             let mut sources = vec![&ore_romfile.romfile];
             sources.extend(others.iter().map(|(_, other)| &other.romfile));
             print_diff(
-                &mut transaction,
+                connection,
                 progress_bar,
                 &roms.iter().collect::<Vec<&Rom>>(),
                 &sources,
@@ -990,6 +954,10 @@ async fn to_archive(
             .await?;
         }
 
+        let mut transaction = begin_immediate_transaction(connection).await;
+        archive_romfile
+            .update(&mut transaction, progress_bar, romfile.id)
+            .await?;
         // every disk's ROM in the one archive, the other OREs' romfiles gone
         let mut leftovers = Leftovers::of(&[&ore_romfile.romfile]);
         for (id, other) in &others {
@@ -1008,13 +976,12 @@ async fn to_archive(
     // convert RVZs
     for roms in rvzs.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let decoded = rvz_to_iso(&mut transaction, progress_bar, romfile, &tmp_directory).await?;
-        let Some(leftovers) = image_to_archive(
-            &mut transaction,
+        let decoded = rvz_to_iso(connection, progress_bar, romfile, &tmp_directory).await?;
+        image_to_archive(
+            connection,
             progress_bar,
             &decoded.source,
             &decoded.inner.romfile,
@@ -1030,26 +997,18 @@ async fn to_archive(
             header,
             diff,
         )
-        .await?
-        else {
-            continue;
-        };
-
-        leftovers
-            .commit_then_delete(transaction, progress_bar)
-            .await?;
+        .await?;
     }
 
     // convert ZSOs
     for roms in zsos.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let decoded = xso_to_iso(&mut transaction, progress_bar, romfile, &tmp_directory).await?;
-        let Some(leftovers) = image_to_archive(
-            &mut transaction,
+        let decoded = xso_to_iso(connection, progress_bar, romfile, &tmp_directory).await?;
+        image_to_archive(
+            connection,
             progress_bar,
             &decoded.source,
             &decoded.inner.romfile,
@@ -1065,26 +1024,18 @@ async fn to_archive(
             header,
             diff,
         )
-        .await?
-        else {
-            continue;
-        };
-
-        leftovers
-            .commit_then_delete(transaction, progress_bar)
-            .await?;
+        .await?;
     }
 
     // convert archives
     for roms in archives.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let game = games_by_id.get(&roms.first().unwrap().game_id).unwrap();
         let romfile = romfiles_by_id
             .get(&roms.first().unwrap().romfile_id.unwrap())
             .unwrap();
         let archive_romfiles = romfile
-            .as_common(&mut transaction)
+            .as_common(connection)
             .await?
             .as_archive(progress_bar, None)
             .await?;
@@ -1133,7 +1084,7 @@ async fn to_archive(
                 let mut error = false;
                 for (archive_romfile, rom) in &archive_romfiles_roms {
                     if archive_romfile
-                        .check(&mut transaction, progress_bar, header, &[rom])
+                        .check(connection, progress_bar, header, &[rom])
                         .await
                         .is_err()
                     {
@@ -1154,45 +1105,36 @@ async fn to_archive(
                 }
             }
 
-            let source = romfile.as_common(&mut transaction).await?;
-            let leftovers = if source_archive_type != archive_type {
-                archive_romfile_rom
-                    .0
-                    .romfile
-                    .update(&mut transaction, progress_bar, romfile.id)
-                    .await?;
-                Leftovers::of(&[&source])
+            let source = romfile.as_common(connection).await?;
+            let archive_romfile = &archive_romfile_rom.0.romfile;
+            let (archive_romfile, leftovers) = if source_archive_type != archive_type {
+                (archive_romfile.clone(), Leftovers::of(&[&source]))
             } else {
                 // the rename replaces the source in one step
-                archive_romfile_rom
-                    .0
-                    .romfile
-                    .rename(
-                        progress_bar,
-                        &romfile.as_common(&mut transaction).await?.path,
-                        false,
-                    )
-                    .await?
-                    .update(&mut transaction, progress_bar, romfile.id)
-                    .await?;
-                Leftovers::default()
+                (
+                    archive_romfile
+                        .rename(progress_bar, &source.path, false)
+                        .await?,
+                    Leftovers::default(),
+                )
             };
+            let mut transaction = begin_immediate_transaction(connection).await;
+            archive_romfile
+                .update(&mut transaction, progress_bar, romfile.id)
+                .await?;
             leftovers
                 .commit_then_delete(transaction, progress_bar)
                 .await?;
-        } else {
-            commit_transaction(transaction).await;
         }
     }
 
     // convert others
     for (game_id, mut roms) in roms_by_game_id {
-        let mut transaction = begin_transaction(connection).await;
-        let leftovers = if roms.len() == 1 && !system.arcade {
+        if roms.len() == 1 && !system.arcade {
             let rom = roms.first().unwrap();
             let game = games_by_id.get(&rom.game_id).unwrap();
             let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-            let common_romfile = romfile.as_common(&mut transaction).await?;
+            let common_romfile = romfile.as_common(connection).await?;
             let archive_romfile = common_romfile
                 .to_archive(
                     progress_bar,
@@ -1205,24 +1147,18 @@ async fn to_archive(
                 )
                 .await?;
 
-            let check_roms = [rom];
-            let diff_roms = roms.iter().collect::<Vec<&Rom>>();
-            let old_romfiles = [&common_romfile];
-            let Some(leftovers) = finish_conversion(
-                &mut transaction,
+            finish_conversion(
+                connection,
                 progress_bar,
                 &archive_romfile,
                 romfile.id,
-                check.then_some((header, check_roms.as_slice())),
-                diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
-                &[&common_romfile],
+                None,
+                &common_romfile,
+                check.then_some((header, &[rom])),
+                diff.then_some(&[rom]),
                 false,
             )
-            .await?
-            else {
-                continue;
-            };
-            leftovers
+            .await?;
         } else {
             let game = games_by_id.get(&game_id).unwrap();
             roms.retain(|rom| {
@@ -1235,7 +1171,7 @@ async fn to_archive(
             let directory = romfiles_by_id
                 .get(&roms.first().unwrap().romfile_id.unwrap())
                 .unwrap()
-                .as_common(&mut transaction)
+                .as_common(connection)
                 .await?
                 .path
                 .parent()
@@ -1252,7 +1188,7 @@ async fn to_archive(
                 .collect::<Vec<&Romfile>>();
             let mut archive_romfiles: Vec<ArchiveRomfile> = vec![];
             for romfile in &romfiles {
-                let common_romfile = romfile.as_common(&mut transaction).await?;
+                let common_romfile = romfile.as_common(connection).await?;
                 let archive_romfile = common_romfile
                     .to_archive(
                         progress_bar,
@@ -1274,7 +1210,7 @@ async fn to_archive(
                 let mut results: Vec<Result<()>> = vec![];
                 for (archive_romfile, rom) in archive_romfiles.iter().zip(&roms) {
                     let result = archive_romfile
-                        .check(&mut transaction, progress_bar, header, &[rom])
+                        .check(connection, progress_bar, header, &[rom])
                         .await;
                     if result.is_err() {
                         print_error(progress_bar, "Integrity check failed, reverting conversion");
@@ -1288,6 +1224,22 @@ async fn to_archive(
             }
 
             let archive_romfile = &archive_romfiles.first().unwrap().romfile;
+            if diff {
+                let mut common_romfiles: Vec<CommonRomfile> = vec![];
+                for romfile in &romfiles {
+                    common_romfiles.push(romfile.as_common(connection).await?)
+                }
+                print_diff(
+                    connection,
+                    progress_bar,
+                    &roms.iter().collect::<Vec<&Rom>>(),
+                    &common_romfiles.iter().collect::<Vec<&CommonRomfile>>(),
+                    &[archive_romfile],
+                )
+                .await?;
+            }
+
+            let mut transaction = begin_immediate_transaction(connection).await;
             let archive_romfile_id = match find_romfile_by_file(
                 &mut transaction,
                 Some(system.id),
@@ -1321,26 +1273,11 @@ async fn to_archive(
                 }
             };
 
-            if diff {
-                let mut common_romfiles: Vec<CommonRomfile> = vec![];
-                for romfile in romfiles {
-                    common_romfiles.push(romfile.as_common(&mut transaction).await?)
-                }
-                print_diff(
-                    &mut transaction,
-                    progress_bar,
-                    &roms.iter().collect::<Vec<&Rom>>(),
-                    &common_romfiles.iter().collect::<Vec<&CommonRomfile>>(),
-                    &[archive_romfile],
-                )
-                .await?;
-            }
-
             for rom in &roms {
                 delete_romfile_by_id(&mut transaction, rom.romfile_id.unwrap()).await;
                 update_rom_romfile(&mut transaction, rom.id, Some(archive_romfile_id)).await;
             }
-            if system.arcade {
+            let leftovers = if system.arcade {
                 Leftovers {
                     tree: Some(directory),
                     ..Default::default()
@@ -1362,23 +1299,21 @@ async fn to_archive(
                     folder: nus_title.then_some(directory),
                     tree: None,
                 }
-            }
-        };
-
-        leftovers
-            .commit_then_delete(transaction, progress_bar)
-            .await?;
+            };
+            leftovers
+                .commit_then_delete(transaction, progress_bar)
+                .await?;
+        }
     }
 
     Ok(())
 }
 
 /// Archives `image`, decoded from `source` into `directory`, beside `source`,
-/// then checks and persists it through `finish_conversion`: the source comes
-/// back as leftovers, or none when `rom` fails its check.
+/// then checks and persists it through `finish_conversion`.
 #[allow(clippy::too_many_arguments)]
 async fn image_to_archive(
-    transaction: &mut SqliteConnection,
+    connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     source: &CommonRomfile,
     image: &CommonRomfile,
@@ -1393,7 +1328,7 @@ async fn image_to_archive(
     check: bool,
     header: &Option<Header>,
     diff: bool,
-) -> Result<Option<Leftovers>> {
+) -> Result<()> {
     let archive_romfile = image
         .to_archive(
             progress_bar,
@@ -1407,13 +1342,14 @@ async fn image_to_archive(
         .await?;
     let diff_roms = roms.iter().collect::<Vec<&Rom>>();
     finish_conversion(
-        transaction,
+        connection,
         progress_bar,
         &archive_romfile,
         romfile_id,
+        None,
+        source,
         check.then_some((header, &[rom])),
-        diff.then_some((&diff_roms, &[source])),
-        &[source],
+        diff.then_some(diff_roms.as_slice()),
         false,
     )
     .await
@@ -1471,7 +1407,6 @@ async fn to_chd(
     // convert archives
     for roms in archives.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let mut romfiles: Vec<&Romfile> = roms
             .iter()
             .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
@@ -1485,12 +1420,12 @@ async fn to_chd(
         let romfile = romfiles.first().unwrap();
         let game = games_by_id.get(&roms.first().unwrap().game_id).unwrap();
         let parent_chd_romfile =
-            find_parent_chd(&mut transaction, game, parents, prompt_for_parents).await?;
+            find_parent_chd(connection, game, parents, prompt_for_parents).await?;
 
-        let leftovers = if roms.len() == 1 {
+        if roms.len() == 1 {
             let rom = roms.first().unwrap();
             let archive_romfile = romfile
-                .as_common(&mut transaction)
+                .as_common(connection)
                 .await?
                 .as_archive(progress_bar, Some(rom))
                 .await?
@@ -1520,7 +1455,7 @@ async fn to_chd(
                             &archive_romfile.romfile.path.parent().unwrap(),
                             cd_compression_algorithms,
                             cd_hunk_size,
-                            parent_as_common(&mut transaction, &parent_chd_romfile).await?,
+                            parent_as_common(connection, &parent_chd_romfile).await?,
                         )
                         .await?
                 }
@@ -1533,7 +1468,7 @@ async fn to_chd(
                             &archive_romfile.romfile.path.parent().unwrap(),
                             hd_compression_algorithms,
                             hd_hunk_size,
-                            parent_as_common(&mut transaction, &parent_chd_romfile).await?,
+                            parent_as_common(connection, &parent_chd_romfile).await?,
                         )
                         .await?
                 }
@@ -1546,7 +1481,7 @@ async fn to_chd(
                             &archive_romfile.romfile.path.parent().unwrap(),
                             ld_compression_algorithms,
                             ld_hunk_size,
-                            parent_as_common(&mut transaction, &parent_chd_romfile).await?,
+                            parent_as_common(connection, &parent_chd_romfile).await?,
                         )
                         .await?
                 }
@@ -1555,31 +1490,19 @@ async fn to_chd(
                     continue;
                 }
             };
-            let source = romfile.as_common(&mut transaction).await?;
-            let check_roms = [rom];
-            let diff_roms = roms.iter().collect::<Vec<&Rom>>();
-            let old_romfiles = [&source];
-            let Some(leftovers) = finish_conversion(
-                &mut transaction,
+            let source = romfile.as_common(connection).await?;
+            finish_conversion(
+                connection,
                 progress_bar,
                 &chd_romfile,
                 romfile.id,
-                check.then_some((header, check_roms.as_slice())),
-                diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
-                &[&source],
+                parent_chd_romfile.as_ref().map(|romfile| romfile.id),
+                &source,
+                check.then_some((header, &[rom])),
+                diff.then_some(&[rom]),
                 false,
             )
-            .await?
-            else {
-                continue;
-            };
-            update_romfile_parent(
-                &mut transaction,
-                romfile.id,
-                parent_chd_romfile.as_ref().map(|romfile| romfile.id),
-            )
-            .await;
-            leftovers
+            .await?;
         } else {
             let (mut cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
                 .iter()
@@ -1592,7 +1515,7 @@ async fn to_chd(
 
             let cue_rom = cue_roms.pop().unwrap();
             let decoded = archive_to_cue_bin(
-                &mut transaction,
+                connection,
                 progress_bar,
                 cue_rom,
                 &bin_roms,
@@ -1607,12 +1530,12 @@ async fn to_chd(
                     &decoded.source.path.parent().unwrap(),
                     cd_compression_algorithms,
                     cd_hunk_size,
-                    parent_as_common(&mut transaction, &parent_chd_romfile).await?,
+                    parent_as_common(connection, &parent_chd_romfile).await?,
                 )
                 .await?;
             if check
                 && chd_romfile
-                    .check(&mut transaction, progress_bar, header, &bin_roms)
+                    .check(connection, progress_bar, header, &bin_roms)
                     .await
                     .is_err()
             {
@@ -1622,7 +1545,7 @@ async fn to_chd(
             };
             if diff {
                 print_diff(
-                    &mut transaction,
+                    connection,
                     progress_bar,
                     &roms.iter().collect::<Vec<&Rom>>(),
                     &[&decoded.source],
@@ -1630,7 +1553,7 @@ async fn to_chd(
                 )
                 .await?;
             }
-            let cue_romfile_id = cue_bin_romfile
+            let cue_romfile = cue_bin_romfile
                 .cue_romfile
                 .rename(
                     progress_bar,
@@ -1642,7 +1565,9 @@ async fn to_chd(
                         .join(cue_bin_romfile.cue_romfile.path.file_name().unwrap()),
                     false,
                 )
-                .await?
+                .await?;
+            let mut transaction = begin_immediate_transaction(connection).await;
+            let cue_romfile_id = cue_romfile
                 .create(
                     &mut transaction,
                     progress_bar,
@@ -1662,24 +1587,21 @@ async fn to_chd(
             )
             .await;
             Leftovers::of(&[&decoded.source])
-        };
-
-        leftovers
-            .commit_then_delete(transaction, progress_bar)
-            .await?;
+                .commit_then_delete(transaction, progress_bar)
+                .await?;
+        }
     }
 
     // convert CUE/BIN
     for roms in cue_bins.values() {
-        let mut transaction = begin_transaction(connection).await;
         let game = games_by_id.get(&roms.first().unwrap().game_id).unwrap();
         let parent_chd_romfile =
-            find_parent_chd(&mut transaction, game, parents, prompt_for_parents).await?;
+            find_parent_chd(connection, game, parents, prompt_for_parents).await?;
         let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
             .iter()
             .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
         let cue_bin_romfile = assemble_cue_bin(
-            &mut transaction,
+            connection,
             &romfiles_by_id,
             cue_roms.first().unwrap(),
             &bin_roms,
@@ -1691,13 +1613,13 @@ async fn to_chd(
                 &cue_bin_romfile.cue_romfile.path.parent().unwrap(),
                 cd_compression_algorithms,
                 cd_hunk_size,
-                parent_as_common(&mut transaction, &parent_chd_romfile).await?,
+                parent_as_common(connection, &parent_chd_romfile).await?,
             )
             .await?;
 
         if check
             && chd_romfile
-                .check(&mut transaction, progress_bar, header, &bin_roms)
+                .check(connection, progress_bar, header, &bin_roms)
                 .await
                 .is_err()
         {
@@ -1714,7 +1636,7 @@ async fn to_chd(
             ]
             .concat();
             print_diff(
-                &mut transaction,
+                connection,
                 progress_bar,
                 &roms,
                 &romfiles.iter().collect::<Vec<&CommonRomfile>>(),
@@ -1723,6 +1645,7 @@ async fn to_chd(
             .await?;
         }
 
+        let mut transaction = begin_immediate_transaction(connection).await;
         let chd_romfile_id = chd_romfile
             .romfile
             .create(
@@ -1755,13 +1678,12 @@ async fn to_chd(
 
     // convert ISOs
     for roms in isos.values() {
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let parent_chd_romfile =
-            find_parent_chd(&mut transaction, game, parents, prompt_for_parents).await?;
-        let decoded = common_as_source(&mut transaction, romfile).await?;
+            find_parent_chd(connection, game, parents, prompt_for_parents).await?;
+        let decoded = common_as_source(connection, romfile).await?;
         let chd_romfile = decoded
             .inner
             .as_iso()?
@@ -1770,45 +1692,32 @@ async fn to_chd(
                 &decoded.source.path.parent().unwrap(),
                 dvd_compression_algorithms,
                 dvd_hunk_size,
-                parent_as_common(&mut transaction, &parent_chd_romfile).await?,
+                parent_as_common(connection, &parent_chd_romfile).await?,
             )
             .await?;
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        finish_conversion(
+            connection,
             progress_bar,
-            &[rom],
-            &decoded.source,
             &chd_romfile,
             romfile.id,
-            check,
-            header,
-            diff,
+            parent_chd_romfile.as_ref().map(|romfile| romfile.id),
+            &decoded.source,
+            check.then_some((header, &[rom])),
+            diff.then_some(&[rom]),
             false,
         )
-        .await?
-        {
-            update_romfile_parent(
-                &mut transaction,
-                romfile.id,
-                parent_chd_romfile.as_ref().map(|romfile| romfile.id),
-            )
-            .await;
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // convert CSOs/ZSOs
     for roms in csos.values().chain(zsos.values()) {
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let parent_chd_romfile =
-            find_parent_chd(&mut transaction, game, parents, prompt_for_parents).await?;
-        let decoded = xso_to_iso(&mut transaction, progress_bar, romfile, &tmp_directory).await?;
+            find_parent_chd(connection, game, parents, prompt_for_parents).await?;
+        let decoded = xso_to_iso(connection, progress_bar, romfile, &tmp_directory).await?;
         let chd_romfile = decoded
             .inner
             .to_chd(
@@ -1816,67 +1725,54 @@ async fn to_chd(
                 &decoded.source.path.parent().unwrap(),
                 dvd_compression_algorithms,
                 dvd_hunk_size,
-                parent_as_common(&mut transaction, &parent_chd_romfile).await?,
+                parent_as_common(connection, &parent_chd_romfile).await?,
             )
             .await?;
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        finish_conversion(
+            connection,
             progress_bar,
-            &[rom],
-            &decoded.source,
             &chd_romfile,
             romfile.id,
-            check,
-            header,
-            diff,
+            parent_chd_romfile.as_ref().map(|romfile| romfile.id),
+            &decoded.source,
+            check.then_some((header, &[rom])),
+            diff.then_some(&[rom]),
             false,
         )
-        .await?
-        {
-            update_romfile_parent(
-                &mut transaction,
-                romfile.id,
-                parent_chd_romfile.as_ref().map(|romfile| romfile.id),
-            )
-            .await;
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // convert RDSKs/RIFFs
     for roms in others.values() {
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
         let parent_chd_romfile =
-            find_parent_chd(&mut transaction, game, parents, prompt_for_parents).await?;
-        let mimetype = get_mimetype(&romfile.as_common(&mut transaction).await?.path).await?;
+            find_parent_chd(connection, game, parents, prompt_for_parents).await?;
+        let mimetype = get_mimetype(&romfile.as_common(connection).await?.path).await?;
         if let Some(mimetype) = mimetype {
             let chd_romfile = match mimetype.extension() {
                 RDSK_EXTENSION => {
-                    let rdsk_romfile = romfile.as_common(&mut transaction).await?.as_rdsk().await?;
+                    let rdsk_romfile = romfile.as_common(connection).await?.as_rdsk().await?;
                     rdsk_romfile
                         .to_chd(
                             progress_bar,
                             &rdsk_romfile.romfile.path.parent().unwrap(),
                             hd_compression_algorithms,
                             hd_hunk_size,
-                            parent_as_common(&mut transaction, &parent_chd_romfile).await?,
+                            parent_as_common(connection, &parent_chd_romfile).await?,
                         )
                         .await?
                 }
                 RIFF_EXTENSION => {
-                    let riff_romfile = romfile.as_common(&mut transaction).await?.as_riff().await?;
+                    let riff_romfile = romfile.as_common(connection).await?.as_riff().await?;
                     riff_romfile
                         .to_chd(
                             progress_bar,
                             &riff_romfile.romfile.path.parent().unwrap(),
                             ld_compression_algorithms,
                             ld_hunk_size,
-                            parent_as_common(&mut transaction, &parent_chd_romfile).await?,
+                            parent_as_common(connection, &parent_chd_romfile).await?,
                         )
                         .await?
                 }
@@ -1885,48 +1781,32 @@ async fn to_chd(
                     continue;
                 }
             };
-            let source = romfile.as_common(&mut transaction).await?;
-            let check_roms = [rom];
-            let old_romfiles = [&source];
-            let Some(leftovers) = finish_conversion(
-                &mut transaction,
+            let source = romfile.as_common(connection).await?;
+            finish_conversion(
+                connection,
                 progress_bar,
                 &chd_romfile,
                 romfile.id,
-                check.then_some((header, check_roms.as_slice())),
-                diff.then_some((check_roms.as_slice(), old_romfiles.as_slice())),
-                &[&source],
+                parent_chd_romfile.as_ref().map(|romfile| romfile.id),
+                &source,
+                check.then_some((header, &[rom])),
+                diff.then_some(&[rom]),
                 false,
             )
-            .await?
-            else {
-                continue;
-            };
-            update_romfile_parent(
-                &mut transaction,
-                romfile.id,
-                parent_chd_romfile.as_ref().map(|romfile| romfile.id),
-            )
-            .await;
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        } else {
-            commit_transaction(transaction).await;
+            .await?;
         }
     }
     // convert CHDs
     if recompress {
         for roms in chds.values() {
             let tmp_directory = create_tmp_directory(connection).await?;
-            let mut transaction = begin_transaction(connection).await;
             let bin_roms: Vec<&Rom> = roms
                 .iter()
                 .filter(|rom| !rom.name.ends_with(CUE_EXTENSION))
                 .collect();
             let game = games_by_id.get(&bin_roms.first().unwrap().game_id).unwrap();
             let parent_chd_romfile =
-                find_parent_chd(&mut transaction, game, parents, prompt_for_parents).await?;
+                find_parent_chd(connection, game, parents, prompt_for_parents).await?;
             let mut romfiles: Vec<&Romfile> = bin_roms
                 .iter()
                 .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
@@ -1938,7 +1818,7 @@ async fn to_chd(
             }
 
             let romfile = romfiles.first().unwrap();
-            if !find_romfiles_by_parent_id(&mut transaction, romfile.id)
+            if !find_romfiles_by_parent_id(connection, romfile.id)
                 .await
                 .is_empty()
                 || lineage.has_children(romfile.id)
@@ -1947,7 +1827,7 @@ async fn to_chd(
                 continue;
             }
 
-            let chd_romfile = romfile_as_chd(&mut transaction, romfile).await?;
+            let chd_romfile = romfile_as_chd(connection, romfile).await?;
 
             let new_chd_romfile = match chd_romfile.chd_type {
                 ChdType::Cd => {
@@ -1959,7 +1839,7 @@ async fn to_chd(
                             &tmp_directory.path(),
                             cd_compression_algorithms,
                             cd_hunk_size,
-                            parent_as_common(&mut transaction, &parent_chd_romfile).await?,
+                            parent_as_common(connection, &parent_chd_romfile).await?,
                         )
                         .await?
                 }
@@ -1972,7 +1852,7 @@ async fn to_chd(
                             &tmp_directory.path(),
                             dvd_compression_algorithms,
                             dvd_hunk_size,
-                            parent_as_common(&mut transaction, &parent_chd_romfile).await?,
+                            parent_as_common(connection, &parent_chd_romfile).await?,
                         )
                         .await?
                 }
@@ -1985,7 +1865,7 @@ async fn to_chd(
                             &tmp_directory.path(),
                             hd_compression_algorithms,
                             hd_hunk_size,
-                            parent_as_common(&mut transaction, &parent_chd_romfile).await?,
+                            parent_as_common(connection, &parent_chd_romfile).await?,
                         )
                         .await?
                 }
@@ -1998,39 +1878,26 @@ async fn to_chd(
                             &tmp_directory.path(),
                             ld_compression_algorithms,
                             ld_hunk_size,
-                            parent_as_common(&mut transaction, &parent_chd_romfile).await?,
+                            parent_as_common(connection, &parent_chd_romfile).await?,
                         )
                         .await?
                 }
             };
 
-            let check_roms = [roms.first().unwrap()];
             let diff_roms = roms.iter().collect::<Vec<&Rom>>();
-            let old_romfiles = [&chd_romfile.romfile];
-            let Some(leftovers) = finish_conversion(
-                &mut transaction,
+
+            finish_conversion(
+                connection,
                 progress_bar,
                 &new_chd_romfile,
                 romfile.id,
-                check.then_some((header, check_roms.as_slice())),
-                diff.then_some((diff_roms.as_slice(), old_romfiles.as_slice())),
-                &[&chd_romfile.romfile],
+                parent_chd_romfile.as_ref().map(|romfile| romfile.id),
+                &chd_romfile.romfile,
+                check.then_some((header, &[&roms[0]])),
+                diff.then_some(diff_roms.as_slice()),
                 true,
             )
-            .await?
-            else {
-                continue;
-            };
-            update_romfile_parent(
-                &mut transaction,
-                romfile.id,
-                parent_chd_romfile.as_ref().map(|romfile| romfile.id),
-            )
-            .await;
-
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
+            .await?;
         }
     }
 
@@ -2040,26 +1907,26 @@ async fn to_chd(
 /// Finds or prompts for the parent CHD romfile of a game, honoring the
 /// parents/prompt flags.
 async fn find_parent_chd(
-    transaction: &mut SqliteConnection,
+    connection: &mut SqliteConnection,
     game: &Game,
     parents: bool,
     prompt_for_parents: bool,
 ) -> Result<Option<Romfile>> {
     if prompt_for_parents {
-        prompt_for_parent_romfile(transaction, game, CHD_EXTENSION).await
+        prompt_for_parent_romfile(connection, game, CHD_EXTENSION).await
     } else if parents {
-        Ok(find_parent_chd_romfile_by_game(transaction, game).await)
+        Ok(find_parent_chd_romfile_by_game(connection, game).await)
     } else {
         Ok(None)
     }
 }
 
 async fn parent_as_common(
-    transaction: &mut SqliteConnection,
+    connection: &mut SqliteConnection,
     parent_chd_romfile: &Option<Romfile>,
 ) -> Result<Option<CommonRomfile>> {
     Ok(match parent_chd_romfile {
-        Some(romfile) => Some(romfile.as_common(transaction).await?),
+        Some(romfile) => Some(romfile.as_common(connection).await?),
         None => None,
     })
 }
@@ -2107,71 +1974,63 @@ impl Leftovers {
 }
 
 /// The tail every conversion shares: verifies the new file when `check` is
-/// set, prints the diff against the old files when `diff` is set, and points
-/// `romfile_id`'s row at the new file. `sources` come back as leftovers, for
-/// the caller to delete once it has committed. On check failure the new file
-/// is deleted and none is returned, leaving the transaction to the caller's
-/// rollback. When `rename_to_source` is set the new file replaces the first
-/// source in place, so nothing is left over.
+/// set, deleting it and leaving the row alone when it fails, prints the diff
+/// against `source` when `diff` is set, then points `romfile_id`'s row, its
+/// parent CHD now `parent_id`, at the new file and deletes `source`. When
+/// `rename_to_source` is set the new file replaces `source` in place instead.
+/// The writes alone are in a transaction, as in [`persist_game`].
 #[allow(clippy::too_many_arguments)]
 async fn finish_conversion<T: Check + GetRomfile>(
-    transaction: &mut SqliteConnection,
+    connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     target: &T,
     romfile_id: i64,
+    parent_id: Option<i64>,
+    source: &CommonRomfile,
     check: Option<(&Option<Header>, &[&Rom])>,
-    diff: Option<(&[&Rom], &[&CommonRomfile])>,
-    sources: &[&CommonRomfile],
+    diff: Option<&[&Rom]>,
     rename_to_source: bool,
-) -> Result<Option<Leftovers>> {
+) -> Result<()> {
     if let Some((header, roms)) = check
-        && target
-            .check(transaction, progress_bar, header, roms)
-            .await
-            .is_err()
+        && !passes_check(connection, progress_bar, header, roms, target).await?
     {
-        print_error(progress_bar, "Integrity check failed, reverting conversion");
-        target.romfile().delete(progress_bar, false).await?;
-        return Ok(None);
+        return Ok(());
     }
-    if let Some((roms, old_romfiles)) = diff {
+    if let Some(roms) = diff {
         print_diff(
-            transaction,
+            connection,
             progress_bar,
             roms,
-            old_romfiles,
+            &[source],
             &[target.romfile()],
         )
         .await?;
     }
-    if rename_to_source {
-        let source = sources
-            .first()
-            .context("Renaming to the source needs a source")?;
-        // the rename replaces the source in one step, the row keeps its path
-        target
-            .romfile()
-            .rename(progress_bar, &source.path, false)
-            .await?
-            .update(transaction, progress_bar, romfile_id)
-            .await?;
-        return Ok(Some(Leftovers::default()));
-    }
-    target
-        .romfile()
-        .update(transaction, progress_bar, romfile_id)
+    let (romfile, leftovers) = if rename_to_source {
+        // replaces the source in one step, perhaps by a long copy
+        let romfile = target.romfile();
+        (
+            romfile.rename(progress_bar, &source.path, false).await?,
+            Leftovers::default(),
+        )
+    } else {
+        (target.romfile().clone(), Leftovers::of(&[source]))
+    };
+    let mut transaction = begin_immediate_transaction(connection).await;
+    romfile
+        .update(&mut transaction, progress_bar, romfile_id)
         .await?;
-    Ok(Some(Leftovers::of(sources)))
+    update_romfile_parent(&mut transaction, romfile_id, parent_id).await;
+    leftovers
+        .commit_then_delete(transaction, progress_bar)
+        .await
 }
 
-/// Checks and persists a single-source conversion through `finish_conversion`:
-/// on check failure the converted file is deleted and none is returned,
-/// leaving the transaction to roll back. Otherwise prints the diff, updates
-/// the database row, and returns the source as leftovers. When
-/// rename_to_source is set the converted file replaces the source instead.
+/// Checks and persists a single-source conversion to a file without a parent
+/// through `finish_conversion`, `roms` being all the source holds.
 #[allow(clippy::too_many_arguments)]
 async fn check_and_persist<T: Check + GetRomfile>(
-    transaction: &mut SqliteConnection,
+    connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     roms: &[&Rom],
     source_romfile: &CommonRomfile,
@@ -2181,16 +2040,16 @@ async fn check_and_persist<T: Check + GetRomfile>(
     header: &Option<Header>,
     diff: bool,
     rename_to_source: bool,
-) -> Result<Option<Leftovers>> {
-    let old_romfiles = [source_romfile];
+) -> Result<()> {
     finish_conversion(
-        transaction,
+        connection,
         progress_bar,
         target,
         romfile_id,
+        None,
+        source_romfile,
         check.then_some((header, roms)),
-        diff.then_some((roms, old_romfiles.as_slice())),
-        &[source_romfile],
+        diff.then_some(roms),
         rename_to_source,
     )
     .await
@@ -2242,11 +2101,10 @@ async fn to_xso(
             continue;
         }
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let decoded =
-            archive_to_common(&mut transaction, progress_bar, rom, romfile, &tmp_directory).await?;
+            archive_to_common(connection, progress_bar, rom, romfile, &tmp_directory).await?;
         let xso_romfile = decoded
             .inner
             .as_iso()?
@@ -2256,8 +2114,8 @@ async fn to_xso(
                 xso_type,
             )
             .await?;
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        check_and_persist(
+            connection,
             progress_bar,
             &[rom],
             &decoded.source,
@@ -2268,20 +2126,14 @@ async fn to_xso(
             diff,
             false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // convert ISOs
     for roms in isos.values() {
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let decoded = common_as_source(&mut transaction, romfile).await?;
+        let decoded = common_as_source(connection, romfile).await?;
         let xso_romfile = decoded
             .inner
             .as_iso()?
@@ -2291,8 +2143,8 @@ async fn to_xso(
                 xso_type,
             )
             .await?;
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        check_and_persist(
+            connection,
             progress_bar,
             &[rom],
             &decoded.source,
@@ -2303,12 +2155,7 @@ async fn to_xso(
             diff,
             false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // convert CHDs
@@ -2317,10 +2164,9 @@ async fn to_xso(
             continue;
         }
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        if !find_romfiles_by_parent_id(&mut transaction, romfile.id)
+        if !find_romfiles_by_parent_id(connection, romfile.id)
             .await
             .is_empty()
             || lineage.has_children(romfile.id)
@@ -2328,8 +2174,7 @@ async fn to_xso(
             print_skip(progress_bar, "CHD has children, skipping");
             continue;
         }
-        let Some(decoded) =
-            chd_to_iso(&mut transaction, progress_bar, romfile, &tmp_directory).await?
+        let Some(decoded) = chd_to_iso(connection, progress_bar, romfile, &tmp_directory).await?
         else {
             continue;
         };
@@ -2341,8 +2186,8 @@ async fn to_xso(
                 xso_type,
             )
             .await?;
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        check_and_persist(
+            connection,
             progress_bar,
             &[rom],
             &decoded.source,
@@ -2353,24 +2198,15 @@ async fn to_xso(
             diff,
             false,
         )
-        .await?
-        {
-            if romfile.parent_id.is_some() {
-                update_romfile_parent(&mut transaction, romfile.id, None).await;
-            }
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // convert XSOs of the opposite type
     for roms in opposite_xsos.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let decoded = xso_to_iso(&mut transaction, progress_bar, romfile, &tmp_directory).await?;
+        let decoded = xso_to_iso(connection, progress_bar, romfile, &tmp_directory).await?;
         let xso_romfile = decoded
             .inner
             .to_xso(
@@ -2379,8 +2215,8 @@ async fn to_xso(
                 xso_type,
             )
             .await?;
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        check_and_persist(
+            connection,
             progress_bar,
             &[rom],
             &decoded.source,
@@ -2391,29 +2227,22 @@ async fn to_xso(
             diff,
             false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // recompress XSOs of the same type
     if recompress {
         for roms in same_xsos.values() {
             let tmp_directory = create_tmp_directory(connection).await?;
-            let mut transaction = begin_transaction(connection).await;
             let rom = roms.first().unwrap();
             let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-            let decoded =
-                xso_to_iso(&mut transaction, progress_bar, romfile, &tmp_directory).await?;
+            let decoded = xso_to_iso(connection, progress_bar, romfile, &tmp_directory).await?;
             let new_xso_romfile = decoded
                 .inner
                 .to_xso(progress_bar, &tmp_directory.path(), xso_type)
                 .await?;
-            if let Some(leftovers) = check_and_persist(
-                &mut transaction,
+            check_and_persist(
+                connection,
                 progress_bar,
                 &[rom],
                 &decoded.source,
@@ -2424,12 +2253,7 @@ async fn to_xso(
                 diff,
                 true,
             )
-            .await?
-            {
-                leftovers
-                    .commit_then_delete(transaction, progress_bar)
-                    .await?;
-            }
+            .await?;
         }
     }
 
@@ -2469,18 +2293,17 @@ async fn to_nsz(
             continue;
         }
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let decoded =
-            archive_to_common(&mut transaction, progress_bar, rom, romfile, &tmp_directory).await?;
+            archive_to_common(connection, progress_bar, rom, romfile, &tmp_directory).await?;
         let nsz_romfile = decoded
             .inner
             .as_nsp()?
             .to_nsz(progress_bar, &decoded.source.path.parent().unwrap())
             .await?;
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        check_and_persist(
+            connection,
             progress_bar,
             &[rom],
             &decoded.source,
@@ -2491,27 +2314,21 @@ async fn to_nsz(
             diff,
             false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // convert NSPs
     for roms in nsps.values() {
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let decoded = common_as_source(&mut transaction, romfile).await?;
+        let decoded = common_as_source(connection, romfile).await?;
         let nsz_romfile = decoded
             .inner
             .as_nsp()?
             .to_nsz(progress_bar, &decoded.source.path.parent().unwrap())
             .await?;
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        check_and_persist(
+            connection,
             progress_bar,
             &[rom],
             &decoded.source,
@@ -2522,29 +2339,22 @@ async fn to_nsz(
             diff,
             false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // recompress NSZs
     if recompress {
         for roms in nszs.values() {
             let tmp_directory = create_tmp_directory(connection).await?;
-            let mut transaction = begin_transaction(connection).await;
             let rom = roms.first().unwrap();
             let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-            let decoded =
-                nsz_to_nsp(&mut transaction, progress_bar, romfile, &tmp_directory).await?;
+            let decoded = nsz_to_nsp(connection, progress_bar, romfile, &tmp_directory).await?;
             let new_nsz_romfile = decoded
                 .inner
                 .to_nsz(progress_bar, &tmp_directory.path())
                 .await?;
-            if let Some(leftovers) = check_and_persist(
-                &mut transaction,
+            check_and_persist(
+                connection,
                 progress_bar,
                 &[rom],
                 &decoded.source,
@@ -2555,12 +2365,7 @@ async fn to_nsz(
                 diff,
                 true,
             )
-            .await?
-            {
-                leftovers
-                    .commit_then_delete(transaction, progress_bar)
-                    .await?;
-            }
+            .await?;
         }
     }
 
@@ -2616,19 +2421,18 @@ async fn to_wux(
             continue;
         }
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let decoded =
-            archive_to_common(&mut transaction, progress_bar, rom, romfile, &tmp_directory).await?;
+            archive_to_common(connection, progress_bar, rom, romfile, &tmp_directory).await?;
         let Ok(wud_romfile) = decoded.inner.as_wud() else {
             continue;
         };
         let wux_romfile = wud_romfile
             .to_wux(progress_bar, &decoded.source.path.parent().unwrap())
             .await?;
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        check_and_persist(
+            connection,
             progress_bar,
             &[rom],
             &decoded.source,
@@ -2639,20 +2443,14 @@ async fn to_wux(
             diff,
             false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // convert WUDs and WUAs
     for roms in wuds.values().chain(wuas.values()) {
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let source = romfile.as_common(&mut transaction).await?;
+        let source = romfile.as_common(connection).await?;
         let directory = source.path.parent().unwrap().to_path_buf();
         let wux_romfile = match has_extension(&source.path, WUA_EXTENSION) {
             true => {
@@ -2667,8 +2465,8 @@ async fn to_wux(
                 Err(_) => continue,
             },
         };
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        check_and_persist(
+            connection,
             progress_bar,
             &[rom],
             &source,
@@ -2679,12 +2477,7 @@ async fn to_wux(
             diff,
             false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     Ok(())
@@ -3077,28 +2870,19 @@ async fn to_ore(
             .await?;
         drop(transaction);
         let roms: Vec<&Rom> = roms.iter().collect();
-        if check && !passes_check(connection, progress_bar, header, &roms, &ore_romfile).await? {
-            continue;
-        }
-        let mut transaction = begin_immediate_transaction(connection).await;
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        check_and_persist(
+            connection,
             progress_bar,
             &roms,
             &decoded.source,
             &ore_romfile,
             romfile.id,
-            false,
+            check,
             header,
             diff,
             false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // convert CUE/BINs, the cue sheet into the ORE with its tracks
@@ -3475,14 +3259,13 @@ async fn to_ore(
             continue;
         }
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
             .iter()
             .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
         let romfile = romfiles_by_id
             .get(&bin_roms.first().unwrap().romfile_id.unwrap())
             .unwrap();
-        if !find_romfiles_by_parent_id(&mut transaction, romfile.id)
+        if !find_romfiles_by_parent_id(connection, romfile.id)
             .await
             .is_empty()
             || lineage.has_children(romfile.id)
@@ -3490,7 +3273,7 @@ async fn to_ore(
             print_skip(progress_bar, "CHD has children, skipping");
             continue;
         }
-        let chd_romfile = romfile_as_chd(&mut transaction, romfile).await?;
+        let chd_romfile = romfile_as_chd(connection, romfile).await?;
         let ore_romfile = match chd_romfile.chd_type {
             ChdType::Dvd => {
                 let ore_romfile = chd_romfile
@@ -3517,7 +3300,7 @@ async fn to_ore(
                 let cue_romfile = romfiles_by_id
                     .get(&cue_rom.romfile_id.unwrap())
                     .unwrap()
-                    .as_common(&mut transaction)
+                    .as_common(connection)
                     .await?;
                 let extracted = chd_romfile
                     .to_cue_bin(progress_bar, &tmp_directory.path(), None, &bin_roms, true)
@@ -3553,22 +3336,26 @@ async fn to_ore(
             }
         };
         let roms: Vec<&Rom> = roms.iter().collect();
-        let old_romfiles = [&chd_romfile.romfile];
-        let Some(mut leftovers) = finish_conversion(
-            &mut transaction,
-            progress_bar,
-            &ore_romfile,
-            romfile.id,
-            check.then_some((header, roms.as_slice())),
-            diff.then_some((roms.as_slice(), old_romfiles.as_slice())),
-            &[&chd_romfile.romfile],
-            false,
-        )
-        .await?
-        else {
+        if check && !passes_check(connection, progress_bar, header, &roms, &ore_romfile).await? {
             continue;
-        };
+        }
+        if diff {
+            print_diff(
+                connection,
+                progress_bar,
+                &roms,
+                &[&chd_romfile.romfile],
+                &[&ore_romfile.romfile],
+            )
+            .await?;
+        }
+        let mut transaction = begin_immediate_transaction(connection).await;
+        ore_romfile
+            .romfile
+            .update(&mut transaction, progress_bar, romfile.id)
+            .await?;
         update_romfile_parent(&mut transaction, romfile.id, None).await;
+        let mut leftovers = Leftovers::of(&[&chd_romfile.romfile]);
         // the cue sheet is in the ORE now
         for cue_rom in cue_roms {
             let cue_romfile = romfiles_by_id.get(&cue_rom.romfile_id.unwrap()).unwrap();
@@ -3668,22 +3455,15 @@ async fn to_ore(
                     .await?
             };
             let roms: Vec<&Rom> = roms.iter().collect();
-            if check
-                && !passes_check(connection, progress_bar, header, &roms, &new_ore_romfile).await?
-            {
-                continue;
-            }
-            // replaces the old ORE under its path, perhaps by a long copy: its
-            // row, whose size alone changes, is updated without a transaction,
-            // which would keep other connections from writing until then
             finish_conversion(
                 connection,
                 progress_bar,
                 &new_ore_romfile,
                 romfile.id,
                 None,
-                diff.then_some((roms.as_slice(), &[&source.romfile])),
-                &[&source.romfile],
+                &source.romfile,
+                check.then_some((header, roms.as_slice())),
+                diff.then_some(roms.as_slice()),
                 true,
             )
             .await?;
@@ -3771,18 +3551,18 @@ async fn persist_pending(
     Ok(())
 }
 
-/// Whether `ore` holds its `roms`; one that does not is deleted. To be asked
-/// before the transaction that persists it begins: decoding an ORE takes long
+/// Whether `target` holds its `roms`; one that does not is deleted. To be asked
+/// before the transaction that persists it begins: decoding a file takes long
 /// enough for another connection's commit to stale the snapshot the writes
 /// would follow, or for its writes to time out waiting for the lock.
-async fn passes_check(
+async fn passes_check<T: Check + GetRomfile>(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     header: &Option<Header>,
     roms: &[&Rom],
-    ore: &OreRomfile,
+    target: &T,
 ) -> Result<bool> {
-    if ore
+    if target
         .check(connection, progress_bar, header, roms)
         .await
         .is_ok()
@@ -3790,7 +3570,7 @@ async fn passes_check(
         return Ok(true);
     }
     print_error(progress_bar, "Integrity check failed, reverting conversion");
-    ore.romfile.delete(progress_bar, false).await?;
+    target.romfile().delete(progress_bar, false).await?;
     Ok(false)
 }
 
@@ -3804,17 +3584,7 @@ async fn persist_game(
     header: &Option<Header>,
     diff: bool,
 ) -> Result<()> {
-    if check {
-        let (ore, roms) = match &game {
-            Pending::Game { rom, ore, .. } => (ore, std::slice::from_ref(rom)),
-            Pending::Set { roms, ore, .. } => (ore, roms.as_slice()),
-        };
-        if !passes_check(connection, progress_bar, header, roms, ore).await? {
-            return Ok(());
-        }
-    }
-    let mut transaction = begin_immediate_transaction(connection).await;
-    let persisted = match game {
+    match game {
         Pending::Game {
             rom,
             source,
@@ -3822,29 +3592,32 @@ async fn persist_game(
             romfile_id,
         } => {
             check_and_persist(
-                &mut transaction,
+                connection,
                 progress_bar,
                 &[rom],
                 &source,
                 &ore,
                 romfile_id,
-                false,
+                check,
                 header,
                 diff,
                 false,
             )
-            .await?
+            .await
         }
-        set @ Pending::Set { .. } => {
-            Some(persist_set(&mut transaction, progress_bar, set, diff).await?)
+        Pending::Set {
+            ref roms, ref ore, ..
+        } => {
+            if check && !passes_check(connection, progress_bar, header, roms, ore).await? {
+                return Ok(());
+            }
+            let mut transaction = begin_immediate_transaction(connection).await;
+            persist_set(&mut transaction, progress_bar, game, diff)
+                .await?
+                .commit_then_delete(transaction, progress_bar)
+                .await
         }
-    };
-    if let Some(leftovers) = persisted {
-        leftovers
-            .commit_then_delete(transaction, progress_bar)
-            .await?;
     }
-    Ok(())
 }
 
 /// Persist a game of several ROMs, `set`, its ORE already checked, as a title
@@ -4104,11 +3877,10 @@ async fn to_rvz(
             continue;
         }
         let tmp_directory = create_tmp_directory(connection).await?;
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let decoded =
-            archive_to_common(&mut transaction, progress_bar, rom, romfile, &tmp_directory).await?;
+            archive_to_common(connection, progress_bar, rom, romfile, &tmp_directory).await?;
         let rvz_romfile = decoded
             .inner
             .as_iso()?
@@ -4120,8 +3892,8 @@ async fn to_rvz(
                 block_size,
             )
             .await?;
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        check_and_persist(
+            connection,
             progress_bar,
             &[rom],
             &decoded.source,
@@ -4132,20 +3904,14 @@ async fn to_rvz(
             diff,
             false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // convert ISOs
     for roms in isos.values() {
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let decoded = common_as_source(&mut transaction, romfile).await?;
+        let decoded = common_as_source(connection, romfile).await?;
         let rvz_romfile = decoded
             .inner
             .as_iso()?
@@ -4157,8 +3923,8 @@ async fn to_rvz(
                 block_size,
             )
             .await?;
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        check_and_persist(
+            connection,
             progress_bar,
             &[rom],
             &decoded.source,
@@ -4169,24 +3935,17 @@ async fn to_rvz(
             diff,
             false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // recompress RVZs
     if recompress {
         for roms in rvzs.values() {
             let tmp_directory = create_tmp_directory(connection).await?;
-            let mut transaction = begin_transaction(connection).await;
 
             for rom in roms {
                 let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-                let decoded =
-                    rvz_to_iso(&mut transaction, progress_bar, romfile, &tmp_directory).await?;
+                let decoded = rvz_to_iso(connection, progress_bar, romfile, &tmp_directory).await?;
                 let new_rvz_romfile = decoded
                     .inner
                     .to_rvz(
@@ -4198,7 +3957,7 @@ async fn to_rvz(
                     )
                     .await?;
                 check_and_persist(
-                    &mut transaction,
+                    connection,
                     progress_bar,
                     &[rom],
                     &decoded.source,
@@ -4211,8 +3970,6 @@ async fn to_rvz(
                 )
                 .await?;
             }
-
-            commit_transaction(transaction).await;
         }
     }
 
@@ -4267,7 +4024,6 @@ async fn to_original(
 
     // convert archives
     for roms in archives.values() {
-        let mut transaction = begin_transaction(connection).await;
         let mut romfiles: Vec<&Romfile> = roms
             .iter()
             .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
@@ -4281,7 +4037,7 @@ async fn to_original(
         }
         let romfile = romfiles.first().unwrap();
         let archive_romfiles = romfile
-            .as_common(&mut transaction)
+            .as_common(connection)
             .await?
             .as_archive(progress_bar, None)
             .await?;
@@ -4332,7 +4088,7 @@ async fn to_original(
                 .collect::<Vec<(&CommonRomfile, &&Rom)>>()
             {
                 if common_romfile
-                    .check(&mut transaction, progress_bar, header, &[rom])
+                    .check(connection, progress_bar, header, &[rom])
                     .await
                     .is_err()
                 {
@@ -4349,6 +4105,7 @@ async fn to_original(
             }
         }
 
+        let mut transaction = begin_immediate_transaction(connection).await;
         for (common_romfile, rom) in common_romfiles
             .iter()
             .zip(roms.iter())
@@ -4378,7 +4135,6 @@ async fn to_original(
         if roms.iter().any(|rom| rom.disk) {
             continue;
         }
-        let mut transaction = begin_transaction(connection).await;
         let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
             .iter()
             .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
@@ -4391,7 +4147,7 @@ async fn to_original(
             bail!("Multiple CHDs found");
         }
         let romfile = romfiles.first().unwrap();
-        if !find_romfiles_by_parent_id(&mut transaction, romfile.id)
+        if !find_romfiles_by_parent_id(connection, romfile.id)
             .await
             .is_empty()
             || lineage.has_children(romfile.id)
@@ -4399,13 +4155,13 @@ async fn to_original(
             print_skip(progress_bar, "CHD has children, skipping");
             continue;
         }
-        let chd_romfile = romfile_as_chd(&mut transaction, romfile).await?;
-        let leftovers = match chd_romfile.chd_type {
+        let chd_romfile = romfile_as_chd(connection, romfile).await?;
+        match chd_romfile.chd_type {
             ChdType::Cd => {
                 let cue_romfile = romfiles_by_id
                     .get(&cue_roms.first().unwrap().romfile_id.unwrap())
                     .unwrap()
-                    .as_common(&mut transaction)
+                    .as_common(connection)
                     .await?;
                 let cue_bin_romfile = chd_romfile
                     .to_cue_bin(
@@ -4426,7 +4182,7 @@ async fn to_original(
                         .collect::<Vec<(&CommonRomfile, &&Rom)>>()
                     {
                         if bin_romfile
-                            .check(&mut transaction, progress_bar, header, &[bin_rom])
+                            .check(connection, progress_bar, header, &[bin_rom])
                             .await
                             .is_err()
                         {
@@ -4455,6 +4211,7 @@ async fn to_original(
                         .delete(progress_bar, false)
                         .await?;
                 }
+                let mut transaction = begin_immediate_transaction(connection).await;
                 for (bin_romfile, bin_rom) in cue_bin_romfile
                     .bin_romfiles
                     .iter()
@@ -4473,6 +4230,8 @@ async fn to_original(
                 }
                 delete_romfile_by_id(&mut transaction, romfile.id).await;
                 Leftovers::of(&[&chd_romfile.romfile])
+                    .commit_then_delete(transaction, progress_bar)
+                    .await?;
             }
             ChdType::Dvd | ChdType::Hd | ChdType::Ld => {
                 let extracted = match chd_romfile.chd_type {
@@ -4497,43 +4256,32 @@ async fn to_original(
                     ChdType::Cd => unreachable!(),
                 };
                 let check_roms = roms.iter().collect::<Vec<&Rom>>();
-                let Some(leftovers) = finish_conversion(
-                    &mut transaction,
+                finish_conversion(
+                    connection,
                     progress_bar,
                     &extracted,
                     romfile.id,
+                    None,
+                    &chd_romfile.romfile,
                     check.then_some((header, check_roms.as_slice())),
                     None,
-                    &[&chd_romfile.romfile],
                     false,
                 )
-                .await?
-                else {
-                    continue;
-                };
-                if romfile.parent_id.is_some() {
-                    update_romfile_parent(&mut transaction, romfile.id, None).await;
-                }
-                leftovers
+                .await?;
             }
-        };
-
-        leftovers
-            .commit_then_delete(transaction, progress_bar)
-            .await?;
+        }
     }
 
     // convert CSOs/ZSOs
     for roms in csos.values().chain(zsos.values()) {
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let xso_romfile = romfile.as_common(&mut transaction).await?.as_xso().await?;
+        let xso_romfile = romfile.as_common(connection).await?.as_xso().await?;
         let iso_romfile = xso_romfile
             .to_iso(progress_bar, &xso_romfile.romfile.path.parent().unwrap())
             .await?;
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        check_and_persist(
+            connection,
             progress_bar,
             &[rom],
             &xso_romfile.romfile,
@@ -4544,25 +4292,19 @@ async fn to_original(
             false,
             false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // convert NSZs
     for roms in nszs.values() {
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let nsz_romfile = romfile.as_common(&mut transaction).await?.as_nsz()?;
+        let nsz_romfile = romfile.as_common(connection).await?.as_nsz()?;
         let nsp_romfile = nsz_romfile
             .to_nsp(progress_bar, &nsz_romfile.romfile.path.parent().unwrap())
             .await?;
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        check_and_persist(
+            connection,
             progress_bar,
             &[rom],
             &nsz_romfile.romfile,
@@ -4573,20 +4315,14 @@ async fn to_original(
             false,
             false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // convert OREs
     for roms in ores.values() {
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let ore_romfile = romfile.as_common(&mut transaction).await?.as_ore()?;
+        let ore_romfile = romfile.as_common(connection).await?.as_ore()?;
         let directory = ore_romfile.romfile.path.parent().unwrap();
         if ore_romfile.is_folder()? {
             // a Wii U title's NUS folder, or a set's ROMs, in a folder named
@@ -4598,7 +4334,7 @@ async fn to_original(
             if check {
                 for (file, rom) in files.iter().zip(&roms) {
                     if file
-                        .check(&mut transaction, progress_bar, header, &[rom])
+                        .check(connection, progress_bar, header, &[rom])
                         .await
                         .is_err()
                     {
@@ -4612,6 +4348,7 @@ async fn to_original(
                 remove_directory(progress_bar, &folder, false).await?;
                 continue;
             }
+            let mut transaction = begin_immediate_transaction(connection).await;
             for (file, rom) in files.iter().zip(&roms) {
                 let romfile_id = file
                     .create(
@@ -4641,10 +4378,10 @@ async fn to_original(
             };
             // a game card's dump holding its ROM, an image, behind a header
             // is checked by the image
-            let persisted = match original.clone().as_psv() {
+            match original.clone().as_psv() {
                 Ok(psv_romfile) => {
                     check_and_persist(
-                        &mut transaction,
+                        connection,
                         progress_bar,
                         &[rom],
                         &ore_romfile.romfile,
@@ -4655,11 +4392,11 @@ async fn to_original(
                         false,
                         false,
                     )
-                    .await?
+                    .await?;
                 }
                 Err(_) => {
                     check_and_persist(
-                        &mut transaction,
+                        connection,
                         progress_bar,
                         &[rom],
                         &ore_romfile.romfile,
@@ -4670,13 +4407,8 @@ async fn to_original(
                         false,
                         false,
                     )
-                    .await?
-                }
-            };
-            if let Some(leftovers) = persisted {
-                leftovers
-                    .commit_then_delete(transaction, progress_bar)
                     .await?;
+                }
             }
             continue;
         }
@@ -4701,7 +4433,7 @@ async fn to_original(
             let mut error = false;
             for (file, rom) in &files {
                 if file
-                    .check(&mut transaction, progress_bar, header, &[rom])
+                    .check(connection, progress_bar, header, &[rom])
                     .await
                     .is_err()
                 {
@@ -4717,6 +4449,7 @@ async fn to_original(
                 continue;
             }
         }
+        let mut transaction = begin_immediate_transaction(connection).await;
         for (file, rom) in &files {
             let romfile_id = file
                 .create(
@@ -4737,15 +4470,14 @@ async fn to_original(
 
     // convert RVZs
     for roms in rvzs.values() {
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let rvz_romfile = romfile.as_common(&mut transaction).await?.as_rvz()?;
+        let rvz_romfile = romfile.as_common(connection).await?.as_rvz()?;
         let iso_romfile = rvz_romfile
             .to_iso(progress_bar, &rvz_romfile.romfile.path.parent().unwrap())
             .await?;
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        check_and_persist(
+            connection,
             progress_bar,
             &[rom],
             &rvz_romfile.romfile,
@@ -4756,24 +4488,18 @@ async fn to_original(
             false,
             false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     // convert WUXs and WUAs, to the WUD named as the DAT names it
     for roms in wuxs.values() {
-        let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let source = romfile.as_common(&mut transaction).await?;
+        let source = romfile.as_common(connection).await?;
         let path = source.path.parent().unwrap().join(&rom.name);
         let wud_romfile = disc_to_wud(progress_bar, source.clone(), &path).await?;
-        if let Some(leftovers) = check_and_persist(
-            &mut transaction,
+        check_and_persist(
+            connection,
             progress_bar,
             &[rom],
             &source,
@@ -4784,12 +4510,7 @@ async fn to_original(
             false,
             false,
         )
-        .await?
-        {
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
-        }
+        .await?;
     }
 
     Ok(())

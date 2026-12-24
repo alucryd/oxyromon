@@ -127,7 +127,8 @@ async fn run_convert_case(case: &ConvertCase<'_>) {
 
     let mut argv = vec!["convert-roms", "--all"];
     argv.extend_from_slice(case.args);
-    env.run(&argv).await.unwrap();
+    // a conversion must not fail on what the server or a second command writes meanwhile
+    env.run_beside_another_writer(&argv).await.unwrap();
 
     let roms = env.roms_with_romfiles(&system).await;
     if case.rom_names.is_empty() {

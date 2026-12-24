@@ -33,16 +33,17 @@ use super::sort_roms;
 use super::util::get_system_directory;
 use anyhow::Result;
 use indicatif::{ProgressBar, ProgressDrawTarget, TermLike};
+use sqlx::Connection;
 #[cfg(feature = "server")]
 use sqlx::SqlitePool;
 use sqlx::pool::PoolConnection;
-use sqlx::sqlite::Sqlite;
+use sqlx::sqlite::{Sqlite, SqliteConnection};
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 
@@ -720,6 +721,34 @@ impl TestEnv {
             .to_str()
             .unwrap()
             .to_owned()
+    }
+
+    /// As [`TestEnv::run`], while another connection commits all through it, as
+    /// the server or a second command would.
+    pub async fn run_beside_another_writer(&mut self, args: &[&str]) -> Result<()> {
+        let database: String = sqlx::query_scalar("SELECT file FROM pragma_database_list")
+            .fetch_one(&mut *self.connection)
+            .await
+            .unwrap();
+        let mut other = SqliteConnection::connect(&database).await.unwrap();
+        sqlx::query("CREATE TABLE IF NOT EXISTS ticks (tick INTEGER)")
+            .execute(&mut other)
+            .await
+            .unwrap();
+        let writer = tokio::spawn(async move {
+            loop {
+                sqlx::query("INSERT INTO ticks VALUES (1)")
+                    .execute(&mut other)
+                    .await
+                    .unwrap();
+                tokio::time::sleep(Duration::from_micros(100)).await;
+            }
+        });
+        let result = self.run(args).await;
+        let writing = !writer.is_finished();
+        writer.abort();
+        assert!(writing, "the other connection stopped writing: {result:?}");
+        result
     }
 
     /// Runs a subcommand's `main` on these args, its first word naming

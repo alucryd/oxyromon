@@ -1,6 +1,5 @@
-use crate::test_support::{AMIGA_DAT, TestEnv};
-use sqlx::{Connection, SqliteConnection};
-use std::time::Duration;
+use super::has_extension;
+use crate::test_support::{AMIGA_DAT, TestEnv, snapshot};
 
 const DISKS: [&str; 2] = [
     "Test Game (Europe) (Disk 1).ipf",
@@ -10,28 +9,7 @@ const DISKS: [&str; 2] = [
 /// Runs `args` while another connection commits all through the conversion,
 /// its check included, then expects the game's ROMs in one ORE, `name`.
 async fn assert_stored(env: &mut TestEnv, args: &[&str], name: &str) {
-    let database: String = sqlx::query_scalar("SELECT file FROM pragma_database_list")
-        .fetch_one(&mut *env.connection)
-        .await
-        .unwrap();
-    let mut other = SqliteConnection::connect(&database).await.unwrap();
-    sqlx::query("CREATE TABLE ticks (tick INTEGER)")
-        .execute(&mut other)
-        .await
-        .unwrap();
-    let writer = tokio::spawn(async move {
-        loop {
-            sqlx::query("INSERT INTO ticks VALUES (1)")
-                .execute(&mut other)
-                .await
-                .unwrap();
-            tokio::time::sleep(Duration::from_micros(100)).await;
-        }
-    });
-
-    env.run(args).await.unwrap();
-    assert!(!writer.is_finished());
-    writer.abort();
+    env.run_beside_another_writer(args).await.unwrap();
 
     let system = env.system().await;
     let path = env.system_directory(&system).await.join(name);
@@ -123,4 +101,62 @@ async fn test_recompressed() {
         env.run(TO_ORE).await.unwrap();
         assert_stored(&mut env, RECOMPRESS, name).await;
     }
+}
+
+/// Converts the game from format to format, each time beside another writer:
+/// every ROM ends up in a file of that format, and the files before are gone.
+async fn assert_converted(env: &mut TestEnv, formats: &[&str]) {
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    let files = || {
+        let mut files = snapshot(&directory);
+        files.retain(|(path, ..)| path.is_file());
+        files.len()
+    };
+    let originals = files();
+    let extensions = ["7z", "chd", "ore", "zip"];
+    for format in formats {
+        env.run_beside_another_writer(&["convert-roms", "-f", format, "-a"])
+            .await
+            .unwrap();
+        let mut paths = Vec::new();
+        for romfile in env.romfiles().await {
+            paths.push(env.romfile_path(&romfile));
+        }
+        let converted = paths
+            .iter()
+            .filter(|path| extensions.iter().any(|e| has_extension(path, e)))
+            .collect::<Vec<_>>();
+        match *format {
+            "ORIGINAL" => assert!(converted.is_empty(), "{converted:?}"),
+            _ => assert!(
+                converted.len() == 1 && has_extension(converted[0], format),
+                "{format}: {converted:?}"
+            ),
+        }
+        assert_eq!(files(), paths.len(), "{format}");
+        for rom in env.roms_with_romfiles(&system).await {
+            assert!(rom.romfile_id.is_some(), "{format}: {}", rom.name);
+        }
+        assert!(paths.iter().all(|path| path.is_file()), "{format}");
+    }
+    assert_eq!(files(), originals);
+}
+
+#[tokio::test]
+async fn test_cd_formats() {
+    let formats = [
+        "CHD", "7Z", "CHD", "ORE", "7Z", "ORIGINAL", "CHD", "ORIGINAL", "ORE", "ORIGINAL",
+    ];
+    assert_converted(&mut cue_bin().await, &formats).await;
+}
+
+#[tokio::test]
+async fn test_title_formats() {
+    assert_converted(&mut title().await, &["7Z", "ORIGINAL", "ORE", "ORIGINAL"]).await;
+}
+
+#[tokio::test]
+async fn test_disks_formats() {
+    assert_converted(&mut disks().await, &["ORE", "7Z", "ZIP", "ORIGINAL"]).await;
 }
