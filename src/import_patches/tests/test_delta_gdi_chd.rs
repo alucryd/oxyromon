@@ -164,6 +164,32 @@ async fn no_delta_when_no_track_is_the_rom() {
 }
 
 #[tokio::test]
+async fn the_delta_uses_a_track_only_a_cue_bin_extraction_gives() {
+    let (mut env, _) = TestEnv::with_damaged_gdi_chd(false).await;
+    let track = rom(&mut env, "track05.bin").await;
+    let deltas = import_patch(&mut env, &track).await;
+    assert_eq!(deltas.len(), 1);
+    assert_source(&env, &deltas[0], &track);
+}
+
+#[tokio::test]
+async fn the_warning_tells_the_first_extraction_failed() {
+    // given a CHD damaged in the track to patch
+    let (mut env, _) = TestEnv::with_damaged_gdi_chd(false).await;
+    let track = rom(&mut env, "track04.raw").await;
+    let (progress_bar, term) = RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+
+    // when, then
+    assert!(import_patch(&mut env, &track).await.is_empty());
+    let output = term.contents();
+    assert!(
+        output.contains("could not build its delta: Failed to extract"),
+        "{output}"
+    );
+}
+
+#[tokio::test]
 async fn the_delta_leaves_out_a_disk_the_chd_is_too() {
     let mut env = gdi_chd_game().await;
     let track = rom(&mut env, "high.iso").await;

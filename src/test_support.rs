@@ -1111,6 +1111,65 @@ FILE \"track03.bin\" BINARY
         (env, folder)
     }
 
+    /// An environment with a GDI game of five tracks, its sheet loose and its CHD
+    /// made from its GDI, then damaged in the last 75 sectors of the last audio
+    /// track. Of the two extractions, only the one to CUE/BIN leaves them out. The
+    /// DAT lists that track without them when `is_cut`.
+    pub async fn with_damaged_gdi_chd(is_cut: bool) -> (Self, GdiGameInChd) {
+        const GDI: &[u8] = b"5
+1 0 4 2352 track01.bin 0
+2 450 0 2352 track02.raw 0
+3 45000 4 2352 track03.bin 0
+4 45016 0 2352 track04.raw 0
+5 45216 4 2352 track05.bin 0
+";
+        const SECTOR_SIZE: usize = 2352;
+        let mut env = Self::new().await;
+        let folder = env.tmp_directory.join("staging");
+        std::fs::create_dir(&folder).unwrap();
+        let tracks = [(1, 16), (2, 16), (3, 16), (4, 200), (5, 16)]
+            .map(|(number, sectors)| synthetic_bytes(sectors * SECTOR_SIZE, 43, number));
+        let mut files: [(&str, &[u8]); 6] = [
+            ("disc.gdi", GDI),
+            ("track01.bin", &tracks[0]),
+            ("track02.raw", &tracks[1]),
+            ("track03.bin", &tracks[2]),
+            ("track04.raw", &tracks[3]),
+            ("track05.bin", &tracks[4]),
+        ];
+        for (name, data) in files {
+            std::fs::write(folder.join(name), data).unwrap();
+        }
+        if is_cut {
+            files[4].1 = &tracks[3][..125 * SECTOR_SIZE];
+        }
+        let dat_path = env.tmp_directory.join("Sega - Dreamcast.dat");
+        std::fs::write(
+            &dat_path,
+            logiqx_dat("Sega - Dreamcast", &[("Game", &files)]),
+        )
+        .unwrap();
+        env.run(&["import-dats", dat_path.to_str().unwrap()])
+            .await
+            .unwrap();
+        let game = env.store_gdi_game_in_chd(&folder, "Game").await;
+
+        // a hunk, 8 sectors here, has a checksum: one changed byte makes all of it
+        // unreadable. Noise does not compress, so the CHD holds it as it is, but
+        // big-endian. The hunk of sector 160 has none of the first 125.
+        let mut noise = tracks[3][160 * SECTOR_SIZE..][..32].to_vec();
+        noise
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .for_each(|sample| sample.swap(0, 1));
+        let mut chd = std::fs::read(&game.chd_path).unwrap();
+        let position = chd.windows(32).position(|bytes| bytes == noise).unwrap();
+        chd[position] ^= 0xFF;
+        std::fs::write(&game.chd_path, chd).unwrap();
+        (env, game)
+    }
+
     /// As [`TestEnv::run`], while another connection commits all through it, as
     /// the server or a second command would.
     pub async fn run_beside_another_writer(&mut self, args: &[&str]) -> Result<()> {

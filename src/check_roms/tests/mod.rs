@@ -18,6 +18,7 @@ mod test_gdi_chd;
 mod test_gdi_chd_and_disk;
 mod test_gdi_chd_corrupt_sheet;
 mod test_gdi_chd_corrupt_sheet_unsorted_tracks;
+mod test_gdi_chd_damaged_hunk;
 mod test_gdi_chd_from_cue_bin;
 mod test_gdi_chd_sheet_with_fewer_tracks;
 mod test_gdi_chd_sheet_with_swapped_tracks;

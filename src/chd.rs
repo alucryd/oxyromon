@@ -401,18 +401,24 @@ impl ChdRomfile {
         for sheet_extension in GDI_SET_SHEETS {
             // dropped before the next extraction: a disc is large
             let tmp_directory = create_tmp_directory(connection).await?;
-            let track_romfiles = self
+            let checked = match self
                 .to_tracks(progress_bar, &tmp_directory.path(), sheet_extension)
-                .await?;
-            let checked = check_tracks(
-                connection,
-                progress_bar,
-                header,
-                ordered_roms.as_deref().unwrap_or(roms),
-                ordered_roms.is_some(),
-                track_romfiles,
-            )
-            .await;
+                .await
+            {
+                Ok(track_romfiles) => {
+                    check_tracks(
+                        connection,
+                        progress_bar,
+                        header,
+                        ordered_roms.as_deref().unwrap_or(roms),
+                        ordered_roms.is_some(),
+                        track_romfiles,
+                    )
+                    .await
+                }
+                // damage may lie in sectors the other extraction leaves out
+                Err(error) => Err(error),
+            };
             if checked.is_ok() {
                 return Ok(());
             }
