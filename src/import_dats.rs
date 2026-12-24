@@ -1305,11 +1305,7 @@ pub async fn reimport_orphan_romfiles(
                 import_orphan_rom(connection, progress_bar, &system, &header, &romfile.path)
                     .await?;
             if game_ids.is_empty() {
-                let is_cue = romfile
-                    .path
-                    .extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case(CUE_EXTENSION));
-                if is_cue
+                if has_extension(&romfile.path, CUE_EXTENSION)
                     && import_renamed_cue(
                         connection,
                         progress_bar,
