@@ -138,7 +138,7 @@ pub(crate) fn integer_range(key: &str) -> Option<&[usize; 2]> {
         _ => None,
     }
 }
-pub(crate) const LISTS: &[&str] = &[
+const LISTS: &[&str] = &[
     "DISCARD_CATEGORIES",
     "DISCARD_FLAGS",
     "DISCARD_RELEASES",
@@ -149,7 +149,7 @@ pub(crate) const LISTS: &[&str] = &[
     "REGIONS_ONE",
 ];
 /// The lists whose entries are region codes
-pub(crate) const REGION_LISTS: &[&str] = &["REGIONS_ALL", "REGIONS_ONE"];
+const REGION_LISTS: &[&str] = &["REGIONS_ALL", "REGIONS_ONE"];
 pub(crate) const PATHS: &[&str] = &["ROM_DIRECTORY", "TMP_DIRECTORY"];
 
 pub(crate) const NULLABLES: &[&str] = &[
@@ -539,16 +539,14 @@ pub(crate) fn parse_regions(value: &str) -> Result<Vec<Region>> {
     })
 }
 
-pub async fn add_to_list(
-    connection: &mut SqliteConnection,
-    progress_bar: &ProgressBar,
-    key: &str,
-    value: &str,
-    system_id: Option<i64>,
-) -> Result<()> {
+pub(crate) fn is_list(key: &str) -> bool {
+    LISTS.contains(&key) || choice_list_options(key).is_some()
+}
+
+fn check_list_entry(key: &str, value: &str) -> Result<()> {
     if let Some(options) = choice_list_options(key) {
         if !options.contains(&value) {
-            bail!("Valid choices: {:?}", options);
+            bail!("\"{value}\" is not a valid choice for \"{key}\"; valid: {options:?}");
         }
     } else if !LISTS.contains(&key) {
         bail!("Only list settings support --add");
@@ -556,6 +554,39 @@ pub async fn add_to_list(
     if REGION_LISTS.contains(&key) {
         parse_regions(value)?;
     }
+    Ok(())
+}
+
+/// Replaces all the entries of a list, in the order given where it matters.
+#[cfg(feature = "mcp")]
+pub async fn replace_list(
+    connection: &mut SqliteConnection,
+    key: &str,
+    values: &[&str],
+    system_id: Option<i64>,
+) -> Result<()> {
+    let mut list: Vec<String> = vec![];
+    for value in values {
+        check_list_entry(key, value)?;
+        if !list.iter().any(|entry| entry == value) {
+            list.push(value.to_string());
+        }
+    }
+    if !SORTED_LISTS.contains(&key) {
+        list.sort();
+    }
+    set_list(connection, key, &list, system_id).await;
+    Ok(())
+}
+
+pub async fn add_to_list(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    key: &str,
+    value: &str,
+    system_id: Option<i64>,
+) -> Result<()> {
+    check_list_entry(key, value)?;
 
     let mut list = get_list(connection, key, system_id).await;
     if !list.contains(&String::from(value)) {
@@ -577,7 +608,7 @@ pub async fn remove_from_list(
     value: &str,
     system_id: Option<i64>,
 ) -> Result<()> {
-    if LISTS.contains(&key) || choice_list_options(key).is_some() {
+    if is_list(key) {
         let mut list = get_list(connection, key, system_id).await;
         if list.contains(&String::from(value)) {
             list.remove(list.iter().position(|v| v == value).unwrap());

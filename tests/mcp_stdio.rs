@@ -325,6 +325,30 @@ fn setting_validation_mirrors_the_cli() {
         .find(|setting| setting["key"].as_str() == Some("REGIONS_ALL"));
     assert_eq!(regions.unwrap()["value"].as_str(), Some("EU|US"));
 
+    // a list of choices is a list too, and a new order replaces the old one
+    for (key, value, stored) in [
+        ("REGIONS_ALL_ARCADE", "parent,bios", "bios|parent"),
+        ("CHD_CD_COMPRESSION_ALGORITHMS", "cdzs,cdfl", "cdzs|cdfl"),
+        ("ELECTION_ORDER", "region, language", "region|language"),
+        ("ELECTION_ORDER", "language,region", "language|region"),
+        ("REGIONS_ONE", "US,EU", "US|EU"),
+        ("REGIONS_ONE", "EU,US", "EU|US"),
+    ] {
+        let result = client.call("set_setting", json!({"key": key, "value": value}));
+        assert_ne!(result["isError"].as_bool(), Some(true), "{}", text(&result));
+        let result = client.call("get_settings", json!({}));
+        let settings = result["structuredContent"]["settings"].as_array().unwrap();
+        let setting = settings.iter().find(|setting| setting["key"] == key);
+        assert_eq!(setting.unwrap()["value"].as_str(), Some(stored), "{key}");
+    }
+    let result = client.call(
+        "set_setting",
+        json!({"key": "ELECTION_ORDER", "value": "region,mars"}),
+    );
+    assert_eq!(result["isError"].as_bool(), Some(true));
+    assert!(text(&result).contains("\"mars\""), "{}", text(&result));
+    assert!(text(&result).contains("ELECTION_ORDER"));
+
     let result = client.call("set_setting", json!({"key": "NOT_A_SETTING", "value": "1"}));
     assert_eq!(result["isError"].as_bool(), Some(true));
 
