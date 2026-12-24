@@ -8,7 +8,30 @@ type Case = (&'static str, &'static str);
 
 /// Imports the case's game where files the database does not know already have
 /// the places its own would take: all of them stay, and nothing is imported.
-async fn check((dat, fixture): &Case) {
+async fn check(case: &Case) {
+    check_places_taken(case, |place| {
+        std::fs::write(place, b"another file").unwrap()
+    })
+    .await;
+}
+
+/// [`check`] with directories at these places.
+async fn check_directory(case: &Case) {
+    check_places_taken(case, |place| std::fs::create_dir(place).unwrap()).await;
+}
+
+/// [`check`] with symlinks to a directory at these places.
+#[cfg(unix)]
+async fn check_directory_symlink(case: &Case) {
+    check_places_taken(case, |place| {
+        std::os::unix::fs::symlink(place.parent().unwrap(), place).unwrap()
+    })
+    .await;
+}
+
+/// Imports the case's game once `take` has put something at the places its
+/// files would take, and checks that nothing moves.
+async fn check_places_taken((dat, fixture): &Case, take: impl Fn(&Path)) {
     // given
     let mut env = TestEnv::with_dat(dat).await;
     let path = env.fixture(fixture).await;
@@ -25,7 +48,7 @@ async fn check((dat, fixture): &Case) {
     for place in &places {
         let place = env.rom_directory.join(place);
         std::fs::create_dir_all(place.parent().unwrap()).unwrap();
-        std::fs::write(&place, b"another file").unwrap();
+        take(&place);
     }
     let path = env.fixture(fixture).await;
     let library = snapshot(&env.rom_directory);
@@ -63,4 +86,14 @@ test_cases! { check;
     rvz: (RVZ_DAT, "Test Game (USA).rvz"),
     wux: (WUD_DAT, "Test Game (USA).wux"),
     nus: ("Test System (20261025) (CDN).dat", "Test Game (USA) (Update)"),
+}
+
+test_cases! { check_directory;
+    directory_loose: ("Test System (20200721).dat", "Test Game (USA, Europe).rom"),
+    directory_nus: ("Test System (20261025) (CDN).dat", "Test Game (USA) (Update)"),
+}
+
+#[cfg(unix)]
+test_cases! { check_directory_symlink;
+    directory_symlink: ("Test System (20200721).dat", "Test Game (USA, Europe).rom"),
 }

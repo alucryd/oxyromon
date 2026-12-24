@@ -4278,16 +4278,17 @@ fn is_disk_chd_path_taken(
 /// Whether `path`, where `romfile` would be put, holds another file, which it
 /// would replace: another game's, as two games of a system can list a file of
 /// the same name, or one the database does not know. A file with the same bytes
-/// can be replaced: an import cut short leaves one.
+/// can be replaced: an import cut short leaves one. A directory takes the place
+/// too: the move would fail, or replace a symlink to one.
 async fn is_place_taken(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     romfile: &CommonRomfile,
     path: &Path,
 ) -> Result<bool> {
-    if !path.is_file()
+    if !path.exists()
         || is_own_place(&romfile.path, path)
-        || has_same_bytes(connection, progress_bar, romfile, path).await?
+        || (path.is_file() && has_same_bytes(connection, progress_bar, romfile, path).await?)
     {
         return Ok(false);
     }
