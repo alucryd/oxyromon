@@ -4276,48 +4276,21 @@ fn is_disk_chd_path_taken(
 }
 
 /// Whether `path`, where `romfile` would be put, holds another file, which it
-/// would replace: another game's, as two games of a system can list a file of
-/// the same name, or one the database does not know. A file with the same bytes
-/// can be replaced: an import cut short leaves one. A directory takes the place
-/// too: the move would fail, or replace a symlink to one.
+/// would replace, with a warning: both are left where they are.
 async fn is_place_taken(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     romfile: &CommonRomfile,
     path: &Path,
 ) -> Result<bool> {
-    if !path.exists()
-        || is_own_place(&romfile.path, path)
-        || (path.is_file() && has_same_bytes(connection, progress_bar, romfile, path).await?)
-    {
-        return Ok(false);
+    let taken = holds_another_file(connection, progress_bar, romfile, path).await?;
+    if taken {
+        print_warning(
+            progress_bar,
+            &format!("\"{}\" is already there, not replacing it", path.display()),
+        );
     }
-    print_warning(
-        progress_bar,
-        &format!("\"{}\" is already there, not replacing it", path.display()),
-    );
-    Ok(true)
-}
-
-async fn has_same_bytes(
-    connection: &mut SqliteConnection,
-    progress_bar: &ProgressBar,
-    romfile: &CommonRomfile,
-    path: &Path,
-) -> Result<bool> {
-    let other = CommonRomfile::from_path(&path)?;
-    if romfile.get_size(connection, progress_bar).await?
-        != other.get_size(connection, progress_bar).await?
-    {
-        return Ok(false);
-    }
-    let algorithm = HashAlgorithm::Sha1;
-    Ok(romfile
-        .get_hash_and_size(connection, progress_bar, 1, 1, &algorithm)
-        .await?
-        == other
-            .get_hash_and_size(connection, progress_bar, 1, 1, &algorithm)
-            .await?)
+    Ok(taken)
 }
 
 /// Trashes or deletes a duplicate or a file nothing matches, as asked. A file
