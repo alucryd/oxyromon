@@ -210,7 +210,7 @@
         190,
         64
       ],
-      "detail": "Offers operations as tools. Read-only mode refuses every tool that changes the library.",
+      "detail": "Offers operations as tools. `mcp --read-only` refuses every tool that changes the library; over HTTP, the web server always allows them.",
       "sources": [
         {
           "path": "src/mcp.rs",
@@ -574,7 +574,7 @@
       "id": "mcp-commands",
       "from": "mcp",
       "to": "commands",
-      "label": "Run if writable",
+      "label": "Run",
       "citations": [
         {
           "path": "src/mcp/write.rs",

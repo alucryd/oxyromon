@@ -38,4 +38,5 @@ The server also exposes resources (`oxyromon://status`, `oxyromon://systems`, `o
 }
 ```
 
+Every tool is available there, as `--read-only` only exists over stdio.
 The server has no authentication: see [Security](web-ui.md#security).

@@ -10,7 +10,7 @@ Every operation is a Rust module in `src/` with two functions: `subcommand()` de
 
 - **The command line** parses what you type and calls the module.
 - **The web server** builds the same arguments, passes them through the same parser, and runs the module as a background job, one at a time. The page follows the job through server-sent events.
-- **The MCP server** does the same for each tool, unless it runs read-only.
+- **The MCP server** does the same for each tool, except that `mcp --read-only` refuses the ones that change the library. Over HTTP, they are always allowed.
 
 So an operation behaves alike wherever it is started, and its checks are written once.
 Browsing is the exception: GraphQL queries and read-only MCP tools read the database directly.

@@ -1311,7 +1311,7 @@ opened. The complete license is preserved in
         </g>
         <g data-graph-role="automatic-crossover" style="--step:5">
           <path data-graph-role="automatic-crossover-underlay" d="M 950 250 L 950 312" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="mcp" data-edge-to="commands" data-edge-label="Run if writable" data-edge-key="5" data-edge-id="mcp-commands" data-composition-points="950,250;950,312" data-composition-crossover="halo" data-composition-independent="true" d="M 950 250 L 950 312" class="a-default" data-animate="edge" style="--step: 5;" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+          <path data-edge-from="mcp" data-edge-to="commands" data-edge-label="Run" data-edge-key="5" data-edge-id="mcp-commands" data-composition-points="950,250;950,312" data-composition-crossover="halo" data-composition-independent="true" d="M 950 250 L 950 312" class="a-default" data-animate="edge" style="--step: 5;" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:6">
           <path data-graph-role="automatic-crossover-underlay" d="M 216 376 L 216 440" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -1549,9 +1549,9 @@ opened. The complete license is preserved in
           <rect x="551" y="274" width="30" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
           <text x="566" y="284" class="t-edge-default" font-size="10" font-weight="500" text-anchor="middle">Run</text>
         </g>
-        <g data-edge-from="mcp" data-edge-to="commands" data-edge-label="Run if writable" data-edge-key="5" data-edge-id="mcp-commands">
-          <rect x="862" y="274" width="82" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
-          <text x="903" y="284" class="t-edge-default" font-size="10" font-weight="500" textLength="78" lengthAdjust="spacingAndGlyphs" text-anchor="middle">Run if writable</text>
+        <g data-edge-from="mcp" data-edge-to="commands" data-edge-label="Run" data-edge-key="5" data-edge-id="mcp-commands">
+          <rect x="914" y="274" width="30" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
+          <text x="929" y="284" class="t-edge-default" font-size="10" font-weight="500" text-anchor="middle">Run</text>
         </g>
         <g data-edge-from="commands" data-edge-to="catalog" data-edge-label="What should exist" data-edge-key="6" data-edge-id="commands-catalog">
           <rect x="118.39999999999999" y="401" width="91.6" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
