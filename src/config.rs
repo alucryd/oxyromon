@@ -546,7 +546,7 @@ pub(crate) fn is_list(key: &str) -> bool {
 fn check_list_entry(key: &str, value: &str) -> Result<()> {
     if let Some(options) = choice_list_options(key) {
         if !options.contains(&value) {
-            bail!("Valid choices: {:?}", options);
+            bail!("\"{value}\" is not a valid choice for \"{key}\"; valid: {options:?}");
         }
     } else if !LISTS.contains(&key) {
         bail!("Only list settings support --add");

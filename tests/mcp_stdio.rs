@@ -346,6 +346,8 @@ fn setting_validation_mirrors_the_cli() {
         json!({"key": "ELECTION_ORDER", "value": "region,mars"}),
     );
     assert_eq!(result["isError"].as_bool(), Some(true));
+    assert!(text(&result).contains("\"mars\""), "{}", text(&result));
+    assert!(text(&result).contains("ELECTION_ORDER"));
 
     let result = client.call("set_setting", json!({"key": "NOT_A_SETTING", "value": "1"}));
     assert_eq!(result["isError"].as_bool(), Some(true));
