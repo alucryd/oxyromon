@@ -309,6 +309,22 @@ fn setting_validation_mirrors_the_cli() {
     assert_eq!(result["isError"].as_bool(), Some(true));
     assert!(text(&result).contains("valid"));
 
+    // a bad region in a list leaves the list as it was
+    let set_regions = |client: &mut Client, value: &str| {
+        client.call("set_setting", json!({"key": "REGIONS_ALL", "value": value}))
+    };
+    let result = set_regions(&mut client, "US, EU");
+    assert_ne!(result["isError"].as_bool(), Some(true), "{}", text(&result));
+    let result = set_regions(&mut client, "JP,mars");
+    assert_eq!(result["isError"].as_bool(), Some(true));
+    assert!(text(&result).contains("mars"));
+    let result = client.call("get_settings", json!({}));
+    let settings = result["structuredContent"]["settings"].as_array().unwrap();
+    let regions = settings
+        .iter()
+        .find(|setting| setting["key"].as_str() == Some("REGIONS_ALL"));
+    assert_eq!(regions.unwrap()["value"].as_str(), Some("EU|US"));
+
     let result = client.call("set_setting", json!({"key": "NOT_A_SETTING", "value": "1"}));
     assert_eq!(result["isError"].as_bool(), Some(true));
 

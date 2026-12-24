@@ -8,11 +8,15 @@ async fn test() {
 
     let key = "REGIONS_ALL";
 
-    add_to_list(&mut env.connection, &env.progress_bar, key, "US", None).await;
+    add_to_list(&mut env.connection, &env.progress_bar, key, "US", None)
+        .await
+        .unwrap();
     let matches = subcommand().get_matches_from(["sort-roms", "-y"]);
 
     // when
-    let all_regions = get_regions(&mut env.connection, &matches, key, None).await;
+    let all_regions = get_regions(&mut env.connection, &matches, key, None)
+        .await
+        .unwrap();
 
     // then
     assert_eq!(all_regions.len(), 1);

@@ -13,10 +13,11 @@ use super::progress::*;
 use super::prompt::{prompt_for_system_like, prompt_for_systems_like};
 use super::rvz::{RVZ_BLOCK_SIZE_RANGE, RVZ_COMPRESSION_LEVEL_RANGE, RvzCompressionAlgorithm};
 use super::util::*;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use cfg_if::cfg_if;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use indicatif::ProgressBar;
+use shiratsu_naming::region::Region;
 use sqlx::sqlite::SqliteConnection;
 use std::env;
 use std::path::{Path, PathBuf};
@@ -147,6 +148,8 @@ pub(crate) const LISTS: &[&str] = &[
     "REGIONS_ALL",
     "REGIONS_ONE",
 ];
+/// The lists whose entries are region codes
+pub(crate) const REGION_LISTS: &[&str] = &["REGIONS_ALL", "REGIONS_ONE"];
 pub(crate) const PATHS: &[&str] = &["ROM_DIRECTORY", "TMP_DIRECTORY"];
 
 pub(crate) const NULLABLES: &[&str] = &[
@@ -277,8 +280,7 @@ pub async fn main(
             if is_editing {
                 let systems = prompt_for_systems_like(connection, system_name).await?;
                 if systems.is_empty() {
-                    print_warning(progress_bar, "No matching system found");
-                    return Ok(());
+                    bail!("No matching system found for \"{}\"", system_name);
                 }
                 systems.into_iter().map(|s| Some(s.id)).collect()
             } else {
@@ -314,7 +316,6 @@ pub async fn main(
         } else if matches.contains_id("UNSET") {
             unset_setting(
                 connection,
-                progress_bar,
                 matches.get_one::<String>("UNSET").unwrap(),
                 system_id,
             )
@@ -326,7 +327,7 @@ pub async fn main(
                 .collect::<Vec<_>>()
                 .as_slice()
             {
-                add_to_list(connection, progress_bar, key, value, system_id).await;
+                add_to_list(connection, progress_bar, key, value, system_id).await?;
             };
         } else if matches.contains_id("REMOVE")
             && let [key, value] = matches
@@ -335,7 +336,7 @@ pub async fn main(
                 .collect::<Vec<_>>()
                 .as_slice()
         {
-            remove_from_list(connection, progress_bar, key, value, system_id).await;
+            remove_from_list(connection, progress_bar, key, value, system_id).await?;
         };
     }
 
@@ -416,22 +417,17 @@ pub async fn set_setting(
         set_bool(connection, key, b, system_id).await;
     } else if let Some(options) = choice_options(key) {
         if !options.contains(&value) {
-            print_warning(progress_bar, &format!("Valid choices: {:?}", options));
-            return Ok(());
+            bail!("Valid choices: {:?}", options);
         }
         if key == "PREFER_FORMAT"
             && let Some(system_id) = system_id
             && let Some(system) = find_system_by_id_opt(connection, system_id).await
             && !crate::convert_roms::format_supported_for_system(&system, value)
         {
-            print_warning(
-                progress_bar,
-                &format!(
-                    "Only {:?} are supported for arcade systems",
-                    crate::convert_roms::ARCADE_FORMATS
-                ),
+            bail!(
+                "Only {:?} are supported for arcade systems",
+                crate::convert_roms::ARCADE_FORMATS
             );
-            return Ok(());
         }
         set_string(connection, key, value, system_id).await;
     } else if let Some(range) = integer_range(key) {
@@ -439,22 +435,18 @@ pub async fn set_setting(
         if range[0] <= i && i <= range[1] {
             set_integer(connection, key, i, system_id).await;
         } else {
-            print_warning(progress_bar, &format!("Valid range: {:?}", range));
+            bail!("Valid range: {:?}", range);
         }
     } else if LISTS.contains(&key) {
-        print_warning(
-            progress_bar,
-            "Lists can't be set directly, use --add or --remove instead",
-        );
+        bail!("Lists can't be set directly, use --add or --remove instead");
     } else {
-        print_error(progress_bar, &format!("Unknown setting: {}", key));
+        bail!("Unknown setting: {}", key);
     }
     Ok(())
 }
 
 pub async fn unset_setting(
     connection: &mut SqliteConnection,
-    progress_bar: &ProgressBar,
     key: &str,
     system_id: Option<i64>,
 ) -> Result<()> {
@@ -463,10 +455,7 @@ pub async fn unset_setting(
             update_setting(connection, setting.id, None).await;
         };
     } else {
-        print_error(
-            progress_bar,
-            &format!("Setting \"{}\" cannot be unset", key),
-        );
+        bail!("Setting \"{}\" cannot be unset", key);
     }
     Ok(())
 }
@@ -541,21 +530,31 @@ pub async fn get_list(
     }
 }
 
+/// The regions of an entry of a [`REGION_LISTS`] setting.
+pub(crate) fn parse_regions(value: &str) -> Result<Vec<Region>> {
+    Region::try_from_tosec_region(value).with_context(|| {
+        format!(
+            "\"{value}\" is not a two-letter region code, such as US; add regions one at a time"
+        )
+    })
+}
+
 pub async fn add_to_list(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     key: &str,
     value: &str,
     system_id: Option<i64>,
-) {
+) -> Result<()> {
     if let Some(options) = choice_list_options(key) {
         if !options.contains(&value) {
-            print_warning(progress_bar, &format!("Valid choices: {:?}", options));
-            return;
+            bail!("Valid choices: {:?}", options);
         }
     } else if !LISTS.contains(&key) {
-        print_error(progress_bar, "Only list settings support --add");
-        return;
+        bail!("Only list settings support --add");
+    }
+    if REGION_LISTS.contains(&key) {
+        parse_regions(value)?;
     }
 
     let mut list = get_list(connection, key, system_id).await;
@@ -568,6 +567,7 @@ pub async fn add_to_list(
     } else {
         print_skip(progress_bar, "Value already in list");
     }
+    Ok(())
 }
 
 pub async fn remove_from_list(
@@ -576,7 +576,7 @@ pub async fn remove_from_list(
     key: &str,
     value: &str,
     system_id: Option<i64>,
-) {
+) -> Result<()> {
     if LISTS.contains(&key) || choice_list_options(key).is_some() {
         let mut list = get_list(connection, key, system_id).await;
         if list.contains(&String::from(value)) {
@@ -586,8 +586,9 @@ pub async fn remove_from_list(
             print_warning(progress_bar, "Value not found in list");
         }
     } else {
-        print_error(progress_bar, "Only list settings support --remove");
+        bail!("Only list settings support --remove");
     }
+    Ok(())
 }
 
 async fn set_list(

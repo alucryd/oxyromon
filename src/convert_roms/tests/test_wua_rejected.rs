@@ -21,7 +21,7 @@ async fn test() {
         Some(system.id),
     )
     .await
-    .unwrap();
+    .unwrap_err();
     assert_eq!(
         get_string(&mut env.connection, "PREFER_FORMAT", Some(system.id)).await,
         None

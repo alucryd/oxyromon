@@ -1,5 +1,6 @@
 use super::model::*;
 use super::util::is_safe_relative_name;
+use anyhow::{Result, bail};
 use itertools::Itertools;
 use sqlx::migrate::Migrator;
 use sqlx::prelude::*;
@@ -416,17 +417,23 @@ pub async fn find_systems_by_name_like(
 /// `Vec::dedup_by_key` only collapses *adjacent* duplicates, so the sort first
 /// ensures two overlapping patterns (e.g. `"PlayStation"` and `"PlayStation 3"`)
 /// cannot leave the same system id twice in the list and get processed twice.
+/// A pattern matching no system is an error, or the command would silently do nothing.
 pub async fn resolve_systems_by_name_like(
     connection: &mut SqliteConnection,
     system_names: impl Iterator<Item = impl AsRef<str>>,
-) -> Vec<System> {
+) -> Result<Vec<System>> {
     let mut systems: Vec<System> = vec![];
     for system_name in system_names {
-        systems.append(&mut find_systems_by_name_like(connection, system_name.as_ref()).await);
+        let system_name = system_name.as_ref();
+        let mut matching_systems = find_systems_by_name_like(connection, system_name).await;
+        if matching_systems.is_empty() {
+            bail!("No matching system found for \"{}\"", system_name);
+        }
+        systems.append(&mut matching_systems);
     }
     systems.sort_by_key(|system| system.id);
     systems.dedup_by_key(|system| system.id);
-    systems
+    Ok(systems)
 }
 
 pub async fn find_system_by_id(connection: &mut SqliteConnection, id: i64) -> System {

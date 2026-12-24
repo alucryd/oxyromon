@@ -156,10 +156,7 @@ pub async fn main(
     // -s is authoritative: matching no system must not fall back to all of them
     let systems: Vec<Option<System>> = match matches.get_many::<String>("SYSTEM") {
         Some(system_names) => {
-            let systems = resolve_systems_by_name_like(connection, system_names).await;
-            if systems.is_empty() {
-                bail!("No matching system found");
-            }
+            let systems = resolve_systems_by_name_like(connection, system_names).await?;
             systems.into_iter().map(Some).collect()
         }
         None => vec![None],

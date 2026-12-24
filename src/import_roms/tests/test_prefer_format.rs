@@ -91,7 +91,7 @@ async fn test_arcade_rejects_unsupported_prefer_format() {
         Some(system.id),
     )
     .await
-    .unwrap();
+    .unwrap_err();
     let format = get_string(&mut env.connection, "PREFER_FORMAT", Some(system.id)).await;
     assert_eq!(format, None);
 
