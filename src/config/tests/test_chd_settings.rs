@@ -12,7 +12,7 @@ async fn test() {
 
         // when
         set_string(&mut env.connection, &hunk_size, "4096", None).await;
-        unset_setting(&mut env.connection, &env.progress_bar, &hunk_size, None)
+        unset_setting(&mut env.connection, &hunk_size, None)
             .await
             .unwrap();
         set_list(
@@ -22,7 +22,7 @@ async fn test() {
             None,
         )
         .await;
-        unset_setting(&mut env.connection, &env.progress_bar, &algorithms, None)
+        unset_setting(&mut env.connection, &algorithms, None)
             .await
             .unwrap();
 
@@ -40,8 +40,12 @@ async fn test() {
 
     // when: the codec order is kept as given, like CD and DVD
     let key = "CHD_HD_COMPRESSION_ALGORITHMS";
-    add_to_list(&mut env.connection, &env.progress_bar, key, "zstd", None).await;
-    add_to_list(&mut env.connection, &env.progress_bar, key, "lzma", None).await;
+    add_to_list(&mut env.connection, &env.progress_bar, key, "zstd", None)
+        .await
+        .unwrap();
+    add_to_list(&mut env.connection, &env.progress_bar, key, "lzma", None)
+        .await
+        .unwrap();
 
     // then
     assert_eq!(

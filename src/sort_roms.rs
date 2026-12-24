@@ -204,7 +204,7 @@ pub async fn main(
     progress_bar: &ProgressBar,
 ) -> Result<()> {
     let systems = match matches.get_many::<String>("SYSTEM") {
-        Some(system_names) => resolve_systems_by_name_like(connection, system_names).await,
+        Some(system_names) => resolve_systems_by_name_like(connection, system_names).await?,
         None => prompt_for_systems(connection, None, false, false, matches.get_flag("ALL")).await?,
     };
 
@@ -220,8 +220,8 @@ pub async fn main(
 
     for system in systems {
         let system_id = Some(system.id);
-        let all_regions = get_regions(connection, matches, "REGIONS_ALL", system_id).await;
-        let one_regions = get_regions(connection, matches, "REGIONS_ONE", system_id).await;
+        let all_regions = get_regions(connection, matches, "REGIONS_ALL", system_id).await?;
+        let one_regions = get_regions(connection, matches, "REGIONS_ONE", system_id).await?;
         let all_regions_arcade = get_list(connection, "REGIONS_ALL_ARCADE", system_id)
             .await
             .into_iter()
@@ -297,7 +297,7 @@ pub async fn get_regions(
     matches: &ArgMatches,
     key: &str,
     system_id: Option<i64>,
-) -> Vec<Region> {
+) -> Result<Vec<Region>> {
     let all_regions: Vec<String> = if matches.contains_id(key) {
         let mut regions: Vec<String> = matches
             .get_many::<String>(key)
@@ -309,10 +309,11 @@ pub async fn get_regions(
     } else {
         get_list(connection, key, system_id).await
     };
-    all_regions
-        .into_iter()
-        .flat_map(|r| Region::try_from_tosec_region(&r).expect("Failed to parse region code"))
-        .collect()
+    let mut parsed_regions = vec![];
+    for region in &all_regions {
+        parsed_regions.extend(parse_regions(region).with_context(|| format!("Invalid {key}"))?);
+    }
+    Ok(parsed_regions)
 }
 
 #[allow(clippy::too_many_arguments)]

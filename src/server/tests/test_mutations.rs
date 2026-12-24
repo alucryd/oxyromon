@@ -62,28 +62,36 @@ async fn test() -> Result<()> {
         // add_to_list / remove_from_list round-trip on a free-form list
         gql(
             &client,
-            r#"{"query":"mutation { addToList(key: \"REGIONS_ALL\", value: \"us\") }"}"#,
+            r#"{"query":"mutation { addToList(key: \"REGIONS_ALL\", value: \"US\") }"}"#,
         )
         .await;
         gql(
             &client,
-            r#"{"query":"mutation { addToList(key: \"REGIONS_ALL\", value: \"eu\") }"}"#,
+            r#"{"query":"mutation { addToList(key: \"REGIONS_ALL\", value: \"EU\") }"}"#,
         )
         .await;
         let v = gql(&client, r#"{"query":"{ settings { key value } }"}"#).await;
         let regions = setting_value(&v["data"]["settings"], "REGIONS_ALL").unwrap();
-        assert!(regions.contains("us"), "regions: {}", regions);
-        assert!(regions.contains("eu"), "regions: {}", regions);
+        assert!(regions.contains("US"), "regions: {}", regions);
+        assert!(regions.contains("EU"), "regions: {}", regions);
 
         gql(
             &client,
-            r#"{"query":"mutation { removeFromList(key: \"REGIONS_ALL\", value: \"us\") }"}"#,
+            r#"{"query":"mutation { removeFromList(key: \"REGIONS_ALL\", value: \"US\") }"}"#,
         )
         .await;
         let v = gql(&client, r#"{"query":"{ settings { key value } }"}"#).await;
         let regions = setting_value(&v["data"]["settings"], "REGIONS_ALL").unwrap();
-        assert!(!regions.contains("us"), "regions: {}", regions);
-        assert!(regions.contains("eu"), "regions: {}", regions);
+        assert!(!regions.contains("US"), "regions: {}", regions);
+        assert!(regions.contains("EU"), "regions: {}", regions);
+
+        // an entry that is no region code is an error, not a silent success
+        let v = gql(
+            &client,
+            r#"{"query":"mutation { addToList(key: \"REGIONS_ALL\", value: \"US,JP\") }"}"#,
+        )
+        .await;
+        assert!(v["errors"][0]["message"].is_string(), "{v}");
 
         // validated string settings accept a known variant
         let v = gql(

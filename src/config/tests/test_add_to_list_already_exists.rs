@@ -11,7 +11,9 @@ async fn test() {
     set_list(&mut env.connection, key, &[String::from("item1")], None).await;
 
     // when
-    add_to_list(&mut env.connection, &env.progress_bar, key, "item1", None).await;
+    add_to_list(&mut env.connection, &env.progress_bar, key, "item1", None)
+        .await
+        .unwrap();
     let list = get_list(&mut env.connection, key, None).await;
 
     // then

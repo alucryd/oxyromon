@@ -542,7 +542,8 @@ impl TestEnv {
             value,
             Some(system_id),
         )
-        .await;
+        .await
+        .unwrap();
     }
 
     /// Import the fixtures `disks`, an ORE each of `platform`, as earlier

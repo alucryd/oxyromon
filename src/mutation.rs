@@ -138,7 +138,7 @@ impl Mutation {
         let pool = ctx.data_unchecked::<SqlitePool>();
         let progress_bar = get_progress_bar(0, get_none_progress_style());
         let mut connection = acquire_connection(pool).await?;
-        add_to_list(&mut connection, &progress_bar, &key, &value, system_id).await;
+        add_to_list(&mut connection, &progress_bar, &key, &value, system_id).await?;
         Ok(true)
     }
 
@@ -153,7 +153,7 @@ impl Mutation {
         let pool = ctx.data_unchecked::<SqlitePool>();
         let progress_bar = get_progress_bar(0, get_none_progress_style());
         let mut connection = acquire_connection(pool).await?;
-        remove_from_list(&mut connection, &progress_bar, &key, &value, system_id).await;
+        remove_from_list(&mut connection, &progress_bar, &key, &value, system_id).await?;
         Ok(true)
     }
 

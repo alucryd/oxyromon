@@ -17,7 +17,9 @@ use super::resources::system_uri;
 use super::{OxyromonMcp, internal};
 use crate::check_roms;
 use crate::compact_roms;
-use crate::config::{self, BOOLEANS, LISTS, NULLABLES, PATHS, choice_options, integer_range};
+use crate::config::{
+    self, BOOLEANS, LISTS, NULLABLES, PATHS, REGION_LISTS, choice_options, integer_range,
+};
 use crate::convert_roms;
 use crate::database::*;
 use crate::download_dats::download_redump_systems;
@@ -576,6 +578,16 @@ impl OxyromonMcp {
                             )));
                         }
                     }
+                } else if REGION_LISTS.contains(&key.as_str()) {
+                    // before anything is removed from the list
+                    if let Some(error) = value
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|item| !item.is_empty())
+                        .find_map(|item| config::parse_regions(item).err())
+                    {
+                        return Ok(tool_error(error.to_string()));
+                    }
                 } else if !LISTS.contains(&key.as_str()) {
                     return Ok(tool_error(format!(
                         "unknown setting \"{key}\"; get_settings lists the keys in use"
@@ -614,7 +626,7 @@ impl OxyromonMcp {
                                             item,
                                             system_id,
                                         )
-                                        .await;
+                                        .await?;
                                     }
                                 }
                                 for item in &desired {
@@ -626,7 +638,7 @@ impl OxyromonMcp {
                                             item,
                                             system_id,
                                         )
-                                        .await;
+                                        .await?;
                                     }
                                 }
                             }
@@ -641,13 +653,7 @@ impl OxyromonMcp {
                                 .await?
                             }
                             None => {
-                                config::unset_setting(
-                                    connection,
-                                    progress_bar,
-                                    &closure_key,
-                                    system_id,
-                                )
-                                .await?
+                                config::unset_setting(connection, &closure_key, system_id).await?
                             }
                         }
                         Ok(())

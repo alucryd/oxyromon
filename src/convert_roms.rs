@@ -460,7 +460,7 @@ pub async fn main(
     progress_bar: &ProgressBar,
 ) -> Result<()> {
     let systems = match matches.get_many::<String>("SYSTEM") {
-        Some(system_names) => resolve_systems_by_name_like(connection, system_names).await,
+        Some(system_names) => resolve_systems_by_name_like(connection, system_names).await?,
         None => prompt_for_systems(connection, None, false, false, matches.get_flag("ALL")).await?,
     };
     let format = match matches.get_one::<String>("FORMAT") {

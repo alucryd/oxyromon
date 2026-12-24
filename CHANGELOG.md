@@ -119,6 +119,9 @@
 - Fixed `import-roms` and `check-roms` showing only a spinner while hashing a plain file: it now shows a progress bar with its rate and ETA (#454)
 - Fixed the server streaming uploads, URL-import downloads and zipped DAT extractions into the system temp directory whatever `TMP_DIRECTORY` said: those writes now go to the configured directory, so a PS3 disc no longer fills RAM where `/tmp` is tmpfs, and a `TMP_DIRECTORY` that cannot be used, a plain file or a folder whose drive was unmounted, now fails the writes and keeps the setting instead of falling back to the system directory (#472)
 - Fixed web UI actions dying in silence when their job panicked, leaving the page spinning until reload and, in release builds, taking the whole server with them: the panic is now caught and reported over SSE as the action's error carrying its message, and the release profile no longer aborts so the catch works in the shipped binary (#474)
+- Fixed `config` accepting anything as a region, such as `--add REGIONS_ALL US,EU`, after which every `sort-roms` panicked: it is refused, from the web UI and MCP too, and `sort-roms` names a bad region already stored
+- Fixed `config` exiting successfully when it refused a change, such as `--set` on a list, an unknown setting or an invalid choice
+- Fixed `sort-roms`, `check-roms`, `convert-roms`, `export-roms`, `purge-games` and `purge-systems` silently doing nothing when `--system` matched no system: like `import-roms`, they now fail and name it
 
 # 0.26.0
 
