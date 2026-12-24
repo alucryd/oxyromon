@@ -1198,6 +1198,45 @@ pub(crate) fn is_own_place(source: &Path, destination: &Path) -> bool {
             && paths_refer_to_same_file(source, destination))
 }
 
+/// Whether `path`, where `romfile` would be put, holds another file, which it
+/// would replace: another game's, as two games of a system can list a file of
+/// the same name, or one the database does not know. A file with the same bytes
+/// can be replaced: an import cut short leaves one. A directory takes the place
+/// too: the move would fail, or replace a symlink to one.
+pub(crate) async fn holds_another_file(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    romfile: &CommonRomfile,
+    path: &Path,
+) -> Result<bool> {
+    Ok(path.exists()
+        && !is_own_place(&romfile.path, path)
+        && !(romfile.path.is_file()
+            && path.is_file()
+            && has_same_bytes(connection, progress_bar, romfile, path).await?))
+}
+
+async fn has_same_bytes(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    romfile: &CommonRomfile,
+    path: &Path,
+) -> Result<bool> {
+    let other = CommonRomfile::from_path(&path)?;
+    if romfile.get_size(connection, progress_bar).await?
+        != other.get_size(connection, progress_bar).await?
+    {
+        return Ok(false);
+    }
+    let algorithm = HashAlgorithm::Sha1;
+    Ok(romfile
+        .get_hash_and_size(connection, progress_bar, 1, 1, &algorithm)
+        .await?
+        == other
+            .get_hash_and_size(connection, progress_bar, 1, 1, &algorithm)
+            .await?)
+}
+
 pub(crate) async fn create_or_update_romfile<P: AsRef<Path>>(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,

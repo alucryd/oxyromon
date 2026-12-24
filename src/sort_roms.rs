@@ -351,7 +351,7 @@ async fn sort_system(
     let mut ignored_games: Vec<Game> = vec![];
     let mut incomplete_all_regions_games: Vec<Game> = vec![];
     let mut incomplete_one_region_games: Vec<Game> = vec![];
-    let mut romfile_moves: Vec<(&Romfile, PathBuf)> = vec![];
+    let mut romfile_moves: Vec<RomfileMove> = vec![];
 
     let romfiles = find_romfiles_by_system_id(connection, system.id).await;
     let mut romfiles_by_id: HashMap<i64, Romfile> = romfiles
@@ -816,16 +816,19 @@ async fn sort_system(
 
     if !romfile_moves.is_empty() {
         // sort moves and print a summary
-        romfile_moves.sort_by(|a, b| a.1.cmp(&b.1));
+        romfile_moves.sort_by(|a, b| a.path.cmp(&b.path));
         // a romfile holding several ROMs is planned once a ROM; two romfiles
-        // planned onto one path would have the second overwrite the first
-        romfile_moves.dedup_by(|a, b| a.0.id == b.0.id && a.1 == b.1);
-        if let Some(pair) = romfile_moves.windows(2).find(|pair| pair[0].1 == pair[1].1) {
+        // can't both go to one path
+        romfile_moves.dedup_by(|a, b| a.romfile.id == b.romfile.id && a.path == b.path);
+        if let Some(pair) = romfile_moves
+            .windows(2)
+            .find(|pair| pair[0].path == pair[1].path)
+        {
             bail!(
                 "\"{}\" and \"{}\" would both be moved to \"{}\"",
-                pair[0].0.path,
-                pair[1].0.path,
-                pair[0].1.display()
+                pair[0].romfile.path,
+                pair[1].romfile.path,
+                pair[0].path.display()
             );
         }
 
@@ -835,12 +838,12 @@ async fn sort_system(
                 progress_bar,
                 &format!(
                     "\"{}\" → \"{}\"",
-                    Path::new(&romfile_move.0.path)
+                    Path::new(&romfile_move.romfile.path)
                         .file_name()
                         .unwrap()
                         .to_str()
                         .unwrap(),
-                    romfile_move.1.display()
+                    romfile_move.path.display()
                 ),
             );
         }
@@ -863,33 +866,41 @@ async fn sort_system(
 
         // prompt user for confirmation
         if answer_yes || confirm(true)? {
-            for romfile_move in romfile_moves {
-                // a short transaction per move, committed the moment the move
-                // succeeds: a failure further down the list can no longer roll
-                // back the stored path of a file that has already moved (#471).
-                // The path resolves outside the transaction, and the record
-                // takes the write lock as it begins, so no commit from another
-                // connection can stale the snapshot its write reads: a moved
-                // file's new path is stored, or the run says so (#478).
-                let common_romfile = romfile_move.0.as_common(connection).await?;
-                // the directory it leaves, taken before the move: a file still
-                // in the global ROM directory only resolves there until then
-                let directory = common_romfile.path.parent().unwrap().to_path_buf();
-                let moved_romfile = common_romfile
-                    .rename(progress_bar, &romfile_move.1, true)
+            for moves in order_moves(romfile_moves) {
+                if stays(connection, progress_bar, &moves).await? {
+                    continue;
+                }
+                for romfile_move in moves {
+                    // a short transaction per move, committed the moment the move
+                    // succeeds: a failure further down the list can no longer roll
+                    // back the stored path of a file that has already moved (#471).
+                    // The path resolves outside the transaction, and the record
+                    // takes the write lock as it begins, so no commit from another
+                    // connection can stale the snapshot its write reads: a moved
+                    // file's new path is stored, or the run says so (#478).
+                    let common_romfile = romfile_move.romfile.as_common(connection).await?;
+                    // the directory it leaves, taken before the move: a file still
+                    // in the global ROM directory only resolves there until then
+                    let directory = common_romfile.path.parent().unwrap().to_path_buf();
+                    // last, so that only what another run commits between this
+                    // read and the rename goes unseen
+                    check_not_moved(connection, &romfile_move).await?;
+                    let moved_romfile = common_romfile
+                        .rename(progress_bar, &romfile_move.path, true)
+                        .await?;
+                    let mut transaction = begin_immediate_transaction(connection).await;
+                    moved_romfile
+                        .update(&mut transaction, progress_bar, romfile_move.romfile.id)
+                        .await?;
+                    commit_transaction(transaction).await;
+                    remove_empty_directories(
+                        progress_bar,
+                        directory,
+                        &system_directory,
+                        &rom_directory,
+                    )
                     .await?;
-                let mut transaction = begin_immediate_transaction(connection).await;
-                moved_romfile
-                    .update(&mut transaction, progress_bar, romfile_move.0.id)
-                    .await?;
-                commit_transaction(transaction).await;
-                remove_empty_directories(
-                    progress_bar,
-                    directory,
-                    &system_directory,
-                    &rom_directory,
-                )
-                .await?;
+                }
             }
         } else {
             return Ok(());
@@ -1148,6 +1159,158 @@ impl MergedParentIndex {
     }
 }
 
+/// A file to move, and where.
+struct RomfileMove<'a> {
+    romfile: &'a Romfile,
+    source: PathBuf,
+    path: PathBuf,
+    /// The file it moves with, and where that one goes: a patch's is its ROM's,
+    /// any other file's is itself.
+    moves_with: (i64, PathBuf),
+}
+
+/// The moves, those of a ROM's file and its patches together, in the order they
+/// are to be made: that of `romfile_moves`, but a file at the place of another
+/// goes first. Those in each other's place have no such order, and stay.
+fn order_moves(romfile_moves: Vec<RomfileMove<'_>>) -> Vec<Vec<RomfileMove<'_>>> {
+    let mut groups: Vec<Vec<RomfileMove>> = vec![];
+    let mut indices: HashMap<(i64, PathBuf), usize> = HashMap::new();
+    for romfile_move in romfile_moves {
+        let index = *indices
+            .entry(romfile_move.moves_with.clone())
+            .or_insert(groups.len());
+        if index == groups.len() {
+            groups.push(vec![]);
+        }
+        groups[index].push(romfile_move);
+    }
+
+    let leaving: HashMap<&Path, usize> = groups
+        .iter()
+        .enumerate()
+        .flat_map(|(index, moves)| moves.iter().map(move |m| (m.source.as_path(), index)))
+        .collect();
+    let mut order = Vec::with_capacity(groups.len());
+    let mut seen = vec![false; groups.len()];
+    for first in 0..groups.len() {
+        if std::mem::replace(&mut seen[first], true) {
+            continue;
+        }
+        // each waits for the one after it to leave
+        let mut waiting = vec![first];
+        while let Some(&index) = waiting.last() {
+            let next = groups[index]
+                .iter()
+                .filter_map(|romfile_move| leaving.get(romfile_move.path.as_path()))
+                .find(|index| !seen[**index]);
+            match next {
+                Some(&next) => {
+                    seen[next] = true;
+                    waiting.push(next);
+                }
+                None => {
+                    order.push(index);
+                    waiting.pop();
+                }
+            }
+        }
+    }
+
+    let mut groups: Vec<Option<Vec<RomfileMove>>> = groups.into_iter().map(Some).collect();
+    order
+        .into_iter()
+        .filter_map(|index| groups[index].take())
+        .collect()
+}
+
+/// Whether `moves`, those of a ROM's file and its patches, are not to be made, as
+/// another file has the place of one of them. All stay then: a patch only moves
+/// along with its ROM, and one left behind would never follow.
+async fn stays(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    moves: &[RomfileMove<'_>],
+) -> Result<bool> {
+    for romfile_move in moves {
+        if !is_taken(connection, progress_bar, romfile_move).await? {
+            continue;
+        }
+        check_not_moved(connection, romfile_move).await?;
+        let (id, _) = romfile_move.moves_with;
+        let romfile = moves
+            .iter()
+            .map(|romfile_move| romfile_move.romfile)
+            .find(|romfile| romfile.id == id)
+            .unwrap_or(romfile_move.romfile);
+        let (patches, are) = if moves.len() > 1 {
+            (" and its patches", "they are")
+        } else {
+            ("", "it is")
+        };
+        print_warning(
+            progress_bar,
+            &format!(
+                "\"{}\" is already taken, leaving \"{}\"{patches} where {are}",
+                romfile_move.path.display(),
+                romfile.path,
+            ),
+        );
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Fails when a file is no longer where it was when the moves were planned: two
+/// games that share it may want it in two folders, and another run may have moved
+/// it. The place it left may be another file's by now, which the move would take.
+async fn check_not_moved(
+    connection: &mut SqliteConnection,
+    romfile_move: &RomfileMove<'_>,
+) -> Result<()> {
+    let romfile = romfile_move.romfile;
+    if find_romfiles_by_path(connection, &romfile.path)
+        .await
+        .iter()
+        .all(|other| other.id != romfile.id)
+    {
+        bail!(
+            "Not moving \"{}\" to \"{}\": another game that shares the file, or another run, has already moved it",
+            romfile.path,
+            romfile_move.path.display()
+        );
+    }
+    Ok(())
+}
+
+/// Whether the place a file is to be moved to is another one's: a file with
+/// other bytes, or one the database lists there, even if it is gone, as it can't
+/// list two of a system at one path.
+async fn is_taken(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    romfile_move: &RomfileMove<'_>,
+) -> Result<bool> {
+    let RomfileMove { romfile, path, .. } = romfile_move;
+    let source = romfile.as_common(connection).await?;
+    // the move reports a file that is missing
+    if source.path.symlink_metadata().is_err() {
+        return Ok(false);
+    }
+    let destination = CommonRomfile::from_path(path)?.with_system(romfile.system_id);
+    if let Some(path) = destination.get_relative_path(connection).await?.to_str()
+        && find_romfiles_by_path(connection, path)
+            .await
+            .iter()
+            .any(|other| other.id != romfile.id && other.system_id == romfile.system_id)
+    {
+        return Ok(true);
+    }
+    // one that can't be read may have other bytes
+    Ok(holds_another_file(connection, progress_bar, &source, path)
+        .await
+        .unwrap_or(true))
+}
+
 async fn sort_game<'a>(
     connection: &mut SqliteConnection,
     system: &System,
@@ -1155,8 +1318,8 @@ async fn sort_game<'a>(
     romfiles_by_id: &'a HashMap<i64, Romfile>,
     merged_parents: Option<&MergedParentIndex>,
     subfolder_scheme: &Option<SubfolderScheme>,
-) -> Result<Vec<(&'a Romfile, PathBuf)>> {
-    let mut romfile_moves: Vec<(&Romfile, PathBuf)> = vec![];
+) -> Result<Vec<RomfileMove<'a>>> {
+    let mut romfile_moves: Vec<RomfileMove> = vec![];
 
     let roms = find_roms_with_romfile_by_game_id(connection, game.id).await;
 
@@ -1185,12 +1348,12 @@ async fn sort_game<'a>(
         {
             continue;
         }
-        let new_romfile_path = romfile
-            .as_common(connection)
-            .await?
+        let common_romfile = romfile.as_common(connection).await?;
+        let new_romfile_path = common_romfile
             .get_sorted_path(connection, system, game, rom, subfolder_scheme, &None)
             .await?;
-        if romfile.as_common(connection).await?.path != new_romfile_path {
+        if common_romfile.path != new_romfile_path {
+            let moves_with = (romfile.id, new_romfile_path.clone());
             let patches = find_patches_by_rom_id(connection, rom.id).await;
             for patch in patches {
                 let patch_romfile = romfiles_by_id.get(&patch.romfile_id).unwrap();
@@ -1216,7 +1379,7 @@ async fn sort_game<'a>(
                         payload::validate(&old_root, relative)?;
                         payload::validate(&root, relative)?;
                         let target = root.join(relative);
-                        if !source.is_file() || target.try_exists()? {
+                        if !source.is_file() {
                             bail!(
                                 "Cannot move recipe payload {} to {}",
                                 source.display(),
@@ -1234,11 +1397,26 @@ async fn sort_game<'a>(
                         }
                         new_romfile_path.with_extension(ext)
                     };
-                    romfile_moves.push((file, target));
+                    romfile_moves.push(RomfileMove {
+                        romfile: file,
+                        source,
+                        path: target,
+                        moves_with: moves_with.clone(),
+                    });
                 }
-                romfile_moves.push((patch_romfile, new_patch_romfile_path));
+                romfile_moves.push(RomfileMove {
+                    romfile: patch_romfile,
+                    source: patch_path,
+                    path: new_patch_romfile_path,
+                    moves_with: moves_with.clone(),
+                });
             }
-            romfile_moves.push((romfile, new_romfile_path));
+            romfile_moves.push(RomfileMove {
+                romfile,
+                source: common_romfile.path,
+                path: new_romfile_path,
+                moves_with,
+            });
         }
     }
     if let Some(playlist_id) = game.playlist_id {
@@ -1246,8 +1424,14 @@ async fn sort_game<'a>(
         let new_playlist_romfile_path = game
             .get_playlist_path(connection, system, subfolder_scheme)
             .await?;
-        if playlist_romfile.as_common(connection).await?.path != new_playlist_romfile_path {
-            romfile_moves.push((playlist_romfile, new_playlist_romfile_path));
+        let source = playlist_romfile.as_common(connection).await?.path;
+        if source != new_playlist_romfile_path {
+            romfile_moves.push(RomfileMove {
+                romfile: playlist_romfile,
+                source,
+                path: new_playlist_romfile_path.clone(),
+                moves_with: (playlist_id, new_playlist_romfile_path),
+            });
         }
     }
 
