@@ -3,10 +3,19 @@
 Hashes every ROM file of the selected systems again and moves corrupt ones to `Trash`.
 `--size` also recomputes stored file sizes.
 
+```sh
+oxyromon check-roms --all
+oxyromon check-roms --system "%PlayStation 2"
+```
+
+## Archives and containers
+
 With `-g`, checking a single game from a merged [arcade](../arcade.md) archive checks only that game's members and ignores sibling games' linked members in the same archive.
 Unregistered members inside an archive fail the check and move it to `Trash`, except on arcade systems where they are reported as a warning instead.
 
 A [NUP](../switch.md#nup) is also checked inside, each of its files against its SHA-256, so a NUP already corrupt when its DAT was made fails too.
+
+## CHDs
 
 A MAME `<disk>` [CHD](../arcade.md#importing-roms) is checked in place with chd-rs: every hunk is read and its overall SHA-1 computed again, then matched against the CHD SHA-1 its DAT lists.
 A clone's delta CHD is read through its parent's CHD, in the same folder or its parent's.
@@ -22,9 +31,13 @@ Nor can one whose parent's CHD is missing, cannot be read or fails its own check
 Either still fails when the SHA-1 its own header records is not the DAT's, as after a DAT update that lists a new dump.
 The summary counts the files skipped.
 
+## ORE stores
+
 A system's [ORE store](../ore.md#stores) is checked whole too, what its parity covers repaired, and the check fails naming the games past repair.
 The store check reports its chunk count, what its dedup saved and what its parity costs.
 After the check, the store's chunk references are counted again: a store whose sizes drifted while games were rewritten or purged heals without a compaction, and a store no game uses any more is deleted.
+
+## Usage
 
 ```text
 {{#include help/check-roms.txt}}

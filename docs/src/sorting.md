@@ -6,8 +6,33 @@
 - **1G1R mode** keeps one game per Parent-Clone group in `1G1R`, elected by `REGIONS_ONE` order and the `PREFER_*` settings.
 - **Hybrid mode** does both: the 1G1R election, plus every remaining game from the `REGIONS_ALL` regions.
 
+![A game's releases go through the discard rules, then the election. The winner goes to 1G1R. The others go to the system directory when REGIONS_ALL lists one of their regions, and to Trash otherwise, as do discarded releases.](diagrams/sorting.svg)
+
 Discarded games always go to `Trash`.
+With `REGIONS_ALL` empty, 1G1R mode discards every release but the winners.
+With both lists empty, every game the discard rules leave stays in the system directory.
 Regions use TOSEC's [two-letter codes](https://www.tosecdev.org/tosec-naming-convention), and `ZZ`, the unknown region, works as a catch-all in `REGIONS_ALL`.
+
+## An example
+
+You own four releases of one game, and prefer European releases to American ones:
+
+```sh
+oxyromon config --add REGIONS_ONE EU
+oxyromon config --add REGIONS_ONE US
+oxyromon config --add REGIONS_ALL JP
+oxyromon config --add DISCARD_RELEASES Beta
+```
+
+| Release                | Goes to          | Why                                              |
+| ---------------------- | ---------------- | ------------------------------------------------ |
+| `Game (Europe)`        | `1G1R`           | The best-ranked region of `REGIONS_ONE`          |
+| `Game (Japan)`         | System directory | Not elected, but `REGIONS_ALL` lists Japan       |
+| `Game (USA)`           | `Trash`          | Not elected, and `REGIONS_ALL` doesn't list the USA |
+| `Game (Europe) (Beta)` | `Trash`          | `DISCARD_RELEASES` lists it, whatever its region |
+
+Without `Game (Europe)`, `Game (USA)` would have been elected.
+This assumes the DAT groups the four releases, as a Parent-Clone DAT does.
 
 ## The 1G1R election
 

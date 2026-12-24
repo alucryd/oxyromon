@@ -22,7 +22,21 @@ The UI loads nothing from the internet, so it works offline.
 
 The page keeps itself up to date: a change shows a few seconds after it is made, whether from the web UI, MCP or the command line, and a long job such as an import refreshes it at least every 30 seconds.
 
-The server also serves a GraphQL API at `/graphql`, and the [MCP server](mcp.md) at `/mcp`.
+## GraphQL API
+
+The web UI is a client of the GraphQL API the server serves at `/graphql`, which your own scripts can use too:
+
+```sh
+curl http://127.0.0.1:8000/graphql \
+  --header 'Content-Type: application/json' \
+  --data '{"query": "{ systems { id name gamesComplete gamesTotal } }"}'
+```
+
+Its schema can be introspected with any GraphQL client.
+It follows the web UI's needs, so it can change from one release to the next.
+Mutations such as `sortRoms` start a job and answer at once: `/events` streams what becomes of it, as server-sent events.
+
+The server also serves the [MCP server](mcp.md) at `/mcp`.
 
 ## Security
 

@@ -56,6 +56,7 @@
 - Compressing to ORE moves its progress bar steadily rather than in bursts, and finishes sooner: each group compresses in the background while the next is read (#298)
 - ROMs in ZIP archives, Zstandard included, are hashed in memory in a single pass rather than extracted to temporary files, when importing them, checking them without a header, and telling apart same-named ROMs of a merged set in `check-roms`, `export-roms` and `rebuild-roms` (#436)
 - DAT imports keep Redump's serials and version for each game, and `import-irds` matches an IRD to its game by serial, then version, rather than by title alone, so releases sharing a title no longer need picking by hand
+- The documentation has pages on how oxyROMon works, keeping a library up to date, troubleshooting and the architecture, with diagrams, and examples for the main commands. Its `--system` examples now carry the `%` they need, and lists are set with `config --add`
 
 ## Changes
 
@@ -85,6 +86,8 @@
 - `convert-roms` to ORE removes a title's ticket from its folder, and the folder with it, once the ORE holds it: a 3DS title back from ORE to its CDN folder and then to ORE again left the folder behind with its `cetk`, which No-Intro's DATs don't list
 - `sort-roms` moves an imported 3DS CIA once, named after its game as `import-roms` names it, instead of trying to move it once per content and TMD into a title folder and failing
 - `import-roms` no longer panics on a CIA whose files are all imported already, which it now trashes or deletes as a duplicate when asked, nor on a CIA no DAT lists; a content already imported is reported once rather than once per hash algorithm
+- `import-roms` with `-t` or `-d` keeps an archive that holds, beside files already imported, others that were skipped or that a game still lacks, and imports the latter: it trashed or deleted the archive at the first file already imported, then failed on the others. When `-s` matches several systems, each still decides alone
+- `import-roms` with `-t` or `-d` keeps a CD's CHD or a CIA when one of its files was skipped, such as a track matching several games, even if another matches nothing. It also keeps a CD's CHD or ORE, or a CIA, some of whose files are already imported and the others missing: it took it for invalid when the DAT does not list every hash. One with a file nothing matches, and none skipped, still goes. Here too, each system decides alone
 - Fixed a spurious `Not a TMD` warning and incorrect completion after importing a 3DS CIA when the DAT lists multiple versions of the title. A missing content keeps the title partial until imported separately, even when the DAT renames it (#541)
 - CIA conversion preserves each content's ID for decryption even when the DAT swaps filenames. ORE conversion now counts the ticket in progress and checks large NCCH hash ranges in bounded chunks (#540)
 - Opening a PS Vita card bounds the memory used to read its exFAT directories and file table (#512)

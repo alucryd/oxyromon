@@ -1,0 +1,158 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "How the games of a system share an ORE store",
+    "locale": "en",
+    "output": "store.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "components": [
+    {
+      "id": "eu",
+      "type": "external",
+      "icon": "doc",
+      "label": "Game (Europe).ore",
+      "sublabel": "Thin ORE",
+      "pos": [
+        40,
+        40
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "us",
+      "type": "external",
+      "icon": "doc",
+      "label": "Game (USA).ore",
+      "sublabel": "Thin ORE",
+      "pos": [
+        340,
+        40
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "rev",
+      "type": "external",
+      "icon": "doc",
+      "label": "Game (Rev 1).ore",
+      "sublabel": "Thin ORE",
+      "pos": [
+        640,
+        40
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "store",
+      "type": "database",
+      "icon": "database",
+      "label": ".ore-store",
+      "sublabel": "Every chunk stored once, with parity to repair it",
+      "pos": [
+        40,
+        180
+      ],
+      "size": [
+        776,
+        64
+      ]
+    },
+    {
+      "id": "check",
+      "type": "backend",
+      "icon": "search",
+      "label": "check-roms",
+      "sublabel": "Verifies and repairs",
+      "pos": [
+        40,
+        320
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "compact",
+      "type": "backend",
+      "icon": "tool",
+      "label": "compact-roms",
+      "sublabel": "Drops unused chunks",
+      "pos": [
+        340,
+        320
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "export",
+      "type": "backend",
+      "icon": "upload",
+      "label": "export-roms",
+      "sublabel": "Detaches a game",
+      "pos": [
+        640,
+        320
+      ],
+      "size": [
+        176,
+        64
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "eu-store",
+      "from": "eu",
+      "to": "store",
+      "label": "Its chunks"
+    },
+    {
+      "id": "us-store",
+      "from": "us",
+      "to": "store",
+      "label": "Its chunks"
+    },
+    {
+      "id": "rev-store",
+      "from": "rev",
+      "to": "store",
+      "label": "Its chunks"
+    },
+    {
+      "id": "check-store",
+      "from": "check",
+      "to": "store",
+      "label": "Reads all of it"
+    },
+    {
+      "id": "compact-store",
+      "from": "compact",
+      "to": "store",
+      "label": "Packs again"
+    },
+    {
+      "id": "export-store",
+      "from": "export",
+      "to": "store",
+      "label": "Copies out"
+    }
+  ]
+}

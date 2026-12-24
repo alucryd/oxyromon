@@ -5,7 +5,6 @@
 3DS cards are `.3ds` images in No-Intro's DATs; the decrypted DAT is the one emulators play from.
 oxyROMon keeps a card as its image, in 7Z or ZIP, or as an [ORE](ore.md), Zstandard by default, which reads quicker than LZMA2 for images up to 4 GiB.
 
-
 ## ORE
 
 An ORE keeps a card's image whole, its unused space a run rather than data, and in a [store](ore.md#stores) a game's other versions cost next to nothing, as they differ by a few files: a sister version or a revision took 1-8% of the first's size. In numbers, see [How small](ore.md#how-small):
