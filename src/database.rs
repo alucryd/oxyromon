@@ -130,10 +130,17 @@ pub async fn begin_transaction(connection: &mut SqliteConnection) -> Transaction
 pub async fn begin_immediate_transaction(
     connection: &mut SqliteConnection,
 ) -> Transaction<'_, Sqlite> {
-    connection
-        .begin_with("BEGIN IMMEDIATE")
+    try_begin_immediate_transaction(connection)
         .await
         .expect("Failed to begin immediate transaction")
+}
+
+/// [`begin_immediate_transaction`] for a caller that has something to undo when
+/// another connection keeps the write lock for longer than the busy timeout.
+pub async fn try_begin_immediate_transaction(
+    connection: &mut SqliteConnection,
+) -> Result<Transaction<'_, Sqlite>, sqlx::Error> {
+    connection.begin_with("BEGIN IMMEDIATE").await
 }
 
 pub async fn commit_transaction(transaction: Transaction<'_, Sqlite>) {

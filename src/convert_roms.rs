@@ -1973,6 +1973,90 @@ impl Leftovers {
     }
 }
 
+/// Whether `path` holds a file already, another ROM's or one the database does
+/// not know, which writing there would replace.
+fn is_taken(progress_bar: &ProgressBar, path: &Path) -> bool {
+    let taken = path.exists();
+    if taken {
+        print_warning(
+            progress_bar,
+            &format!(
+                "Target file \"{}\" already exists, skipping",
+                path.display()
+            ),
+        );
+    }
+    taken
+}
+
+/// Whether `romfile`, a CHD's row as read before the CHD was extracted, is still
+/// that CHD's: another run that converted the game deleted it or pointed it at
+/// another file.
+async fn is_row_unchanged(connection: &mut SqliteConnection, romfile: &Romfile) -> bool {
+    find_romfiles_by_path(connection, &romfile.path)
+        .await
+        .iter()
+        .any(|row| row.id == romfile.id)
+}
+
+/// Deletes the new `files`, extracted from the CHD of `romfile`, when `stored`,
+/// the storing of their rows, failed: left behind, they would be in the way of
+/// the next run, which would skip the game. They are kept when the CHD's row
+/// changed, as they may be those of another run that converted the game. A
+/// failed deletion is only warned about, for `stored` to be returned.
+async fn or_delete(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    files: &[CommonRomfile],
+    romfile: &Romfile,
+    stored: Result<()>,
+) -> Result<()> {
+    if stored.is_err() && is_row_unchanged(connection, romfile).await {
+        for file in files {
+            if let Err(error) = file.delete(progress_bar, false).await {
+                print_warning(progress_bar, &format!("{error:#}"));
+            }
+        }
+    }
+    stored
+}
+
+/// Begins the transaction that stores the rows of the new `files`, extracted
+/// from the CHD of `romfile`. No transaction is returned, and the CHD stays, when
+/// another connection, while they were extracted and checked, changed the CHD's
+/// row or gave the CHD a child, which cannot be read without it, or when another
+/// run that extracted the same files deleted them. The files are deleted for a
+/// child, and kept for a changed row, as in [`or_delete`].
+async fn begin_storing<'a>(
+    connection: &'a mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    files: &[CommonRomfile],
+    romfile: &Romfile,
+) -> Result<Option<Transaction<'a, Sqlite>>> {
+    let mut transaction = try_begin_immediate_transaction(connection)
+        .await
+        .context("Failed to begin immediate transaction")?;
+    if !is_row_unchanged(&mut transaction, romfile).await {
+        print_skip(progress_bar, "CHD converted or moved meanwhile, skipping");
+        return Ok(None);
+    }
+    if files.iter().any(|file| !file.path.is_file()) {
+        print_skip(progress_bar, "Extracted file deleted meanwhile, skipping");
+        return Ok(None);
+    }
+    if !find_romfiles_by_parent_id(&mut transaction, romfile.id)
+        .await
+        .is_empty()
+    {
+        print_skip(progress_bar, "CHD has children, skipping");
+        for file in files {
+            file.delete(progress_bar, false).await?;
+        }
+        return Ok(None);
+    }
+    Ok(Some(transaction))
+}
+
 /// The tail every conversion shares: verifies the new file when `check` is
 /// set, deleting it and leaving the row alone when it fails, prints the diff
 /// against `source` when `diff` is set, then points `romfile_id`'s row, its
@@ -4158,6 +4242,11 @@ async fn to_original(
         let chd_romfile = romfile_as_chd(connection, romfile).await?;
         match chd_romfile.chd_type {
             ChdType::Cd => {
+                // a single track is extracted under the CHD's name, several get their ROMs'
+                let bin_path = chd_romfile.romfile.path.with_extension(BIN_EXTENSION);
+                if chd_romfile.track_count == 1 && is_taken(progress_bar, &bin_path) {
+                    continue;
+                }
                 let cue_romfile = romfiles_by_id
                     .get(&cue_roms.first().unwrap().romfile_id.unwrap())
                     .unwrap()
@@ -4211,29 +4300,55 @@ async fn to_original(
                         .delete(progress_bar, false)
                         .await?;
                 }
-                let mut transaction = begin_immediate_transaction(connection).await;
-                for (bin_romfile, bin_rom) in cue_bin_romfile
-                    .bin_romfiles
-                    .iter()
-                    .zip(&bin_roms)
-                    .collect::<Vec<(&CommonRomfile, &&Rom)>>()
-                {
-                    let romfile_id = bin_romfile
-                        .create(
-                            &mut transaction,
-                            progress_bar,
-                            RomfileType::Romfile,
-                            Some(system.id),
-                        )
-                        .await?;
-                    update_rom_romfile(&mut transaction, bin_rom.id, Some(romfile_id)).await;
+                // several tracks replace what is at their ROMs' names, now and on the next run:
+                // only a single one is known to be a new file
+                let new_files = if chd_romfile.track_count == 1 {
+                    cue_bin_romfile.bin_romfiles.as_slice()
+                } else {
+                    &[]
+                };
+                let stored = async {
+                    let Some(mut transaction) =
+                        begin_storing(connection, progress_bar, new_files, romfile).await?
+                    else {
+                        return Ok(());
+                    };
+                    for (bin_romfile, bin_rom) in cue_bin_romfile
+                        .bin_romfiles
+                        .iter()
+                        .zip(&bin_roms)
+                        .collect::<Vec<(&CommonRomfile, &&Rom)>>()
+                    {
+                        let romfile_id = bin_romfile
+                            .create(
+                                &mut transaction,
+                                progress_bar,
+                                RomfileType::Romfile,
+                                Some(system.id),
+                            )
+                            .await?;
+                        update_rom_romfile(&mut transaction, bin_rom.id, Some(romfile_id)).await;
+                    }
+                    delete_romfile_by_id(&mut transaction, romfile.id).await;
+                    Leftovers::of(&[&chd_romfile.romfile])
+                        .commit_then_delete(transaction, progress_bar)
+                        .await
                 }
-                delete_romfile_by_id(&mut transaction, romfile.id).await;
-                Leftovers::of(&[&chd_romfile.romfile])
-                    .commit_then_delete(transaction, progress_bar)
-                    .await?;
+                .await;
+                or_delete(connection, progress_bar, new_files, romfile, stored).await?;
             }
             ChdType::Dvd | ChdType::Hd | ChdType::Ld => {
+                // extracted under the CHD's name
+                let extension = match chd_romfile.chd_type {
+                    ChdType::Dvd => ISO_EXTENSION,
+                    ChdType::Hd => RDSK_EXTENSION,
+                    ChdType::Ld => RIFF_EXTENSION,
+                    ChdType::Cd => unreachable!(),
+                };
+                let extracted_path = chd_romfile.romfile.path.with_extension(extension);
+                if is_taken(progress_bar, &extracted_path) {
+                    continue;
+                }
                 let extracted = match chd_romfile.chd_type {
                     ChdType::Dvd => {
                         chd_romfile
@@ -4256,18 +4371,29 @@ async fn to_original(
                     ChdType::Cd => unreachable!(),
                 };
                 let check_roms = roms.iter().collect::<Vec<&Rom>>();
-                finish_conversion(
-                    connection,
-                    progress_bar,
-                    &extracted,
-                    romfile.id,
-                    None,
-                    &chd_romfile.romfile,
-                    check.then_some((header, check_roms.as_slice())),
-                    None,
-                    false,
-                )
-                .await?;
+                if check
+                    && !passes_check(connection, progress_bar, header, &check_roms, &extracted)
+                        .await?
+                {
+                    continue;
+                }
+                let new_files = std::slice::from_ref(&extracted);
+                let stored = async {
+                    let Some(mut transaction) =
+                        begin_storing(connection, progress_bar, new_files, romfile).await?
+                    else {
+                        return Ok(());
+                    };
+                    extracted
+                        .update(&mut transaction, progress_bar, romfile.id)
+                        .await?;
+                    update_romfile_parent(&mut transaction, romfile.id, None).await;
+                    Leftovers::of(&[&chd_romfile.romfile])
+                        .commit_then_delete(transaction, progress_bar)
+                        .await
+                }
+                .await;
+                or_delete(connection, progress_bar, new_files, romfile, stored).await?;
             }
         }
     }

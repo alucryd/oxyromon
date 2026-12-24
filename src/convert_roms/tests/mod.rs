@@ -2,6 +2,83 @@
 //! file's `use super::*;` pointing at the subcommand's namespace.
 pub use super::*;
 
+use crate::test_support::{DAT, HD_DAT, LD_DAT, RecordingTerm, TestEnv, snapshot};
+use sqlx::Connection;
+
+/// A library of one game kept in a CHD that extracts to a single file, of
+/// `extension`, and where converting it to `ORIGINAL` writes that file.
+async fn chd_of_one_file(extension: &str) -> (TestEnv, PathBuf) {
+    let (dat, name) = match extension {
+        BIN_EXTENSION => (
+            "Test System (20240229) (Single Track).dat",
+            "Test Game (USA, Europe) (CUE BIN)",
+        ),
+        ISO_EXTENSION => (DAT, "Test Game (USA, Europe) (ISO)"),
+        RDSK_EXTENSION => (HD_DAT, "Test Game (USA, Europe) (RDSK)"),
+        RIFF_EXTENSION => (LD_DAT, "Test Game (USA, Europe) (LD)"),
+        _ => unreachable!("no CHD extracts to \"{extension}\""),
+    };
+    let mut env = TestEnv::with_dat(dat).await;
+    if extension == BIN_EXTENSION {
+        for fixture in [
+            "Test Game (USA, Europe) (Single Track).chd",
+            "Test Game (USA, Europe) (Single Track).cue",
+        ] {
+            let path = env.fixture(fixture).await;
+            env.import_roms(&[&path]).await;
+        }
+    } else {
+        let chd_path = env.tmp_directory.join(format!("{name}.chd"));
+        if extension == RIFF_EXTENSION {
+            chd_rs::create_ld(
+                &env.fixture_source(&format!("{name}.riff")),
+                &chd_path,
+                None,
+                [u32::from_be_bytes(*b"avhu"), 0, 0, 0],
+                None,
+                &mut |_| {},
+            )
+            .unwrap();
+        } else {
+            env.fixture(&format!("{name}.chd")).await;
+        }
+        env.import_roms(&[&chd_path]).await;
+    }
+    let system = env.system().await;
+    let system_directory = env.system_directory(&system).await;
+    assert!(system_directory.join(format!("{name}.chd")).is_file());
+    (env, system_directory.join(format!("{name}.{extension}")))
+}
+
+/// Converts the library of `env` to `ORIGINAL` and checks that this prints
+/// `message` and leaves the files and their rows as they were.
+async fn assert_not_converted(env: &mut TestEnv, message: &str) {
+    let system = env.system().await;
+    let system_directory = env.system_directory(&system).await;
+    let files = snapshot(&system_directory);
+    let rows = env.rows().await;
+    let (progress_bar, term) = RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+
+    env.run(&["convert-roms", "-f", "ORIGINAL", "-a"])
+        .await
+        .unwrap();
+
+    let output = term.contents();
+    assert!(output.contains(message), "{output}");
+    assert_eq!(snapshot(&system_directory), files);
+    assert_eq!(env.rows().await, rows);
+}
+
+/// Another connection to the database of `env`, as another process has.
+async fn other_connection(env: &mut TestEnv) -> SqliteConnection {
+    let database: String = sqlx::query_scalar("SELECT file FROM pragma_database_list")
+        .fetch_one(&mut *env.connection)
+        .await
+        .unwrap();
+    SqliteConnection::connect(&database).await.unwrap()
+}
+
 mod matrix;
 mod test_amiga_disk_ores_to_one_ore;
 mod test_amiga_disk_ores_under_the_games_name_to_one_ore;
@@ -12,6 +89,11 @@ mod test_amiga_disks_to_ore;
 mod test_chd_children_to_ore_before_parents;
 mod test_chd_parents_to_chd_should_not_touch_parent;
 mod test_chd_parents_to_iso;
+mod test_chd_to_original_child_stored_meanwhile;
+mod test_chd_to_original_converted_meanwhile;
+mod test_chd_to_original_existing_target;
+mod test_chd_to_original_failed_check;
+mod test_chd_to_original_rows_not_stored;
 mod test_cia_ore_round_trip_leaves_no_ticket;
 mod test_cia_ticket_name_collision;
 mod test_cia_to_ore_to_original;

@@ -419,7 +419,7 @@ impl TestEnv {
 
     /// Every romfile's id and path, and every ROM that has one, by its id, with
     /// that romfile's.
-    async fn rows(&mut self) -> (Vec<(i64, String)>, Vec<(i64, Option<i64>)>) {
+    pub async fn rows(&mut self) -> (Vec<(i64, String)>, Vec<(i64, Option<i64>)>) {
         let romfiles = self.romfiles().await;
         let mut roms = Vec::new();
         for system in find_systems(&mut self.connection).await {
