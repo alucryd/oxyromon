@@ -52,6 +52,7 @@ async fn test() {
         false,
         &[ElectionCriterion::Region],
         &[],
+        &mut SharedFiles::default(),
     )
     .await
     .unwrap();
