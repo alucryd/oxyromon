@@ -138,6 +138,7 @@ mod test_original_shared;
 mod test_original_trash;
 mod test_per_system_rom_directory;
 mod test_prefer_format;
+mod test_prefer_format_keeps_disk_chd;
 mod test_records_system;
 mod test_redump_cd_chd_no_spurious_warning;
 mod test_relink_global_relative_row;

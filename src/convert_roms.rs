@@ -31,9 +31,11 @@ use rayon::prelude::*;
 use sqlx::Transaction;
 use sqlx::sqlite::{Sqlite, SqliteConnection};
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::mem::drop;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use walkdir::WalkDir;
 
 pub const ALL_FORMATS: &[&str] = &[
     "ORIGINAL", "7Z", "CHD", "CSO", "JB", "NSZ", "ORE", "RVZ", "WUX", "ZIP", "ZSO",
@@ -1277,32 +1279,24 @@ async fn to_archive(
                 delete_romfile_by_id(&mut transaction, rom.romfile_id.unwrap()).await;
                 update_rom_romfile(&mut transaction, rom.id, Some(archive_romfile_id)).await;
             }
-            let leftovers = if system.arcade {
-                Leftovers {
-                    tree: Some(directory),
-                    ..Default::default()
-                }
-            } else {
-                let mut files = vec![];
-                for rom in roms {
-                    files.push(
-                        romfiles_by_id
-                            .get(&rom.romfile_id.unwrap())
-                            .unwrap()
-                            .as_common(&mut transaction)
-                            .await?,
-                    );
-                }
-                Leftovers {
-                    files,
-                    // a NUS title's folder only once empty: it is not ours alone
-                    folder: nus_title.then_some(directory),
-                    tree: None,
-                }
-            };
-            leftovers
-                .commit_then_delete(transaction, progress_bar)
-                .await?;
+            let mut files = vec![];
+            for rom in roms {
+                files.push(
+                    romfiles_by_id
+                        .get(&rom.romfile_id.unwrap())
+                        .unwrap()
+                        .as_common(&mut transaction)
+                        .await?,
+                );
+            }
+            Leftovers {
+                files,
+                // only once no file is left in it: it may be Trash or the system's
+                // folder, and the CHD of an arcade game's disk stays in it
+                folder: in_folder.then_some(directory),
+            }
+            .commit_then_delete(transaction, progress_bar)
+            .await?;
         }
     }
 
@@ -1968,10 +1962,8 @@ async fn parent_as_common(
 #[derive(Default)]
 struct Leftovers {
     files: Vec<CommonRomfile>,
-    /// Removed after the files, if they leave it empty.
+    /// Removed after the files, if they leave no file in it or its subfolders.
     folder: Option<PathBuf>,
-    /// Removed with everything in it.
-    tree: Option<PathBuf>,
 }
 
 impl Leftovers {
@@ -1991,13 +1983,29 @@ impl Leftovers {
         for file in self.files {
             file.delete(progress_bar, false).await?;
         }
+        // the folder and its subfolders, deepest first, if there is nothing else in it
         if let Some(folder) = self.folder
-            && std::fs::read_dir(&folder)?.next().is_none()
+            && let Ok(entries) = WalkDir::new(&folder)
+                .contents_first(true)
+                .into_iter()
+                .collect::<Result<Vec<_>, _>>()
+            && entries.iter().all(|entry| entry.file_type().is_dir())
         {
-            remove_directory(progress_bar, &folder, false).await?;
-        }
-        if let Some(tree) = self.tree {
-            remove_directory(progress_bar, &tree, false).await?;
+            print_action(progress_bar, &format!("Deleting \"{}\"", folder.display()));
+            for entry in entries {
+                match std::fs::remove_dir(entry.path()) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == ErrorKind::NotFound => {}
+                    // remove_dir cannot recurse: a file another process put there
+                    // meanwhile stays
+                    Err(error) if error.kind() == ErrorKind::DirectoryNotEmpty => break,
+                    Err(error) => {
+                        return Err(error).with_context(|| {
+                            format!("Failed to delete \"{}\"", entry.path().display())
+                        });
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -3905,7 +3913,6 @@ async fn persist_title(
     let leftovers = Leftovers {
         files,
         folder: folder.map(Path::to_path_buf),
-        tree: None,
     };
     Ok((ore_romfile_id, leftovers))
 }
