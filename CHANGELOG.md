@@ -85,6 +85,7 @@
 - `convert-roms` to ORE removes a title's ticket from its folder, and the folder with it, once the ORE holds it: a 3DS title back from ORE to its CDN folder and then to ORE again left the folder behind with its `cetk`, which No-Intro's DATs don't list
 - `sort-roms` moves an imported 3DS CIA once, named after its game as `import-roms` names it, instead of trying to move it once per content and TMD into a title folder and failing
 - `import-roms` no longer panics on a CIA whose files are all imported already, which it now trashes or deletes as a duplicate when asked, nor on a CIA no DAT lists; a content already imported is reported once rather than once per hash algorithm
+- `import-roms` leaves a CD's CHD the library reaches through a symlink of another name where it is, even once it was recompressed outside oxyROMon: another system listing its tracks took it, and `-t` or `-d` trashed or deleted it, leaving the symlink leading nowhere (#568)
 - Fixed a spurious `Not a TMD` warning and incorrect completion after importing a 3DS CIA when the DAT lists multiple versions of the title. A missing content keeps the title partial until imported separately, even when the DAT renames it (#541)
 - CIA conversion preserves each content's ID for decryption even when the DAT swaps filenames. ORE conversion now counts the ticket in progress and checks large NCCH hash ranges in bounded chunks (#540)
 - Opening a PS Vita card bounds the memory used to read its exFAT directories and file table (#512)

@@ -3951,6 +3951,27 @@ pub async fn find_romfiles_by_path(connection: &mut SqliteConnection, path: &str
     romfiles
 }
 
+/// The linked CHD romfiles of every system.
+pub async fn find_linked_chd_romfiles(connection: &mut SqliteConnection) -> Vec<Romfile> {
+    sqlx::query_as!(
+        Romfile,
+        "
+        SELECT *
+        FROM romfiles rf
+        WHERE rf.path LIKE '%.chd'
+        AND EXISTS (
+            SELECT r.id
+            FROM roms r
+            WHERE r.romfile_id = rf.id
+        )
+        ORDER BY rf.id
+        ",
+    )
+    .fetch_all(connection)
+    .await
+    .expect("Error while finding linked CHD romfiles")
+}
+
 /// The linked CHD romfiles of any system that may be a given file, by its size,
 /// its name or its SHA-1s. It selects more than the size alone would, as a row
 /// holds the size its file had when imported, or 0 from before sizes were recorded.

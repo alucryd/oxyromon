@@ -2146,6 +2146,15 @@ async fn discard_chd(
     delete: bool,
     discard: ChdDiscard<'_>,
 ) -> Result<()> {
+    // the size and name of a CD's row may no longer be its file's, and no ROM has its SHA-1: every
+    // CHD is compared, which takes too long for a file that stays anyway
+    let is_imported_file = is_imported_file
+        || if trash || delete {
+            let romfiles = find_linked_chd_romfiles(connection).await;
+            is_any_romfile_at(connection, &romfiles, &chd_romfile.romfile.path).await
+        } else {
+            false
+        };
     if is_imported_file {
         if !matches!(discard, ChdDiscard::Duplicate(_)) {
             print_skip(progress_bar, "Already imported");
@@ -2363,6 +2372,19 @@ async fn import_chd_with_options(
                 let game = games.first().unwrap();
                 let new_chd_path =
                     system_directory.join(format!("{}.{}", game.name, CHD_EXTENSION));
+                // is_imported_file misses a CD whose row has another name and size
+                if must_stay(
+                    connection,
+                    progress_bar,
+                    &chd_romfile.romfile,
+                    &roms,
+                    &new_chd_path,
+                    relocating,
+                )
+                .await
+                {
+                    return Ok(None);
+                }
                 let placed = place_chd(
                     connection,
                     progress_bar,
