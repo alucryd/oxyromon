@@ -30,7 +30,7 @@ Updates and DLC go in DATs of their own, `<System> (Updates)` and `<System> (DLC
 [Nintendo Switch](../switch.md) walks through creating, importing and sorting them.
 
 A Switch DAT made before oxyromon 0.27 lists its updates and DLC with its games, under their file names.
-Importing the new base DAT over it moves those files to the system's `Trash`; import the `(Updates)` and `(DLC)` DATs, then import the `Trash` directory into them with `import-roms -s "<System> (Updates)" -s "<System> (DLC)" <Trash directory>`.
+Importing the new base DAT over it moves those files to the system's `Trash`; import the `(Updates)` and `(DLC)` DATs, then import the `Trash` directory into them with `import-roms -f -s "<System> (Updates)" -s "<System> (DLC)" <Trash directory>`, `-f` being needed as oxyROMon still knows these files.
 
 Without keys, after one warning, games are named after their files, as is an NSP or NSZ holding more than one title, or an XCI holding more than one game, or a second file of a title and version already listed.
 

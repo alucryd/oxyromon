@@ -2,73 +2,164 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "oxyROMon · System architecture",
+    "title": "oxyROMon · How it fits together",
     "locale": "en",
     "output": "architecture.html",
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/alucryd/oxyromon",
-      "revision": "3c00a9023f4bfdd1faf5acff74fd1ea23ee5abd6"
+      "revision": "fd9474ae05e93652def76f7c1b7b8e8f5ff1294f"
     },
     "legend": {
       "mode": "hidden"
-    }
-  },
-  "layout": {
-    "mode": "grid",
-    "cols": 4,
-    "origin": [
-      42,
-      72
-    ],
-    "cellW": 174,
-    "cellH": 62,
-    "gapX": 104,
-    "gapY": 102
+    },
+    "views": [
+      {
+        "id": "interfaces",
+        "label": "Three ways in",
+        "focus": [
+          "ui",
+          "shell",
+          "agent",
+          "api",
+          "cli",
+          "mcp",
+          "commands"
+        ],
+        "note": "Every interface builds the same arguments and runs the same module."
+      },
+      {
+        "id": "library",
+        "label": "Your files",
+        "focus": [
+          "commands",
+          "library",
+          "formats",
+          "db",
+          "disk"
+        ],
+        "note": "Files are opened, hashed and moved, then their new path is saved."
+      },
+      {
+        "id": "catalog",
+        "label": "The catalog",
+        "focus": [
+          "commands",
+          "catalog",
+          "providers",
+          "db"
+        ],
+        "note": "DATs say which games exist. Everything else is checked against them."
+      },
+      {
+        "id": "conversion",
+        "label": "Formats and copies",
+        "focus": [
+          "commands",
+          "conversion",
+          "formats",
+          "disk",
+          "copies"
+        ],
+        "note": "The same crates convert library files and write exported copies."
+      }
+    ]
   },
   "components": [
     {
       "id": "ui",
-      "type": "frontend",
+      "type": "external",
       "icon": "frontend",
-      "label": "Web & desktop",
-      "sublabel": "Leptos · Tauri",
+      "label": "Web UI",
+      "sublabel": "Browser · desktop app",
+      "pos": [
+        129,
+        40
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "detail": "One WebAssembly app. A browser opens it from the server. The desktop app starts a bundled server on a loopback port and shows the same pages.",
       "sources": [
         {
-          "path": "desktop/src/main.rs",
-          "line": 14,
-          "end_line": 23
-        },
-        {
           "path": "desktop/src/server.rs",
-          "line": 73,
+          "line": 72,
           "end_line": 89
         },
         {
           "path": "frontend/src/api.rs",
-          "line": 571,
-          "end_line": 585
+          "line": 3,
+          "end_line": 8
         }
+      ]
+    },
+    {
+      "id": "shell",
+      "type": "external",
+      "icon": "terminal",
+      "label": "Terminal",
+      "sublabel": "People · scripts",
+      "pos": [
+        492,
+        40
       ],
-      "detail": "Tauri launches the bundled server on a loopback port and opens the same web app a browser uses.",
-      "row": 0,
-      "col": 0,
       "size": [
-        174,
-        62
+        190,
+        64
+      ],
+      "detail": "Runs one operation per call and exits. Prompts appear when a choice is needed, and flags answer them in scripts.",
+      "sources": [
+        {
+          "path": "src/main.rs",
+          "line": 119,
+          "end_line": 122
+        }
+      ]
+    },
+    {
+      "id": "agent",
+      "type": "external",
+      "icon": "bot",
+      "label": "AI assistant",
+      "sublabel": "Any MCP client",
+      "pos": [
+        855,
+        40
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "detail": "Starts oxyROMon as a local process and talks over stdin and stdout, or connects to the running server.",
+      "sources": [
+        {
+          "path": "src/mcp.rs",
+          "line": 128,
+          "end_line": 137
+        }
       ]
     },
     {
       "id": "api",
       "type": "backend",
       "icon": "gateway",
-      "label": "HTTP server",
-      "sublabel": "Axum · GraphQL · SSE",
+      "label": "Web server",
+      "sublabel": "GraphQL · events",
+      "pos": [
+        129,
+        186
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "detail": "Browsing reads SQLite directly. Changes run as background jobs, one at a time, and the page follows them through live events. MCP over HTTP shares this listener.",
       "sources": [
         {
           "path": "src/server.rs",
           "line": 216,
-          "end_line": 235
+          "end_line": 239
         },
         {
           "path": "src/query.rs",
@@ -76,198 +167,211 @@
           "end_line": 765
         },
         {
-          "path": "frontend/src/sse.rs",
-          "line": 144,
-          "end_line": 147
+          "path": "src/mutation.rs",
+          "line": 39,
+          "end_line": 58
         }
-      ],
-      "detail": "GraphQL queries can read the catalog directly. Multipart routes handle uploads. The UI listens for job events over /events.",
-      "row": 0,
-      "col": 1,
-      "size": [
-        174,
-        62
       ]
     },
     {
       "id": "cli",
-      "type": "frontend",
-      "icon": "terminal",
-      "label": "Terminal",
-      "sublabel": "Interactive · scripts",
+      "type": "backend",
+      "icon": "tool",
+      "label": "Command line",
+      "sublabel": "Argument parser",
+      "pos": [
+        492,
+        186
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "detail": "Defines every operation's arguments. The other two interfaces build the same arguments and pass them through the same parser.",
       "sources": [
         {
           "path": "src/main.rs",
-          "line": 118,
-          "end_line": 121
-        },
-        {
-          "path": "src/main.rs",
-          "line": 166,
+          "line": 167,
           "end_line": 208
         }
-      ],
-      "detail": "The terminal interface accepts user input and script arguments. It can run an operation locally or start the server.",
-      "row": 0,
-      "col": 2,
-      "size": [
-        174,
-        62
       ]
     },
     {
       "id": "mcp",
       "type": "backend",
       "icon": "bot",
-      "label": "MCP interface",
+      "label": "MCP server",
       "sublabel": "stdio · HTTP",
+      "pos": [
+        855,
+        186
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "detail": "Offers operations as tools. Over stdio, read-only mode refuses every tool that changes the library; over HTTP, the web server always allows them.",
       "sources": [
         {
           "path": "src/mcp.rs",
-          "line": 126,
-          "end_line": 134
-        },
-        {
-          "path": "src/server.rs",
-          "line": 227,
-          "end_line": 232
+          "line": 128,
+          "end_line": 137
         },
         {
           "path": "src/mcp/write.rs",
-          "line": 313,
-          "end_line": 324
+          "line": 70,
+          "end_line": 72
         }
-      ],
-      "detail": "MCP clients connect through a local process or the shared HTTP listener. Read-only mode blocks changes to the library.",
-      "row": 0,
-      "col": 3,
-      "size": [
-        174,
-        62
       ]
     },
     {
       "id": "commands",
       "type": "backend",
-      "icon": "tool",
-      "label": "Application core",
-      "sublabel": "Shared Rust logic",
+      "icon": "backend",
+      "label": "Shared operations",
+      "sublabel": "One module each · the same arguments and checks from every interface",
+      "pos": [
+        42,
+        312
+      ],
+      "size": [
+        1090,
+        64
+      ],
+      "detail": "Each operation is one Rust module with one entry point. A capability added here reaches the terminal, the web UI and MCP alike.",
       "sources": [
         {
           "path": "src/main.rs",
-          "line": 166,
+          "line": 167,
           "end_line": 208
         },
         {
           "path": "src/mutation.rs",
-          "line": 594,
-          "end_line": 619
+          "line": 615,
+          "end_line": 618
         },
         {
           "path": "src/mcp/write.rs",
-          "line": 353,
-          "end_line": 364
+          "line": 360,
+          "end_line": 363
         }
-      ],
-      "detail": "The terminal, GraphQL and MCP interfaces translate requests into arguments for the same Rust functions. Each operation validates its own inputs.",
-      "row": 1,
-      "col": 2,
-      "size": [
-        174,
-        62
       ]
     },
     {
       "id": "catalog",
       "type": "backend",
       "icon": "doc",
-      "label": "Game catalog",
+      "label": "Catalog",
       "sublabel": "DATs · metadata",
+      "pos": [
+        42,
+        440
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "detail": "Reads DAT files into systems, games and expected ROMs, then adds clone lists and verified languages.",
       "sources": [
         {
-          "path": "src/main.rs",
-          "line": 170,
-          "end_line": 187
-        },
-        {
           "path": "src/import_dats.rs",
-          "line": 726,
-          "end_line": 739
+          "line": 350,
+          "end_line": 361
         },
         {
           "path": "src/import_metadata.rs",
-          "line": 184,
-          "end_line": 211
+          "line": 43,
+          "end_line": 62
         }
-      ],
-      "detail": "Local DAT files and provider updates define the expected games and ROMs. Metadata adds details such as release languages.",
-      "row": 2,
-      "col": 1,
-      "size": [
-        174,
-        62
       ]
     },
     {
       "id": "library",
       "type": "backend",
       "icon": "search",
-      "label": "ROM library",
-      "sublabel": "Matching · integrity",
+      "label": "Library",
+      "sublabel": "Match · verify · sort",
+      "pos": [
+        342,
+        440
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "detail": "Hashes files and matches them to the catalog by size and checksum, checks them again on demand and moves them into place.",
       "sources": [
         {
           "path": "src/import_roms.rs",
-          "line": 3109,
-          "end_line": 3128
+          "line": 3603,
+          "end_line": 3616
         },
         {
           "path": "src/check_roms.rs",
-          "line": 177,
-          "end_line": 196
+          "line": 66,
+          "end_line": 85
         },
         {
           "path": "src/sort_roms.rs",
-          "line": 847,
-          "end_line": 895
+          "line": 865,
+          "end_line": 898
         }
+      ]
+    },
+    {
+      "id": "formats",
+      "type": "messagebus",
+      "icon": "cache",
+      "label": "Format crates",
+      "sublabel": "CHD · RVZ · ORE …",
+      "pos": [
+        642,
+        440
       ],
-      "detail": "The library matches files to catalog entries, verifies their contents and organizes them by system and release preferences.",
-      "row": 2,
-      "col": 2,
       "size": [
-        174,
-        62
+        190,
+        64
+      ],
+      "detail": "Rust libraries that read and write every format in this process. No external tool runs. Long work reports progress as it goes.",
+      "sources": [
+        {
+          "path": "src/progress.rs",
+          "line": 83,
+          "end_line": 103
+        },
+        {
+          "path": "src/chd.rs",
+          "line": 392,
+          "end_line": 411
+        }
       ]
     },
     {
       "id": "conversion",
       "type": "backend",
       "icon": "sync",
-      "label": "File processing",
+      "label": "Conversion",
       "sublabel": "Formats · patches",
+      "pos": [
+        942,
+        440
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "detail": "Changes the format of a library file, or writes a separate copy and leaves the library untouched. A converted file is recorded in SQLite before the file it replaces is deleted.",
       "sources": [
         {
-          "path": "src/main.rs",
-          "line": 188,
-          "end_line": 198
-        },
-        {
           "path": "src/convert_roms.rs",
-          "line": 1617,
-          "end_line": 1635
+          "line": 3799,
+          "end_line": 3810
         },
         {
           "path": "src/export_roms.rs",
-          "line": 269,
-          "end_line": 281
+          "line": 129,
+          "end_line": 144
         }
-      ],
-      "detail": "File processing can change the format of a managed ROM or create a separate copy in a chosen directory. Copies can include patches.",
-      "row": 2,
-      "col": 3,
-      "size": [
-        174,
-        62
       ]
     },
     {
@@ -276,60 +380,21 @@
       "icon": "globe",
       "label": "DAT providers",
       "sublabel": "Redump · No-Intro",
+      "pos": [
+        42,
+        616
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "detail": "Redump offers direct downloads. For No-Intro, oxyROMon only reports which systems have an update. Local DAT files work offline.",
       "sources": [
         {
           "path": "src/download_dats.rs",
-          "line": 21,
-          "end_line": 26
-        },
-        {
-          "path": "src/download_dats.rs",
-          "line": 259,
-          "end_line": 290
-        },
-        {
-          "path": "src/download_dats.rs",
-          "line": 505,
-          "end_line": 516
+          "line": 331,
+          "end_line": 350
         }
-      ],
-      "detail": "Redump and No-Intro provide catalog updates. Local DAT files also work offline.",
-      "row": 2,
-      "col": 0,
-      "size": [
-        174,
-        62
-      ]
-    },
-    {
-      "id": "formats",
-      "type": "backend",
-      "icon": "tool",
-      "label": "Format crates",
-      "sublabel": "CHD · ORE · RVZ",
-      "sources": [
-        {
-          "path": "src/chd.rs",
-          "line": 739,
-          "end_line": 770
-        },
-        {
-          "path": "src/convert_roms.rs",
-          "line": 354,
-          "end_line": 361
-        },
-        {
-          "path": "src/convert_roms.rs",
-          "line": 402,
-          "end_line": 412
-        }
-      ],
-      "detail": "Rust libraries read and write images in process. Blocking operations such as CHD creation report progress to the caller.",
-      "row": 3,
-      "col": 3,
-      "size": [
-        174,
-        62
       ]
     },
     {
@@ -337,68 +402,85 @@
       "type": "database",
       "icon": "database",
       "label": "SQLite",
-      "sublabel": "Settings · file paths",
+      "sublabel": "Games · file paths",
+      "pos": [
+        342,
+        616
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "detail": "One database file holds the catalog, global and per-system settings, and each file's path relative to its ROM directory.",
       "sources": [
         {
-          "path": "src/main.rs",
-          "line": 146,
-          "end_line": 157
+          "path": "src/database.rs",
+          "line": 19,
+          "end_line": 30
         },
         {
-          "path": "src/config.rs",
-          "line": 345,
-          "end_line": 356
-        },
-        {
-          "path": "src/common.rs",
-          "line": 1002,
-          "end_line": 1019
+          "path": "src/database.rs",
+          "line": 3541,
+          "end_line": 3558
         }
-      ],
-      "detail": "SQLx connects to oxyromon.db. System settings override global defaults. File records contain relative paths and sizes.",
-      "row": 3,
-      "col": 1,
-      "size": [
-        174,
-        62
       ]
     },
     {
       "id": "disk",
       "type": "database",
       "icon": "bucket",
-      "label": "Filesystem",
-      "sublabel": "ROMs · output files",
+      "label": "ROM directories",
+      "sublabel": "Files · Trash",
+      "pos": [
+        642,
+        616
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "detail": "Managed files live here, by system. Rejected ones go to Trash and stay there until you empty it. A system can also keep an ORE store, where its games share data.",
       "sources": [
         {
-          "path": "src/common.rs",
-          "line": 452,
-          "end_line": 465
+          "path": "src/util.rs",
+          "line": 379,
+          "end_line": 389
         },
+        {
+          "path": "src/util.rs",
+          "line": 128,
+          "end_line": 143
+        }
+      ]
+    },
+    {
+      "id": "copies",
+      "type": "external",
+      "icon": "upload",
+      "label": "Exported copies",
+      "sublabel": "Consoles · emulators",
+      "pos": [
+        942,
+        616
+      ],
+      "size": [
+        190,
+        64
+      ],
+      "detail": "A directory you choose. Lossy and console-specific formats are only ever written here.",
+      "sources": [
         {
           "path": "src/export_roms.rs",
-          "line": 169,
-          "end_line": 171
-        },
-        {
-          "path": "src/sort_roms.rs",
-          "line": 873,
-          "end_line": 885
+          "line": 2203,
+          "end_line": 2204
         }
-      ],
-      "detail": "The library keeps managed files in system directories. Separate copies go to a destination chosen by the user.",
-      "row": 3,
-      "col": 2,
-      "size": [
-        174,
-        62
       ]
     }
   ],
   "boundaries": [
     {
       "kind": "region",
-      "label": "oxyROMon executable",
+      "label": "One executable",
       "wraps": [
         "api",
         "cli",
@@ -406,18 +488,20 @@
         "commands",
         "catalog",
         "library",
+        "formats",
         "conversion"
       ],
-      "pad": 37
+      "pad": 26
     },
     {
       "kind": "region",
-      "label": "Local storage",
+      "label": "Your disk",
       "wraps": [
         "db",
-        "disk"
+        "disk",
+        "copies"
       ],
-      "pad": 37
+      "pad": 26
     }
   ],
   "connections": [
@@ -425,25 +509,40 @@
       "id": "ui-api",
       "from": "ui",
       "to": "api",
-      "label": "Request",
+      "label": "Browse, change",
       "citations": [
         {
           "path": "frontend/src/api.rs",
-          "line": 42,
-          "end_line": 49
-        },
-        {
-          "path": "frontend/src/api.rs",
-          "line": 571,
-          "end_line": 581
-        },
-        {
-          "path": "src/server.rs",
-          "line": 216,
-          "end_line": 220
+          "line": 3,
+          "end_line": 8
         }
-      ],
-      "variant": "emphasis"
+      ]
+    },
+    {
+      "id": "shell-cli",
+      "from": "shell",
+      "to": "cli",
+      "label": "Command",
+      "citations": [
+        {
+          "path": "src/main.rs",
+          "line": 119,
+          "end_line": 122
+        }
+      ]
+    },
+    {
+      "id": "agent-mcp",
+      "from": "agent",
+      "to": "mcp",
+      "label": "Tool call",
+      "citations": [
+        {
+          "path": "src/mcp.rs",
+          "line": 134,
+          "end_line": 134
+        }
+      ]
     },
     {
       "id": "api-commands",
@@ -453,26 +552,20 @@
       "citations": [
         {
           "path": "src/mutation.rs",
-          "line": 569,
-          "end_line": 583
-        },
-        {
-          "path": "src/mutation.rs",
-          "line": 594,
-          "end_line": 617
+          "line": 615,
+          "end_line": 618
         }
-      ],
-      "variant": "emphasis"
+      ]
     },
     {
       "id": "cli-commands",
       "from": "cli",
       "to": "commands",
-      "label": "Local input",
+      "label": "Run",
       "citations": [
         {
           "path": "src/main.rs",
-          "line": 166,
+          "line": 167,
           "end_line": 208
         }
       ]
@@ -481,17 +574,12 @@
       "id": "mcp-commands",
       "from": "mcp",
       "to": "commands",
-      "label": "If writable",
+      "label": "Run",
       "citations": [
         {
           "path": "src/mcp/write.rs",
-          "line": 313,
-          "end_line": 324
-        },
-        {
-          "path": "src/mcp/write.rs",
-          "line": 353,
-          "end_line": 364
+          "line": 360,
+          "end_line": 363
         }
       ]
     },
@@ -499,17 +587,12 @@
       "id": "commands-catalog",
       "from": "commands",
       "to": "catalog",
-      "label": "Catalog data",
+      "label": "What should exist",
       "citations": [
         {
           "path": "src/main.rs",
-          "line": 170,
+          "line": 171,
           "end_line": 174
-        },
-        {
-          "path": "src/download_dats.rs",
-          "line": 545,
-          "end_line": 553
         }
       ]
     },
@@ -517,17 +600,12 @@
       "id": "commands-library",
       "from": "commands",
       "to": "library",
-      "label": "Library update",
+      "label": "What you have",
       "citations": [
         {
-          "path": "src/mutation.rs",
-          "line": 604,
-          "end_line": 616
-        },
-        {
-          "path": "src/sort_roms.rs",
-          "line": 218,
-          "end_line": 225
+          "path": "src/main.rs",
+          "line": 188,
+          "end_line": 189
         }
       ],
       "variant": "emphasis"
@@ -536,80 +614,25 @@
       "id": "commands-conversion",
       "from": "commands",
       "to": "conversion",
-      "label": "File operation",
+      "label": "How it is stored",
       "citations": [
         {
           "path": "src/main.rs",
           "line": 190,
-          "end_line": 196
+          "end_line": 193
         }
       ]
     },
     {
-      "id": "catalog-providers",
-      "from": "catalog",
-      "to": "providers",
-      "label": "DAT updates",
-      "citations": [
-        {
-          "path": "src/download_dats.rs",
-          "line": 259,
-          "end_line": 290
-        },
-        {
-          "path": "src/download_dats.rs",
-          "line": 505,
-          "end_line": 511
-        }
-      ]
-    },
-    {
-      "id": "catalog-db",
-      "from": "catalog",
-      "to": "db",
-      "label": "Game records",
-      "citations": [
-        {
-          "path": "src/import_dats.rs",
-          "line": 628,
-          "end_line": 637
-        },
-        {
-          "path": "src/import_dats.rs",
-          "line": 729,
-          "end_line": 739
-        }
-      ]
-    },
-    {
-      "id": "library-db",
+      "id": "library-formats",
       "from": "library",
-      "to": "db",
-      "label": "New path",
+      "to": "formats",
+      "label": "Open, hash",
       "citations": [
         {
-          "path": "src/sort_roms.rs",
-          "line": 877,
-          "end_line": 884
-        },
-        {
-          "path": "src/common.rs",
-          "line": 1013,
-          "end_line": 1019
-        }
-      ],
-      "variant": "emphasis"
-    },
-    {
-      "id": "library-disk",
-      "from": "library",
-      "to": "disk",
-      "label": "Move if confirmed",
-      "citations": [
-        {
-          "path": "src/sort_roms.rs",
-          "line": 863,
-          "end_line": 879
+          "path": "src/import_roms.rs",
+          "line": 2240,
+          "end_line": 2240
         }
       ],
       "variant": "emphasis"
@@ -618,62 +641,119 @@
       "id": "conversion-formats",
       "from": "conversion",
       "to": "formats",
-      "label": "Codec access",
+      "label": "Encode",
       "citations": [
         {
-          "path": "src/convert_roms.rs",
-          "line": 1617,
-          "end_line": 1626
-        },
-        {
           "path": "src/chd.rs",
-          "line": 743,
-          "end_line": 770
+          "line": 392,
+          "end_line": 411
         }
       ]
+    },
+    {
+      "id": "catalog-providers",
+      "from": "catalog",
+      "to": "providers",
+      "label": "Download",
+      "citations": [
+        {
+          "path": "src/download_dats.rs",
+          "line": 331,
+          "end_line": 350
+        }
+      ]
+    },
+    {
+      "id": "catalog-db",
+      "from": "catalog",
+      "to": "db",
+      "label": "Expected games",
+      "citations": [
+        {
+          "path": "src/import_dats.rs",
+          "line": 722,
+          "end_line": 731
+        }
+      ]
+    },
+    {
+      "id": "library-db",
+      "from": "library",
+      "to": "db",
+      "label": "File paths",
+      "citations": [
+        {
+          "path": "src/sort_roms.rs",
+          "line": 877,
+          "end_line": 885
+        }
+      ],
+      "variant": "emphasis"
+    },
+    {
+      "id": "library-disk",
+      "from": "library",
+      "to": "disk",
+      "label": "Move",
+      "citations": [
+        {
+          "path": "src/sort_roms.rs",
+          "line": 877,
+          "end_line": 885
+        }
+      ],
+      "variant": "emphasis"
     },
     {
       "id": "formats-disk",
       "from": "formats",
       "to": "disk",
-      "label": "File I/O",
+      "label": "Read, write",
       "citations": [
         {
           "path": "src/chd.rs",
-          "line": 739,
-          "end_line": 770
-        },
+          "line": 392,
+          "end_line": 411
+        }
+      ]
+    },
+    {
+      "id": "conversion-copies",
+      "from": "conversion",
+      "to": "copies",
+      "label": "Copy",
+      "citations": [
         {
-          "path": "src/chd.rs",
-          "line": 552,
-          "end_line": 561
+          "path": "src/export_roms.rs",
+          "line": 2203,
+          "end_line": 2204
         }
       ]
     }
   ],
   "cards": [
     {
-      "dot": "cyan",
-      "title": "Explore the diagram",
-      "items": [
-        "Select a component to see its findings. Atlas shows dependencies across the Rust workspace.",
-        "Turn off Code Analysis to focus on the runtime architecture."
-      ]
-    },
-    {
       "dot": "emerald",
-      "title": "How a library update works",
+      "title": "One core, three interfaces",
       "items": [
-        "The green arrows follow a request from the web or desktop interface through the shared application core.",
-        "When an update requires file moves, the core saves each new path in SQLite after the move succeeds."
+        "The web server and MCP build the arguments a terminal user would type, so all three behave the same.",
+        "Browsing is the exception: it reads the database directly."
       ]
     },
     {
       "dot": "violet",
-      "title": "From catalog to files",
+      "title": "Files before records, records before deletes",
       "items": [
-        "A DAT lists expected ROMs. The library matches files by size and hash. GraphQL queries can read the catalog directly.",
-        "The same format libraries handle managed ROMs and separate copies. Only the latter go to a user-selected output directory."
+        "A moved file's new path is saved as soon as the move succeeds.",
+        "A conversion is checked and saved before the file it replaces is deleted."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Explore",
+      "items": [
+        "Select a component for its findings, or open Atlas for the measured dependencies.",
+        "Turn off Code Analysis to see the architecture alone."
       ]
     }
   ]

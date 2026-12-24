@@ -1591,6 +1591,8 @@ async fn import_archive(
         vec![];
     let mut new_system_ids: HashSet<i64> = HashSet::new();
     let mut new_game_ids: HashSet<i64> = HashSet::new();
+    let mut duplicate_match_result: Option<MatchResult> = None;
+    let mut saw_skipped = false;
 
     for archive_romfile in archive_romfiles {
         print_action(
@@ -1683,15 +1685,7 @@ async fn import_archive(
                     break;
                 }
                 MatchState::Duplicate => {
-                    trash_or_delete_romfile(
-                        connection,
-                        progress_bar,
-                        &romfile,
-                        trash,
-                        delete,
-                        &match_result,
-                    )
-                    .await?;
+                    duplicate_match_result.get_or_insert(match_result);
                     break;
                 }
                 MatchState::Invalid => {
@@ -1700,6 +1694,7 @@ async fn import_archive(
                 // the user or the unattended mode already chose to leave the file be
                 MatchState::Skipped => {
                     invalid_match_results.clear();
+                    saw_skipped = true;
                     break;
                 }
             }
@@ -1715,6 +1710,23 @@ async fn import_archive(
             )
             .await?;
         }
+    }
+
+    // beside a duplicate, an archive may hold the only copy of a file the library lacks, or one
+    // that was skipped: it goes only when it holds neither
+    if roms_games_systems_archive_romfiles.is_empty()
+        && !saw_skipped
+        && let Some(match_result) = &duplicate_match_result
+    {
+        trash_or_delete_romfile(
+            connection,
+            progress_bar,
+            &romfile,
+            trash,
+            delete,
+            match_result,
+        )
+        .await?;
     }
 
     // archive contains a single full game with no invalid file
@@ -2301,8 +2313,9 @@ async fn import_chd_with_options(
 
             let mut roms_games_systems: Vec<(Rom, Game, System)> = vec![];
             let mut new_game_ids: HashSet<i64> = HashSet::new();
-            let mut invalid_match_results: Vec<MatchResult> = vec![];
+            let mut saw_unknown_track = false;
             for bin_romfile in &cue_bin_romfile.bin_romfiles {
+                let mut is_unknown = true;
                 for hash_algorithm in &hash_algorithms {
                     let (hash, size) = bin_romfile
                         .get_hash_and_size(connection, progress_bar, 1, 1, hash_algorithm)
@@ -2341,21 +2354,20 @@ async fn import_chd_with_options(
                             let rom = match_result.rom.unwrap();
                             new_game_ids.insert(game.id);
                             roms_games_systems.push((rom, game, system));
+                            is_unknown = false;
                             break;
                         }
                         MatchState::Duplicate => {
+                            is_unknown = false;
                             break;
                         }
-                        MatchState::Invalid => {
-                            invalid_match_results.push(match_result);
-                        }
+                        // its other hashes may match: a DAT need not list all three
+                        MatchState::Invalid => {}
                         // the user or the unattended mode already chose to leave the file be
-                        MatchState::Skipped => {
-                            invalid_match_results.clear();
-                            break;
-                        }
+                        MatchState::Skipped => return Ok(None),
                     }
                 }
+                saw_unknown_track |= is_unknown;
             }
             let roms = roms_games_systems
                 .iter()
@@ -2408,7 +2420,7 @@ async fn import_chd_with_options(
                 .await?;
                 return Ok(placed.then_some([system.id, game.id]));
             }
-            if !invalid_match_results.is_empty() {
+            if saw_unknown_track {
                 let mut content_sizes = vec![];
                 for bin_romfile in &cue_bin_romfile.bin_romfiles {
                     content_sizes.push(bin_romfile.get_size(connection, progress_bar).await?);
@@ -2577,7 +2589,7 @@ async fn import_cia(
     let extracted_files =
         cia::extract_files_from_cia(progress_bar, &romfile.path, &tmp_directory.path()).await?;
 
-    let mut invalid_match_results: Vec<MatchResult> = vec![];
+    let mut saw_unknown_file = false;
     let mut duplicate_match_results: Vec<MatchResult> = vec![];
     for (cia_info, extracted_path) in cia_infos.iter().zip(extracted_files) {
         print_action(
@@ -2590,6 +2602,7 @@ async fn import_cia(
         );
 
         let extracted_romfile = CommonRomfile::from_path(&extracted_path)?;
+        let mut is_unknown = true;
         for hash_algorithm in HashAlgorithm::iter() {
             let (hash, size) = extracted_romfile
                 .get_hash_and_size(connection, progress_bar, 1, 1, &hash_algorithm)
@@ -2628,16 +2641,21 @@ async fn import_cia(
                     new_system_ids.insert(match_result.system.as_ref().unwrap().id);
                     new_game_ids.insert(match_result.game.as_ref().unwrap().id);
                     match_results_cia_infos.push((match_result, cia_info));
+                    is_unknown = false;
                     break;
                 }
                 MatchState::Duplicate => {
                     duplicate_match_results.push(match_result);
+                    is_unknown = false;
                     break;
                 }
-                MatchState::Invalid => invalid_match_results.push(match_result),
-                MatchState::Skipped => break,
+                // its other hashes may match: a DAT need not list all three
+                MatchState::Invalid => {}
+                // the user or the unattended mode already chose to leave the file be
+                MatchState::Skipped => return Ok((HashSet::new(), HashSet::new())),
             }
         }
+        saw_unknown_file |= is_unknown;
         extracted_romfile.delete(progress_bar, true).await?;
     }
 
@@ -2701,7 +2719,7 @@ async fn import_cia(
             &duplicate_match_results[0],
         )
         .await?;
-    } else if !invalid_match_results.is_empty() {
+    } else if saw_unknown_file {
         trash_or_delete_romfile(
             connection,
             progress_bar,
@@ -2984,6 +3002,7 @@ async fn import_ore_cd(
     let mut invalid = false;
     let mut cue_matched = false;
     for (index, file) in files.iter().enumerate() {
+        let mut is_unknown = true;
         for hash_algorithm in &hash_algorithms {
             let (hash, size) = file
                 .get_hash_and_size(connection, progress_bar, 1, 1, hash_algorithm)
@@ -3019,15 +3038,21 @@ async fn import_ore_cd(
                         match_result.system.unwrap(),
                     ));
                     cue_matched |= index == 0;
+                    is_unknown = false;
                     break;
                 }
-                MatchState::Duplicate => break,
-                // a cue sheet unlike the DAT's still leaves its tracks
-                MatchState::Invalid => invalid |= index > 0,
+                MatchState::Duplicate => {
+                    is_unknown = false;
+                    break;
+                }
+                // its other hashes may match: a DAT need not list all three
+                MatchState::Invalid => {}
                 // the user or the unattended mode already chose to leave the file be
                 MatchState::Skipped => return Ok(None),
             }
         }
+        // a cue sheet unlike the DAT's still leaves its tracks
+        invalid |= is_unknown && index > 0;
     }
 
     let mut games: Vec<&Game> = matches.iter().map(|(_, game, _)| game).collect();

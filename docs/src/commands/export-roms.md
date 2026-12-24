@@ -3,16 +3,31 @@
 Like `convert-roms`, but writes copies to another directory and leaves your library untouched, so lossy formats are allowed.
 It is meant for real hardware, through an EverDrive or an optical drive emulator.
 
+```sh
+oxyromon export-roms --system "%Game Boy" --1g1r --format ORIGINAL --directory /path/to/sdcard
+oxyromon export-roms --system "%GameCube" --format ISO --directory /path/to/sdcard
+```
+
+The output directory must exist.
+
+## Formats
+
 An ORE, thin or not, exports as the files it holds to `ORIGINAL`, `7Z` and `ZIP`, as its ISO or cue sheet and tracks to `ISO` and `CHD`, and as a standalone ORE to `ORE`, a thin one detached from its store; `ORE` exports OREs only.
 `PSV` writes a PS Vita VCI dump as a PSVgameSD one, as described in [PlayStation Vita](../vita.md#exporting-a-vci-dump-to-psv), and `NONPDRM` a PSVgameSD or VCI dump as a NoNpDrm folder, as described [there too](../vita.md#exporting-to-nonpdrm).
 `ISO`, `WBFS`, `WUA` and `NUS` are described in [Formats](../formats.md#notes-per-format) and [Wii U](../wii-u.md), and `CIA` in [Nintendo 3DS](../3ds.md#exporting-to-cia).
 
+## Selecting games
+
 Games and systems are selected by case-insensitive name with SQL `LIKE` wildcards (`%` and `_`) using `-g`/`--game` and `-s`/`--system`, and both flags can be repeated.
 To target titles containing `%` or `_` unambiguously, pass `--game-exact <NAME>` instead; it matches the exact case-sensitive catalog title, cannot be combined with `--game`, and executes every matched game without prompting when repeated.
+
+## Headers
 
 Pass `--strip-header` with `ORIGINAL`, `ZIP` or `7Z` to strip the system's DAT-declared header from exported ROMs while leaving your library untouched.
 When a ROM's prefix matches every header rule, its header is removed; already-headerless ROMs are kept intact, and each exported ROM is verified against the DAT's unheadered size and hashes before being finalized.
 Systems without a DAT-declared header are skipped with a warning.
+
+## Patches
 
 Pass `--patch` with `ORIGINAL`, `ZIP` or `7Z` to apply the patches imported with [`import-patches`](import-patches.md), for a flash cart or an emulator without softpatching.
 An imported [alloy](../alloys.md) recipe is not a patch: `--patch` leaves it out.
@@ -23,6 +38,8 @@ IPS records nothing to check its source against, so it applies to the ROM as sto
 With `--strip-header` too, the header comes off after patching, which suits NES IPS hacks made for headered ROMs.
 A patch may write at most four times its ROM's size plus 256 MiB, room for expansion hacks and disc translations, so that a malicious one cannot fill the disk.
 When a patch fails, its ROM is not exported, nor is the rest of its game's archive, rather than exported unpatched under the same name, and the export carries on.
+
+## Usage
 
 ```text
 {{#include help/export-roms.txt}}

@@ -1,0 +1,247 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "From a dump to a sorted library",
+    "locale": "en",
+    "output": "library.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "components": [
+    {
+      "id": "dat",
+      "type": "external",
+      "icon": "doc",
+      "label": "DAT file",
+      "sublabel": "Every known dump",
+      "pos": [
+        316,
+        40
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "catalog",
+      "type": "database",
+      "icon": "database",
+      "label": "Catalog",
+      "sublabel": "Games and their ROMs",
+      "pos": [
+        592,
+        40
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "file",
+      "type": "external",
+      "icon": "download",
+      "label": "New file",
+      "sublabel": "Any name or format",
+      "pos": [
+        40,
+        190
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "hash",
+      "type": "backend",
+      "icon": "tool",
+      "label": "Open and hash",
+      "sublabel": "Size and checksums",
+      "pos": [
+        316,
+        190
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "match",
+      "type": "backend",
+      "icon": "search",
+      "label": "Match",
+      "sublabel": "Is it a known dump?",
+      "pos": [
+        592,
+        190
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "system",
+      "type": "database",
+      "icon": "bucket",
+      "label": "System directory",
+      "sublabel": "Named after the DAT",
+      "pos": [
+        868,
+        190
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "left",
+      "type": "external",
+      "icon": "stop",
+      "label": "Left in place",
+      "sublabel": "Or Trash, on request",
+      "pos": [
+        316,
+        340
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "sort",
+      "type": "backend",
+      "icon": "filter",
+      "label": "Sort",
+      "sublabel": "Your region settings",
+      "pos": [
+        868,
+        340
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "one",
+      "type": "database",
+      "icon": "star",
+      "label": "1G1R",
+      "sublabel": "One release a game",
+      "pos": [
+        592,
+        340
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "all",
+      "type": "database",
+      "icon": "bucket",
+      "label": "System directory",
+      "sublabel": "Other wanted regions",
+      "pos": [
+        592,
+        490
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "trash",
+      "type": "security",
+      "icon": "stop",
+      "label": "Trash",
+      "sublabel": "Until you empty it",
+      "pos": [
+        868,
+        490
+      ],
+      "size": [
+        176,
+        64
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "dat-catalog",
+      "from": "dat",
+      "to": "catalog",
+      "label": "import-dats"
+    },
+    {
+      "id": "catalog-match",
+      "from": "catalog",
+      "to": "match",
+      "label": "What to expect"
+    },
+    {
+      "id": "file-hash",
+      "from": "file",
+      "to": "hash",
+      "label": "import-roms",
+      "variant": "emphasis"
+    },
+    {
+      "id": "hash-match",
+      "from": "hash",
+      "to": "match",
+      "label": "Compare",
+      "variant": "emphasis"
+    },
+    {
+      "id": "match-system",
+      "from": "match",
+      "to": "system",
+      "label": "Known",
+      "variant": "emphasis"
+    },
+    {
+      "id": "match-left",
+      "from": "match",
+      "to": "left",
+      "label": "Unknown, or a copy"
+    },
+    {
+      "id": "system-sort",
+      "from": "system",
+      "to": "sort",
+      "label": "sort-roms",
+      "variant": "emphasis"
+    },
+    {
+      "id": "sort-one",
+      "from": "sort",
+      "to": "one",
+      "label": "Elected",
+      "variant": "emphasis"
+    },
+    {
+      "id": "sort-all",
+      "from": "sort",
+      "to": "all",
+      "label": "Kept"
+    },
+    {
+      "id": "sort-trash",
+      "from": "sort",
+      "to": "trash",
+      "label": "Unwanted"
+    }
+  ]
+}

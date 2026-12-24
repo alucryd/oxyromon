@@ -39,7 +39,13 @@ Each is a library and a standalone command-line tool:
 cargo build --release -p chd-rs -p gdi-rs -p nsz-rs -p ird-rs -p rvz-rs -p wbfs-rs -p wux-rs -p xdelta-rs -p xps-rs -p xso-rs
 ```
 
-## Refresh the architecture diagram
+## Refresh the documentation's diagrams
+
+The diagrams in this documentation are drawn by [Archify](https://github.com/tt-a1i/archify) from the JSON files in `docs/diagrams/`, and from the architecture overview below.
+After editing one, run `./docs/diagrams.py` and commit the images it writes to `docs/src/diagrams/`.
+It needs Python 3.9+, Node.js, Chromium and Archify.
+
+## Refresh the architecture report
 
 Run `./archify.py` from the repository root after pulling or committing an update.
 Open `.archify/oxyromon/architecture.html` and select a component to explore its findings or **Atlas** to inspect dependencies.

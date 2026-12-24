@@ -3,14 +3,21 @@
 pub use super::*;
 
 pub(crate) mod merged_fixture;
+mod test_cd_image_partly_imported;
+mod test_chd_skipped_track;
 #[cfg(unix)]
 mod test_chd_symlink_in_second_system;
+mod test_chd_unknown_first_track;
 mod test_cia;
 mod test_cia_already_imported;
 mod test_cia_multi_version;
 mod test_cia_multi_version_missing;
 mod test_cia_multi_version_same_size;
+mod test_cia_partly_imported;
+mod test_cia_skipped_content;
+mod test_cia_skipped_tmd;
 mod test_cia_unknown;
+mod test_cia_unknown_content;
 mod test_cso;
 mod test_disk_chd_already_a_redump_game;
 mod test_disk_chd_destination_taken;
@@ -150,6 +157,9 @@ mod test_unattended_first_closest;
 mod test_unknown_system;
 mod test_wua;
 mod test_wux;
+mod test_zip_duplicate_and_skipped;
+mod test_zip_duplicates_only;
+mod test_zip_partly_imported;
 mod test_zip_single_file;
 mod test_zip_single_file_extract;
 mod test_zip_special_characters;
@@ -477,4 +487,43 @@ async fn cia_with_separate_content(env: &crate::test_support::TestEnv) -> (PathB
     bytes[0x20] &= !0x80;
     std::fs::write(&cia, bytes).unwrap();
     (cia, content)
+}
+
+/// A library with a DAT of `games`, into which `imported`, files by name, were imported.
+async fn library_with_files(
+    games: &[crate::test_support::DatGame<'_>],
+    imported: &[(&str, &[u8])],
+) -> crate::test_support::TestEnv {
+    let mut env = crate::test_support::TestEnv::new().await;
+    let dat_path = env.tmp_directory.join("Test System.dat");
+    std::fs::write(
+        &dat_path,
+        crate::test_support::logiqx_dat("Test System", games),
+    )
+    .unwrap();
+    env.run(&["import-dats", dat_path.to_str().unwrap()])
+        .await
+        .unwrap();
+    for (name, data) in imported {
+        let path = env.tmp_directory.join(name);
+        std::fs::write(&path, data).unwrap();
+        env.run(&["import-roms", "-u", "first", path.to_str().unwrap()])
+            .await
+            .unwrap();
+    }
+    assert_eq!(env.romfiles().await.len(), imported.len());
+    env
+}
+
+/// How many romfiles there are, all of them on disk.
+async fn romfiles_on_disk(env: &mut crate::test_support::TestEnv) -> usize {
+    let romfiles = env.romfiles().await;
+    for romfile in &romfiles {
+        assert!(
+            env.romfile_path(romfile).is_file(),
+            "{} is missing",
+            romfile.path
+        );
+    }
+    romfiles.len()
 }

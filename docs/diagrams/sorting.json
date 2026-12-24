@@ -1,0 +1,167 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "How sort-roms files the releases of one game",
+    "locale": "en",
+    "output": "sorting.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "components": [
+    {
+      "id": "group",
+      "type": "external",
+      "icon": "doc",
+      "label": "A game's releases",
+      "sublabel": "Parent and clones",
+      "pos": [
+        40,
+        40
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "discard",
+      "type": "backend",
+      "icon": "filter",
+      "label": "Discard rules",
+      "sublabel": "DISCARD_* · languages",
+      "pos": [
+        316,
+        40
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "elect",
+      "type": "backend",
+      "icon": "star",
+      "label": "Election",
+      "sublabel": "Ranked by preference",
+      "pos": [
+        592,
+        40
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "one",
+      "type": "database",
+      "icon": "bucket",
+      "label": "1G1R",
+      "sublabel": "The winner",
+      "pos": [
+        868,
+        40
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "trash",
+      "type": "security",
+      "icon": "stop",
+      "label": "Trash",
+      "sublabel": "Discarded",
+      "pos": [
+        316,
+        190
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "regions",
+      "type": "backend",
+      "icon": "globe",
+      "label": "Wanted regions",
+      "sublabel": "REGIONS_ALL",
+      "pos": [
+        592,
+        190
+      ],
+      "size": [
+        176,
+        64
+      ]
+    },
+    {
+      "id": "all",
+      "type": "database",
+      "icon": "bucket",
+      "label": "System directory",
+      "sublabel": "Everything else kept",
+      "pos": [
+        868,
+        190
+      ],
+      "size": [
+        176,
+        64
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "group-discard",
+      "from": "group",
+      "to": "discard",
+      "label": "All releases",
+      "variant": "emphasis"
+    },
+    {
+      "id": "discard-elect",
+      "from": "discard",
+      "to": "elect",
+      "label": "Those left",
+      "variant": "emphasis"
+    },
+    {
+      "id": "elect-one",
+      "from": "elect",
+      "to": "one",
+      "label": "Best you own",
+      "variant": "emphasis"
+    },
+    {
+      "id": "discard-trash",
+      "from": "discard",
+      "to": "trash",
+      "label": "Unwanted"
+    },
+    {
+      "id": "elect-regions",
+      "from": "elect",
+      "to": "regions",
+      "label": "The others"
+    },
+    {
+      "id": "regions-all",
+      "from": "regions",
+      "to": "all",
+      "label": "Listed"
+    },
+    {
+      "id": "regions-trash",
+      "from": "regions",
+      "to": "trash",
+      "label": "Not listed"
+    }
+  ]
+}

@@ -6,6 +6,7 @@
 
 - [Installation](installation.md)
 - [Quick start](quick-start.md)
+- [How it works](how-it-works.md)
 - [How it compares](comparison.md)
 
 # Guide
@@ -27,6 +28,8 @@
 - [Arcade](arcade.md)
 - [Web UI and desktop app](web-ui.md)
 - [MCP server](mcp.md)
+- [Keeping a library up to date](maintenance.md)
+- [Troubleshooting](troubleshooting.md)
 
 # Reference
 
@@ -56,4 +59,5 @@
   - [benchmark](commands/benchmark.md)
   - [mcp](commands/mcp.md)
   - [server](commands/server.md)
+- [Architecture](architecture.md)
 - [Building from source](building.md)
