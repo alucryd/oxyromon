@@ -1893,7 +1893,7 @@ async fn to_chd(
                 romfile.id,
                 parent_chd_romfile.as_ref().map(|romfile| romfile.id),
                 &chd_romfile.romfile,
-                check.then_some((header, &[&roms[0]])),
+                check.then_some((header, bin_roms.as_slice())),
                 diff.then_some(diff_roms.as_slice()),
                 true,
             )

@@ -4,3 +4,4 @@ pub use super::*;
 
 mod test_hd;
 mod test_ld;
+mod test_multiple_tracks_chd_check_with_fewer_roms;

@@ -245,6 +245,13 @@ impl Check for ChdRomfile {
         let tmp_directory = create_tmp_directory(connection).await?;
         match self.chd_type {
             ChdType::Cd => {
+                if self.track_count != roms.len() {
+                    bail!(
+                        "CHD track count mismatch: expected {}, got {}",
+                        roms.len(),
+                        self.track_count
+                    );
+                }
                 let cue_bin_romfile = self
                     .to_cue_bin(progress_bar, &tmp_directory.path(), None, roms, true)
                     .await?;
