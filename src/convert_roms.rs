@@ -2193,20 +2193,46 @@ impl Leftovers {
 fn is_taken(progress_bar: &ProgressBar, path: &Path) -> bool {
     let taken = path.exists();
     if taken {
-        print_warning(
-            progress_bar,
-            &format!(
-                "Target file \"{}\" already exists, skipping",
-                path.display()
-            ),
-        );
+        warn_taken(progress_bar, path);
     }
     taken
 }
 
-/// Whether `romfile`, a CHD's row as read before the CHD was extracted, is still
-/// that CHD's: another run that converted the game deleted it or pointed it at
-/// another file.
+fn warn_taken(progress_bar: &ProgressBar, path: &Path) {
+    print_warning(
+        progress_bar,
+        &format!(
+            "Target file \"{}\" already exists, skipping",
+            path.display()
+        ),
+    );
+}
+
+fn is_not_found(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
+/// Whether `path`, an archive to convert, is gone, which another run may have
+/// converted or moved since this one read its row.
+fn is_gone(progress_bar: &ProgressBar, path: &Path) -> bool {
+    // one that can't be looked at is an error to report, not another run's doing
+    let gone = matches!(path.try_exists(), Ok(false));
+    if gone {
+        print_warning(
+            progress_bar,
+            &format!("\"{}\" is no longer there, skipping", path.display()),
+        );
+    }
+    gone
+}
+
+/// Whether `romfile`, the row of a CHD or an archive as read before it was
+/// extracted, is still that file's: another run that converted the game deleted
+/// it or pointed it at another file, and one that moved the file changed its path.
 async fn is_row_unchanged(connection: &mut SqliteConnection, romfile: &Romfile) -> bool {
     find_romfiles_by_path(connection, &romfile.path)
         .await
@@ -2232,6 +2258,24 @@ async fn or_delete(
     stored
 }
 
+/// Deletes the files created at `paths` for a game in an archive that was not
+/// converted: left behind, they would be in the way of the next run, which would
+/// skip the game. One that the library uses is kept: `import-roms` puts a file in
+/// the place of one with the same bytes.
+async fn delete_unstored(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    paths: &[PathBuf],
+) -> Result<()> {
+    for path in paths.iter().filter(|path| path.is_file()) {
+        let file = CommonRomfile::from_path(path)?;
+        if !is_used_file(connection, progress_bar, &file, None).await? {
+            delete_or_warn(progress_bar, &[file]).await;
+        }
+    }
+    Ok(())
+}
+
 async fn delete_or_warn(progress_bar: &ProgressBar, files: &[CommonRomfile]) {
     for file in files {
         if let Err(error) = file.delete(progress_bar, false).await {
@@ -2241,11 +2285,11 @@ async fn delete_or_warn(progress_bar: &ProgressBar, files: &[CommonRomfile]) {
 }
 
 /// Begins the transaction that stores the rows of the new `files`, extracted
-/// from the CHD of `romfile`. No transaction is returned, and the CHD stays, when
-/// another connection, while they were extracted and checked, changed the CHD's
-/// row or gave the CHD a child, which cannot be read without it, or when another
-/// run that extracted the same files deleted them. The files are deleted for a
-/// child, and kept for a changed row, as in [`or_delete`].
+/// from the CHD or archive of `romfile`. No transaction is returned, and that file
+/// stays, when another connection, while they were extracted and checked, changed
+/// its row or stored a child of the CHD, which cannot be read without it, or when
+/// another run that extracted the same files deleted them. The files are deleted
+/// for a child, and kept for a changed row, as in [`or_delete`].
 async fn begin_storing<'a>(
     connection: &'a mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -2256,7 +2300,7 @@ async fn begin_storing<'a>(
         .await
         .context("Failed to begin immediate transaction")?;
     if !is_row_unchanged(&mut transaction, romfile).await {
-        print_skip(progress_bar, "CHD converted or moved meanwhile, skipping");
+        print_skip(progress_bar, "File converted or moved meanwhile, skipping");
         return Ok(None);
     }
     if files.iter().any(|file| !file.path.is_file()) {
@@ -4391,11 +4435,12 @@ async fn to_original(
             bail!("Multiple archives found");
         }
         let romfile = romfiles.first().unwrap();
-        let archive_romfiles = romfile
-            .as_common(connection)
-            .await?
-            .as_archive(progress_bar, None)
-            .await?;
+        let archive = romfile.as_common(connection).await?;
+        let archive_romfiles = match archive.as_archive(progress_bar, None).await {
+            Ok(archive_romfiles) => archive_romfiles,
+            Err(error) if is_not_found(&error) && is_gone(progress_bar, &archive.path) => continue,
+            Err(error) => return Err(error),
+        };
         let is_nus_title = roms.iter().any(|rom| is_tmd_name(&rom.name));
         let roms: Vec<&Rom> = roms
             .iter()
@@ -4444,83 +4489,116 @@ async fn to_original(
             create_directory(progress_bar, &destination_directory, false).await?;
         }
 
-        let mut common_romfiles: Vec<CommonRomfile> = vec![];
-        for (archived_rom, rom) in archived_roms.into_iter().zip(&roms) {
-            common_romfiles.push(if archived_rom.path == rom.name {
-                archived_rom
-                    .to_common(progress_bar, &destination_directory)
-                    .await?
-            } else {
-                // out of the folder it has in the archive
-                let tmp_directory = create_tmp_directory(connection).await?;
-                archived_rom
-                    .to_common(progress_bar, &tmp_directory.path())
-                    .await?
-                    .rename(progress_bar, &destination_directory.join(&rom.name), true)
-                    .await?
-            });
-        }
-
-        if check {
-            let mut error = false;
-            for (common_romfile, rom) in common_romfiles
-                .iter()
-                .zip(roms.iter())
-                .collect::<Vec<(&CommonRomfile, &&Rom)>>()
-            {
-                if common_romfile
-                    .check(connection, progress_bar, header, &[rom])
-                    .await
-                    .is_err()
-                {
-                    error = true;
-                    break;
-                };
-            }
-            if error {
-                print_error(progress_bar, "Integrity check failed, reverting conversion");
-                for common_romfile in common_romfiles {
-                    common_romfile.delete(progress_bar, false).await?;
+        // a file can come to one of the places after that look: only the files created here
+        // are written to, and deleted if the game is not converted
+        let mut new_paths: Vec<PathBuf> = vec![];
+        let converted: Result<()> = async {
+            for rom in &roms {
+                let path = destination_directory.join(&rom.name);
+                create_directory(progress_bar, &path.parent().unwrap(), true).await?;
+                match std::fs::File::create_new(&path) {
+                    Ok(_) => new_paths.push(path),
+                    // a symlink that leads nowhere included
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        warn_taken(progress_bar, &path);
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        return Err(error)
+                            .with_context(|| format!("Failed to create \"{}\"", path.display()));
+                    }
                 }
-                continue;
             }
-        }
 
-        let mut transaction = begin_immediate_transaction(connection).await;
-        for (common_romfile, rom) in common_romfiles
-            .iter()
-            .zip(roms.iter())
-            .collect::<Vec<(&CommonRomfile, &&Rom)>>()
-        {
-            let romfile_id = common_romfile
-                .create(
-                    &mut transaction,
+            let mut common_romfiles: Vec<CommonRomfile> = vec![];
+            for (archived_rom, rom) in archived_roms.into_iter().zip(&roms) {
+                common_romfiles.push(if archived_rom.path == rom.name {
+                    archived_rom
+                        .to_common(progress_bar, &destination_directory)
+                        .await?
+                } else {
+                    // out of the folder it has in the archive
+                    let tmp_directory = create_tmp_directory(connection).await?;
+                    archived_rom
+                        .to_common(progress_bar, &tmp_directory.path())
+                        .await?
+                        .rename(progress_bar, &destination_directory.join(&rom.name), true)
+                        .await?
+                });
+            }
+
+            if check {
+                for (common_romfile, rom) in common_romfiles.iter().zip(&roms) {
+                    if common_romfile
+                        .check(connection, progress_bar, header, &[rom])
+                        .await
+                        .is_err()
+                    {
+                        print_error(progress_bar, "Integrity check failed, reverting conversion");
+                        return Ok(());
+                    }
+                }
+            }
+
+            let Some(mut transaction) =
+                begin_storing(connection, progress_bar, &common_romfiles, romfile).await?
+            else {
+                return Ok(());
+            };
+            // `sort-roms` moves a file before it stores its new path
+            if is_gone(progress_bar, &archive.path) {
+                return Ok(());
+            }
+            // another run that converted the game keeps the archive, its row unchanged, for
+            // the games that share it
+            let archived = find_roms_by_romfile_id(&mut transaction, romfile.id).await;
+            if !roms.iter().all(|rom| {
+                archived
+                    .iter()
+                    .any(|archived_rom| archived_rom.id == rom.id)
+            }) {
+                print_skip(
                     progress_bar,
-                    RomfileType::Romfile,
-                    Some(system.id),
-                )
-                .await?;
-            update_rom_romfile(&mut transaction, rom.id, Some(romfile_id)).await;
-        }
+                    &format!("\"{}\" converted meanwhile, skipping", game.name),
+                );
+                return Ok(());
+            }
+            for (common_romfile, rom) in common_romfiles.iter().zip(&roms) {
+                let romfile_id = common_romfile
+                    .create(
+                        &mut transaction,
+                        progress_bar,
+                        RomfileType::Romfile,
+                        Some(system.id),
+                    )
+                    .await?;
+                update_rom_romfile(&mut transaction, rom.id, Some(romfile_id)).await;
+            }
 
-        let archive = &archive_romfiles.first().unwrap().romfile;
-        // the ROMs that are not converted, such as another game's, are only in the archive
-        let leftovers = if find_roms_by_romfile_id(&mut transaction, romfile.id)
-            .await
-            .is_empty()
-        {
-            delete_romfile_by_id(&mut transaction, romfile.id).await;
-            Leftovers::of(&[archive])
-        } else {
-            print_info(
-                progress_bar,
-                &format!("\"{archive}\" still holds ROMs that were not converted, keeping it"),
-            );
-            Leftovers::default()
-        };
-        leftovers
-            .commit_then_delete(transaction, progress_bar)
-            .await?;
+            // the ROMs that are not converted, such as another game's, are only in the archive
+            let leftovers = if archived.len() == roms.len() {
+                delete_romfile_by_id(&mut transaction, romfile.id).await;
+                Leftovers::of(&[&archive])
+            } else {
+                print_info(
+                    progress_bar,
+                    &format!("\"{archive}\" still holds ROMs that were not converted, keeping it"),
+                );
+                Leftovers::default()
+            };
+            // it commits before anything in it can fail: the files are the library's then
+            new_paths.clear();
+            leftovers
+                .commit_then_delete(transaction, progress_bar)
+                .await
+        }
+        .await;
+        let deleted = delete_unstored(connection, progress_bar, &new_paths).await;
+        match converted {
+            // `sort-roms` moved the archive, or another run converted the game
+            Err(error) if is_not_found(&error) && is_gone(progress_bar, &archive.path) => deleted?,
+            converted => converted.and(deleted)?,
+        }
     }
 
     // convert CHDs

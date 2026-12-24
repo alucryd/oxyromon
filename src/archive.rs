@@ -1553,7 +1553,11 @@ fn temporary_path(path: &Path) -> PathBuf {
 }
 
 fn open_sevenzip(path: &Path) -> Result<Archive> {
-    Archive::open(path).with_context(|| format!("Failed to open \"{}\"", path.display()))
+    let context = || format!("Failed to open \"{}\"", path.display());
+    // not `Archive::open`, whose error does not have the I/O error as its
+    // source, where callers look for a `NotFound`
+    let mut file = File::open(path).with_context(context)?;
+    Archive::read(&mut file, &Password::empty()).with_context(context)
 }
 
 /// Set `progress_bar` to a bytes bar of `length`, from the blocking thread,

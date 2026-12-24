@@ -39,7 +39,7 @@ async fn assert_file_kept(extension: &str) {
     // then
     let output = term.contents();
     assert!(
-        output.contains("CHD converted or moved meanwhile, skipping"),
+        output.contains("File converted or moved meanwhile, skipping"),
         "{output}"
     );
     assert!(path.is_file());
