@@ -18,6 +18,11 @@ mod test_cia_to_ore_to_original;
 mod test_game_exact;
 mod test_gb_ore_to_sevenzip;
 mod test_gb_to_ore_to_original;
+mod test_gdi_loose_to_chd_skips_game;
+mod test_gdi_loose_to_ore_skips_game;
+mod test_gdi_loose_to_rvz_skips_game;
+mod test_gdi_loose_to_xso_skips_game;
+mod test_gdi_partly_in_chd_to_chd_skips_game;
 mod test_headered_nes_ore_to_original;
 mod test_headered_nes_ore_to_zip;
 mod test_headered_nes_to_ore;
@@ -78,3 +83,56 @@ mod test_wua_to_original;
 mod test_wua_to_wux;
 mod test_wud_to_ore_to_original;
 mod test_zip_to_zip_should_do_nothing;
+
+/// The library without `disc`: its files as they are on disk, and the paths of
+/// its romfiles.
+async fn library_without(
+    env: &mut crate::test_support::TestEnv,
+    disc: &str,
+) -> (Vec<(PathBuf, u64, std::time::SystemTime)>, Vec<String>) {
+    let mut files = crate::test_support::snapshot(&env.rom_directory);
+    files.retain(|(path, ..)| path.is_file() && !path.ends_with(disc));
+    let mut paths: Vec<String> = env.romfiles().await.into_iter().map(|r| r.path).collect();
+    paths.retain(|path| !path.ends_with(disc));
+    paths.sort();
+    (files, paths)
+}
+
+/// Converts to `format` a GDI game and a disc after it, and checks the GDI game
+/// alone is skipped.
+async fn assert_gdi_game_not_converted(mut env: crate::test_support::TestEnv, format: &str) {
+    // given
+    let before = library_without(&mut env, "z disc.iso").await;
+    assert_eq!((before.0.len(), before.1.len()), (4, 4));
+    let (progress_bar, term) = crate::test_support::RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+
+    // when
+    env.run(&["convert-roms", "-f", format, "-a"])
+        .await
+        .unwrap();
+
+    // then
+    let disc = format!("z disc.{}", format.to_lowercase());
+    assert_eq!(library_without(&mut env, &disc).await, before);
+    let output = term.contents();
+    assert!(
+        output.contains(&format!(
+            "\"Dreamcast Game (USA)\" is a GDI set, not converted to {format}, skipping"
+        )),
+        "{output}"
+    );
+    assert!(
+        env.romfiles()
+            .await
+            .iter()
+            .any(|romfile| romfile.path.ends_with(&disc))
+    );
+}
+
+/// [`assert_gdi_game_not_converted`] with a loose GDI game of ISO data tracks,
+/// its sheet named `gdi_name`.
+async fn assert_loose_gdi_game_not_converted(format: &str, gdi_name: &str) {
+    let env = crate::test_support::TestEnv::with_loose_gdi_game_and_disc(gdi_name).await;
+    assert_gdi_game_not_converted(env, format).await;
+}

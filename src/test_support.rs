@@ -31,6 +31,7 @@ use super::purge_systems;
 use super::rebuild_roms;
 use super::sort_roms;
 use super::util::get_system_directory;
+use super::xso::XsoType;
 use anyhow::Result;
 use indicatif::{ProgressBar, ProgressDrawTarget, TermLike};
 use sqlx::Connection;
@@ -173,6 +174,13 @@ pub async fn chd_sha1(path: &Path) -> String {
         .await
         .unwrap()
         .chd_sha1
+}
+
+pub fn dir_entry_names(directory: &Path) -> HashSet<String> {
+    std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
 }
 
 fn copy_tree_owned(from: PathBuf, to: PathBuf) -> Pin<Box<dyn Future<Output = ()> + Send>> {
@@ -710,6 +718,114 @@ impl TestEnv {
             .to_str()
             .unwrap()
             .to_owned()
+    }
+
+    /// An environment with a loose GDI game of ISO data tracks, its sheet named
+    /// `gdi_name`, and a disc, `z disc.iso`, that its system's ROMs, taken by
+    /// name, put after it.
+    pub async fn with_loose_gdi_game_and_disc(gdi_name: &str) -> Self {
+        let (mut env, folder) = Self::with_disc_and_staged_gdi_game(gdi_name).await;
+        env.import_roms(&[&folder]).await;
+        env
+    }
+
+    /// The environment of [`TestEnv::with_loose_gdi_game_and_disc`], the
+    /// game's `track01.iso` in a CHD of its own.
+    pub async fn with_gdi_game_partly_in_chd_and_disc() -> Self {
+        use super::chd::ToChd;
+        use super::common::AsIso;
+
+        let (mut env, folder) = Self::with_disc_and_staged_gdi_game("disc.gdi").await;
+        let track_path = folder.join("track01.iso");
+        let chd = CommonRomfile::from_path(&track_path)
+            .unwrap()
+            .as_iso()
+            .unwrap()
+            .to_chd(&env.progress_bar, &env.tmp_directory, &[], &None, None)
+            .await
+            .unwrap();
+        std::fs::remove_file(&track_path).unwrap();
+        env.import_roms(&[&folder, &chd.romfile.path]).await;
+        assert!(
+            env.romfiles()
+                .await
+                .iter()
+                .any(|romfile| romfile.path.ends_with(".chd"))
+        );
+        env
+    }
+
+    /// The environment of [`TestEnv::with_loose_gdi_game_and_disc`], the
+    /// game's `track01.iso` in a CSO or ZSO.
+    pub async fn with_gdi_game_partly_in_xso_and_disc(gdi_name: &str, xso_type: XsoType) -> Self {
+        use super::common::AsIso;
+        use super::xso::ToXso;
+
+        let (mut env, folder) = Self::with_disc_and_staged_gdi_game(gdi_name).await;
+        let track_path = folder.join("track01.iso");
+        CommonRomfile::from_path(&track_path)
+            .unwrap()
+            .as_iso()
+            .unwrap()
+            .to_xso(&env.progress_bar, &folder, xso_type)
+            .await
+            .unwrap();
+        std::fs::remove_file(&track_path).unwrap();
+        env.import_roms(&[&folder]).await;
+        let extension = xso_type.extension();
+        assert!(
+            env.romfiles()
+                .await
+                .iter()
+                .any(|romfile| romfile.path.ends_with(extension))
+        );
+        env
+    }
+
+    /// The environment of [`TestEnv::with_loose_gdi_game_and_disc`] before
+    /// its GDI game is imported, and the folder to import it from.
+    pub async fn with_disc_and_staged_gdi_game(gdi_name: &str) -> (Self, PathBuf) {
+        let mut env = Self::new().await;
+        let track = |number: u8, sector_size: usize| -> Vec<u8> {
+            (0..16 * sector_size)
+                .map(|offset| (offset / 97) as u8 ^ number)
+                .collect()
+        };
+        let sheet = "3\n1 0 4 2048 track01.iso 0\n2 450 0 2352 track02.raw 0\n3 45000 4 2048 track03.iso 0\n";
+        let gdi_files = [
+            (gdi_name, sheet.as_bytes().to_vec()),
+            ("track01.iso", track(1, 2048)),
+            ("track02.raw", track(2, 2352)),
+            ("track03.iso", track(3, 2048)),
+        ];
+        let folder = env.tmp_directory.join("gdi");
+        std::fs::create_dir(&folder).unwrap();
+        for (name, data) in &gdi_files {
+            std::fs::write(folder.join(name), data).unwrap();
+        }
+        let disc = std::fs::read(fixtures().join("Test Game (USA).iso")).unwrap();
+        let disc_path = env.tmp_directory.join("z disc.iso");
+        std::fs::write(&disc_path, &disc).unwrap();
+
+        let gdi_roms: Vec<(&str, &[u8])> = gdi_files
+            .iter()
+            .map(|(name, data)| (*name, data.as_slice()))
+            .collect();
+        let disc_roms = [("z disc.iso", disc.as_slice())];
+        let dat = logiqx_dat(
+            "Test System",
+            &[
+                ("Dreamcast Game (USA)", &gdi_roms),
+                ("Test Game (USA)", &disc_roms),
+            ],
+        );
+        let dat_path = env.tmp_directory.join("Test System.dat");
+        std::fs::write(&dat_path, dat).unwrap();
+        env.run(&["import-dats", dat_path.to_str().unwrap()])
+            .await
+            .unwrap();
+        env.import_roms(&[&disc_path]).await;
+        (env, folder)
     }
 
     /// As [`TestEnv::run`], while another connection commits all through it, as

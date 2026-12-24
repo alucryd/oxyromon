@@ -10,6 +10,13 @@ mod test_cdn_without_ticket_to_cia;
 mod test_chd_without_cue_to_iso;
 mod test_cia_ore_to_cia;
 mod test_game_exact;
+mod test_gdi_loose_to_chd_skips_game;
+mod test_gdi_loose_to_iso_skips_game;
+mod test_gdi_loose_to_rvz_skips_game;
+mod test_gdi_loose_to_wbfs_skips_game;
+mod test_gdi_loose_to_xso_skips_game;
+mod test_gdi_partly_in_chd_to_chd_skips_game;
+mod test_gdi_partly_in_xso_to_iso_skips_game;
 mod test_merged_collision_to_original_and_zip;
 mod test_merged_collision_zip_to_7z;
 mod test_merged_to_original;
@@ -86,3 +93,46 @@ mod test_wux_with_stored_ticket_update_to_wua;
 mod test_wux_with_ticketless_update_to_wua;
 mod test_wux_with_update_in_per_system_rom_directory_to_wua;
 mod test_wux_with_update_to_wua;
+
+/// Exports to `format` a GDI game and a disc after it, and checks the GDI game
+/// alone is skipped.
+async fn assert_gdi_game_not_exported(mut env: crate::test_support::TestEnv, format: &str) {
+    // given
+    let destination = env.tmp_directory.join("export");
+    std::fs::create_dir(&destination).unwrap();
+    let (progress_bar, term) = crate::test_support::RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+
+    // when
+    env.run(&[
+        "export-roms",
+        "-s",
+        "%",
+        "-f",
+        format,
+        "-d",
+        destination.to_str().unwrap(),
+    ])
+    .await
+    .unwrap();
+
+    // then
+    let output = term.contents();
+    assert!(
+        output.contains(&format!(
+            "\"Dreamcast Game (USA)\" is a GDI set, not exported to {format}, skipping"
+        )),
+        "{output}"
+    );
+    assert_eq!(
+        crate::test_support::dir_entry_names(&destination),
+        HashSet::from([format!("z disc.{}", format.to_lowercase())])
+    );
+}
+
+/// [`assert_gdi_game_not_exported`] with a loose GDI game of ISO data tracks,
+/// its sheet named `gdi_name`.
+async fn assert_loose_gdi_game_not_exported(format: &str, gdi_name: &str) {
+    let env = crate::test_support::TestEnv::with_loose_gdi_game_and_disc(gdi_name).await;
+    assert_gdi_game_not_exported(env, format).await;
+}
