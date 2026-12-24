@@ -40,6 +40,8 @@ Dreamcast GDI sets are not converted to CHD, CSO, ZSO, RVZ or ORE; a loose one w
 
 After each conversion the converted file is integrity-checked, a ROM in a ZIP archive against each of the CRC32, MD5 and SHA1 its DAT lists unless that DAT declares a header, and the conversion reverted if the check fails; `--no-check` skips that check.
 A conversion is committed before the files it replaced are deleted: when a deletion fails, or the run is interrupted after the commit, the database already points at the converted file, the old file stays on disk as a stray, and `convert-roms` stops there.
+A DVD, hard disk, LaserDisc or single-track CD CHD is not converted to `ORIGINAL` when the file it would write already exists, such as another game's.
+When that file is left over from an interrupted conversion, delete it to convert the game, or run [`purge-roms --foreign`](purge-roms.md), which deletes every file in the global `ROM_DIRECTORY` that the database doesn't know.
 
 ## Settings
 
