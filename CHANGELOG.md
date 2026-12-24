@@ -126,6 +126,7 @@
 - Fixed `config` exiting successfully when it refused a change, such as `--set` on a list, an unknown setting or an invalid choice
 - Fixed `sort-roms`, `check-roms`, `convert-roms`, `export-roms`, `purge-games` and `purge-systems` silently doing nothing when `--system` matched no system: like `import-roms`, they now fail and name it
 - Fixed `convert-roms` and `export-roms` taking a loose Dreamcast GDI set with `.iso` tracks for a single ISO: converting it to CHD, CSO, ZSO, RVZ or ORE, or exporting it to CHD, CSO, ZSO, RVZ, WBFS or ISO, could stop the run or write one of its files alone, which a conversion to CHD, CSO, ZSO or RVZ then replaced in the library; such a set is now skipped with a warning, as are, under a `PREFER_FORMAT`, tracks imported without their sheet
+- Fixed `import-patches` building the delta of a patch for a track of a Dreamcast GDI set's CHD from another track, or from one cut elsewhere: it takes the track whose size and hash are the ROM's, and builds none, with a warning, when the CHD holds no such track
 
 # 0.26.0
 
