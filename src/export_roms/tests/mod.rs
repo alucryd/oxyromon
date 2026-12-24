@@ -119,7 +119,9 @@ async fn assert_gdi_game_not_exported(mut env: crate::test_support::TestEnv, for
     // then
     let output = term.contents();
     assert!(
-        output.contains(&format!("GDI sets are not exported to {format}, skipping")),
+        output.contains(&format!(
+            "\"Dreamcast Game (USA)\" is a GDI set, not exported to {format}, skipping"
+        )),
         "{output}"
     );
     assert_eq!(

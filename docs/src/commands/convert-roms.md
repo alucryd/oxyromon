@@ -33,7 +33,6 @@ Games and systems are selected by case-insensitive name with SQL `LIKE` wildcard
 A name is matched whole: `%PlayStation` selects `Sony - PlayStation` but not `Sony - PlayStation 2`, and `PlayStation` alone selects neither.
 To target titles containing `%` or `_` unambiguously, pass `--game-exact <NAME>` instead; it matches the exact case-sensitive catalog title, cannot be combined with `--game`, and executes every matched game without prompting when repeated.
 Dreamcast GDI sets are not converted to CHD, CSO, ZSO, RVZ or ORE; a loose one with `.iso` tracks gives a warning.
-A loose Dreamcast GDI set with `.iso` tracks is not converted to CHD, CSO, ZSO, RVZ or ORE: it is skipped with a warning.
 
 ## What happens to the original
 

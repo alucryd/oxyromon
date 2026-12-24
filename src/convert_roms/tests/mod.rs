@@ -117,7 +117,9 @@ async fn assert_gdi_game_not_converted(mut env: crate::test_support::TestEnv, fo
     assert_eq!(library_without(&mut env, &disc).await, before);
     let output = term.contents();
     assert!(
-        output.contains(&format!("GDI sets are not converted to {format}, skipping")),
+        output.contains(&format!(
+            "\"Dreamcast Game (USA)\" is a GDI set, not converted to {format}, skipping"
+        )),
         "{output}"
     );
     assert!(

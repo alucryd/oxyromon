@@ -1355,13 +1355,31 @@ async fn image_to_archive(
     .await
 }
 
-/// Whether the game `roms` belong to is a GDI set. Its DAT tells: an import
-/// converts incomplete games too, whose sheet may not be among `roms`.
-async fn is_gdi_game(connection: &mut SqliteConnection, roms: &[Rom]) -> bool {
-    find_roms_by_game_id_no_parents(connection, roms.first().unwrap().game_id)
+/// Whether the game `roms` belong to is a GDI set, warning that it is skipped.
+/// Its DAT tells: an import converts incomplete games too, whose sheet may not
+/// be among `roms`.
+async fn skip_gdi_game(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    roms: &[Rom],
+    format: &str,
+) -> bool {
+    let game_id = roms.first().unwrap().game_id;
+    let is_gdi_game = find_roms_by_game_id_no_parents(connection, game_id)
         .await
         .iter()
-        .any(|rom| has_extension(Path::new(&rom.name), GDI_EXTENSION))
+        .any(|rom| has_extension(Path::new(&rom.name), GDI_EXTENSION));
+    if is_gdi_game {
+        let game = find_game_by_id(connection, game_id).await;
+        print_warning(
+            progress_bar,
+            &format!(
+                "\"{}\" is a GDI set, not converted to {}, skipping",
+                game.name, format
+            ),
+        );
+    }
+    is_gdi_game
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1687,8 +1705,7 @@ async fn to_chd(
 
     // convert ISOs
     for roms in isos.values() {
-        if is_gdi_game(connection, roms).await {
-            print_warning(progress_bar, "GDI sets are not converted to CHD, skipping");
+        if skip_gdi_game(connection, progress_bar, roms, "CHD").await {
             continue;
         }
         let rom = roms.first().unwrap();
@@ -2143,15 +2160,9 @@ async fn to_xso(
     }
 
     // convert ISOs
+    let format = xso_type.extension().to_uppercase();
     for roms in isos.values() {
-        if is_gdi_game(connection, roms).await {
-            print_warning(
-                progress_bar,
-                &format!(
-                    "GDI sets are not converted to {}, skipping",
-                    xso_type.extension().to_uppercase()
-                ),
-            );
+        if skip_gdi_game(connection, progress_bar, roms, &format).await {
             continue;
         }
         let rom = roms.first().unwrap();
@@ -2980,8 +2991,7 @@ async fn to_ore(
 
     // convert ISOs
     for roms in isos.values() {
-        if is_gdi_game(connection, roms).await {
-            print_warning(progress_bar, "GDI sets are not converted to ORE, skipping");
+        if skip_gdi_game(connection, progress_bar, roms, "ORE").await {
             continue;
         }
         let mut transaction = begin_transaction(connection).await;
@@ -3936,8 +3946,7 @@ async fn to_rvz(
 
     // convert ISOs
     for roms in isos.values() {
-        if is_gdi_game(connection, roms).await {
-            print_warning(progress_bar, "GDI sets are not converted to RVZ, skipping");
+        if skip_gdi_game(connection, progress_bar, roms, "RVZ").await {
             continue;
         }
         let rom = roms.first().unwrap();

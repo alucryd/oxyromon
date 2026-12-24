@@ -28,7 +28,9 @@ async fn assert_tracks_not_converted(format: &str) {
     );
     let output = term.contents();
     assert!(
-        output.contains(&format!("not converted to {format}, skipping")),
+        output.contains(&format!(
+            "\"Dreamcast Game (USA)\" is a GDI set, not converted to {format}, skipping"
+        )),
         "{output}"
     );
     assert!(!output.contains("Auto-conversion"), "{output}");

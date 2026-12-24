@@ -1598,11 +1598,28 @@ async fn to_archive(
     Ok(())
 }
 
-/// Whether `roms` are a GDI set. Only complete games are exported, so its
-/// sheet is among them.
-fn is_gdi_set(roms: &[Rom]) -> bool {
-    roms.iter()
-        .any(|rom| has_extension(Path::new(&rom.name), GDI_EXTENSION))
+/// Whether `roms` are a GDI set, warning that it is skipped. Only complete
+/// games are exported, so its sheet is among them.
+async fn skip_gdi_set(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    roms: &[Rom],
+    format: &str,
+) -> bool {
+    let is_gdi_set = roms
+        .iter()
+        .any(|rom| has_extension(Path::new(&rom.name), GDI_EXTENSION));
+    if is_gdi_set {
+        let game = find_game_by_id(connection, roms.first().unwrap().game_id).await;
+        print_warning(
+            progress_bar,
+            &format!(
+                "\"{}\" is a GDI set, not exported to {}, skipping",
+                game.name, format
+            ),
+        );
+    }
+    is_gdi_set
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1842,8 +1859,7 @@ async fn to_chd(
 
     // export ISOs
     for roms in isos.values() {
-        if is_gdi_set(roms) {
-            print_warning(progress_bar, "GDI sets are not exported to CHD, skipping");
+        if skip_gdi_set(connection, progress_bar, roms, "CHD").await {
             continue;
         }
         let rom = roms.first().unwrap();
@@ -2000,15 +2016,9 @@ async fn to_xso(
     }
 
     // export ISOs
+    let format = xso_type.extension().to_uppercase();
     for roms in isos.values() {
-        if is_gdi_set(roms) {
-            print_warning(
-                progress_bar,
-                &format!(
-                    "GDI sets are not exported to {}, skipping",
-                    xso_type.extension().to_uppercase()
-                ),
-            );
+        if skip_gdi_set(connection, progress_bar, roms, &format).await {
             continue;
         }
         let rom = roms.first().unwrap();
@@ -2550,8 +2560,7 @@ async fn to_rvz(
 
     // export ISOs
     for roms in isos.values() {
-        if is_gdi_set(roms) {
-            print_warning(progress_bar, "GDI sets are not exported to RVZ, skipping");
+        if skip_gdi_set(connection, progress_bar, roms, "RVZ").await {
             continue;
         }
         let rom = roms.first().unwrap();
@@ -2635,8 +2644,7 @@ async fn to_wbfs(
 
     // export ISOs
     for roms in isos.values() {
-        if is_gdi_set(roms) {
-            print_warning(progress_bar, "GDI sets are not exported to WBFS, skipping");
+        if skip_gdi_set(connection, progress_bar, roms, "WBFS").await {
             continue;
         }
         let rom = roms.first().unwrap();
@@ -3125,8 +3133,7 @@ async fn to_iso(
 
     // export CSOs
     for roms in csos.values() {
-        if is_gdi_set(roms) {
-            print_warning(progress_bar, "GDI sets are not exported to ISO, skipping");
+        if skip_gdi_set(connection, progress_bar, roms, "ISO").await {
             continue;
         }
         let rom = roms.first().unwrap();
@@ -3142,8 +3149,7 @@ async fn to_iso(
 
     // export ZSOs
     for roms in zsos.values() {
-        if is_gdi_set(roms) {
-            print_warning(progress_bar, "GDI sets are not exported to ISO, skipping");
+        if skip_gdi_set(connection, progress_bar, roms, "ISO").await {
             continue;
         }
         let rom = roms.first().unwrap();
@@ -3158,8 +3164,7 @@ async fn to_iso(
     }
 
     for roms in isos.values() {
-        if is_gdi_set(roms) {
-            print_warning(progress_bar, "GDI sets are not exported to ISO, skipping");
+        if skip_gdi_set(connection, progress_bar, roms, "ISO").await {
             continue;
         }
         let rom = roms.first().unwrap();
