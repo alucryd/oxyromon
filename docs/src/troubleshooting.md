@@ -1,8 +1,8 @@
 # Troubleshooting
 
-## A command does nothing
+## "No matching system found"
 
-It may have found no system by the name you gave: `-s "Game Boy"` doesn't select `Nintendo - Game Boy`, while `-s "%Game Boy"` does.
+`-s` takes a system's whole name: `-s "Game Boy"` doesn't select `Nintendo - Game Boy`, while `-s "%Game Boy"` does.
 See [Naming a system](commands/index.md#naming-a-system).
 
 ## "No match" when importing
@@ -33,10 +33,11 @@ Add the regions you want to `REGIONS_ALL`, or the catch-all `ZZ`, and run `sort-
 
 `sort-roms` lists every move and asks before making any, unless you pass `-y`.
 
-## "Failed to parse region code"
+## "is not a two-letter region code"
 
-A region setting holds something other than a [two-letter code](https://www.tosecdev.org/tosec-naming-convention), often several joined by commas.
-Look at it with `oxyromon config --list`, then remove the bad entry exactly as it is printed:
+Regions are [two-letter codes](https://www.tosecdev.org/tosec-naming-convention) in capitals, added one at a time.
+When `sort-roms` says so, an earlier version let a bad entry into your settings, often several codes joined by commas.
+Remove it exactly as it is printed:
 
 ```sh
 oxyromon config --remove REGIONS_ALL US,EU,JP

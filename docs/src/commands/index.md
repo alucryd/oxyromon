@@ -17,7 +17,7 @@ Every command has its page here, with what `oxyromon <command> --help` prints.
 ## Naming a system
 
 `-s`/`--system` takes a system's whole name, in any case, and `%` stands for any part of it.
-`-s "%Game Boy"` selects `Nintendo - Game Boy`, `-s "%Game Boy%"` its Color and Advance successors too, and `-s "Game Boy"` nothing at all.
+`-s "%Game Boy"` selects `Nintendo - Game Boy`, `-s "%Game Boy%"` its Color and Advance successors too, and `-s "Game Boy"` neither, which is an error.
 Leave the flag out to pick systems from a list.
 
 ```text
