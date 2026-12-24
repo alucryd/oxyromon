@@ -745,8 +745,9 @@ impl TestEnv {
             }
         });
         let result = self.run(args).await;
-        assert!(!writer.is_finished());
+        let writing = !writer.is_finished();
         writer.abort();
+        assert!(writing, "the other connection stopped writing: {result:?}");
         result
     }
 
