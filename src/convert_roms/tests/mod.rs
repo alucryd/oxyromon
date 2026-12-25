@@ -97,6 +97,8 @@ mod test_chd_to_original_rows_not_stored;
 mod test_cia_ore_round_trip_leaves_no_ticket;
 mod test_cia_ticket_name_collision;
 mod test_cia_to_ore_to_original;
+mod test_cue_sheet_file_names;
+mod test_file_outside_cue_sheet_skips_game;
 mod test_game_exact;
 mod test_gb_ore_to_sevenzip;
 mod test_gb_to_ore_to_original;

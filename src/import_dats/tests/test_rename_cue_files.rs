@@ -10,6 +10,7 @@ fn test() {
         \x20 file \"Old (Track 2).bin\" BINARY\r\n\
         \x20 TRACK 02 AUDIO\r\n\
         FILE unquoted.bin BINARY\r\n\
+        FILE 'It is \"single\".bin' BINARY\r\n\
         FILEX \"Old (Track 1).bin\"\r\n\
         FILE \"Kept.bin\" BINARY";
     let new_names = HashMap::from([
@@ -24,7 +25,13 @@ fn test() {
     // then
     assert_eq!(
         names,
-        ["Old (Track 1).bin", "Old (Track 2).bin", "Kept.bin"]
+        [
+            "Old (Track 1).bin",
+            "Old (Track 2).bin",
+            "unquoted.bin",
+            "It is \"single\".bin",
+            "Kept.bin"
+        ]
     );
     assert_eq!(
         renamed,
@@ -35,6 +42,7 @@ fn test() {
         \x20 file \"New (Track 2).bin\" BINARY\r\n\
         \x20 TRACK 02 AUDIO\r\n\
         FILE unquoted.bin BINARY\r\n\
+        FILE 'It is \"single\".bin' BINARY\r\n\
         FILEX \"Old (Track 1).bin\"\r\n\
         FILE \"Kept.bin\" BINARY"
     );
