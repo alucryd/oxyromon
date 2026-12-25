@@ -204,7 +204,17 @@ async fn purge_romfiles(
             let mut stores = HashSet::new();
 
             for romfile in &romfiles {
-                let common_romfile = romfile.as_common(connection).await?;
+                // another run may have changed it while the prompt waited: the
+                // write lock lets none do so between this look and the deletion
+                let mut transaction = try_begin_immediate_transaction(connection).await?;
+                if !is_as_listed(&mut transaction, romfile).await {
+                    print_skip(
+                        progress_bar,
+                        &format!("\"{}\" was moved or is used now, keeping it", romfile.path),
+                    );
+                    continue;
+                }
+                let common_romfile = romfile.as_common(&mut transaction).await?;
                 if common_romfile.path.is_file() {
                     let path = common_romfile.path.clone();
                     if let Some(store) = store_of_ore(&path) {
@@ -213,9 +223,8 @@ async fn purge_romfiles(
                     // Delete the file first, then commit its row's deletion in
                     // its own short transaction: a later failure can no longer
                     // roll a deleted row back to a file already gone (#471).
-                    warn_unbuildable(connection, progress_bar, &recipes, romfile.id).await;
+                    warn_unbuildable(&mut transaction, progress_bar, &recipes, romfile.id).await;
                     common_romfile.delete(progress_bar, false).await?;
-                    let mut transaction = begin_transaction(connection).await;
                     delete_romfile_by_id(&mut transaction, romfile.id).await;
                     commit_transaction(transaction).await;
                     if let Some(directory) = path.parent() {
@@ -239,6 +248,16 @@ async fn purge_romfiles(
     Ok(())
 }
 
+/// Whether `romfile`, listed as an orphan or as trashed, still is: its row has
+/// the same path, and nothing uses it unless it is in the trash.
+async fn is_as_listed(connection: &mut SqliteConnection, romfile: &Romfile) -> bool {
+    let is_listed = |rows: Vec<Romfile>| rows.iter().any(|row| row.id == romfile.id);
+    is_listed(find_romfiles_by_path(connection, &romfile.path).await)
+        && !is_listed(
+            find_used_romfiles_by_paths(connection, std::slice::from_ref(&romfile.path)).await,
+        )
+}
+
 async fn purge_foreign_romfiles(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -246,7 +265,8 @@ async fn purge_foreign_romfiles(
 ) -> Result<()> {
     print_subheader(progress_bar, "Processing foreign ROM files");
     let rom_directory = get_rom_directory(connection).await;
-    let known = find_known_paths(connection, &rom_directory).await;
+    let mut data_version = get_data_version(connection).await?;
+    let mut known = find_known_paths(connection, &rom_directory).await;
     let mut files = Vec::new();
     for entry in WalkDir::new(&rom_directory)
         .into_iter()
@@ -278,10 +298,30 @@ async fn purge_foreign_romfiles(
                     &format!("Foreign file found: \"{}\"", relative_path.display()),
                 );
                 if answer_yes || confirm(true)? {
+                    // looked at again under the write lock, as in purge_romfiles
+                    let mut transaction = try_begin_immediate_transaction(connection).await?;
+                    let current_version = get_data_version(&mut transaction).await?;
+                    if current_version != data_version {
+                        known = find_known_paths(&mut transaction, &rom_directory).await;
+                        data_version = current_version;
+                    }
+                    // a link is still there when its target was deleted before it
+                    if known.contains(&path) || path.symlink_metadata().is_err() {
+                        commit_transaction(transaction).await;
+                        print_skip(
+                            progress_bar,
+                            &format!(
+                                "\"{}\" was moved or is used now, keeping it",
+                                relative_path.display()
+                            ),
+                        );
+                        continue;
+                    }
                     if let Some(store) = store_of_ore(&path) {
                         stores.insert(store);
                     }
                     remove_file(progress_bar, &path, false).await?;
+                    commit_transaction(transaction).await;
                     if let Some(directory) = path.parent() {
                         emptied_directories.insert(directory.to_path_buf());
                     }
