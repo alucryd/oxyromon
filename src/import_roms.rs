@@ -1,6 +1,6 @@
 use super::archive;
 use super::archive::{ArchiveFile, AsArchive};
-use super::chd::{AsChd, ChdRomfile, ChdType};
+use super::chd::{AsChd, ChdRomfile, ChdType, find_gdi_rom};
 use super::cia;
 use super::common::*;
 use super::config::*;
@@ -2264,6 +2264,119 @@ async fn discard_chd(
     .await
 }
 
+/// What the tracks of a CD's CHD, extracted one way, match.
+struct ChdTrackMatches {
+    matched: Vec<(Rom, Game, System)>,
+    track_count: usize,
+    saw_unknown_track: bool,
+    /// The user or the unattended mode chose to leave a track be: the CHD is
+    /// left too, and the tracks after that one were not matched
+    is_skipped: bool,
+}
+
+impl ChdTrackMatches {
+    /// The game that all the tracks are of, if they are of one.
+    fn single_game(&self) -> Option<(&Game, &System)> {
+        let (_, game, system) = self.matched.first()?;
+        (self.matched.len() == self.track_count
+            && self.matched.iter().all(|(_, other, _)| other.id == game.id))
+        .then_some((game, system))
+    }
+}
+
+async fn match_chd_tracks(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &Option<&System>,
+    game_ids: &HashSet<i64>,
+    chd_romfile: &ChdRomfile,
+    track_romfiles: &[CommonRomfile],
+    unattended_mode: UnattendedMode,
+) -> Result<ChdTrackMatches> {
+    let mut track_matches = ChdTrackMatches {
+        matched: vec![],
+        track_count: track_romfiles.len(),
+        saw_unknown_track: false,
+        is_skipped: false,
+    };
+    let mut new_game_ids: HashSet<i64> = HashSet::new();
+    for track_romfile in track_romfiles {
+        let mut is_unknown = true;
+        // reversed so SHA1 is tried first
+        for hash_algorithm in HashAlgorithm::iter().rev() {
+            let (hash, size) = track_romfile
+                .get_hash_and_size(connection, progress_bar, 1, 1, &hash_algorithm)
+                .await?;
+            let match_result = match_rom_by_size_and_hash(
+                connection,
+                progress_bar,
+                size,
+                &hash,
+                system,
+                if new_game_ids.is_empty() {
+                    game_ids
+                } else {
+                    &new_game_ids
+                },
+                &track_matches
+                    .matched
+                    .iter()
+                    .map(|(rom, _, _)| rom.id)
+                    .collect::<Vec<i64>>(),
+                &[chd_romfile
+                    .romfile
+                    .path
+                    .file_stem()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()],
+                chd_romfile.romfile.path.file_name().unwrap().to_str(),
+                &hash_algorithm,
+                unattended_mode,
+            )
+            .await?;
+            match match_result.state {
+                MatchState::Valid => {
+                    let system = match_result.system.unwrap();
+                    let game = match_result.game.unwrap();
+                    let rom = match_result.rom.unwrap();
+                    new_game_ids.insert(game.id);
+                    track_matches.matched.push((rom, game, system));
+                    is_unknown = false;
+                    break;
+                }
+                MatchState::Duplicate => {
+                    is_unknown = false;
+                    break;
+                }
+                // its other hashes may match: a DAT need not list all three
+                MatchState::Invalid => {}
+                MatchState::Skipped => {
+                    track_matches.is_skipped = true;
+                    return Ok(track_matches);
+                }
+            }
+        }
+        track_matches.saw_unknown_track |= is_unknown;
+    }
+    Ok(track_matches)
+}
+
+/// The sizes that ROMs can have whose contents are these tracks.
+async fn get_content_sizes(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    track_romfiles: &[CommonRomfile],
+) -> Result<Vec<u64>> {
+    let mut content_sizes = vec![];
+    for track_romfile in track_romfiles {
+        content_sizes.push(track_romfile.get_size(connection, progress_bar).await?);
+    }
+    // a DAT may list the whole disc as one BIN
+    content_sizes.push(content_sizes.iter().sum());
+    Ok(content_sizes)
+}
+
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 async fn import_chd(
@@ -2347,87 +2460,66 @@ async fn import_chd_with_options(
                 .to_cue_bin(progress_bar, &tmp_directory.path(), None, &[], true)
                 .await?;
 
-            let mut roms_games_systems: Vec<(Rom, Game, System)> = vec![];
-            let mut new_game_ids: HashSet<i64> = HashSet::new();
-            let mut saw_unknown_track = false;
-            for bin_romfile in &cue_bin_romfile.bin_romfiles {
-                let mut is_unknown = true;
-                for hash_algorithm in &hash_algorithms {
-                    let (hash, size) = bin_romfile
-                        .get_hash_and_size(connection, progress_bar, 1, 1, hash_algorithm)
-                        .await?;
-                    let match_result = match_rom_by_size_and_hash(
-                        connection,
-                        progress_bar,
-                        size,
-                        &hash,
-                        system,
-                        if new_game_ids.is_empty() {
-                            game_ids
-                        } else {
-                            &new_game_ids
-                        },
-                        &roms_games_systems
-                            .iter()
-                            .map(|(rom, _, _)| rom.id)
-                            .collect::<Vec<i64>>(),
-                        &[chd_romfile
-                            .romfile
-                            .path
-                            .file_stem()
-                            .unwrap()
-                            .to_str()
-                            .unwrap()],
-                        chd_romfile.romfile.path.file_name().unwrap().to_str(),
-                        hash_algorithm,
-                        unattended_mode,
-                    )
-                    .await?;
-                    match match_result.state {
-                        MatchState::Valid => {
-                            let system = match_result.system.unwrap();
-                            let game = match_result.game.unwrap();
-                            let rom = match_result.rom.unwrap();
-                            new_game_ids.insert(game.id);
-                            roms_games_systems.push((rom, game, system));
-                            is_unknown = false;
-                            break;
-                        }
-                        MatchState::Duplicate => {
-                            is_unknown = false;
-                            break;
-                        }
-                        // its other hashes may match: a DAT need not list all three
-                        MatchState::Invalid => {}
-                        // the user or the unattended mode already chose to leave the file be
-                        MatchState::Skipped => return Ok(None),
+            let mut track_matches = match_chd_tracks(
+                connection,
+                progress_bar,
+                system,
+                game_ids,
+                &chd_romfile,
+                &cue_bin_romfile.bin_romfiles,
+                unattended_mode,
+            )
+            .await?;
+            let mut content_sizes =
+                get_content_sizes(connection, progress_bar, &cue_bin_romfile.bin_romfiles).await?;
+            // dropped before the next extraction: a disc is large
+            drop(tmp_directory);
+
+            // the CHD of a GDI set can extract to other tracks as CUE/BIN than the set's
+            let tries_gdi = track_matches.saw_unknown_track && chd_romfile.is_gdrom().await?;
+            let mut is_track_missing = false;
+            if tries_gdi {
+                let was_skipped = track_matches.is_skipped;
+                is_track_missing = !track_matches.matched.is_empty();
+                let tmp_directory = create_tmp_directory(connection).await?;
+                let track_romfiles = match chd_romfile
+                    .to_tracks(progress_bar, &tmp_directory.path(), GDI_EXTENSION)
+                    .await
+                {
+                    Ok(track_romfiles) => track_romfiles,
+                    // nothing tells what it holds, so it is no file to trash or delete
+                    Err(error) => {
+                        print_error(progress_bar, &format!("{error:#}"));
+                        print_skip(progress_bar, "Its GDI tracks can't be read, leaving it");
+                        return Ok(None);
                     }
-                }
-                saw_unknown_track |= is_unknown;
+                };
+                track_matches = match_chd_tracks(
+                    connection,
+                    progress_bar,
+                    system,
+                    game_ids,
+                    &chd_romfile,
+                    &track_romfiles,
+                    unattended_mode,
+                )
+                .await?;
+                track_matches.is_skipped |= was_skipped;
+                is_track_missing |= !track_matches.matched.is_empty();
+                content_sizes
+                    .extend(get_content_sizes(connection, progress_bar, &track_romfiles).await?);
             }
-            let roms = roms_games_systems
-                .iter()
-                .map(|rom_game_system| &rom_game_system.0)
-                .collect::<Vec<&Rom>>();
-            let mut games = roms_games_systems
-                .iter()
-                .map(|rom_game_system| &rom_game_system.1)
-                .collect::<Vec<&Game>>();
-            games.dedup_by_key(|game| game.id);
-            let mut systems = roms_games_systems
-                .iter()
-                .map(|rom_game_system| &rom_game_system.2)
-                .collect::<Vec<&System>>();
-            systems.dedup_by_key(|system| system.id);
 
-            if roms.len() == cue_bin_romfile.bin_romfiles.len()
-                && games.len() == 1
-                && systems.len() == 1
+            if let Some((game, system)) = track_matches.single_game()
+                // check-roms reads the CHD of a game without a sheet as CUE/BIN, and would trash it
+                && (!tries_gdi || find_gdi_rom(connection, game.id).await.is_some())
             {
-                let system = systems.first().unwrap();
+                let roms: Vec<&Rom> = track_matches
+                    .matched
+                    .iter()
+                    .map(|(rom, _, _)| rom)
+                    .collect();
                 let system_directory = get_system_directory(connection, system).await?;
-
-                let game = games.first().unwrap();
                 let new_chd_path =
                     system_directory.join(format!("{}.{}", game.name, CHD_EXTENSION));
                 // is_imported_file misses a CD whose row has another name and size
@@ -2456,13 +2548,20 @@ async fn import_chd_with_options(
                 .await?;
                 return Ok(placed.then_some([system.id, game.id]));
             }
-            if saw_unknown_track {
-                let mut content_sizes = vec![];
-                for bin_romfile in &cue_bin_romfile.bin_romfiles {
-                    content_sizes.push(bin_romfile.get_size(connection, progress_bar).await?);
-                }
-                // a DAT may list the whole disc as one BIN
-                content_sizes.push(content_sizes.iter().sum());
+            if track_matches.is_skipped {
+                return Ok(None);
+            }
+            // whichever way its tracks were cut, a GD-ROM's CHD may hold their only copy, unless
+            // the library has it as a disk
+            if is_track_missing && !disk_duplicate {
+                print_warning(progress_bar, "No match");
+                print_skip(
+                    progress_bar,
+                    "Some of its tracks match ROMs not imported yet",
+                );
+                return Ok(None);
+            }
+            if track_matches.saw_unknown_track || (tries_gdi && disk_duplicate) {
                 discard_chd(
                     connection,
                     progress_bar,
