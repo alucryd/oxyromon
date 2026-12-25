@@ -20,7 +20,7 @@ use shiratsu_naming::naming::{FlagType, TokenizedName};
 use shiratsu_naming::region::Region;
 use sqlx::sqlite::SqliteConnection;
 use std::cmp::{Ordering, Reverse};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, hash_map::Entry};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::LazyLock;
@@ -1488,6 +1488,7 @@ async fn plan_copies(
     romfile_moves: &mut Vec<RomfileMove<'_>>,
 ) -> Result<()> {
     let mut copies_to_source = vec![];
+    let mut places_by_romfile_id = HashMap::new();
     for romfile_move in romfile_moves.iter_mut() {
         let RomfileMove {
             romfile,
@@ -1499,15 +1500,22 @@ async fn plan_copies(
         let Some(rom_ids_by_path) = shared_files.wanted.get(&romfile.id).filter(|_| copied) else {
             continue;
         };
-        let mut places = vec![];
-        for place in rom_ids_by_path.keys() {
-            if !is_in_trash(&get_stored_path(connection, romfile, place).await?) {
-                places.push(place);
+        // once a file, as each of its places has a move
+        let places: &Vec<&PathBuf> = match places_by_romfile_id.entry(romfile.id) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let mut places = vec![];
+                for place in rom_ids_by_path.keys() {
+                    if !is_in_trash(&get_stored_path(connection, romfile, place).await?) {
+                        places.push(place);
+                    }
+                }
+                if places.is_empty() {
+                    places.extend(rom_ids_by_path.keys());
+                }
+                entry.insert(places)
             }
-        }
-        if places.is_empty() {
-            places.extend(rom_ids_by_path.keys());
-        }
+        };
         // the first place is the first moved to as well, so that the copies find the
         // file's old place free
         let kept_at = match places.contains(&source) {
