@@ -427,6 +427,45 @@ impl TestEnv {
             .unwrap();
     }
 
+    /// An arcade system of two games, their loose files staged in the returned
+    /// directory: `game`, of `1.rom` and `2.rom`, and of the hard disk `hdd`
+    /// when it `has_disk`, and `other`, of `3.rom`.
+    pub async fn with_staged_arcade_games(has_disk: bool) -> (Self, PathBuf) {
+        let mut env = Self::new().await;
+        let staged = env.tmp_directory.join("staged");
+        std::fs::create_dir(&staged).unwrap();
+        let games: [DatGame<'_>; 2] = [
+            (
+                "game",
+                &[("1.rom", b"the first ROM"), ("2.rom", b"the second ROM")],
+            ),
+            ("other", &[("3.rom", b"the other game's ROM")]),
+        ];
+        for (name, data) in games.iter().flat_map(|(_, roms)| *roms) {
+            std::fs::write(staged.join(name), data).unwrap();
+        }
+        let mut dat = logiqx_dat("Arcade", &games);
+        if has_disk {
+            let chd_path = staged.join("hdd.chd");
+            std::fs::copy(
+                fixtures().join("Test Game (USA, Europe) (RDSK).chd"),
+                &chd_path,
+            )
+            .unwrap();
+            let disk = format!(
+                "\t\t<disk name=\"hdd\" sha1=\"{}\" status=\"verified\" />\n\t</game>",
+                chd_sha1(&chd_path).await
+            );
+            dat = dat.replacen("\t</game>", &disk, 1);
+        }
+        let dat_path = env.tmp_directory.join("arcade.dat");
+        std::fs::write(&dat_path, dat).unwrap();
+        env.run(&["import-dats", "--arcade", dat_path.to_str().unwrap()])
+            .await
+            .unwrap();
+        (env, staged)
+    }
+
     /// Imports a DAT of this `version` for the `system`, whose `games` list
     /// ROMs of these names and bytes.
     pub async fn import_games_dat(&mut self, system: &str, version: &str, games: &[GameRoms<'_>]) {

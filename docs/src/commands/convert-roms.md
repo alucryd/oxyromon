@@ -39,6 +39,7 @@ Dreamcast GDI sets are not converted to CHD, CSO, ZSO, RVZ or ORE; a loose one w
 ![The original is converted to a new file, which is read back and checked. When it matches, the database is updated, and only then is the original deleted. When it does not, the new file is deleted and the original stays.](../diagrams/conversion.svg)
 
 After each conversion the converted file is integrity-checked, a ROM in a ZIP archive against each of the CRC32, MD5 and SHA1 its DAT lists unless that DAT declares a header, and the conversion reverted if the check fails; `--no-check` skips that check.
+The folder of an arcade game, or of a Wii U or 3DS title, is deleted with the game's files, unless another file is in it, such as the CHD of a game's disk or a file oxyROMon doesn't know: that file and the folder then stay.
 A conversion is committed before the files it replaced are deleted: when a deletion fails, or the run is interrupted after the commit, the database already points at the converted file, the old file stays on disk as a stray, and `convert-roms` stops there.
 A DVD, hard disk, LaserDisc or single-track CD CHD is not converted to `ORIGINAL` when the file it would write already exists, such as another game's.
 When that file is left over from an interrupted conversion, delete it to convert the game, or run [`purge-roms --foreign`](purge-roms.md), which deletes every file in the global `ROM_DIRECTORY` that the database doesn't know.
