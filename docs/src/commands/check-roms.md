@@ -12,6 +12,8 @@ oxyromon check-roms --system "%PlayStation 2"
 
 With `-g`, checking a single game from a merged [arcade](../arcade.md) archive checks only that game's members and ignores sibling games' linked members in the same archive.
 Unregistered members inside an archive fail the check and move it to `Trash`, except on arcade systems where they are reported as a warning instead.
+The ROM of another game that has its own file elsewhere does not fail the archive: `convert-roms` leaves such ROMs in an archive it keeps until [all its games are extracted](convert-roms.md#what-happens-to-the-original).
+In a system with a header, or when the DAT lists no CRC, it still does.
 
 A [NUP](../switch.md#nup) is also checked inside, each of its files against its SHA-256, so a NUP already corrupt when its DAT was made fails too.
 

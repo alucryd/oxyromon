@@ -738,7 +738,18 @@ async fn check_unheadered_archive(
                             common_romfile.path.display()
                         ),
                     );
-                } else {
+                } else if !find_roms_with_romfile_by_size_and_crc_and_system_id(
+                    connection,
+                    *entry_size as i64,
+                    entry_crc,
+                    system.id,
+                )
+                .await
+                .iter()
+                .any(|rom| !checked_ids.contains(&rom.id) && entry_matches(entry_path, &rom.name))
+                {
+                    // the ROM of another game that has its own file elsewhere is spared:
+                    // `convert-roms` leaves those it extracted in an archive that games share
                     bail!("file not found in DB {}", entry_path);
                 }
             }

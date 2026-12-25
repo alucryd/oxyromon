@@ -4365,6 +4365,7 @@ async fn to_original(
     drop(others);
 
     // convert archives
+    let mut shared_archive_ids: HashSet<i64> = HashSet::new();
     for roms in archives.values() {
         let mut romfiles: Vec<&Romfile> = roms
             .iter()
@@ -4394,7 +4395,14 @@ async fn to_original(
         else {
             continue;
         };
-        let is_shared = find_roms_by_romfile_id(connection, romfile.id).await.len() > roms.len();
+        // the games already extracted are no longer linked to the archive, but it still has
+        // their files, more than this game's unless this one lists them all too
+        let is_shared = archive_romfiles.len() > roms.len()
+            || shared_archive_ids.contains(&romfile.id)
+            || find_roms_by_romfile_id(connection, romfile.id).await.len() > roms.len();
+        if is_shared {
+            shared_archive_ids.insert(romfile.id);
+        }
         // an arcade game's or a NUS title's files go in a folder of their own, as do those of
         // games that share an archive, which can have the same names
         let in_folder = system.arcade || is_nus_title || is_shared;
@@ -4403,9 +4411,7 @@ async fn to_original(
             true => {
                 let romfile_path = &archive_romfiles.first().unwrap().romfile.path;
                 // the archive may have the name of another game, whose files are in that folder
-                let directory = romfile_path.parent().unwrap().join(&game.name);
-                create_directory(progress_bar, &directory, false).await?;
-                directory
+                romfile_path.parent().unwrap().join(&game.name)
             }
             false => archive_romfiles
                 .first()
@@ -4416,6 +4422,15 @@ async fn to_original(
                 .unwrap()
                 .to_path_buf(),
         };
+        if roms
+            .iter()
+            .any(|rom| is_taken(progress_bar, &destination_directory.join(&rom.name)))
+        {
+            continue;
+        }
+        if in_folder {
+            create_directory(progress_bar, &destination_directory, false).await?;
+        }
 
         let mut common_romfiles: Vec<CommonRomfile> = vec![];
         for (archived_rom, rom) in archived_roms.into_iter().zip(&roms) {

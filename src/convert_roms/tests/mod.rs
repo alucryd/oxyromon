@@ -4,8 +4,8 @@ pub use super::*;
 
 use crate::import_roms::tests::merged_fixture::*;
 use crate::test_support::{
-    DAT, GameRoms, HD_DAT, LD_DAT, RecordingTerm, TestEnv, dir_entry_names, rom_entry, snapshot,
-    write_zip,
+    DAT, GameRoms, HD_DAT, LD_DAT, RecordingTerm, TestEnv, dir_entry_names, rom_entry, rom_hashes,
+    snapshot, write_zip,
 };
 use sqlx::Connection;
 
@@ -276,6 +276,7 @@ mod test_arcade_to_zip_folder;
 mod test_arcade_to_zip_keeps_disk_chd;
 mod test_arcade_to_zip_keeps_other_systems_chd;
 mod test_archive_of_another_name_to_original;
+mod test_archive_to_original_existing_target;
 mod test_chd_children_to_ore_before_parents;
 mod test_chd_parents_to_chd_should_not_touch_parent;
 mod test_chd_parents_to_iso;
@@ -361,6 +362,8 @@ mod test_sevenzip_gb_to_ore_store;
 mod test_sevenzip_gb_to_ore_store_run;
 mod test_sevenzip_multiple_tracks_cue_bin_to_chd;
 mod test_sevenzip_to_zip_multiple_files;
+mod test_shared_archive_beside_other_files;
+mod test_shared_archive_kept_passes_check;
 mod test_single_image_to_ore_in_every_store_mode;
 mod test_switch_nsp_to_ore_to_original;
 mod test_whole_in_trash_to_archive;
