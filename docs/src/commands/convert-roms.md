@@ -33,6 +33,10 @@ Games and systems are selected by case-insensitive name with SQL `LIKE` wildcard
 A name is matched whole: `%PlayStation` selects `Sony - PlayStation` but not `Sony - PlayStation 2`, and `PlayStation` alone selects neither.
 To target titles containing `%` or `_` unambiguously, pass `--game-exact <NAME>` instead; it matches the exact case-sensitive catalog title, cannot be combined with `--game`, and executes every matched game without prompting when repeated.
 Dreamcast GDI sets are not converted to CHD, CSO, ZSO, RVZ or ORE; a loose one with `.iso` tracks gives a warning.
+A game held in several CHDs is not converted.
+A CD CHD whose DAT lists no CUE sheet is only recompressed.
+A game with other loose ROMs beside its CHD, such as an `.sbi` file, is skipped with a warning to `7Z`, `ZIP` and `ORE`, which would leave them out.
+To `ORIGINAL` and with `--recompress`, its CHD is converted and those ROMs stay as they are; a single track or image is extracted under the CHD's name, and [`sort-roms`](sort-roms.md) gives it its own.
 
 ## What happens to the original
 
@@ -55,8 +59,10 @@ oxyromon convert-roms --system "FinalBurn Neo%" --format ZIP --all --recompress
 oxyromon rebuild-roms --merging MERGED
 ```
 
-A game in an archive, or in a DVD, hard disk, LaserDisc or single-track CD CHD, is not converted to `ORIGINAL` when a file it would write already exists, such as another game's.
+A game in an archive, or in a DVD, hard disk, LaserDisc or single-track CD CHD, is not converted to `ORIGINAL` when a file it would write already exists, such as another game's or another ROM of the same game.
+Nor is a CD CHD of several tracks beside other loose ROMs, when a file has a name its tracks are first extracted under: `Game.1.bin`, `Game.2.bin` and so on for `Game.chd`.
 When that file is left over from an interrupted or failed conversion, delete it to convert the game, or run [`purge-roms --foreign`](purge-roms.md), which deletes every file in the global `ROM_DIRECTORY` that the database doesn't know.
+A CD CHD is not converted to `ORIGINAL` either when one of its tracks has the name that a later one is first extracted under.
 
 When only some of a game's files are in `Trash`, where [`check-roms`](check-roms.md) and [`sort-roms`](sort-roms.md) move files, the 7Z or ZIP archive made of its loose files, or the ORE made of its several ROMs, goes where it would if they were still beside the others, not in `Trash`.
 With the check on, such a game is not archived while one of its files is damaged or missing.

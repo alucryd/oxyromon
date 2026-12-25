@@ -16,6 +16,9 @@ An ORE, thin or not, exports as the files it holds to `ORIGINAL`, `7Z` and `ZIP`
 `PSV` writes a PS Vita VCI dump as a PSVgameSD one, as described in [PlayStation Vita](../vita.md#exporting-a-vci-dump-to-psv), and `NONPDRM` a PSVgameSD or VCI dump as a NoNpDrm folder, as described [there too](../vita.md#exporting-to-nonpdrm).
 `ISO`, `WBFS`, `WUA` and `NUS` are described in [Formats](../formats.md#notes-per-format) and [Wii U](../wii-u.md), and `CIA` in [Nintendo 3DS](../3ds.md#exporting-to-cia).
 Dreamcast GDI sets are not exported to `CHD`, `CSO`, `ZSO`, `RVZ`, `WBFS` or `ISO`; a loose one with `.iso` tracks gives a warning.
+A game held in several CHDs is not exported.
+A game with other loose ROMs beside its CHD, such as an `.sbi` file, exports to `CHD` as the CHD alone, and is skipped with a warning to `ORIGINAL`, `GDI`, `ISO`, `7Z` and `ZIP`.
+A CD CHD whose DAT lists no CUE sheet is skipped with a warning to `GDI`, `ISO`, `7Z` and `ZIP`.
 
 ## Selecting games
 

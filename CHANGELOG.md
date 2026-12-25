@@ -68,6 +68,9 @@
 - The check after `convert-roms` compares a ROM in a ZIP archive with every hash its DAT lists, CRC32, MD5 and SHA1, rather than one, so a ROM whose CRC32 matches but whose MD5 or SHA1 does not now fails it, and its conversion to ZIP is reverted; a ROM of a system whose DAT declares a header is still extracted and checked by one hash (#436)
 - `sort-roms` and `purge-roms` commit each move and each delete the moment it lands, in a transaction of its own, so a full disk, a permission error or an interruption partway through no longer rolls the database back over the files it has already moved or deleted; `sort-roms` releases the write lock before its confirmation prompt and the moves, and declining the prompt now keeps the sorting states it had planned and the completion they bring (#471)
 - `convert-roms` commits a conversion before it deletes the files it replaced, so a failed deletion or an interruption leaves a stray file behind rather than a row pointing at a deleted one; a recompressed file, or an ORE taking the name of the file it replaces, replaces it in one rename. `import-roms` commits each file of a Wii U title the moment it is moved, as `sort-roms` does, and updates its game's completion when a later file fails (#471)
+- `convert-roms` and `export-roms` skip a game held in several CHDs with a warning, such as an arcade game of two disks in `export-roms`, where they stopped the run or took its first CHD for the whole game
+- `convert-roms` to 7Z, ZIP and ORE, and `export-roms` to `ORIGINAL`, GDI, ISO, 7Z and ZIP, skip a game with other loose ROMs beside its CHD, such as an `.sbi` file, with a warning that names one, where they left those ROMs out, reverted the conversion or stopped the run
+- `convert-roms -f ORIGINAL`, `convert-roms -f CHD --recompress` and `export-roms -f CHD` take the CHD of a game that also has other loose ROMs, such as an `.sbi` file, and leave those as they are, where they stopped the run; the last two skip the CHD of a Dreamcast GDI set with a warning
 
 ## Fixes
 
@@ -134,6 +137,7 @@
 - Fixed `convert-roms` and `export-roms` taking a loose Dreamcast GDI set with `.iso` tracks for a single ISO: converting it to CHD, CSO, ZSO, RVZ or ORE, or exporting it to CHD, CSO, ZSO, RVZ, WBFS or ISO, could stop the run or write one of its files alone, which a conversion to CHD, CSO, ZSO or RVZ then replaced in the library; such a set is now skipped with a warning, as are, under a `PREFER_FORMAT`, tracks imported without their sheet
 - Fixed `import-patches` building the delta of a patch for a track of a Dreamcast GDI set's CHD from another track, or from one cut elsewhere: it takes the track whose size and hash are the ROM's, and builds none, with a warning, when the CHD holds no such track
 - Fixed `purge-roms --orphan`, `--trash` and `--foreign` deleting a file that another run imported, gave to a game, or put in the place of the one listed, while they waited for an answer: each file is looked up again before it is deleted, and kept if it was moved or is used by then; `--foreign` no longer stops when the file is gone
+- Fixed `convert-roms` to `ORIGINAL`, 7Z and ZIP, and `export-roms` to 7Z and ZIP, crashing on a CD CHD whose DAT lists no CUE sheet: the game is now skipped with a warning
 
 # 0.26.0
 

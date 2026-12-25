@@ -255,6 +255,101 @@ async fn assert_roms_kept(env: &mut TestEnv, roms: &[(&str, &str, &[u8])]) {
     }
 }
 
+/// The files in the system's directory whose names start with `game`, and where
+/// each ROM of the game is.
+async fn game_state(
+    env: &mut TestEnv,
+    game: &str,
+) -> (
+    Vec<(PathBuf, u64, std::time::SystemTime)>,
+    Vec<(String, i64, String)>,
+) {
+    let system = env.system().await;
+    let mut files = snapshot(&env.system_directory(&system).await);
+    files.retain(|(path, ..)| {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        name.starts_with(game)
+    });
+    let romfiles = env.romfiles().await;
+    let mut roms = env.roms_with_romfiles(&system).await;
+    roms.retain(|rom| rom.name.starts_with(game));
+    let rows = roms
+        .into_iter()
+        .map(|rom| {
+            let romfile = romfiles
+                .iter()
+                .find(|romfile| Some(romfile.id) == rom.romfile_id)
+                .unwrap();
+            (rom.name, romfile.id, romfile.path.clone())
+        })
+        .collect();
+    (files, rows)
+}
+
+/// Runs `convert-roms` to `format` with `flags`, and `--recompress` to CHD, on
+/// the library of [`TestEnv::with_games_in_chds`], and checks that "Game B" is
+/// converted. Returns what was printed.
+async fn convert_game_b(env: &mut TestEnv, format: &str, flags: &[&str]) -> String {
+    let system = env.system().await;
+    let system_directory = env.system_directory(&system).await;
+    let before = game_state(env, "Game B").await;
+    let (progress_bar, term) = RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+    let mut args = vec!["convert-roms", "-f", format, "-a"];
+    if format == "CHD" {
+        args.push("--recompress");
+    }
+    args.extend(flags);
+
+    env.run(&args).await.unwrap();
+
+    let expected: &[&str] = match format {
+        "7Z" => &["Game B.7z"],
+        "CHD" => &["Game B.chd", "Game B.cue"],
+        "ORE" => &["Game B.ore"],
+        "ORIGINAL" => &["Game B.bin", "Game B.cue"],
+        "ZIP" => &["Game B.zip"],
+        _ => unreachable!("no CD CHD converts to \"{format}\""),
+    };
+    let (files, rows) = game_state(env, "Game B").await;
+    let paths: Vec<PathBuf> = files.iter().map(|(path, ..)| path.clone()).collect();
+    let expected: Vec<PathBuf> = expected
+        .iter()
+        .map(|name| system_directory.join(name))
+        .collect();
+    assert_eq!(paths, expected);
+    assert_eq!(rows.len(), 2);
+    assert_ne!(files, before.0, "\"Game B\" was not converted");
+    term.contents()
+}
+
+/// Converts to `format` a library where "Game A" has these `roms`, as
+/// [`TestEnv::with_games_in_chds`] takes them, and checks that it is skipped with
+/// `warning`, its files and rows as they were, and that the run goes on, with
+/// and without `--no-check`.
+async fn assert_game_a_skipped(roms: &[(&str, bool)], format: &str, warning: &str) {
+    for flags in [&[][..], &["--no-check"]] {
+        // given
+        let mut env = TestEnv::with_games_in_chds(roms).await;
+        let before = game_state(&mut env, "Game A").await;
+        assert_eq!(before.1.len(), roms.len());
+
+        // when
+        let output = convert_game_b(&mut env, format, flags).await;
+
+        // then
+        assert!(output.contains(warning), "{flags:?}: {output}");
+        assert_eq!(game_state(&mut env, "Game A").await, before, "{flags:?}");
+        let (files, _) = game_state(&mut env, "").await;
+        let (game_b_files, _) = game_state(&mut env, "Game B").await;
+        assert_eq!(
+            files.len(),
+            before.0.len() + game_b_files.len(),
+            "{flags:?}: other files are left: {files:?}"
+        );
+    }
+}
+
 /// Another connection to the database of `env`, as another process has.
 async fn other_connection(env: &mut TestEnv) -> SqliteConnection {
     let database: String = sqlx::query_scalar("SELECT file FROM pragma_database_list")
@@ -277,6 +372,10 @@ mod test_arcade_to_zip_keeps_disk_chd;
 mod test_arcade_to_zip_keeps_other_systems_chd;
 mod test_archive_of_another_name_to_original;
 mod test_archive_to_original_existing_target;
+mod test_cd_chd_without_cue_skips_game;
+mod test_chd_beside_loose_iso_to_chd;
+mod test_chd_beside_other_roms;
+mod test_chd_beside_rom_at_track_path;
 mod test_chd_children_to_ore_before_parents;
 mod test_chd_parents_to_chd_should_not_touch_parent;
 mod test_chd_parents_to_iso;
@@ -285,17 +384,20 @@ mod test_chd_to_original_converted_meanwhile;
 mod test_chd_to_original_existing_target;
 mod test_chd_to_original_failed_check;
 mod test_chd_to_original_rows_not_stored;
+mod test_chd_track_named_as_another;
 mod test_cia_ore_round_trip_leaves_no_ticket;
 mod test_cia_ticket_name_collision;
 mod test_cia_to_ore_to_original;
 mod test_game_exact;
 mod test_gb_ore_to_sevenzip;
 mod test_gb_to_ore_to_original;
+mod test_gdi_chd_recompress_skips_game;
 mod test_gdi_loose_to_chd_skips_game;
 mod test_gdi_loose_to_ore_skips_game;
 mod test_gdi_loose_to_rvz_skips_game;
 mod test_gdi_loose_to_xso_skips_game;
 mod test_gdi_partly_in_chd_to_chd_skips_game;
+mod test_gdi_partly_in_chd_to_original;
 mod test_headered_nes_ore_to_original;
 mod test_headered_nes_ore_to_zip;
 mod test_headered_nes_to_ore;
@@ -313,6 +415,7 @@ mod test_merged_set_partly_to_original;
 mod test_merged_set_partly_to_zip;
 mod test_merged_set_recompress;
 mod test_merged_set_to_original;
+mod test_multiple_chds_in_game;
 mod test_multiple_tracks_chd_recompress_bad_track;
 mod test_multiple_tracks_chd_to_chd;
 mod test_multiple_tracks_chd_to_cso_should_do_nothing;

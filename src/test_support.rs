@@ -1209,6 +1209,93 @@ FILE \"track03.bin\" BINARY
         (env, game)
     }
 
+    /// An environment with "Game A", of these `roms`, each in a CHD when its
+    /// flag is set and loose otherwise, and after it "Game B", a CD in a CHD
+    /// beside its sheet. Each ISO has a CHD of its own, a game's tracks share one.
+    pub async fn with_games_in_chds(roms: &[(&str, bool)]) -> Self {
+        const SYSTEM: &str = "Sega - Dreamcast";
+        const SECTORS: usize = 64;
+        let mut env = Self::new().await;
+        let staging = env.tmp_directory.join("staging");
+        let mut dat_games = Vec::new();
+        for (game, roms) in [
+            ("Game A", roms),
+            ("Game B", &[("Game B.cue", false), ("Game B.bin", true)]),
+        ] {
+            let folder = staging.join(game);
+            std::fs::create_dir_all(&folder).unwrap();
+            let sheet: String = roms
+                .iter()
+                .filter(|(name, in_chd)| *in_chd && name.ends_with(".bin"))
+                .enumerate()
+                .map(|(index, (name, _))| {
+                    let number = index + 1;
+                    format!("FILE \"{name}\" BINARY\n  TRACK {number:02} MODE1/2352\n    INDEX 01 00:00:00\n")
+                })
+                .collect();
+            let mut files: Vec<(&str, Vec<u8>)> = Vec::new();
+            for (index, &(name, _)) in roms.iter().enumerate() {
+                let data = match name.rsplit_once('.').unwrap().1 {
+                    "bin" => synthetic_bytes(SECTORS * 2352, game.as_bytes()[5], index as u8),
+                    "cue" => format!("REM {name}\n{sheet}").into_bytes(),
+                    "iso" => synthetic_bytes(SECTORS * 2048, game.as_bytes()[5], index as u8),
+                    _ => name.as_bytes().to_vec(),
+                };
+                std::fs::write(folder.join(name), &data).unwrap();
+                files.push((name, data));
+            }
+            dat_games.push((game, files));
+
+            let packed = |extension: &str| -> Vec<PathBuf> {
+                roms.iter()
+                    .filter(|(name, in_chd)| *in_chd && name.ends_with(extension))
+                    .map(|(name, _)| folder.join(name))
+                    .collect()
+            };
+            let tracks = packed(".bin");
+            if !tracks.is_empty() {
+                let sheet_path = folder.join("tracks.cue");
+                std::fs::write(&sheet_path, &sheet).unwrap();
+                create_cd_chd(&sheet_path, &folder.join(format!("{game}.chd"))).await;
+                std::fs::remove_file(&sheet_path).unwrap();
+            }
+            let images = packed(".iso");
+            for path in &images {
+                chd_rs::create_dvd(
+                    path,
+                    &path.with_extension("chd"),
+                    4096,
+                    [u32::from_be_bytes(*b"zlib"), 0, 0, 0],
+                    None,
+                    &mut |_| {},
+                )
+                .unwrap();
+            }
+            for path in tracks.iter().chain(&images) {
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+
+        let files: Vec<Vec<(&str, &[u8])>> = dat_games
+            .iter()
+            .map(|(_, files)| {
+                let files = files.iter().map(|(name, data)| (*name, data.as_slice()));
+                files.collect()
+            })
+            .collect();
+        let games: Vec<GameRoms<'_>> = dat_games
+            .iter()
+            .zip(&files)
+            .map(|((game, _), files)| (*game, files.as_slice()))
+            .collect();
+        env.import_games_dat(SYSTEM, "1", &games).await;
+        env.import_roms(&[&staging]).await;
+        let system = env.system().await;
+        let imported = env.roms_with_romfiles(&system).await.len();
+        assert_eq!(imported, roms.len() + 2);
+        env
+    }
+
     /// As [`TestEnv::run`], while another connection commits all through it, as
     /// the server or a second command would.
     pub async fn run_beside_another_writer(&mut self, args: &[&str]) -> Result<()> {

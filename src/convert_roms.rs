@@ -683,14 +683,21 @@ async fn to_archive(
         if roms.iter().any(|rom| rom.disk) {
             continue;
         }
+        let Some(ChdGameRoms {
+            chd_romfile: romfile,
+            cue_rom,
+            chd_roms: bin_roms,
+            ..
+        }) = or_skip_game(
+            progress_bar,
+            partition_chd_game_roms(roms, &romfiles_by_id)
+                .and_then(ChdGameRoms::without_extra_roms),
+        )
+        else {
+            continue;
+        };
         let tmp_directory = create_tmp_directory(connection).await?;
-        let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
-            .iter()
-            .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
         let game = games_by_id.get(&bin_roms.first().unwrap().game_id).unwrap();
-        let romfile = romfiles_by_id
-            .get(&bin_roms.first().unwrap().romfile_id.unwrap())
-            .unwrap();
         if !find_romfiles_by_parent_id(connection, romfile.id)
             .await
             .is_empty()
@@ -702,7 +709,9 @@ async fn to_archive(
         let chd_romfile = romfile_as_chd(connection, romfile).await?;
         match chd_romfile.chd_type {
             ChdType::Cd => {
-                let cue_rom = cue_roms.first().unwrap();
+                let Some(cue_rom) = cue_rom_or_skip(progress_bar, cue_rom, romfile) else {
+                    continue;
+                };
                 let cue_romfile = romfiles_by_id
                     .get(&cue_rom.romfile_id.unwrap())
                     .unwrap()
@@ -750,7 +759,7 @@ async fn to_archive(
 
                 if check {
                     let mut error = false;
-                    let roms = [cue_roms.as_slice(), bin_roms.as_slice()].concat();
+                    let roms = [&[cue_rom], bin_roms.as_slice()].concat();
                     for (archive_romfile, rom) in archive_romfiles.iter().zip(roms) {
                         if archive_romfile
                             .check(connection, progress_bar, header, &[rom])
@@ -1994,25 +2003,22 @@ async fn to_chd(
     // convert CHDs
     if recompress {
         for roms in chds.values() {
+            // rebuilt from its CUE/BIN, a GDI set's CHD could lose its GDI layout
+            if skip_gdi_game(connection, progress_bar, roms, "CHD").await {
+                continue;
+            }
+            let Some(ChdGameRoms {
+                chd_romfile: romfile,
+                chd_roms: bin_roms,
+                ..
+            }) = or_skip_game(progress_bar, partition_chd_game_roms(roms, &romfiles_by_id))
+            else {
+                continue;
+            };
             let tmp_directory = create_tmp_directory(connection).await?;
-            let bin_roms: Vec<&Rom> = roms
-                .iter()
-                .filter(|rom| !rom.name.ends_with(CUE_EXTENSION))
-                .collect();
             let game = games_by_id.get(&bin_roms.first().unwrap().game_id).unwrap();
             let parent_chd_romfile =
                 find_parent_chd(connection, game, parents, prompt_for_parents).await?;
-            let mut romfiles: Vec<&Romfile> = bin_roms
-                .iter()
-                .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
-                .collect();
-            romfiles.dedup();
-
-            if romfiles.len() > 1 {
-                bail!("Multiple CHDs found");
-            }
-
-            let romfile = romfiles.first().unwrap();
             if !find_romfiles_by_parent_id(connection, romfile.id)
                 .await
                 .is_empty()
@@ -3593,13 +3599,20 @@ async fn to_ore(
         if roms.iter().any(|rom| rom.disk) {
             continue;
         }
+        let Some(ChdGameRoms {
+            chd_romfile: romfile,
+            cue_rom,
+            chd_roms: bin_roms,
+            ..
+        }) = or_skip_game(
+            progress_bar,
+            partition_chd_game_roms(roms, &romfiles_by_id)
+                .and_then(ChdGameRoms::without_extra_roms),
+        )
+        else {
+            continue;
+        };
         let tmp_directory = create_tmp_directory(connection).await?;
-        let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
-            .iter()
-            .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
-        let romfile = romfiles_by_id
-            .get(&bin_roms.first().unwrap().romfile_id.unwrap())
-            .unwrap();
         if !find_romfiles_by_parent_id(connection, romfile.id)
             .await
             .is_empty()
@@ -3632,8 +3645,7 @@ async fn to_ore(
                 ore_romfile
             }
             ChdType::Cd => {
-                let Some(cue_rom) = cue_roms.first() else {
-                    print_skip(progress_bar, "No CUE file, skipping");
+                let Some(cue_rom) = cue_rom_or_skip(progress_bar, cue_rom, romfile) else {
                     continue;
                 };
                 // the DAT's cue sheet, beside the tracks under its names
@@ -3697,7 +3709,7 @@ async fn to_ore(
         update_romfile_parent(&mut transaction, romfile.id, None).await;
         let mut leftovers = Leftovers::of(&[&chd_romfile.romfile]);
         // the cue sheet is in the ORE now
-        for cue_rom in cue_roms {
+        if let Some(cue_rom) = cue_rom {
             let cue_romfile = romfiles_by_id.get(&cue_rom.romfile_id.unwrap()).unwrap();
             update_rom_romfile(&mut transaction, cue_rom.id, Some(romfile.id)).await;
             delete_romfile_by_id(&mut transaction, cue_romfile.id).await;
@@ -4517,18 +4529,15 @@ async fn to_original(
         if roms.iter().any(|rom| rom.disk) {
             continue;
         }
-        let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
-            .iter()
-            .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
-        let mut romfiles: Vec<&Romfile> = bin_roms
-            .iter()
-            .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
-            .collect();
-        romfiles.dedup();
-        if romfiles.len() > 1 {
-            bail!("Multiple CHDs found");
-        }
-        let romfile = romfiles.first().unwrap();
+        let Some(ChdGameRoms {
+            chd_romfile: romfile,
+            cue_rom,
+            chd_roms: bin_roms,
+            extra_roms,
+        }) = or_skip_game(progress_bar, partition_chd_game_roms(roms, &romfiles_by_id))
+        else {
+            continue;
+        };
         if !find_romfiles_by_parent_id(connection, romfile.id)
             .await
             .is_empty()
@@ -4540,13 +4549,51 @@ async fn to_original(
         let chd_romfile = romfile_as_chd(connection, romfile).await?;
         match chd_romfile.chd_type {
             ChdType::Cd => {
-                // a single track is extracted under the CHD's name, several get their ROMs'
-                let bin_path = chd_romfile.romfile.path.with_extension(BIN_EXTENSION);
-                if chd_romfile.track_count == 1 && is_taken(progress_bar, &bin_path) {
+                let Some(cue_rom) = cue_rom_or_skip(progress_bar, cue_rom, romfile) else {
+                    continue;
+                };
+                // the tracks are named after the linked ROMs in order, so a count that differs
+                // would give some another's name
+                if chd_romfile.track_count != bin_roms.len() && !extra_roms.is_empty() {
+                    print_warning(
+                        progress_bar,
+                        &format!(
+                            "\"{}\" holds {} tracks for {} ROMs, skipping",
+                            romfile.path,
+                            chd_romfile.track_count,
+                            bin_roms.len()
+                        ),
+                    );
+                    continue;
+                }
+                // a single track keeps the CHD's name. Several have it with their number until
+                // they get their ROMs', and a ROM beside the CHD can have such a name
+                let directory = chd_romfile.romfile.path.parent().unwrap();
+                let track_paths = chd_romfile.extracted_track_paths(directory);
+                if (chd_romfile.track_count == 1 || !extra_roms.is_empty())
+                    && track_paths.iter().any(|path| is_taken(progress_bar, path))
+                {
+                    continue;
+                }
+                // the tracks get their ROMs' names in turn, which must not replace a later one
+                if let Some((_, rom)) = bin_roms.iter().enumerate().find(|(index, rom)| {
+                    let path = directory.join(&rom.name);
+                    track_paths
+                        .iter()
+                        .skip(index + 1)
+                        .any(|other| *other == path)
+                }) {
+                    print_warning(
+                        progress_bar,
+                        &format!(
+                            "\"{}\" is the name another track of \"{}\" is first extracted under, skipping",
+                            rom.name, romfile.path
+                        ),
+                    );
                     continue;
                 }
                 let cue_romfile = romfiles_by_id
-                    .get(&cue_roms.first().unwrap().romfile_id.unwrap())
+                    .get(&cue_rom.romfile_id.unwrap())
                     .unwrap()
                     .as_common(connection)
                     .await?;
@@ -4579,12 +4626,6 @@ async fn to_original(
                     }
                     if error {
                         print_error(progress_bar, "Integrity check failed, reverting conversion");
-                        if cue_roms.is_empty() {
-                            cue_bin_romfile
-                                .cue_romfile
-                                .delete(progress_bar, false)
-                                .await?;
-                        }
                         for bin_romfile in cue_bin_romfile.bin_romfiles {
                             bin_romfile.delete(progress_bar, false).await?;
                         }
@@ -4592,12 +4633,6 @@ async fn to_original(
                     }
                 }
 
-                if cue_roms.is_empty() {
-                    cue_bin_romfile
-                        .cue_romfile
-                        .delete(progress_bar, false)
-                        .await?;
-                }
                 // several tracks replace what is at their ROMs' names, now and on the next run:
                 // only a single one is known to be a new file
                 let new_files = if chd_romfile.track_count == 1 {
@@ -4668,9 +4703,8 @@ async fn to_original(
                     }
                     ChdType::Cd => unreachable!(),
                 };
-                let check_roms = roms.iter().collect::<Vec<&Rom>>();
                 if check
-                    && !passes_check(connection, progress_bar, header, &check_roms, &extracted)
+                    && !passes_check(connection, progress_bar, header, &bin_roms, &extracted)
                         .await?
                 {
                     continue;

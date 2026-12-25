@@ -943,18 +943,35 @@ async fn to_archive(
 
     // export CHDs
     for roms in chds.values() {
+        // an arcade game's disk is exported alone, whatever the archive beside it holds
+        let roms = roms.iter().filter(|rom| {
+            let path = Path::new(&romfiles_by_id[&rom.romfile_id.unwrap()].path);
+            !system.arcade
+                || !ARCHIVE_EXTENSIONS
+                    .iter()
+                    .any(|extension| has_extension(path, extension))
+        });
+        let Some(ChdGameRoms {
+            chd_romfile: romfile,
+            cue_rom,
+            chd_roms: bin_roms,
+            ..
+        }) = or_skip_game(
+            progress_bar,
+            partition_chd_game_roms(roms, &romfiles_by_id)
+                .and_then(ChdGameRoms::without_extra_roms),
+        )
+        else {
+            continue;
+        };
         let tmp_directory = create_tmp_directory(connection).await?;
-        let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
-            .iter()
-            .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
         let game = games_by_id.get(&bin_roms.first().unwrap().game_id).unwrap();
-        let romfile = romfiles_by_id
-            .get(&bin_roms.first().unwrap().romfile_id.unwrap())
-            .unwrap();
         let chd_romfile = romfile_as_chd(connection, romfile).await?;
         match chd_romfile.chd_type {
             ChdType::Cd => {
-                let cue_rom = cue_roms.first().unwrap();
+                let Some(cue_rom) = cue_rom_or_skip(progress_bar, cue_rom, romfile) else {
+                    continue;
+                };
                 let cue_romfile = romfiles_by_id
                     .get(&cue_rom.romfile_id.unwrap())
                     .unwrap()
@@ -1939,19 +1956,16 @@ async fn to_chd(
 
     // export CHDs
     for roms in chds.values() {
-        let bin_roms: Vec<&Rom> = roms
-            .iter()
-            .filter(|rom| !rom.name.ends_with(CUE_EXTENSION))
-            .collect();
-        let mut romfiles: Vec<&Romfile> = bin_roms
-            .iter()
-            .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
-            .collect();
-        romfiles.dedup();
-        if romfiles.len() > 1 {
-            bail!("Multiple CHDs found");
+        if skip_gdi_set(connection, progress_bar, roms, "CHD").await {
+            continue;
         }
-        let romfile = romfiles.first().unwrap();
+        let Some(ChdGameRoms {
+            chd_romfile: romfile,
+            ..
+        }) = or_skip_game(progress_bar, partition_chd_game_roms(roms, &romfiles_by_id))
+        else {
+            continue;
+        };
         copy_file(
             progress_bar,
             &romfile.as_common(connection).await?.path,
@@ -2125,24 +2139,25 @@ async fn to_gdi(
 
     // export CHDs
     for roms in chds.values() {
+        let Some(ChdGameRoms {
+            chd_romfile: romfile,
+            cue_rom,
+            chd_roms: bin_roms,
+            ..
+        }) = or_skip_game(
+            progress_bar,
+            partition_chd_game_roms(roms, &romfiles_by_id)
+                .and_then(ChdGameRoms::without_extra_roms),
+        )
+        else {
+            continue;
+        };
         let tmp_directory = create_tmp_directory(connection).await?;
-        let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
-            .iter()
-            .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
-        let mut romfiles: Vec<&Romfile> = bin_roms
-            .iter()
-            .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
-            .collect();
-        romfiles.dedup();
-        if romfiles.len() > 1 {
-            bail!("Multiple CHDs found");
-        }
-        let romfile = romfiles.first().unwrap();
         let chd_romfile = romfile_as_chd(connection, romfile).await?;
 
         // Only convert CD-type CHDs (Dreamcast games)
         if chd_romfile.chd_type == ChdType::Cd {
-            let cue_romfile = match cue_roms.first() {
+            let cue_romfile = match cue_rom {
                 Some(cue_rom) => Some(
                     romfiles_by_id
                         .get(&cue_rom.romfile_id.unwrap())
@@ -3082,26 +3097,28 @@ async fn to_iso(
 
     // export CHDs
     for roms in chds.values() {
-        if roms.len() > 2 {
+        let Some(ChdGameRoms {
+            chd_romfile: romfile,
+            cue_rom,
+            chd_roms: bin_roms,
+            ..
+        }) = or_skip_game(
+            progress_bar,
+            partition_chd_game_roms(roms, &romfiles_by_id)
+                .and_then(ChdGameRoms::without_extra_roms),
+        )
+        else {
+            continue;
+        };
+        // an ISO holds a single track
+        if bin_roms.len() > 1 {
             continue;
         }
-        let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
-            .iter()
-            .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
-        let mut romfiles: Vec<&Romfile> = bin_roms
-            .iter()
-            .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
-            .collect();
-        romfiles.dedup();
-        if romfiles.len() > 1 {
-            bail!("Multiple CHDs found");
-        }
         let tmp_directory = create_tmp_directory(connection).await?;
-        let romfile = romfiles.first().unwrap();
         let chd_romfile = romfile_as_chd(connection, romfile).await?;
         match chd_romfile.chd_type {
             ChdType::Cd => {
-                let Some(cue_rom) = cue_roms.first() else {
+                let Some(cue_rom) = cue_rom else {
                     print_warning(progress_bar, "No CUE file found");
                     continue;
                 };
@@ -3395,25 +3412,26 @@ async fn to_original(
 
     // export CHDs
     for roms in chds.values() {
-        let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
-            .iter()
-            .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
-        let mut romfiles: Vec<&Romfile> = bin_roms
-            .iter()
-            .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
-            .collect();
-        romfiles.dedup();
-        if romfiles.len() > 1 {
-            bail!("Multiple CHDs found");
-        }
-        let romfile = romfiles.first().unwrap();
+        let Some(ChdGameRoms {
+            chd_romfile: romfile,
+            cue_rom,
+            chd_roms: bin_roms,
+            ..
+        }) = or_skip_game(
+            progress_bar,
+            partition_chd_game_roms(roms, &romfiles_by_id)
+                .and_then(ChdGameRoms::without_extra_roms),
+        )
+        else {
+            continue;
+        };
         // the discs come out under the CHD's library name, changed to the
         // target extension: alike names across games would overwrite
         let chd_name = Path::new(&romfile.path).file_name().unwrap();
         let chd_romfile = romfile_as_chd(connection, romfile).await?;
         match chd_romfile.chd_type {
             ChdType::Cd => {
-                let cue_romfile = match cue_roms.first() {
+                let cue_romfile = match cue_rom {
                     Some(cue_rom) => Some(
                         romfiles_by_id
                             .get(&cue_rom.romfile_id.unwrap())
