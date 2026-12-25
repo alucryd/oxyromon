@@ -2,17 +2,18 @@ use super::archive::AsArchive;
 use super::chd::{AsChd, ChdRomfile, ChdType};
 use super::common::*;
 use super::database::{find_romfile_by_id, find_roms_with_romfile_by_size_and_sha1_and_system_id};
-use super::mimetype::CHD_EXTENSION;
+use super::mimetype::{CHD_EXTENSION, CUE_EXTENSION, has_extension};
 use super::model::{Rom, Romfile};
 use super::nsz::{AsNsz, NspRomfile, ToNsp};
+use super::progress::print_warning;
 use super::rvz::AsRvz;
 use super::xso::AsXso;
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 use indexmap::map::IndexMap;
 use indicatif::ProgressBar;
 use sqlx::SqliteConnection;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// A romfile decoded to a neutral format, along with the original file it came from.
@@ -396,4 +397,88 @@ pub async fn assemble_cue_bin(
         );
     }
     cue_romfile.as_cue_bin(bin_romfiles)
+}
+
+/// The ROMs of a game that has a CHD, by where they are.
+pub struct ChdGameRoms<'a> {
+    pub chd_romfile: &'a Romfile,
+    /// The game's first CUE sheet.
+    pub cue_rom: Option<&'a Rom>,
+    /// Those the CHD holds, at least one.
+    pub chd_roms: Vec<&'a Rom>,
+    /// Those beside the CHD and its CUE sheet, further sheets included.
+    pub extra_roms: Vec<&'a Rom>,
+}
+
+impl ChdGameRoms<'_> {
+    /// Fails when the game has ROMs beside its CHD and CUE sheet, for the formats
+    /// that hold a whole game: those ROMs would be left out.
+    pub fn without_extra_roms(self) -> Result<Self> {
+        if let Some(rom) = self.extra_roms.first() {
+            bail!(
+                "Other ROMs beside \"{}\", such as \"{}\"",
+                self.chd_romfile.path,
+                rom.name
+            );
+        }
+        Ok(self)
+    }
+}
+
+/// Finds the CHD of a game among its `roms`. Fails when the game has several.
+pub fn partition_chd_game_roms<'a>(
+    roms: impl IntoIterator<Item = &'a Rom>,
+    romfiles_by_id: &'a HashMap<i64, Romfile>,
+) -> Result<ChdGameRoms<'a>> {
+    let mut chd_romfile: Option<&Romfile> = None;
+    let mut cue_rom: Option<&Rom> = None;
+    let mut chd_roms = vec![];
+    let mut extra_roms = vec![];
+    for rom in roms {
+        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+        if has_extension(Path::new(&romfile.path), CHD_EXTENSION) {
+            if let Some(other) = chd_romfile
+                && other.id != romfile.id
+            {
+                bail!(
+                    "Multiple CHDs found, \"{}\" and \"{}\"",
+                    other.path,
+                    romfile.path
+                );
+            }
+            chd_romfile = Some(romfile);
+            chd_roms.push(rom);
+        } else if cue_rom.is_none() && has_extension(Path::new(&rom.name), CUE_EXTENSION) {
+            cue_rom = Some(rom);
+        } else {
+            extra_roms.push(rom);
+        }
+    }
+    Ok(ChdGameRoms {
+        chd_romfile: chd_romfile.context("No CHD found")?,
+        cue_rom,
+        chd_roms,
+        extra_roms,
+    })
+}
+
+/// The value of `result`, or none once its error is shown as a warning, for the
+/// run to go on with the next game.
+pub fn or_skip_game<T>(progress_bar: &ProgressBar, result: Result<T>) -> Option<T> {
+    result
+        .inspect_err(|error| print_warning(progress_bar, &format!("{error:#}, skipping")))
+        .ok()
+}
+
+/// The CUE sheet of a CD's CHD, or none once a warning is shown: without it,
+/// the tracks cannot be told from one another.
+pub fn cue_rom_or_skip<'a>(
+    progress_bar: &ProgressBar,
+    cue_rom: Option<&'a Rom>,
+    chd_romfile: &Romfile,
+) -> Option<&'a Rom> {
+    or_skip_game(
+        progress_bar,
+        cue_rom.with_context(|| format!("No CUE file for \"{}\"", chd_romfile.path)),
+    )
 }

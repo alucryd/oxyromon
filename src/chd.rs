@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use chd_rs::{Chd, VerifyOutcome};
 use indicatif::ProgressBar;
 use sqlx::SqliteConnection;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use strum::{Display, EnumString, VariantNames};
 
@@ -669,6 +669,21 @@ impl ToChd for RdskRomfile {
 }
 
 impl ChdRomfile {
+    /// The files [`ToCueBin::to_cue_bin`] extracts the tracks to in `directory`,
+    /// several being named after their ROMs only afterwards.
+    pub fn extracted_track_paths(&self, directory: &Path) -> Vec<PathBuf> {
+        let file_name = self.romfile.path.file_name().unwrap();
+        let split = self.track_count > 1;
+        let bin_path = extracted_path(directory, file_name, BIN_EXTENSION, split);
+        if !split {
+            return vec![bin_path];
+        }
+        let bin_name = bin_path.file_name().unwrap().to_str().unwrap();
+        (1..=self.track_count)
+            .map(|number| directory.join(bin_name.replace("%t", &number.to_string())))
+            .collect()
+    }
+
     /// Extracts the CHD's tracks, in the order of the disc, cut as a sheet of
     /// `sheet_extension` cuts them.
     pub async fn to_tracks<P: AsRef<Path>>(
@@ -707,7 +722,7 @@ impl ToCueBin for ChdRomfile {
         quiet: bool,
     ) -> Result<CueBinRomfile> {
         let split = self.track_count > 1;
-        let (bin_path, outputs) = extract_chd(
+        let (_, outputs) = extract_chd(
             progress_bar,
             &self.romfile.path,
             destination_directory,
@@ -724,32 +739,22 @@ impl ToCueBin for ChdRomfile {
 
         let mut bin_romfiles: Vec<CommonRomfile> = vec![];
 
-        if split {
-            for i in 0..self.track_count {
-                let mut bin_romfile = CommonRomfile::from_path(
-                    &destination_directory.as_ref().join(
-                        bin_path
-                            .file_name()
-                            .unwrap()
-                            .to_str()
-                            .unwrap()
-                            .to_owned()
-                            .replace("%t", &(i + 1).to_string()),
-                    ),
-                )?;
-                if let Some(bin_rom) = bin_roms.get(i) {
-                    bin_romfile = bin_romfile
-                        .rename(
-                            progress_bar,
-                            &destination_directory.as_ref().join(&bin_rom.name),
-                            quiet,
-                        )
-                        .await?;
-                }
-                bin_romfiles.push(bin_romfile);
+        for (i, path) in self
+            .extracted_track_paths(destination_directory.as_ref())
+            .iter()
+            .enumerate()
+        {
+            let mut bin_romfile = CommonRomfile::from_path(path)?;
+            if split && let Some(bin_rom) = bin_roms.get(i) {
+                bin_romfile = bin_romfile
+                    .rename(
+                        progress_bar,
+                        &destination_directory.as_ref().join(&bin_rom.name),
+                        quiet,
+                    )
+                    .await?;
             }
-        } else {
-            bin_romfiles.push(CommonRomfile::from_path(&bin_path)?);
+            bin_romfiles.push(bin_romfile);
         }
 
         match cue_romfile {
@@ -1091,6 +1096,16 @@ async fn create_chd<P: AsRef<Path>, Q: AsRef<Path>>(
     Ok(chd_path)
 }
 
+/// Where the CHD named `file_name` is extracted to in `directory`, `%t` standing
+/// for the track number when it is `split` by track.
+fn extracted_path(directory: &Path, file_name: &OsStr, extension: &str, split: bool) -> PathBuf {
+    directory.join(file_name).with_extension(if split {
+        format!("%t.{extension}")
+    } else {
+        extension.to_owned()
+    })
+}
+
 /// Extracts a CHD in `destination_directory`, a CD with a sheet of
 /// `sheet_extension`, which picks the layout of its tracks. Returns the path given
 /// to chd-rs, whose name those of split tracks are made from, and the files of a
@@ -1108,14 +1123,12 @@ async fn extract_chd<P: AsRef<Path>, Q: AsRef<Path>>(
 ) -> Result<(PathBuf, Vec<PathBuf>)> {
     start_action(progress_bar, Some("Extracting chd"));
 
-    let bin_path = destination_directory
-        .as_ref()
-        .join(path.as_ref().file_name().unwrap())
-        .with_extension(if split {
-            format!("%t.{}", extension)
-        } else {
-            extension.to_owned()
-        });
+    let bin_path = extracted_path(
+        destination_directory.as_ref(),
+        path.as_ref().file_name().unwrap(),
+        extension,
+        split,
+    );
 
     print_action(
         progress_bar,

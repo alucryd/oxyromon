@@ -15,6 +15,7 @@ async fn gdi_chd(env: &TestEnv, folder: &Path) -> ChdRomfile {
         .unwrap()
 }
 
+mod test_extracted_track_paths;
 mod test_gdi_chd_check_with_sheet;
 mod test_gdi_chd_check_without_sheet;
 mod test_gdi_chd_to_tracks;

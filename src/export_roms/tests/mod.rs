@@ -6,10 +6,15 @@ mod matrix;
 mod patch_support;
 mod strip_header_support;
 mod test_amiga_disks_ore_to_original;
+mod test_arcade_disks;
+mod test_cd_chd_without_cue_skips_game;
+mod test_cd_chd_without_cue_to_original;
 mod test_cdn_without_ticket_to_cia;
+mod test_chd_beside_other_roms;
 mod test_chd_without_cue_to_iso;
 mod test_cia_ore_to_cia;
 mod test_game_exact;
+mod test_gdi_chd_to_chd_skips_game;
 mod test_gdi_loose_to_chd_skips_game;
 mod test_gdi_loose_to_iso_skips_game;
 mod test_gdi_loose_to_rvz_skips_game;
@@ -20,7 +25,9 @@ mod test_gdi_partly_in_xso_to_iso_skips_game;
 mod test_merged_collision_to_original_and_zip;
 mod test_merged_collision_zip_to_7z;
 mod test_merged_to_original;
+mod test_multiple_chds_in_game;
 mod test_multiple_tracks_chd_to_cso_should_do_nothing;
+mod test_multiple_tracks_chd_to_iso;
 mod test_multiple_tracks_chd_to_zso_should_do_nothing;
 mod test_multiple_tracks_cue_bin_to_gdi;
 mod test_multiple_tracks_cue_bin_to_iso;
@@ -135,4 +142,64 @@ async fn assert_gdi_game_not_exported(mut env: crate::test_support::TestEnv, for
 async fn assert_loose_gdi_game_not_exported(format: &str, gdi_name: &str) {
     let env = crate::test_support::TestEnv::with_loose_gdi_game_and_disc(gdi_name).await;
     assert_gdi_game_not_exported(env, format).await;
+}
+
+/// Exports the system of `env` to `format`. Returns the names in the destination
+/// and what was printed.
+async fn export_system(
+    env: &mut crate::test_support::TestEnv,
+    format: &str,
+) -> (HashSet<String>, String) {
+    let destination = env.tmp_directory.join(format!("export-{format}"));
+    std::fs::create_dir(&destination).unwrap();
+    let (progress_bar, term) = crate::test_support::RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+    env.run(&[
+        "export-roms",
+        "-s",
+        "%",
+        "-f",
+        format,
+        "-d",
+        destination.to_str().unwrap(),
+    ])
+    .await
+    .unwrap();
+    (
+        crate::test_support::dir_entry_names(&destination),
+        term.contents(),
+    )
+}
+
+/// The files the "Game B" of [`TestEnv::with_games_in_chds`] exports to.
+///
+/// [`TestEnv::with_games_in_chds`]: crate::test_support::TestEnv::with_games_in_chds
+fn exported_game_b(format: &str) -> HashSet<String> {
+    let names: &[&str] = match format {
+        "7Z" => &["Game B.7z"],
+        "CHD" => &["Game B.chd"],
+        "GDI" => &["Game B.bin", "Game B.gdi"],
+        "ISO" => &["Game B.iso"],
+        "ORIGINAL" => &["Game B.bin", "Game B.cue"],
+        "ZIP" => &["Game B.zip"],
+        _ => unreachable!("no CD CHD exports to \"{format}\""),
+    };
+    names.iter().map(|&name| name.to_owned()).collect()
+}
+
+/// Exports to `format` a library where "Game A" has these `roms`, as
+/// [`TestEnv::with_games_in_chds`] takes them, and checks that it alone is skipped,
+/// with `warning`.
+///
+/// [`TestEnv::with_games_in_chds`]: crate::test_support::TestEnv::with_games_in_chds
+async fn assert_game_a_not_exported(roms: &[(&str, bool)], format: &str, warning: &str) {
+    // given
+    let mut env = crate::test_support::TestEnv::with_games_in_chds(roms).await;
+
+    // when
+    let (exported, output) = export_system(&mut env, format).await;
+
+    // then
+    assert!(output.contains(warning), "{output}");
+    assert_eq!(exported, exported_game_b(format));
 }
