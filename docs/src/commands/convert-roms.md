@@ -44,6 +44,9 @@ A conversion is committed before the files it replaced are deleted: when a delet
 A DVD, hard disk, LaserDisc or single-track CD CHD is not converted to `ORIGINAL` when the file it would write already exists, such as another game's.
 When that file is left over from an interrupted conversion, delete it to convert the game, or run [`purge-roms --foreign`](purge-roms.md), which deletes every file in the global `ROM_DIRECTORY` that the database doesn't know.
 
+When only some of a game's files are in `Trash`, where [`check-roms`](check-roms.md) and [`sort-roms`](sort-roms.md) move files, the 7Z or ZIP archive made of its loose files, or the ORE made of its several ROMs, goes where it would if they were still beside the others, not in `Trash`.
+With the check on, such a game is not archived while one of its files is damaged or missing.
+
 ## Settings
 
 `--save` also stores the format as each processed system's `PREFER_FORMAT`, so future imports follow it.

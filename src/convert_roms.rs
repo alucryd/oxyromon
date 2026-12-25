@@ -1170,9 +1170,8 @@ async fn to_archive(
                     archive::ArchiveType::Zip => ZIP_EXTENSION,
                 }))
             });
-            let directory = romfiles_by_id
-                .get(&roms.first().unwrap().romfile_id.unwrap())
-                .unwrap()
+            let first_romfile = first_outside_trash(&roms, &romfiles_by_id);
+            let directory = first_romfile
                 .as_common(connection)
                 .await?
                 .path
@@ -1188,6 +1187,29 @@ async fn to_archive(
                 .iter()
                 .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
                 .collect::<Vec<&Romfile>>();
+            let is_partly_in_trash =
+                !is_in_trash(first_romfile) && romfiles.iter().copied().any(is_in_trash);
+            // a damaged file, as check-roms moves to Trash, would fail the check
+            // below, and the archive left with the other files would be in the
+            // way once that one is replaced
+            if check && is_partly_in_trash {
+                let mut error = false;
+                for (romfile, rom) in romfiles.iter().zip(&roms) {
+                    let common_romfile = romfile.as_common(connection).await?;
+                    if common_romfile
+                        .check(connection, progress_bar, header, &[rom])
+                        .await
+                        .is_err()
+                    {
+                        error = true;
+                        break;
+                    }
+                }
+                if error {
+                    print_error(progress_bar, "Integrity check failed, skipping conversion");
+                    continue;
+                }
+            }
             let mut archive_romfiles: Vec<ArchiveRomfile> = vec![];
             for romfile in &romfiles {
                 let common_romfile = romfile.as_common(connection).await?;
@@ -1374,6 +1396,25 @@ async fn skip_gdi_game(
         );
     }
     is_gdi_game
+}
+
+fn is_in_trash(romfile: &Romfile) -> bool {
+    Path::new(&romfile.path)
+        .components()
+        .any(|component| component.as_os_str() == "Trash")
+}
+
+/// The first file of `roms`, a game's, outside `Trash`, beside which the one file
+/// made of them all goes: in `Trash`, a purge would delete the game's good files
+/// with it. The first file when all of them are in `Trash`.
+fn first_outside_trash<'a>(roms: &[Rom], romfiles_by_id: &'a HashMap<i64, Romfile>) -> &'a Romfile {
+    let mut romfiles = roms
+        .iter()
+        .map(|rom| &romfiles_by_id[&rom.romfile_id.unwrap()]);
+    let first = romfiles.clone().next().unwrap();
+    romfiles
+        .find(|romfile| !is_in_trash(romfile))
+        .unwrap_or(first)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2752,7 +2793,13 @@ async fn to_ore(
         }
         drop(transaction);
         // Beside its ROMs, or beside the folder they have to themselves
-        let directory = sources[0].1.path.parent().unwrap().to_path_buf();
+        let directory = first_outside_trash(roms, &romfiles_by_id)
+            .as_common(connection)
+            .await?
+            .path
+            .parent()
+            .unwrap()
+            .to_path_buf();
         let own_folder = directory
             .file_name()
             .is_some_and(|name| *name == *DISC_REGEX.replace(&game.name, ""));
@@ -2833,7 +2880,13 @@ async fn to_ore(
         }
         drop(transaction);
         // the ORE beside the files it was made from
-        let directory = sources[0].1.path.parent().unwrap().to_path_buf();
+        let directory = first_outside_trash(roms, &romfiles_by_id)
+            .as_common(connection)
+            .await?
+            .path
+            .parent()
+            .unwrap()
+            .to_path_buf();
         let path = directory.join(format!("{}.{ORE_EXTENSION}", game.name));
         // a file already under the entry's name, which a failed run may
         // have left, is replaced once the entry is in
