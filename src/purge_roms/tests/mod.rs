@@ -1,8 +1,23 @@
 //! Per-file tests for this module. The re-export keeps each
 //! file's `use super::*;` pointing at the subcommand's namespace.
 pub use super::*;
+use crate::test_support::TestEnv;
+use sqlx::Connection;
 
+/// A second connection to the database of `env`, as another run has.
+async fn other_connection(env: &mut TestEnv) -> SqliteConnection {
+    let database: String = sqlx::query_scalar("SELECT file FROM pragma_database_list")
+        .fetch_one(&mut *env.connection)
+        .await
+        .unwrap();
+    SqliteConnection::connect(&database).await.unwrap()
+}
+
+mod test_database_locked;
 mod test_foreign;
+mod test_foreign_imported_meanwhile;
+#[cfg(unix)]
+mod test_foreign_link_after_its_target;
 mod test_foreign_no_system_per_system_rom_directory;
 mod test_foreign_per_system_rom_directory;
 mod test_foreign_skips_outside_directories;
@@ -17,10 +32,12 @@ mod test_missing_subfolder;
 mod test_missing_unreachable_system_rom_directory;
 mod test_orphans;
 mod test_orphans_game_subfolders;
+mod test_orphans_linked_meanwhile;
 mod test_orphans_per_system_rom_directory;
 mod test_orphans_skip_trash;
 mod test_orphans_subfolder;
 mod test_trashed;
+mod test_trashed_moved_meanwhile;
 mod test_trashed_rom_directory;
 mod test_unused_update_partitions;
 mod test_unused_update_partitions_per_system_rom_directory;
