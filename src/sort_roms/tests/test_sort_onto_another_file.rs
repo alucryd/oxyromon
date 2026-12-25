@@ -90,14 +90,14 @@ async fn test_same_bytes() {
     assert!(!output.contains("already taken"), "{output}");
 }
 
-/// The database knows the file there, which stays: even with the same bytes, it
-/// can't list both.
-async fn check_known_file(bytes: &&str) {
+/// The database knows the file there, which stays.
+#[tokio::test]
+async fn test_known_file() {
     // given
     let gamma = "Gamma (Japan)";
     let (mut env, term) = library(&[
         (ALPHA, "a", "1.rom"),
-        (gamma, bytes, "1G1R/1.rom"),
+        (gamma, "g", "1G1R/1.rom"),
         (BETA, "b", "Old/1.rom"),
     ])
     .await;
@@ -124,11 +124,6 @@ async fn check_known_file(bytes: &&str) {
         output.contains("1G1R/1.rom\" is already taken, leaving"),
         "{output}"
     );
-}
-
-crate::test_support::test_cases! { check_known_file;
-    test_known_file: "g",
-    test_known_file_with_the_same_bytes: "a",
 }
 
 #[tokio::test]

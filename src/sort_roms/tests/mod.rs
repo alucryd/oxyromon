@@ -227,6 +227,7 @@ mod test_sort_files_in_each_others_place;
 mod test_sort_games_by_weight;
 mod test_sort_move_failure_keeps_committed_moves;
 mod test_sort_moves_patches_with_their_extension;
+mod test_sort_onto_an_equal_file;
 mod test_sort_onto_another_file;
 mod test_sort_patched_rom_onto_another_file;
 mod test_sort_playlist_onto_another_file;
