@@ -575,9 +575,9 @@ pub async fn get_kept_directories(connection: &mut SqliteConnection) -> Result<H
     Ok(kept_directories)
 }
 
-/// Deletes the directories a purge or an import left empty, walking up from
-/// `directory` like sort-roms does after a move, until a kept or non-empty
-/// directory. Directories that no longer exist are walked past.
+/// Deletes the directories a sort, a purge or an import left empty, walking up
+/// from `directory` until a kept or non-empty directory, or a symlink, which is
+/// never deleted. Directories that no longer exist are walked past.
 pub async fn remove_empty_directories(
     directory: &Path,
     kept_directories: &HashSet<PathBuf>,
@@ -593,6 +593,10 @@ pub async fn remove_empty_directories(
         if !kept_directories.iter().any(|kept| dir.starts_with(kept)) {
             break;
         }
+        // the user made a symlink, so it stays: on Windows remove_dir would delete it
+        if dir.is_symlink() {
+            break;
+        }
         match fs::remove_dir(dir).await {
             Ok(()) => {}
             // already gone, e.g. a game directory deleted by hand before --missing,
@@ -602,6 +606,9 @@ pub async fn remove_empty_directories(
             // not empty: stop climbing. remove_dir cannot recurse, so a file written
             // concurrently ends the walk instead of being deleted with the directory
             Err(error) if error.kind() == ErrorKind::DirectoryNotEmpty => break,
+            // a mount point, or one whose parent is read-only, is refused whether files
+            // are in it or not, and may have some when it cannot be read
+            Err(_) if dir.read_dir().map_or(true, |mut e| e.next().is_some()) => break,
             Err(error) => {
                 return Err(error)
                     .with_context(|| format!("Failed to delete \"{}\"", dir.display()));

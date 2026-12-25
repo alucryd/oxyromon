@@ -229,6 +229,36 @@ async fn assert_places(env: &mut TestEnv, expected: &[(&str, &str)]) {
     assert_eq!(places(env).await, expected);
 }
 
+/// Gives the ROMs of these games a patch each, at these places, holding their names.
+async fn add_patches(env: &mut TestEnv, patches: &[(&str, &str)]) -> Vec<i64> {
+    let system = env.system().await;
+    let system_directory = env.system_directory(&system).await;
+    let mut romfile_ids = vec![];
+    for (game, path) in patches {
+        let path = system_directory.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, game).unwrap();
+        let romfile_id = CommonRomfile::from_path(&path)
+            .unwrap()
+            .create(
+                &mut env.connection,
+                &env.progress_bar,
+                RomfileType::Patch,
+                Some(system.id),
+            )
+            .await
+            .unwrap();
+        let mut roms = env.roms_with_romfiles(&system).await;
+        for rom in &mut roms {
+            if find_game_by_id(&mut env.connection, rom.game_id).await.name == *game {
+                create_patch(&mut env.connection, game, 0, rom.id, romfile_id).await;
+            }
+        }
+        romfile_ids.push(romfile_id);
+    }
+    romfile_ids
+}
+
 /// Imports a DAT of `games`, and puts their files in the system's folder with
 /// [`put_flat`]. Returns that folder.
 async fn flat_library(env: &mut TestEnv, games: &[GameRoms<'_>]) -> PathBuf {
@@ -373,6 +403,7 @@ mod test_sort_custom_extension;
 mod test_sort_file_linked_by_another_run;
 mod test_sort_files_in_each_others_place;
 mod test_sort_games_by_weight;
+mod test_sort_keeps_a_file_moved_into_an_emptied_directory;
 mod test_sort_move_failure_keeps_committed_moves;
 mod test_sort_moves_patches_with_their_extension;
 mod test_sort_onto_an_equal_file;
@@ -383,6 +414,7 @@ mod test_sort_patches_of_a_rom_in_place;
 mod test_sort_patches_of_an_archive;
 mod test_sort_patches_out_of_the_trash;
 mod test_sort_playlist_onto_another_file;
+mod test_sort_removes_emptied_directories;
 mod test_sort_shared_file;
 mod test_sort_shared_file_wanted_in_several_places;
 mod test_sort_skips_a_missing_delta;

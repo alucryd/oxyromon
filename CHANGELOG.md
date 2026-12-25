@@ -191,6 +191,8 @@
 - Fixed `convert-roms -f ORIGINAL` leaving tracks that belong to no ROM, or a ROM without its file, when a CD's CHD holds more or fewer tracks than the ROMs linked to it, and, with `--no-check`, cutting a disc of several tracks that its DAT lists as one BIN to its first track: the game is now skipped with a warning
 - Fixed `convert-roms` and `export-roms` crashing or stopping on a game whose 7Z or ZIP archive lacks one of its ROMs or has no entries, and `convert-roms -f ORE --no-check` replacing such an archive of a Wii U title with an ORE that lacks the file too: the game is now skipped with a warning
 - Fixed `import-patches --force` replacing or deleting the previous patch, and the files an alloy recipe comes with, before the database was updated: an import that failed or was interrupted lost them
+- Fixed `sort-roms` deleting a file that another run moves into a folder just as the sort, having emptied it, deletes it: a folder goes only while it is empty, and a symlink to one stays
+- Fixed the purges stopping with "Not a directory" or "Device or resource busy" after they took a file out of a folder that is a symlink or a mount point: a symlink is always kept, and a mount point is kept while other files are in it or when it cannot be read
 
 # 0.26.0
 

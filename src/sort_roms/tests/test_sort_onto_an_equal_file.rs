@@ -408,36 +408,6 @@ async fn test_changed_since() {
     }
 }
 
-/// Gives the ROMs of these games a patch each, at these places, holding their names.
-async fn add_patches(env: &mut TestEnv, patches: &[(&str, &str)]) -> Vec<i64> {
-    let system = env.system().await;
-    let system_directory = env.system_directory(&system).await;
-    let mut romfile_ids = vec![];
-    for (game, path) in patches {
-        let path = system_directory.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, game).unwrap();
-        let romfile_id = CommonRomfile::from_path(&path)
-            .unwrap()
-            .create(
-                &mut env.connection,
-                &env.progress_bar,
-                RomfileType::Patch,
-                Some(system.id),
-            )
-            .await
-            .unwrap();
-        let mut roms = env.roms_with_romfiles(&system).await;
-        for rom in &mut roms {
-            if find_game_by_id(&mut env.connection, rom.game_id).await.name == *game {
-                create_patch(&mut env.connection, game, 0, rom.id, romfile_id).await;
-            }
-        }
-        romfile_ids.push(romfile_id);
-    }
-    romfile_ids
-}
-
 /// A patched ROM in `Trash`, elected since, and an equal one of another game at its
 /// place in `1G1R`.
 async fn patched_swap(patches: &[(&str, &str)]) -> (TestEnv, Vec<i64>) {

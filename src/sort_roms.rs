@@ -728,7 +728,7 @@ async fn sort_system(
         return Ok(true);
     }
 
-    let system_directory = get_system_directory(connection, system).await?;
+    let kept_directories = get_sort_kept_directories(connection, system).await?;
     let rom_directory = get_rom_directory(connection).await;
 
     let mut transaction = begin_transaction(connection).await;
@@ -997,11 +997,16 @@ async fn sort_system(
         // prompt user for confirmation
         if answer_yes || confirm(true)? {
             let mut groups = order_moves(romfile_moves);
-            let directories = (system_directory.as_path(), rom_directory.as_path());
             let mut staying = vec![];
             for index in 0..groups.len() {
-                if link_to_equal_file(connection, progress_bar, directories, &mut groups, index)
-                    .await?
+                if link_to_equal_file(
+                    connection,
+                    progress_bar,
+                    &kept_directories,
+                    &mut groups,
+                    index,
+                )
+                .await?
                 {
                     plan::note_skipped(groups[index].len());
                     continue;
@@ -1017,15 +1022,21 @@ async fn sort_system(
                             make_copy(connection, progress_bar, romfile_move, kept_at).await?
                         }
                         None => {
-                            make_move(connection, progress_bar, directories, romfile_move).await?
+                            make_move(connection, progress_bar, &kept_directories, romfile_move)
+                                .await?
                         }
                     }
                 }
             }
             // last, so that they take no place that a move needs
             for index in staying {
-                take_patches_out_of_trash(connection, progress_bar, directories, &groups[index])
-                    .await?;
+                take_patches_out_of_trash(
+                    connection,
+                    progress_bar,
+                    &kept_directories,
+                    &groups[index],
+                )
+                .await?;
             }
         } else {
             return Ok(true);
@@ -1046,12 +1057,12 @@ async fn sort_system(
     Ok(true)
 }
 
-/// Moves a file, and removes the directories this leaves empty, up to the system's
-/// or the global ROM one, `directories`.
+/// Moves a file, and removes the directories this leaves empty, up to one of
+/// `kept_directories`.
 async fn make_move(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
-    (system_directory, rom_directory): (&Path, &Path),
+    kept_directories: &HashSet<PathBuf>,
     romfile_move: &RomfileMove<'_>,
 ) -> Result<()> {
     // a short transaction per move, committed the moment the move succeeds: a
@@ -1076,7 +1087,7 @@ async fn make_move(
         .await?;
     commit_transaction(transaction).await;
     plan::note_moved();
-    remove_empty_directories(progress_bar, directory, system_directory, rom_directory).await
+    remove_empty_directories(&directory, kept_directories).await
 }
 
 /// Whether `REGIONS_ALL` keeps the game, the unknown region standing for any.
@@ -1103,24 +1114,17 @@ async fn set_sorting(connection: &mut SqliteConnection, game: &mut Game, sorting
     changed
 }
 
-/// Deletes `directory` and its parents while they are empty, up to the system
-/// directory, or the global ROM directory for a file moved out of it.
-async fn remove_empty_directories(
-    progress_bar: &ProgressBar,
-    mut directory: PathBuf,
-    system_directory: &Path,
-    rom_directory: &Path,
-) -> Result<()> {
-    while directory != system_directory
-        && directory != rom_directory
-        && directory
-            .read_dir()
-            .is_ok_and(|mut entries| entries.next().is_none())
-    {
-        remove_directory(progress_bar, &directory, true).await?;
-        directory = directory.parent().unwrap().to_path_buf();
-    }
-    Ok(())
+/// The directories a sort never removes when it empties them: unlike in
+/// [`get_kept_directories`], an empty trash directory goes.
+async fn get_sort_kept_directories(
+    connection: &mut SqliteConnection,
+    system: &System,
+) -> Result<HashSet<PathBuf>> {
+    Ok(HashSet::from([
+        get_system_directory(connection, system).await?,
+        get_system_rom_directory(connection, Some(system.id)).await,
+        get_rom_directory(connection).await,
+    ]))
 }
 
 /// An empty ZIP: its end-of-central-directory record alone.
@@ -1230,8 +1234,7 @@ pub(crate) async fn sync_clone_stubs(
         }
     }
 
-    let system_directory = get_system_directory(connection, system).await?;
-    let rom_directory = get_rom_directory(connection).await;
+    let kept_directories = get_sort_kept_directories(connection, system).await?;
     let mut existing: BTreeSet<PathBuf> = BTreeSet::new();
     for romfile in find_romfiles_owned_by_system_id(connection, system.id).await {
         if romfile.romfile_type != RomfileType::Stub as i64 {
@@ -1248,13 +1251,7 @@ pub(crate) async fn sync_clone_stubs(
         }
         delete_romfile_by_id(connection, romfile.id).await;
         if let Some(directory) = path.parent() {
-            remove_empty_directories(
-                progress_bar,
-                directory.to_path_buf(),
-                &system_directory,
-                &rom_directory,
-            )
-            .await?;
+            remove_empty_directories(directory, &kept_directories).await?;
         }
     }
     for path in wanted.difference(&existing) {
@@ -1431,7 +1428,7 @@ fn order_moves(romfile_moves: Vec<RomfileMove<'_>>) -> Vec<Vec<RomfileMove<'_>>>
 async fn link_to_equal_file(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
-    directories: (&Path, &Path),
+    kept_directories: &HashSet<PathBuf>,
     groups: &mut [Vec<RomfileMove<'_>>],
     index: usize,
 ) -> Result<bool> {
@@ -1465,7 +1462,7 @@ async fn link_to_equal_file(
         return Ok(false);
     }
     for patch in patches {
-        make_move(connection, progress_bar, directories, patch).await?;
+        make_move(connection, progress_bar, kept_directories, patch).await?;
     }
     if !link_roms(connection, &rom_move.rom_ids, &romfile, &other).await? {
         return Ok(false);
@@ -1616,7 +1613,7 @@ async fn stays(
 async fn take_patches_out_of_trash(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
-    directories: (&Path, &Path),
+    kept_directories: &HashSet<PathBuf>,
     moves: &[RomfileMove<'_>],
 ) -> Result<()> {
     let Some((last, others)) = moves.split_last() else {
@@ -1733,7 +1730,7 @@ async fn take_patches_out_of_trash(
                 ),
             );
             plan::note_unskipped();
-            make_move(connection, progress_bar, directories, romfile_move).await?;
+            make_move(connection, progress_bar, kept_directories, romfile_move).await?;
         }
     }
     Ok(())

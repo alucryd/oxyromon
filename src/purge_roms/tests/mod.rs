@@ -31,6 +31,8 @@ mod test_missing_last_ore_of_a_store;
 mod test_missing_moved_meanwhile;
 mod test_missing_per_system_rom_directory;
 mod test_missing_subfolder;
+#[cfg(unix)]
+mod test_missing_symlink_to_a_deleted_folder;
 mod test_missing_unreachable_rom_directory;
 mod test_missing_unreachable_system_rom_directory;
 mod test_orphans;
