@@ -2613,6 +2613,22 @@ async fn to_wux(
     Ok(())
 }
 
+/// Whether a game's `roms` count more CUE sheets than the `held` that go into
+/// its ORE, warning that it is skipped: the conversion would delete the others.
+fn skip_extra_sheet(progress_bar: &ProgressBar, roms: &[Rom], held: usize) -> bool {
+    let extra = roms
+        .iter()
+        .filter(|rom| rom.name.ends_with(CUE_EXTENSION))
+        .nth(held);
+    if let Some(rom) = extra {
+        print_warning(
+            progress_bar,
+            &format!("An ORE would leave out \"{}\", skipping", rom.name),
+        );
+    }
+    extra.is_some()
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn to_ore(
     connection: &mut SqliteConnection,
@@ -3017,6 +3033,9 @@ async fn to_ore(
 
     // convert CUE/BINs, the cue sheet into the ORE with its tracks
     for roms in cue_bins.values() {
+        if skip_extra_sheet(progress_bar, roms, 1) {
+            continue;
+        }
         let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
             .iter()
             .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
@@ -3407,6 +3426,11 @@ async fn to_ore(
             continue;
         }
         let chd_romfile = romfile_as_chd(connection, romfile).await?;
+        // an ISO's ORE holds no cue sheet
+        let sheets = usize::from(chd_romfile.chd_type != ChdType::Dvd);
+        if skip_extra_sheet(progress_bar, roms, sheets) {
+            continue;
+        }
         let ore_romfile = match chd_romfile.chd_type {
             ChdType::Dvd => {
                 let ore_romfile = chd_romfile

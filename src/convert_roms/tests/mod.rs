@@ -145,6 +145,7 @@ mod test_nus_to_sevenzip;
 mod test_ore_store_batch_keeps_a_failed_games_source;
 mod test_ore_store_recompress_keeps_the_sizes;
 mod test_ore_store_to_original_removes_the_store;
+mod test_ore_would_leave_out_sheet_skips_game;
 mod test_original_to_sevenzip_zstd;
 mod test_original_to_zip_fills_a_stub;
 mod test_original_to_zip_multiple_roms;
