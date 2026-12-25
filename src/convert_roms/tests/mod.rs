@@ -329,25 +329,32 @@ async fn convert_game_b(env: &mut TestEnv, format: &str, flags: &[&str]) -> Stri
 /// and without `--no-check`.
 async fn assert_game_a_skipped(roms: &[(&str, bool)], format: &str, warning: &str) {
     for flags in [&[][..], &["--no-check"]] {
-        // given
         let mut env = TestEnv::with_games_in_chds(roms).await;
-        let before = game_state(&mut env, "Game A").await;
-        assert_eq!(before.1.len(), roms.len());
+        let (_, rows) = game_state(&mut env, "Game A").await;
+        assert_eq!(rows.len(), roms.len());
 
-        // when
-        let output = convert_game_b(&mut env, format, flags).await;
-
-        // then
-        assert!(output.contains(warning), "{flags:?}: {output}");
-        assert_eq!(game_state(&mut env, "Game A").await, before, "{flags:?}");
-        let (files, _) = game_state(&mut env, "").await;
-        let (game_b_files, _) = game_state(&mut env, "Game B").await;
-        assert_eq!(
-            files.len(),
-            before.0.len() + game_b_files.len(),
-            "{flags:?}: other files are left: {files:?}"
-        );
+        assert_skipped_in(&mut env, format, flags, warning).await;
     }
+}
+
+/// As [`assert_game_a_skipped`], in the library of `env` and with these `flags`.
+async fn assert_skipped_in(env: &mut TestEnv, format: &str, flags: &[&str], warning: &str) {
+    // given
+    let before = game_state(env, "Game A").await;
+
+    // when
+    let output = convert_game_b(env, format, flags).await;
+
+    // then
+    assert!(output.contains(warning), "{flags:?}: {output}");
+    assert_eq!(game_state(env, "Game A").await, before, "{flags:?}");
+    let (files, _) = game_state(env, "").await;
+    let (game_b_files, _) = game_state(env, "Game B").await;
+    assert_eq!(
+        files.len(),
+        before.0.len() + game_b_files.len(),
+        "{flags:?}: other files are left: {files:?}"
+    );
 }
 
 /// Another connection to the database of `env`, as another process has.
@@ -384,6 +391,7 @@ mod test_chd_to_original_converted_meanwhile;
 mod test_chd_to_original_existing_target;
 mod test_chd_to_original_failed_check;
 mod test_chd_to_original_rows_not_stored;
+mod test_chd_track_count_mismatch;
 mod test_chd_track_named_as_another;
 mod test_cia_ore_round_trip_leaves_no_ticket;
 mod test_cia_ticket_name_collision;

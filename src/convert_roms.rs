@@ -4552,9 +4552,9 @@ async fn to_original(
                 let Some(cue_rom) = cue_rom_or_skip(progress_bar, cue_rom, romfile) else {
                     continue;
                 };
-                // the tracks are named after the linked ROMs in order, so a count that differs
-                // would give some another's name
-                if chd_romfile.track_count != bin_roms.len() && !extra_roms.is_empty() {
+                // the tracks go to the linked ROMs in order, so a count that differs would give
+                // some another's name, leave some to no ROM, or leave a ROM without a file
+                if chd_romfile.track_count != bin_roms.len() {
                     print_warning(
                         progress_bar,
                         &format!(
