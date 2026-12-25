@@ -41,8 +41,22 @@ Dreamcast GDI sets are not converted to CHD, CSO, ZSO, RVZ or ORE; a loose one w
 After each conversion the converted file is integrity-checked, a ROM in a ZIP archive against each of the CRC32, MD5 and SHA1 its DAT lists unless that DAT declares a header, and the conversion reverted if the check fails; `--no-check` skips that check.
 The folder of an arcade game, or of a Wii U or 3DS title, is deleted with the game's files, unless another file is in it, such as the CHD of a game's disk or a file oxyROMon doesn't know: that file and the folder then stay.
 A conversion is committed before the files it replaced are deleted: when a deletion fails, or the run is interrupted after the commit, the database already points at the converted file, the old file stays on disk as a stray, and `convert-roms` stops there.
-A DVD, hard disk, LaserDisc or single-track CD CHD is not converted to `ORIGINAL` when the file it would write already exists, such as another game's.
-When that file is left over from an interrupted conversion, delete it to convert the game, or run [`purge-roms --foreign`](purge-roms.md), which deletes every file in the global `ROM_DIRECTORY` that the database doesn't know.
+When several games share an archive, as a parent and its clones do in a [merged arcade set](../arcade.md#merging-strategies), `ORIGINAL` extracts each game's ROMs to a folder named after the game, so a file that two of them list ends up in both folders.
+The archive is deleted once no game has ROMs in it: until then, when a game was not selected, is incomplete, was skipped or failed its check, the whole archive stays as it is, the ROMs already extracted included.
+As with any archive, the files in it that the database links to no game, such as a BIOS or a parent's ROM that `import-roms --in-place` found in a set's ZIP and skipped, are deleted with it.
+The other formats and `--recompress` skip these games with a warning, as the new file would hold one game's ROMs in place of an archive with those of all.
+`ORIGINAL` also extracts a game to a folder named after it when it is alone in an archive that holds files of no game or of games already extracted.
+`ZIP` also skips an extracted arcade game when the ZIP of its name already has a file of the same name: `oxyromon rebuild-roms --force --merging MERGED` puts a partly extracted merged set back together, and a ZIP left over from an interrupted conversion can be deleted if it holds no other game's files.
+To recompress a merged set, split it, recompress the games and merge them again:
+
+```sh
+oxyromon rebuild-roms --merging SPLIT
+oxyromon convert-roms --system "FinalBurn Neo%" --format ZIP --all --recompress
+oxyromon rebuild-roms --merging MERGED
+```
+
+A game in an archive, or in a DVD, hard disk, LaserDisc or single-track CD CHD, is not converted to `ORIGINAL` when a file it would write already exists, such as another game's.
+When that file is left over from an interrupted or failed conversion, delete it to convert the game, or run [`purge-roms --foreign`](purge-roms.md), which deletes every file in the global `ROM_DIRECTORY` that the database doesn't know.
 
 When only some of a game's files are in `Trash`, where [`check-roms`](check-roms.md) and [`sort-roms`](sort-roms.md) move files, the 7Z or ZIP archive made of its loose files, or the ORE made of its several ROMs, goes where it would if they were still beside the others, not in `Trash`.
 With the check on, such a game is not archived while one of its files is damaged or missing.
