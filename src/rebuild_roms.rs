@@ -15,7 +15,7 @@ use indicatif::ProgressBar;
 use num_traits::FromPrimitive;
 use sqlx::sqlite::SqliteConnection;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 // in `Merging` order, which the interactive choice relies on
 const MERGING_STRATEGIES: &[&str] = &["SPLIT", "NON_MERGED", "FULL_NON_MERGED", "MERGED"];
@@ -437,7 +437,7 @@ async fn add_rom(
     game: &Game,
     rom: &Rom,
     source_rom: &Rom,
-    destination_directory: &PathBuf,
+    destination_directory: &Path,
     destination_archive_romfile: &Option<Romfile>,
     compression: &ArchiveCompression,
 ) -> Result<()> {
@@ -471,11 +471,15 @@ async fn add_rom(
             )
             .await?;
         } else {
-            // source is file and destination is archive
-            let archive_romfile = source_romfile
+            // source is file and destination is archive, staged under the clone's
+            // ROM name, as the archive may hold another file of the parent's name
+            let tmp_directory = create_tmp_directory(connection).await?;
+            let staged = tmp_directory.path().join(&rom.name);
+            copy_file(progress_bar, &source_romfile.path, &staged, true).await?;
+            CommonRomfile::from_path(&staged)?
                 .to_archive(
                     progress_bar,
-                    &source_romfile.path.parent().unwrap(),
+                    &tmp_directory.path(),
                     &destination_archive_romfile
                         .as_common(connection)
                         .await?
@@ -488,13 +492,11 @@ async fn add_rom(
                     false,
                 )
                 .await?;
-            if source_rom.name != rom.name {
-                archive_romfile.rename_file(progress_bar, &rom.name).await?;
-            }
         }
         update_rom_romfile(connection, rom.id, Some(destination_archive_romfile.id)).await;
     } else if source_romfile.path.extension() == Some(ZIP_EXTENSION.as_ref()) {
-        // source is archive and destination is file
+        // source is archive and destination is file, extracted elsewhere first, as
+        // the clone may have another file of the parent's ROM name
         let source_game = find_game_by_id(connection, source_rom.game_id).await;
         let entries = parse_archive_entries(&source_romfile.path).await?;
         let (entry_path, size, crc) = resolve_rom_entry(
@@ -507,6 +509,7 @@ async fn add_rom(
         )
         .await?;
         let archive_type = type_of(&source_romfile.path)?;
+        let tmp_directory = create_tmp_directory(connection).await?;
         let romfile_id = ArchiveRomfile {
             romfile: source_romfile,
             path: entry_path,
@@ -514,7 +517,7 @@ async fn add_rom(
             size,
             crc,
         }
-        .to_common(progress_bar, destination_directory)
+        .to_common(progress_bar, &tmp_directory.path())
         .await?
         .rename(progress_bar, &destination_directory.join(&rom.name), true)
         .await?
