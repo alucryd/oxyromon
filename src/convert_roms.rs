@@ -2036,7 +2036,8 @@ async fn to_chd(
             progress_bar,
             game,
             staged_files,
-            parent_chd_romfile.as_ref().map(|romfile| romfile.id),
+            parent_chd_romfile.as_ref(),
+            &romfiles_by_id[&gdi_rom.romfile_id.unwrap()],
             &track_roms,
             &romfiles_by_id,
         )
@@ -2273,26 +2274,36 @@ async fn to_chd(
 
 /// Puts the staged CHD made of the loose tracks of `track_roms` in its place, stores
 /// it and deletes the tracks, but for those that another game lists too. The set is
-/// left alone when another connection has changed the row of a track since it was
-/// read, or when the CHD's place is taken.
+/// left alone when the CHD's place is taken, or when another connection has changed
+/// the row of a track, of the sheet, which the CHD goes beside, or of the parent CHD,
+/// which it cannot be read without, since they were read.
+#[allow(clippy::too_many_arguments)]
 async fn store_gdi_chd(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     game: &Game,
     staged_files: Vec<StagedFile>,
-    parent_id: Option<i64>,
+    parent_chd_romfile: Option<&Romfile>,
+    gdi_romfile: &Romfile,
     track_roms: &[&Rom],
     romfiles_by_id: &HashMap<i64, Romfile>,
 ) -> Result<()> {
     let mut transaction = try_begin_immediate_transaction(connection)
         .await
         .context("Failed to begin immediate transaction")?;
-    for rom in track_roms {
-        let track_romfile = &romfiles_by_id[&rom.romfile_id.unwrap()];
-        if !is_row_unchanged(&mut transaction, track_romfile).await {
+    let track_romfiles = track_roms
+        .iter()
+        .map(|rom| ("GDI track", &romfiles_by_id[&rom.romfile_id.unwrap()]));
+    let romfiles = parent_chd_romfile
+        .map(|romfile| ("Parent CHD", romfile))
+        .into_iter()
+        .chain([("GDI sheet", gdi_romfile)])
+        .chain(track_romfiles);
+    for (name, romfile) in romfiles {
+        if !is_row_unchanged(&mut transaction, romfile).await {
             print_skip(
                 progress_bar,
-                "GDI track converted or moved meanwhile, skipping",
+                &format!("{name} converted or moved meanwhile, skipping"),
             );
             return Ok(());
         }
@@ -2308,7 +2319,12 @@ async fn store_gdi_chd(
             Some(game.system_id),
         )
         .await?;
-    update_romfile_parent(&mut transaction, chd_romfile_id, parent_id).await;
+    update_romfile_parent(
+        &mut transaction,
+        chd_romfile_id,
+        parent_chd_romfile.map(|romfile| romfile.id),
+    )
+    .await;
     let mut leftovers = Leftovers::default();
     for rom in track_roms {
         let track_romfile = &romfiles_by_id[&rom.romfile_id.unwrap()];
@@ -2515,9 +2531,9 @@ fn is_gone(progress_bar: &ProgressBar, path: &Path) -> bool {
     gone
 }
 
-/// Whether `romfile`, the row of a CHD or an archive as read before it was
-/// extracted, is still that file's: another run that converted the game deleted
-/// it or pointed it at another file, and one that moved the file changed its path.
+/// Whether `romfile`, a file's row as read before a conversion made its files, is
+/// still that file's: another run that converted the game or moved the file deleted
+/// it or pointed it at another one.
 async fn is_row_unchanged(connection: &mut SqliteConnection, romfile: &Romfile) -> bool {
     find_romfiles_by_path(connection, &romfile.path)
         .await
@@ -5434,6 +5450,14 @@ async fn gdi_chd_to_original(
     let Some(mut transaction) = begin_storing(connection, progress_bar, &[], romfile).await? else {
         return Ok(());
     };
+    // the tracks go beside the sheet
+    if !is_row_unchanged(&mut transaction, gdi_romfile).await {
+        print_skip(
+            progress_bar,
+            "GDI sheet converted or moved meanwhile, skipping",
+        );
+        return Ok(());
+    }
     let Some(placed_files) = place_files(progress_bar, staged_files)? else {
         return Ok(());
     };

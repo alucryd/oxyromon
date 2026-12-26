@@ -48,23 +48,37 @@ async fn test_locked() {
     assert_eq!(contents(&system_directory), before);
 }
 
-/// Another run moves a track while the CHD is made: the CHD goes, as the set would
-/// lose the track's file.
-#[tokio::test]
-async fn test_track_moved_meanwhile() {
+/// Another run, a `sort-roms` that has begun to give the set a folder, moves `name`
+/// once this one has made the files of `format` and before it stores them: the new
+/// files go, as the set would be split or lose a file, and the set converts once the
+/// other run is done.
+async fn assert_moved_meanwhile(format: &str, name: &str, warning: &str) {
     // given
     let sets = [("Game", gdi_files("", BIN_EXTENSION, 1))];
     let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
-    let stored_path = env.stored_path(&system_directory.join("track03.bin"));
+    if format == "ORIGINAL" {
+        convert_all(&mut env, &["CHD"]).await;
+    }
+    let system = env.system().await;
+    env.set_string("GAME_SUBFOLDERS", "always", system.id).await;
+    let path = system_directory.join(name);
+    let moved_path = system_directory.join("Game").join(name);
+    let stored_paths = [&moved_path, &path].map(|path| env.stored_path(path));
+    let mut expected = contents(&system_directory);
+    let data = expected.remove(&path).unwrap();
+    expected.insert(moved_path.clone(), data);
+    let romfiles = env.romfiles().await.len();
     let mut other = other_connection(&mut env).await;
-    let before = contents(&system_directory);
     let (progress_bar, term) = RecordingTerm::progress_bar();
     env.progress_bar = progress_bar;
     term.on_text("Moving to", move || {
+        std::fs::create_dir(moved_path.parent().unwrap()).unwrap();
+        std::fs::rename(path, moved_path).unwrap();
         block_on(async move {
+            let [moved_path, path] = stored_paths;
             sqlx::query("UPDATE romfiles SET path = ? WHERE path = ?")
-                .bind(format!("{stored_path}.moved"))
-                .bind(&stored_path)
+                .bind(moved_path)
+                .bind(path)
                 .execute(&mut other)
                 .await
                 .unwrap();
@@ -72,16 +86,44 @@ async fn test_track_moved_meanwhile() {
     });
 
     // when
-    env.run(&["convert-roms", "-a", "-f", "CHD"]).await.unwrap();
+    env.run(&["convert-roms", "-a", "-f", format])
+        .await
+        .unwrap();
 
     // then
     let output = term.contents();
-    assert!(
-        output.contains("GDI track converted or moved meanwhile, skipping"),
-        "{output}"
-    );
-    assert_eq!(contents(&system_directory), before);
-    assert_eq!(env.romfiles().await.len(), before.len());
+    assert!(output.contains(warning), "{output}");
+    assert_eq!(contents(&system_directory), expected);
+    assert_eq!(env.romfiles().await.len(), romfiles);
+
+    // when
+    env.run(&["sort-roms", "-a", "-y"]).await.unwrap();
+    convert_all(&mut env, &[format]).await;
+
+    // then
+    assert_all_complete(&mut env).await;
+    let converted = contents(&system_directory.join("Game"));
+    assert_eq!(converted, contents(&system_directory));
+    let is_in_chd = converted.contains_key(&system_directory.join("Game/Game.chd"));
+    assert_eq!(is_in_chd, format == "CHD");
+}
+
+#[tokio::test]
+async fn test_track_moved_meanwhile() {
+    let warning = "GDI track converted or moved meanwhile, skipping";
+    assert_moved_meanwhile("CHD", "track03.bin", warning).await;
+}
+
+#[tokio::test]
+async fn test_sheet_moved_meanwhile_to_chd() {
+    let warning = "GDI sheet converted or moved meanwhile, skipping";
+    assert_moved_meanwhile("CHD", "disc.gdi", warning).await;
+}
+
+#[tokio::test]
+async fn test_sheet_moved_meanwhile_to_original() {
+    let warning = "GDI sheet converted or moved meanwhile, skipping";
+    assert_moved_meanwhile("ORIGINAL", "disc.gdi", warning).await;
 }
 
 /// Converts a set to `format` while its rows can be written but not committed.

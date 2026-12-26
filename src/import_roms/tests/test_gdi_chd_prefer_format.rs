@@ -22,8 +22,22 @@ async fn test() {
             // when
             import_with_output(&mut env, &["-u", "skip"], &dump).await;
 
+            let directory = env.system_directory(&system).await;
+            let chd_path = directory.join("Game A.chd");
+            // then beside its sheet, the CHD goes back to the set's tracks
+            if format == "ORIGINAL" && has_sheet {
+                assert!(!chd_path.exists());
+                for (name, bytes) in &set {
+                    assert!(
+                        std::fs::read(directory.join(name)).unwrap() == *bytes,
+                        "{name}"
+                    );
+                }
+                assert_eq!(romfiles_on_disk(&mut env).await, set.len());
+                continue;
+            }
+
             // then the CHD is imported as it is
-            let chd_path = env.system_directory(&system).await.join("Game A.chd");
             assert!(std::fs::read(&chd_path).unwrap() == bytes, "{format}");
             assert_eq!(
                 rom_names_at(&mut env, &chd_path).await,
