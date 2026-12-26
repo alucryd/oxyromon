@@ -5,9 +5,10 @@ pub use super::*;
 use crate::import_roms::tests::merged_fixture::*;
 use crate::test_support::{
     DAT, GameRoms, HD_DAT, LD_DAT, RecordingTerm, TestEnv, dir_entry_names, rom_entry, rom_hashes,
-    snapshot, write_zip,
+    snapshot, synthetic_bytes, write_zip,
 };
 use sqlx::Connection;
+use std::collections::BTreeMap;
 
 /// A library of one game kept in a CHD that extracts to a single file, of
 /// `extension`, and where converting it to `ORIGINAL` writes that file.
@@ -366,6 +367,120 @@ async fn other_connection(env: &mut TestEnv) -> SqliteConnection {
     SqliteConnection::connect(&database).await.unwrap()
 }
 
+/// Runs `future` to its end on a thread of its own, from code that is not async.
+fn block_on(future: impl Future<Output = ()> + Send + 'static) {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    std::thread::spawn(move || runtime.block_on(future))
+        .join()
+        .unwrap();
+}
+
+/// The files of a GDI set, each with its bytes.
+type GdiFiles = Vec<(String, Vec<u8>)>;
+
+/// The files of a GDI set, those of `seed`, its data tracks of this `extension`
+/// and a companion included: `disc.gdi`, `track01.bin` and so on, or, with a
+/// `stem`, that and what they are.
+fn gdi_files(stem: &str, extension: &str, seed: u8) -> GdiFiles {
+    let name = |plain: &str, end: &str| match stem {
+        "" => plain.to_owned(),
+        _ => format!("{stem}{end}"),
+    };
+    let sector_size = if extension == ISO_EXTENSION {
+        2048
+    } else {
+        2352
+    };
+    let tracks = [
+        name(&format!("track01.{extension}"), &format!(" 1.{extension}")),
+        name("track02.raw", " 2.raw"),
+        name(&format!("track03.{extension}"), &format!(" 3.{extension}")),
+    ];
+    let sheet = format!(
+        "3\n1 0 4 {sector_size} \"{}\" 0\n2 450 0 2352 \"{}\" 0\n3 45000 4 {sector_size} \"{}\" 0\n",
+        tracks[0], tracks[1], tracks[2]
+    );
+    let mut files = vec![
+        (name("disc.gdi", ".gdi"), sheet.into_bytes()),
+        (name("IP.BIN", " IP.BIN"), synthetic_bytes(512, seed, 0)),
+    ];
+    for (track, size) in tracks.into_iter().zip([sector_size, 2352, sector_size]) {
+        let salt = files.len() as u8;
+        files.push((track, synthetic_bytes(16 * size, seed, salt)));
+    }
+    files
+}
+
+/// A library of GDI sets, loose, `GAME_SUBFOLDERS` being `subfolders`, and its
+/// system's directory.
+async fn loose_gdi_sets(subfolders: &str, sets: &[(&str, GdiFiles)]) -> (TestEnv, PathBuf) {
+    let mut env = TestEnv::new().await;
+    let roms: Vec<Vec<(&str, &[u8])>> = sets
+        .iter()
+        .map(|(_, files)| {
+            let files = files.iter();
+            files.map(|(name, data)| (&**name, &**data)).collect()
+        })
+        .collect();
+    let games: Vec<GameRoms<'_>> = sets
+        .iter()
+        .zip(&roms)
+        .map(|((game, _), roms)| (*game, roms.as_slice()))
+        .collect();
+    env.import_games_dat("Sega - Dreamcast", "1", &games).await;
+    let system = env.system().await;
+    env.set_string("GAME_SUBFOLDERS", subfolders, system.id)
+        .await;
+    for (game, files) in sets {
+        let folder = env.tmp_directory.join(game);
+        std::fs::create_dir(&folder).unwrap();
+        for (name, data) in files {
+            std::fs::write(folder.join(name), data).unwrap();
+        }
+        let path = folder.to_str().unwrap();
+        env.run(&["import-roms", "-u", "first", path])
+            .await
+            .unwrap();
+    }
+    assert_all_complete(&mut env).await;
+    let system_directory = env.system_directory(&system).await;
+    (env, system_directory)
+}
+
+/// Checks that `check-roms` finds nothing wrong and that every game is complete.
+async fn assert_all_complete(env: &mut TestEnv) {
+    env.run(&["check-roms", "-a"]).await.unwrap();
+    for romfile in env.romfiles().await {
+        assert!(!romfile.path.contains("/Trash/"), "{}", romfile.path);
+        assert!(env.romfile_path(&romfile).is_file(), "{}", romfile.path);
+    }
+    for game in find_games(&mut env.connection).await {
+        assert_eq!(game.completion, Completion::Full as i64, "{}", game.name);
+    }
+}
+
+/// The files under `directory`, with their bytes.
+fn contents(directory: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    snapshot(directory)
+        .into_iter()
+        .filter(|(path, ..)| path.is_file())
+        .map(|(path, ..)| {
+            let data = std::fs::read(&path).unwrap();
+            (path, data)
+        })
+        .collect()
+}
+
+/// Runs `convert-roms` with `args` on every game, and returns what it printed.
+async fn convert_all(env: &mut TestEnv, args: &[&str]) -> String {
+    let (progress_bar, term) = RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+    env.run(&[&["convert-roms", "-a", "-f"], args].concat())
+        .await
+        .unwrap();
+    term.contents()
+}
+
 mod matrix;
 mod test_amiga_disk_ores_to_one_ore;
 mod test_amiga_disk_ores_under_the_games_name_to_one_ore;
@@ -403,8 +518,17 @@ mod test_file_outside_cue_sheet_skips_game;
 mod test_game_exact;
 mod test_gb_ore_to_sevenzip;
 mod test_gb_to_ore_to_original;
+mod test_gdi_chd_from_cue_bin_to_original;
 mod test_gdi_chd_recompress_skips_game;
-mod test_gdi_loose_to_chd_skips_game;
+mod test_gdi_chd_to_original_same_track_names;
+mod test_gdi_chd_to_original_skips_set;
+mod test_gdi_conversion_rows_not_stored;
+mod test_gdi_conversion_two_runs;
+mod test_gdi_loose_to_chd_and_back;
+mod test_gdi_loose_to_chd_diff;
+mod test_gdi_loose_to_chd_parents;
+mod test_gdi_loose_to_chd_shared_track;
+mod test_gdi_loose_to_chd_skips_set;
 mod test_gdi_loose_to_ore_skips_game;
 mod test_gdi_loose_to_rvz_skips_game;
 mod test_gdi_loose_to_xso_skips_game;

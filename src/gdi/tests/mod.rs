@@ -23,4 +23,4 @@ fn rom(id: i64, name: &str) -> Rom {
 }
 
 mod test_order_gdi_track_roms;
-mod test_read_gdi_track_names;
+mod test_read_gdi_tracks;

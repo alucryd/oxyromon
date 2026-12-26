@@ -41,6 +41,7 @@ use sqlx::SqlitePool;
 use sqlx::pool::PoolConnection;
 use sqlx::sqlite::{Sqlite, SqliteConnection};
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -90,7 +91,21 @@ fn fixtures() -> PathBuf {
 /// keeps the lines printed above it, which a hidden bar drops, for a test to
 /// read back.
 #[derive(Clone, Debug, Default)]
-pub struct RecordingTerm(Arc<Mutex<String>>);
+pub struct RecordingTerm {
+    contents: Arc<Mutex<String>>,
+    hook: Arc<Mutex<Option<TermHook>>>,
+}
+
+struct TermHook {
+    text: String,
+    action: Box<dyn FnOnce() + Send>,
+}
+
+impl fmt::Debug for TermHook {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("TermHook").field(&self.text).finish()
+    }
+}
 
 impl RecordingTerm {
     /// A progress bar drawing to a new recording terminal, and the terminal.
@@ -102,7 +117,28 @@ impl RecordingTerm {
 
     /// Everything written so far.
     pub fn contents(&self) -> String {
-        self.0.lock().unwrap().clone()
+        self.contents.lock().unwrap().clone()
+    }
+
+    /// Runs `action` once, as a line that has `text` is printed and before what
+    /// printed it goes on: what another process does meanwhile.
+    pub fn on_text(&self, text: &str, action: impl FnOnce() + Send + 'static) {
+        *self.hook.lock().unwrap() = Some(TermHook {
+            text: text.to_owned(),
+            action: Box::new(action),
+        });
+    }
+
+    fn record(&self, s: &str) {
+        self.contents.lock().unwrap().push_str(s);
+        let hook = self
+            .hook
+            .lock()
+            .unwrap()
+            .take_if(|hook| s.contains(&hook.text));
+        if let Some(hook) = hook {
+            (hook.action)();
+        }
     }
 }
 
@@ -128,14 +164,12 @@ impl TermLike for RecordingTerm {
     }
 
     fn write_line(&self, s: &str) -> io::Result<()> {
-        let mut contents = self.0.lock().unwrap();
-        contents.push_str(s);
-        contents.push('\n');
+        self.record(&format!("{s}\n"));
         Ok(())
     }
 
     fn write_str(&self, s: &str) -> io::Result<()> {
-        self.0.lock().unwrap().push_str(s);
+        self.record(s);
         Ok(())
     }
 

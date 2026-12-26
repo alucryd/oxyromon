@@ -1,7 +1,7 @@
 use super::common::*;
 use super::config::*;
 use super::database::{find_romfile_by_id, find_roms_by_game_id_no_parents, update_rom_romfile};
-use super::gdi::order_gdi_track_roms;
+use super::gdi::{GdiRomfile, order_gdi_track_roms};
 use super::mimetype::*;
 use super::model::*;
 use super::progress::*;
@@ -13,6 +13,7 @@ use sqlx::SqliteConnection;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use strum::{Display, EnumString, VariantNames};
+use tempfile::TempDir;
 
 pub const CHD_HUNK_SIZE_RANGE: [usize; 2] = [16, 1048576];
 
@@ -251,19 +252,13 @@ impl Check for ChdRomfile {
         let tmp_directory = create_tmp_directory(connection).await?;
         match self.chd_type {
             ChdType::Cd => {
-                if self.track_count != roms.len() {
-                    bail!(
-                        "CHD track count mismatch: expected {}, got {}",
-                        roms.len(),
-                        self.track_count
-                    );
-                }
+                self.check_track_count(roms)?;
                 let gdi_rom = match roms.first() {
                     Some(rom) => find_gdi_rom(connection, rom.game_id).await,
                     None => None,
                 };
                 if let Some(gdi_rom) = gdi_rom {
-                    self.check_gdi_tracks(connection, progress_bar, header, roms, &gdi_rom)
+                    self.extract_gdi_tracks(connection, progress_bar, header, roms, &gdi_rom)
                         .await?;
                 } else {
                     let cue_bin_romfile = self
@@ -362,15 +357,16 @@ async fn order_by_sheet<'a>(
 }
 
 /// Checks that `track_romfiles` are `roms`, each of them once, in their order when
-/// `is_ordered`.
-async fn check_tracks(
+/// `is_ordered`. Returns each ROM with its track.
+async fn check_tracks<'a>(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     header: &Option<Header>,
-    roms: &[&Rom],
+    roms: &[&'a Rom],
     is_ordered: bool,
     mut track_romfiles: Vec<CommonRomfile>,
-) -> Result<()> {
+) -> Result<Vec<(&'a Rom, CommonRomfile)>> {
+    let mut tracks = Vec::with_capacity(roms.len());
     for rom in roms {
         let candidates = if is_ordered {
             track_romfiles.get(..1).unwrap_or_default()
@@ -380,24 +376,37 @@ async fn check_tracks(
         let index = find_track(connection, progress_bar, header, rom, candidates)
             .await?
             .with_context(|| format!("CHD track mismatch: \"{}\"", rom.name))?;
-        track_romfiles.remove(index);
+        tracks.push((*rom, track_romfiles.remove(index)));
     }
-    Ok(())
+    Ok(tracks)
 }
 
 impl ChdRomfile {
-    /// Checks that the CHD's tracks are `roms`, which are as many, each of them
-    /// once, in the order of the game's sheet when it can be trusted.
-    async fn check_gdi_tracks(
+    fn check_track_count(&self, roms: &[&Rom]) -> Result<()> {
+        if self.track_count != roms.len() {
+            bail!(
+                "CHD track count mismatch: expected {}, got {}",
+                roms.len(),
+                self.track_count
+            );
+        }
+        Ok(())
+    }
+
+    /// Extracts the CHD's tracks to a temporary directory and checks that they are
+    /// `roms`, each of them once, in the order of the game's sheet when it can be
+    /// trusted. Returns that directory and each ROM with its track.
+    pub async fn extract_gdi_tracks<'a>(
         &self,
         connection: &mut SqliteConnection,
         progress_bar: &ProgressBar,
         header: &Option<Header>,
-        roms: &[&Rom],
+        roms: &[&'a Rom],
         gdi_rom: &Rom,
-    ) -> Result<()> {
+    ) -> Result<(TempDir, Vec<(&'a Rom, CommonRomfile)>)> {
+        self.check_track_count(roms)?;
         let ordered_roms = order_by_sheet(connection, progress_bar, header, gdi_rom, roms).await;
-        let mut result = Ok(());
+        let mut first_error = None;
         for sheet_extension in GDI_SET_SHEETS {
             // dropped before the next extraction: a disc is large
             let tmp_directory = create_tmp_directory(connection).await?;
@@ -419,13 +428,13 @@ impl ChdRomfile {
                 // damage may lie in sectors the other extraction leaves out
                 Err(error) => Err(error),
             };
-            if checked.is_ok() {
-                return Ok(());
+            match checked {
+                Ok(tracks) => return Ok((tmp_directory, tracks)),
+                // the first error, the GDI tracks', is the one to report
+                Err(error) => first_error = first_error.or(Some(error)),
             }
-            // the first error, the GDI tracks', is the one to report
-            result = result.and(checked);
         }
-        result
+        Err(first_error.unwrap())
     }
 
     /// Verifies the CHD of a disk, and returns the disks of `roms` whose SHA-1
@@ -565,6 +574,39 @@ impl ToChd for CueBinRomfile {
             chd_sha1: String::new(),
             parent_sha1: None,
             track_count: self.bin_romfiles.len(),
+        })
+    }
+}
+
+impl ToChd for GdiRomfile {
+    async fn to_chd<P: AsRef<Path>>(
+        &self,
+        progress_bar: &ProgressBar,
+        destination_directory: &P,
+        compression_algorithms: &[String],
+        hunk_size: &Option<usize>,
+        parent_romfile: Option<CommonRomfile>,
+    ) -> Result<ChdRomfile> {
+        let chd_type = ChdType::Cd;
+        let path = create_chd(
+            progress_bar,
+            &self.gdi_romfile.path,
+            destination_directory,
+            &chd_type,
+            hunk_size,
+            compression_algorithms,
+            &parent_romfile,
+        )
+        .await?;
+        Ok(ChdRomfile {
+            romfile: CommonRomfile::from_path(&path)?,
+            parent_romfile,
+            chd_type,
+            size: 0,
+            sha1: String::new(),
+            chd_sha1: String::new(),
+            parent_sha1: None,
+            track_count: self.track_romfiles.len(),
         })
     }
 }

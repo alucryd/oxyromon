@@ -17,7 +17,7 @@ Set `PREFER_FORMAT` and imported ROMs are converted to it as they come in.
 | [WUX](wii-u.md) (Wii U)               | ✔                | ✔       | ✔      | wux-rs                                                       |
 | [WUA](wii-u.md#wua) (Wii U)           |                  |         | ✔      | wux-rs                                                       |
 | [NUS folder](wii-u.md#nus) (Wii U)    |                  |         | ✔      | wux-rs                                                       |
-| GDI                                   |                  |         | ✔      | gdi-rs                                                       |
+| GDI                                   | ✔                | ✔       | ✔      | chd-rs, gdi-rs                                               |
 | ISO (from CUE/BIN)                    |                  |         | ✔      |                                                              |
 | [CIA](3ds.md#exporting-to-cia)        | ✔                |         | ✔      | cia-rs                                                       |
 | [JB folders](ps3.md) (PS3)            | ✔                | ✔       |        | ird-rs, from IRD files                                       |
@@ -50,6 +50,14 @@ Exporting an RVZ to WBFS needs no key and decodes no ISO on the way; exporting a
 **ISO.**
 Exporting to `ISO` targets OPL on the PlayStation 2.
 It turns CUE/BIN CD games into an ISO of the first track's 2048-byte data sectors, as bchunk does, keeping only that track for multi-track games.
+
+**GDI.**
+Converting a loose Dreamcast GDI set to CHD puts its tracks in one CHD, named after the game, beside its `.gdi` sheet, which stays loose with any other file of the set, such as `IP.BIN`.
+A set is skipped with a warning when its sheet is damaged, when a track that the sheet lists is not beside it under that name or starts before the end of the previous one, or when its DAT lists a CUE sheet too.
+A track that another game lists too is kept until that game is converted as well.
+`ORIGINAL` writes the tracks back beside the sheet, also from a CHD made from CUE/BIN, once they match the DAT: `--no-check` does not skip that.
+It skips the set when a file there already has a track's name: for games whose tracks have the same names, set [`GAME_SUBFOLDERS`](directory-layout.md) to `multiple` or `always` and run [`sort-roms`](commands/sort-roms.md) first.
+The discs of one game share a folder whatever that setting, so when their tracks have the same names only one of the discs can be loose at a time.
 
 **Zstandard archives** are opt-in.
 They compress much faster than LZMA2 at a comparable size, but almost nothing else reads them.

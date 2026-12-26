@@ -2,11 +2,13 @@ use super::archive::AsArchive;
 use super::chd::{AsChd, ChdRomfile, ChdType};
 use super::common::*;
 use super::database::{find_romfile_by_id, find_roms_with_romfile_by_size_and_sha1_and_system_id};
-use super::mimetype::{CHD_EXTENSION, CUE_EXTENSION, has_extension};
-use super::model::{Rom, Romfile};
+use super::gdi::{GdiRomfile, GdiTrack, find_gdi_track_roms};
+use super::mimetype::{CHD_EXTENSION, CUE_EXTENSION, GDI_EXTENSION, has_extension};
+use super::model::{Header, Rom, Romfile};
 use super::nsz::{AsNsz, NspRomfile, ToNsp};
-use super::progress::print_warning;
+use super::progress::{print_warning, stop_action};
 use super::rvz::AsRvz;
+use super::util::paths_refer_to_same_file;
 use super::xso::AsXso;
 use anyhow::{Context, Result, bail};
 use indexmap::map::IndexMap;
@@ -399,6 +401,97 @@ pub async fn assemble_cue_bin(
     cue_romfile.as_cue_bin(bin_romfiles)
 }
 
+/// A loose GDI set, with the ROMs of its files.
+pub struct AssembledGdi<'a> {
+    pub gdi: GdiRomfile,
+    pub gdi_rom: &'a Rom,
+    /// Those of its tracks, in the same order.
+    pub track_roms: Vec<&'a Rom>,
+}
+
+/// Assembles a GDI set from the loose files of a game, `roms`. Fails unless its one
+/// sheet is good and has every track it lists beside it: chd-rs reads them there,
+/// and takes one it does not find for an empty one. Fails too when a track starts
+/// before the end of the previous one's file: chd-rs would leave sectors out.
+pub async fn assemble_gdi<'a>(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    header: &Option<Header>,
+    romfiles_by_id: &HashMap<i64, Romfile>,
+    roms: &'a [Rom],
+) -> Result<AssembledGdi<'a>> {
+    let (gdi_roms, other_roms): (Vec<&Rom>, Vec<&Rom>) = roms
+        .iter()
+        .partition(|rom| has_extension(Path::new(&rom.name), GDI_EXTENSION));
+    let gdi_rom = *gdi_roms.first().context("No GDI sheet found")?;
+    let gdi_romfile = romfiles_by_id[&gdi_rom.romfile_id.unwrap()]
+        .as_common(connection)
+        .await?;
+    let gdi_path = gdi_romfile.path.clone();
+    if let Some(other) = gdi_roms.get(1) {
+        bail!(
+            "Multiple GDI sheets found, \"{}\" and \"{}\"",
+            gdi_path.display(),
+            other.name
+        );
+    }
+    gdi_romfile
+        .check(connection, progress_bar, header, &[gdi_rom])
+        .await
+        .with_context(|| format!("Failed to check \"{}\"", gdi_path.display()))?;
+    let sheet = tokio::fs::read_to_string(&gdi_path)
+        .await
+        .with_context(|| format!("Failed to read \"{}\"", gdi_path.display()))?;
+    let (listed_roms, _) = find_gdi_track_roms(&other_roms, &sheet).with_context(|| {
+        format!(
+            "\"{}\" cannot be read or lists a track its game lacks",
+            gdi_path.display()
+        )
+    })?;
+
+    let mut track_romfiles = Vec::with_capacity(listed_roms.len());
+    let mut track_roms = Vec::with_capacity(listed_roms.len());
+    let mut previous: Option<(GdiTrack, u64)> = None;
+    for (track, track_rom) in listed_roms {
+        let track_romfile = romfiles_by_id[&track_rom.romfile_id.unwrap()]
+            .as_common(connection)
+            .await?;
+        let listed_path = gdi_path.with_file_name(&track.name);
+        if !listed_path.is_file() || !paths_refer_to_same_file(&listed_path, &track_romfile.path) {
+            bail!(
+                "\"{}\" does not have \"{}\" beside it",
+                gdi_path.display(),
+                track_rom.name
+            );
+        }
+        if let Some((previous, size)) = &previous
+            && track
+                .first_sector
+                .checked_sub(previous.first_sector)
+                .is_none_or(|sectors| sectors.saturating_mul(previous.sector_size) < *size)
+        {
+            bail!(
+                "\"{}\" has \"{}\" start before the end of \"{}\"",
+                gdi_path.display(),
+                track.name,
+                previous.name
+            );
+        }
+        let size = track_romfile.get_size(connection, progress_bar).await?;
+        previous = Some((track, size));
+        track_romfiles.push(track_romfile);
+        track_roms.push(track_rom);
+    }
+    Ok(AssembledGdi {
+        gdi: GdiRomfile {
+            gdi_romfile,
+            track_romfiles,
+        },
+        gdi_rom,
+        track_roms,
+    })
+}
+
 /// The ROMs of a game that has a CHD, by where they are.
 pub struct ChdGameRoms<'a> {
     pub chd_romfile: &'a Romfile,
@@ -466,7 +559,11 @@ pub fn partition_chd_game_roms<'a>(
 /// run to go on with the next game.
 pub fn or_skip_game<T>(progress_bar: &ProgressBar, result: Result<T>) -> Option<T> {
     result
-        .inspect_err(|error| print_warning(progress_bar, &format!("{error:#}, skipping")))
+        .inspect_err(|error| {
+            // the action that failed did not stop its own spinner
+            stop_action(progress_bar);
+            print_warning(progress_bar, &format!("{error:#}, skipping"));
+        })
         .ok()
 }
 

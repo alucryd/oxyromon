@@ -2,7 +2,7 @@ use super::archive;
 use super::archive::{
     ArchiveCompression, ArchiveFile, ArchiveRomfile, AsArchive, ToArchive, resolve_rom_entry,
 };
-use super::chd::{AsRdsk, AsRiff, ChdType, ToChd, ToRdsk, ToRiff};
+use super::chd::{AsRdsk, AsRiff, ChdRomfile, ChdType, ToChd, ToRdsk, ToRiff};
 use super::common::*;
 use super::config::*;
 use super::database::*;
@@ -38,6 +38,7 @@ use std::io::ErrorKind;
 use std::mem::drop;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use tempfile::TempPath;
 use walkdir::WalkDir;
 
 pub const ALL_FORMATS: &[&str] = &[
@@ -1648,6 +1649,19 @@ async fn to_chd(
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
 
+    // partition loose GDIs, before CUE/BINs and ISOs as they can have such files; the
+    // sheet of a set in a CHD is loose too
+    let (gdis, others): (IndexMap<i64, Vec<Rom>>, IndexMap<i64, Vec<Rom>>) =
+        others.into_iter().partition(|(_, roms)| {
+            let has_file = |extension| {
+                roms.iter().any(|rom| {
+                    let romfile = &romfiles_by_id[&rom.romfile_id.unwrap()];
+                    has_extension(Path::new(&romfile.path), extension)
+                })
+            };
+            has_file(GDI_EXTENSION) && !has_file(CHD_EXTENSION)
+        });
+
     // partition CUE/BINs
     let (cue_bins, others) =
         partition_games_by_all_extensions(others, &romfiles_by_id, &[CUE_EXTENSION, BIN_EXTENSION]);
@@ -1951,6 +1965,84 @@ async fn to_chd(
             .await?;
     }
 
+    // convert GDIs
+    for roms in gdis.values() {
+        let game = games_by_id.get(&roms.first().unwrap().game_id).unwrap();
+        // the way back would go by the CUE sheet, which cuts the disc elsewhere
+        let has_cue = find_roms_by_game_id_no_parents(connection, game.id)
+            .await
+            .iter()
+            .any(|rom| has_extension(Path::new(&rom.name), CUE_EXTENSION));
+        if has_cue && skip_gdi_game(connection, progress_bar, roms, "CHD").await {
+            continue;
+        }
+        let Some(AssembledGdi {
+            gdi,
+            gdi_rom,
+            track_roms,
+        }) = or_skip_game(
+            progress_bar,
+            assemble_gdi(connection, progress_bar, header, &romfiles_by_id, roms).await,
+        )
+        else {
+            continue;
+        };
+        // named after the game: sheets of the same name are common
+        let chd_path = gdi
+            .gdi_romfile
+            .path
+            .with_file_name(format!("{}.{CHD_EXTENSION}", game.name));
+        if is_taken(progress_bar, &chd_path) {
+            continue;
+        }
+        let parent_chd_romfile =
+            find_parent_chd(connection, game, parents, prompt_for_parents).await?;
+        let parent_romfile = parent_as_common(connection, &parent_chd_romfile).await?;
+        let tmp_directory = create_tmp_directory(connection).await?;
+        let Some(chd_romfile) = or_skip_game(
+            progress_bar,
+            gdi.to_chd(
+                progress_bar,
+                &tmp_directory.path(),
+                cd_compression_algorithms,
+                cd_hunk_size,
+                parent_romfile,
+            )
+            .await,
+        ) else {
+            continue;
+        };
+        if check
+            && !passes_check(connection, progress_bar, header, &track_roms, &chd_romfile).await?
+        {
+            continue;
+        }
+        if diff {
+            let mut old_romfiles = vec![&gdi.gdi_romfile];
+            old_romfiles.extend(&gdi.track_romfiles);
+            print_diff(
+                connection,
+                progress_bar,
+                &[&[gdi_rom], track_roms.as_slice()].concat(),
+                &old_romfiles,
+                &[&gdi.gdi_romfile, &chd_romfile.romfile],
+            )
+            .await?;
+        }
+        let staged_files =
+            stage_files(progress_bar, &[(&chd_romfile.romfile.path, chd_path)]).await?;
+        store_gdi_chd(
+            connection,
+            progress_bar,
+            game,
+            staged_files,
+            parent_chd_romfile.as_ref().map(|romfile| romfile.id),
+            &track_roms,
+            &romfiles_by_id,
+        )
+        .await?;
+    }
+
     // convert ISOs
     for roms in isos.values() {
         if skip_gdi_game(connection, progress_bar, roms, "CHD").await {
@@ -2078,7 +2170,7 @@ async fn to_chd(
     if recompress {
         for roms in chds.values() {
             // rebuilt from its CUE/BIN, a GDI set's CHD could lose its GDI layout
-            if skip_gdi_game(connection, progress_bar, roms, "CHD").await {
+            if skip_gdi_game(connection, progress_bar, roms, "another CHD").await {
                 continue;
             }
             let Some(ChdGameRoms {
@@ -2179,6 +2271,62 @@ async fn to_chd(
     Ok(())
 }
 
+/// Puts the staged CHD made of the loose tracks of `track_roms` in its place, stores
+/// it and deletes the tracks, but for those that another game lists too. The set is
+/// left alone when another connection has changed the row of a track since it was
+/// read, or when the CHD's place is taken.
+async fn store_gdi_chd(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    game: &Game,
+    staged_files: Vec<StagedFile>,
+    parent_id: Option<i64>,
+    track_roms: &[&Rom],
+    romfiles_by_id: &HashMap<i64, Romfile>,
+) -> Result<()> {
+    let mut transaction = try_begin_immediate_transaction(connection)
+        .await
+        .context("Failed to begin immediate transaction")?;
+    for rom in track_roms {
+        let track_romfile = &romfiles_by_id[&rom.romfile_id.unwrap()];
+        if !is_row_unchanged(&mut transaction, track_romfile).await {
+            print_skip(
+                progress_bar,
+                "GDI track converted or moved meanwhile, skipping",
+            );
+            return Ok(());
+        }
+    }
+    let Some(placed_files) = place_files(progress_bar, staged_files)? else {
+        return Ok(());
+    };
+    let chd_romfile_id = CommonRomfile::from_path(&placed_files[0])?
+        .create(
+            &mut transaction,
+            progress_bar,
+            RomfileType::Romfile,
+            Some(game.system_id),
+        )
+        .await?;
+    update_romfile_parent(&mut transaction, chd_romfile_id, parent_id).await;
+    let mut leftovers = Leftovers::default();
+    for rom in track_roms {
+        let track_romfile = &romfiles_by_id[&rom.romfile_id.unwrap()];
+        update_rom_romfile(&mut transaction, rom.id, Some(chd_romfile_id)).await;
+        if find_roms_by_romfile_id(&mut transaction, track_romfile.id)
+            .await
+            .is_empty()
+        {
+            leftovers
+                .files
+                .push(track_romfile.as_common(&mut transaction).await?);
+            delete_romfile_by_id(&mut transaction, track_romfile.id).await;
+        }
+    }
+    commit_placed_files(transaction, placed_files).await?;
+    leftovers.delete(progress_bar).await
+}
+
 /// Finds or prompts for the parent CHD romfile of a game, honoring the
 /// parents/prompt flags.
 async fn find_parent_chd(
@@ -2231,6 +2379,10 @@ impl Leftovers {
         progress_bar: &ProgressBar,
     ) -> Result<()> {
         commit_transaction(transaction).await;
+        self.delete(progress_bar).await
+    }
+
+    async fn delete(self, progress_bar: &ProgressBar) -> Result<()> {
         for file in self.files {
             file.delete(progress_bar, false).await?;
         }
@@ -2262,10 +2414,69 @@ impl Leftovers {
     }
 }
 
+/// A finished file under a private name beside its place in the library, which
+/// follows. It is deleted when dropped.
+type StagedFile = (TempPath, PathBuf);
+
+/// Moves finished `files` beside their places, which follow them. This can be a slow
+/// copy, from another file system, so it is done before taking the write lock.
+async fn stage_files(
+    progress_bar: &ProgressBar,
+    files: &[(&PathBuf, PathBuf)],
+) -> Result<Vec<StagedFile>> {
+    let mut staged_files = Vec::with_capacity(files.len());
+    for (path, place) in files {
+        print_action(progress_bar, &format!("Moving to \"{}\"", place.display()));
+        let staged_path = create_part_file(place.parent().unwrap())?.into_temp_path();
+        rename_file(progress_bar, path, &staged_path, true).await?;
+        staged_files.push((staged_path, place.clone()));
+    }
+    Ok(staged_files)
+}
+
+/// Renames staged files to their places, all of them, or none when a place is taken.
+/// The caller holds the write lock until their rows are stored, so that no other run
+/// takes a place between the look and the renaming, nor has one of these files for
+/// its own. They too are deleted when dropped, until [`commit_placed_files`].
+fn place_files(
+    progress_bar: &ProgressBar,
+    staged_files: Vec<StagedFile>,
+) -> Result<Option<Vec<TempPath>>> {
+    let mut placed_files = Vec::with_capacity(staged_files.len());
+    for (staged_path, place) in staged_files {
+        if is_taken(progress_bar, &place) {
+            return Ok(None);
+        }
+        staged_path
+            .persist(&place)
+            .map_err(|error| error.error)
+            .with_context(|| format!("Failed to move a file to \"{}\"", place.display()))?;
+        placed_files.push(TempPath::try_from_path(place)?);
+    }
+    Ok(Some(placed_files))
+}
+
+/// Commits the transaction that stores the rows of `placed_files`, and keeps them,
+/// unless it fails.
+async fn commit_placed_files(
+    transaction: Transaction<'_, Sqlite>,
+    mut placed_files: Vec<TempPath>,
+) -> Result<()> {
+    // kept before the outcome is known: a job cancelled here may have stored the rows
+    for file in &mut placed_files {
+        file.disable_cleanup(true);
+    }
+    let committed = transaction.commit().await;
+    for file in &mut placed_files {
+        file.disable_cleanup(committed.is_ok());
+    }
+    committed.context("Failed to commit transaction")
+}
+
 /// Whether `path` holds a file already, another ROM's or one the database does
-/// not know, which writing there would replace.
+/// not know, which writing there would replace, or a link, even to nothing.
 fn is_taken(progress_bar: &ProgressBar, path: &Path) -> bool {
-    let taken = path.exists();
+    let taken = path.exists() || path.is_symlink();
     if taken {
         warn_taken(progress_bar, path);
     }
@@ -4731,6 +4942,24 @@ async fn to_original(
         let chd_romfile = romfile_as_chd(connection, romfile).await?;
         match chd_romfile.chd_type {
             ChdType::Cd => {
+                let gdi_rom = extra_roms
+                    .iter()
+                    .find(|rom| has_extension(Path::new(&rom.name), GDI_EXTENSION));
+                if let (None, Some(gdi_rom)) = (cue_rom, gdi_rom) {
+                    gdi_chd_to_original(
+                        connection,
+                        progress_bar,
+                        system,
+                        header,
+                        romfile,
+                        &chd_romfile,
+                        &bin_roms,
+                        gdi_rom,
+                        &romfiles_by_id[&gdi_rom.romfile_id.unwrap()],
+                    )
+                    .await?;
+                    continue;
+                }
                 let Some(cue_rom) = cue_rom_or_skip(progress_bar, cue_rom, romfile) else {
                     continue;
                 };
@@ -5154,6 +5383,76 @@ async fn to_original(
     }
 
     Ok(())
+}
+
+/// Extracts the tracks of a GDI set's CHD beside its loose sheet. They are checked
+/// whatever `--no-check` says: their hashes alone tell which way of cutting the disc
+/// is the set's, and the CHD, which goes, is the only one to have them.
+#[allow(clippy::too_many_arguments)]
+async fn gdi_chd_to_original(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &System,
+    header: &Option<Header>,
+    romfile: &Romfile,
+    chd_romfile: &ChdRomfile,
+    track_roms: &[&Rom],
+    gdi_rom: &Rom,
+    gdi_romfile: &Romfile,
+) -> Result<()> {
+    if is_in_trash(gdi_romfile) && !is_in_trash(romfile) {
+        print_warning(
+            progress_bar,
+            &format!(
+                "\"{}\" is in the trash but not \"{}\", skipping",
+                gdi_romfile.path, romfile.path
+            ),
+        );
+        return Ok(());
+    }
+    let gdi_path = gdi_romfile.as_common(connection).await?.path;
+    let directory = gdi_path.parent().unwrap();
+    if track_roms
+        .iter()
+        .any(|rom| is_taken(progress_bar, &directory.join(&rom.name)))
+    {
+        return Ok(());
+    }
+    let extracted = chd_romfile
+        .extract_gdi_tracks(connection, progress_bar, header, track_roms, gdi_rom)
+        .await
+        .with_context(|| format!("Failed to extract the GDI tracks of \"{}\"", romfile.path));
+    let Some((_tmp_directory, tracks)) = or_skip_game(progress_bar, extracted) else {
+        return Ok(());
+    };
+
+    let files: Vec<(&PathBuf, PathBuf)> = tracks
+        .iter()
+        .map(|(rom, track_romfile)| (&track_romfile.path, directory.join(&rom.name)))
+        .collect();
+    let staged_files = stage_files(progress_bar, &files).await?;
+    let Some(mut transaction) = begin_storing(connection, progress_bar, &[], romfile).await? else {
+        return Ok(());
+    };
+    let Some(placed_files) = place_files(progress_bar, staged_files)? else {
+        return Ok(());
+    };
+    for ((rom, _), path) in tracks.iter().zip(&placed_files) {
+        let romfile_id = CommonRomfile::from_path(path)?
+            .create(
+                &mut transaction,
+                progress_bar,
+                RomfileType::Romfile,
+                Some(system.id),
+            )
+            .await?;
+        update_rom_romfile(&mut transaction, rom.id, Some(romfile_id)).await;
+    }
+    delete_romfile_by_id(&mut transaction, romfile.id).await;
+    commit_placed_files(transaction, placed_files).await?;
+    Leftovers::of(&[&chd_romfile.romfile])
+        .delete(progress_bar)
+        .await
 }
 
 async fn print_diff(
