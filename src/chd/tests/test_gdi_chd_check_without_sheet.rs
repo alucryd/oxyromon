@@ -82,7 +82,7 @@ async fn test_track_twice() {
 async fn test_zipped_sheet() {
     // given a CHD whose game's sheet is in a ZIP
     let mut env = TestEnv::new().await;
-    let (set, roms) = unsorted_gdi_set(&mut env).await;
+    let (set, mut roms) = unsorted_gdi_set(&mut env).await;
     let chd = gdi_chd(&env, &set.folder).await;
     let system = env.system().await;
     let zip_path = env.system_directory(&system).await.join("Game.zip");
@@ -103,4 +103,14 @@ async fn test_zipped_sheet() {
 
     // when, then its ROMs pass in any order
     check(&mut env, &chd, &track_roms(&roms)).await.unwrap();
+
+    // but, all of them still in the ZIP, only in the order of the sheet
+    for rom in &mut roms {
+        rom.romfile_id = Some(romfile_id);
+    }
+    let roms = track_roms(&roms);
+    let [audio, high, low] = [roms[0], roms[1], roms[2]];
+    check(&mut env, &chd, &[low, audio, high]).await.unwrap();
+    let error = check(&mut env, &chd, &[audio, high, low]).await;
+    assert!(format!("{:#}", error.unwrap_err()).contains("mismatch"));
 }

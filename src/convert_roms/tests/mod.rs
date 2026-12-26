@@ -481,6 +481,31 @@ async fn convert_all(env: &mut TestEnv, args: &[&str]) -> String {
     term.contents()
 }
 
+/// Converts every game to `format`, incomplete ones too as an import does, and returns
+/// what was printed.
+async fn convert_incomplete(env: &mut TestEnv, format: &str) -> String {
+    let system = env.system().await;
+    let games = find_games_by_system_id(&mut env.connection, system.id).await;
+    let (progress_bar, term) = RecordingTerm::progress_bar();
+    let opts = ConvertOpts {
+        recompress: false,
+        diff: false,
+        check: true,
+        prompt_for_parents: false,
+    };
+    convert_system(
+        &mut env.connection,
+        &progress_bar,
+        system,
+        format,
+        games,
+        &opts,
+    )
+    .await
+    .unwrap();
+    term.contents()
+}
+
 mod matrix;
 mod test_amiga_disk_ores_to_one_ore;
 mod test_amiga_disk_ores_under_the_games_name_to_one_ore;
@@ -518,6 +543,9 @@ mod test_file_outside_cue_sheet_skips_game;
 mod test_game_exact;
 mod test_gb_ore_to_sevenzip;
 mod test_gb_to_ore_to_original;
+mod test_gdi_archive_to_chd_and_back;
+mod test_gdi_archive_to_chd_parents;
+mod test_gdi_archive_to_chd_skips_set;
 mod test_gdi_chd_from_cue_bin_to_original;
 mod test_gdi_chd_recompress_skips_game;
 mod test_gdi_chd_to_original_same_track_names;
@@ -534,6 +562,7 @@ mod test_gdi_loose_to_rvz_skips_game;
 mod test_gdi_loose_to_xso_skips_game;
 mod test_gdi_partly_in_chd_to_chd_skips_game;
 mod test_gdi_partly_in_chd_to_original;
+mod test_gdi_shared_files;
 mod test_headered_nes_ore_to_original;
 mod test_headered_nes_ore_to_zip;
 mod test_headered_nes_to_ore;

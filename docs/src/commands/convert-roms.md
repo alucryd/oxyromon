@@ -6,7 +6,7 @@ Converts ROM files between lossless formats and back to their originals.
 
 - Any original format to and from 7Z and ZIP.
 - CUE/BIN and ISO to and from CHD, with CHDs restored to their original split CUE/BIN.
-- Loose Dreamcast GDI sets [to and from CHD](../formats.md#notes-per-format), the `.gdi` sheet staying loose.
+- Dreamcast GDI sets, loose or in a 7Z or ZIP, [to CHD and from CHD to loose files](../formats.md#notes-per-format), the `.gdi` sheet staying loose beside the CHD.
 - ISO to and from CSO, ZSO and RVZ.
 - GameCube, Wii, PlayStation 2, PlayStation 3, PSP, Xbox and Xbox 360 ISOs, CUE/BIN and CHD to and from [ORE](../ore.md), with OREs restored to their cue sheet and tracks; an ISO of another system is skipped, and so is a game with a cue sheet its ORE would leave out: any beside a DVD's CHD, or a second one of a CD.
 - Cartridge ROMs, loose or in an archive, to and from ORE, restored under their name: every ROM of a cartridge system ORE knows by its DAT's name, the Atari consoles, ColecoVision, Odyssey 2, PC Engine and SuperGrafx, the Nintendo handhelds and consoles from the NES to the 3DS, its cards but not its eShop's CIAs, the NeoGeo Pocket, the Sega consoles from the SG-1000 to the 32X, and the WonderSwan, headerless or not, BIOSes included; in any other system, Game Boy, Game Boy Advance, DS, 3DS, N64 and Mega Drive ROMs ORE recognises by their header, the rest skipped.

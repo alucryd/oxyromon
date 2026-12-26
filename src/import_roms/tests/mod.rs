@@ -58,6 +58,7 @@ mod test_force_library_patch_and_playlist;
 mod test_force_library_shared_rom;
 mod test_force_trash_restored;
 mod test_gb_ore;
+mod test_gdi_archive_prefer_chd;
 mod test_gdi_chd;
 mod test_gdi_chd_beside_a_disk;
 mod test_gdi_chd_game_without_sheet;

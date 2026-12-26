@@ -336,6 +336,7 @@ pub async fn find_track(
 /// Puts `roms`, those of a CHD's tracks, in the order of the game's sheet.
 /// Returns none when nothing tells that order: only a loose sheet that is still
 /// its own ROM, `gdi_rom`, is trusted, or a damaged one would fail a good CHD.
+/// A conversion from an archive gives them in the order of the sheet it extracted.
 async fn order_by_sheet<'a>(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -348,6 +349,10 @@ async fn order_by_sheet<'a>(
         .as_common(connection)
         .await
         .ok()?;
+    if !has_extension(&gdi_romfile.path, GDI_EXTENSION) {
+        let is_archived_whole = roms.iter().all(|rom| rom.romfile_id == gdi_rom.romfile_id);
+        return is_archived_whole.then(|| roms.to_vec());
+    }
     gdi_romfile
         .check(connection, progress_bar, header, &[gdi_rom])
         .await
