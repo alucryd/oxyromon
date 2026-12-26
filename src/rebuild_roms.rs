@@ -996,13 +996,12 @@ async fn delete_rom(
     archive_romfile: &Option<Romfile>,
 ) -> Result<()> {
     if let Some(archive_romfile) = archive_romfile {
-        archive_romfile
-            .as_common(connection)
-            .await?
+        let archive = archive_romfile.as_common(connection).await?;
+        archive
             .as_archive(progress_bar, Some(rom))
             .await?
             .first()
-            .unwrap()
+            .with_context(|| format!("Failed to find \"{}\" in \"{archive}\"", rom.name))?
             .delete_file(progress_bar)
             .await?;
     } else {
