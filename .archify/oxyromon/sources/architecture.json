@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/alucryd/oxyromon",
-      "revision": "fd9474ae05e93652def76f7c1b7b8e8f5ff1294f"
+      "revision": "76a4c38ae6ef00172ae3802f6d02831331cc3d17"
     },
     "legend": {
       "mode": "hidden"
@@ -303,8 +303,8 @@
       "sources": [
         {
           "path": "src/import_roms.rs",
-          "line": 3603,
-          "end_line": 3616
+          "line": 3879,
+          "end_line": 3892
         },
         {
           "path": "src/check_roms.rs",
@@ -313,8 +313,8 @@
         },
         {
           "path": "src/sort_roms.rs",
-          "line": 865,
-          "end_line": 898
+          "line": 869,
+          "end_line": 895
         }
       ]
     },
@@ -341,8 +341,8 @@
         },
         {
           "path": "src/chd.rs",
-          "line": 392,
-          "end_line": 411
+          "line": 548,
+          "end_line": 567
         }
       ]
     },
@@ -364,13 +364,13 @@
       "sources": [
         {
           "path": "src/convert_roms.rs",
-          "line": 3799,
-          "end_line": 3810
+          "line": 2633,
+          "end_line": 2675
         },
         {
           "path": "src/export_roms.rs",
           "line": 129,
-          "end_line": 144
+          "end_line": 137
         }
       ]
     },
@@ -415,13 +415,13 @@
       "sources": [
         {
           "path": "src/database.rs",
-          "line": 19,
-          "end_line": 30
+          "line": 20,
+          "end_line": 31
         },
         {
           "path": "src/database.rs",
-          "line": 3541,
-          "end_line": 3558
+          "line": 3554,
+          "end_line": 3571
         }
       ]
     },
@@ -471,8 +471,8 @@
       "sources": [
         {
           "path": "src/export_roms.rs",
-          "line": 2203,
-          "end_line": 2204
+          "line": 2256,
+          "end_line": 2257
         }
       ]
     }
@@ -631,8 +631,8 @@
       "citations": [
         {
           "path": "src/import_roms.rs",
-          "line": 2240,
-          "end_line": 2240
+          "line": 2420,
+          "end_line": 2420
         }
       ],
       "variant": "emphasis"
@@ -645,8 +645,8 @@
       "citations": [
         {
           "path": "src/chd.rs",
-          "line": 392,
-          "end_line": 411
+          "line": 548,
+          "end_line": 567
         }
       ]
     },
@@ -671,8 +671,8 @@
       "citations": [
         {
           "path": "src/import_dats.rs",
-          "line": 722,
-          "end_line": 731
+          "line": 720,
+          "end_line": 729
         }
       ]
     },
@@ -684,8 +684,8 @@
       "citations": [
         {
           "path": "src/sort_roms.rs",
-          "line": 877,
-          "end_line": 885
+          "line": 888,
+          "end_line": 895
         }
       ],
       "variant": "emphasis"
@@ -698,8 +698,8 @@
       "citations": [
         {
           "path": "src/sort_roms.rs",
-          "line": 877,
-          "end_line": 885
+          "line": 888,
+          "end_line": 895
         }
       ],
       "variant": "emphasis"
@@ -712,8 +712,8 @@
       "citations": [
         {
           "path": "src/chd.rs",
-          "line": 392,
-          "end_line": 411
+          "line": 548,
+          "end_line": 567
         }
       ]
     },
@@ -725,8 +725,8 @@
       "citations": [
         {
           "path": "src/export_roms.rs",
-          "line": 2203,
-          "end_line": 2204
+          "line": 2256,
+          "end_line": 2257
         }
       ]
     }
