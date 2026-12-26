@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::TestEnv;
+use crate::test_support::{TestEnv, write_cd_ore};
 
 #[tokio::test]
 async fn test() {
@@ -38,14 +38,7 @@ async fn test() {
     let dump_cue = dump_directory.join("dump.cue");
     std::fs::write(&dump_cue, format!("REM dumped by hand\r\n{dat_cue}")).unwrap();
     let ore_path = env.tmp_directory.join("dump.ore");
-    ore_rs::compress(
-        &dump_cue,
-        &ore_path,
-        &ore_rs::Options::default(),
-        &[],
-        &mut |_| {},
-    )
-    .unwrap();
+    write_cd_ore(&dump_cue, &ore_path);
     env.run(&[
         "import-roms",
         "-s",

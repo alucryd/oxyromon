@@ -161,6 +161,7 @@ mod test_relink_records_system;
 mod test_rvz;
 mod test_rvz_as_is;
 mod test_same_file_at_the_destination;
+mod test_second_cue_beside_ore;
 mod test_sevenzip_multiple_files_full_game;
 mod test_sevenzip_multiple_files_headered_mixed_games;
 mod test_sevenzip_multiple_files_mixed_games;

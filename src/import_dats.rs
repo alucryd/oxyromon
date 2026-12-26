@@ -1,6 +1,6 @@
 use super::common::*;
 use super::database::*;
-use super::import_roms::{UnattendedMode, import_orphan_rom, import_rom};
+use super::import_roms::import_orphan_rom;
 use super::mimetype::*;
 use super::model::*;
 use super::progress::*;
@@ -438,7 +438,6 @@ pub async fn import_dat(
     // reimport orphan romfiles
     if !orphan_romfile_ids.is_empty() {
         print_subheader(progress_bar, "Processing orphan romfiles");
-        orphan_romfile_ids.dedup();
         reimport_orphan_romfiles(
             &mut transaction,
             progress_bar,
@@ -521,7 +520,6 @@ pub async fn import_dat_into(
 
     if !orphan_romfile_ids.is_empty() {
         print_subheader(progress_bar, "Processing orphan romfiles");
-        orphan_romfile_ids.dedup();
         reimport_orphan_romfiles(
             &mut transaction,
             progress_bar,
@@ -1291,7 +1289,12 @@ pub async fn reimport_orphan_romfiles(
     }
     // every reimported file leaves its directory, for its game's new place or the trash
     let mut left_directories: HashSet<PathBuf> = HashSet::new();
+    // an ORE, a CHD or an archive is listed once for each of its ROMs, other files in between
+    let mut reimported_ids: HashSet<i64> = HashSet::new();
     for romfile_id in orphan_romfile_ids {
+        if !reimported_ids.insert(romfile_id) {
+            continue;
+        }
         let romfile = find_romfile_by_id(connection, romfile_id)
             .await
             .as_common(connection)
@@ -1422,19 +1425,8 @@ async fn import_renamed_cue(
     fs::write(&renamed_path, rename_cue_files(&cue, &new_names))
         .await
         .with_context(|| format!("Failed to write \"{}\"", renamed_path.display()))?;
-    let (_, game_ids) = import_rom(
-        connection,
-        progress_bar,
-        &Some(system),
-        header,
-        &renamed_path,
-        false,
-        false,
-        false,
-        UnattendedMode::Skip,
-        false,
-    )
-    .await?;
+    let (_, game_ids) =
+        import_orphan_rom(connection, progress_bar, system, header, &renamed_path).await?;
     Ok(!game_ids.is_empty())
 }
 
