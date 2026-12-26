@@ -651,7 +651,11 @@ impl Size for CommonRomfile {
         _connection: &mut SqliteConnection,
         _progress_bar: &ProgressBar,
     ) -> Result<u64> {
-        Ok(self.path.metadata().unwrap().len())
+        let metadata = self
+            .path
+            .metadata()
+            .with_context(|| format!("Failed to read \"{}\"", self.path.display()))?;
+        Ok(metadata.len())
     }
 }
 
