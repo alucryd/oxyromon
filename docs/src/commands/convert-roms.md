@@ -6,6 +6,7 @@ Converts ROM files between lossless formats and back to their originals.
 
 - Any original format to and from 7Z and ZIP.
 - CUE/BIN and ISO to and from CHD, with CHDs restored to their original split CUE/BIN.
+- Loose Dreamcast GDI sets [to and from CHD](../formats.md#notes-per-format), the `.gdi` sheet staying loose.
 - ISO to and from CSO, ZSO and RVZ.
 - GameCube, Wii, PlayStation 2, PlayStation 3, PSP, Xbox and Xbox 360 ISOs, CUE/BIN and CHD to and from [ORE](../ore.md), with OREs restored to their cue sheet and tracks; an ISO of another system is skipped, and so is a game with a cue sheet its ORE would leave out: any beside a DVD's CHD, or a second one of a CD.
 - Cartridge ROMs, loose or in an archive, to and from ORE, restored under their name: every ROM of a cartridge system ORE knows by its DAT's name, the Atari consoles, ColecoVision, Odyssey 2, PC Engine and SuperGrafx, the Nintendo handhelds and consoles from the NES to the 3DS, its cards but not its eShop's CIAs, the NeoGeo Pocket, the Sega consoles from the SG-1000 to the 32X, and the WonderSwan, headerless or not, BIOSes included; in any other system, Game Boy, Game Boy Advance, DS, 3DS, N64 and Mega Drive ROMs ORE recognises by their header, the rest skipped.
@@ -33,9 +34,9 @@ Games and systems are selected by case-insensitive name with SQL `LIKE` wildcard
 A name is matched whole: `%PlayStation` selects `Sony - PlayStation` but not `Sony - PlayStation 2`, and `PlayStation` alone selects neither.
 To target titles containing `%` or `_` unambiguously, pass `--game-exact <NAME>` instead; it matches the exact case-sensitive catalog title, cannot be combined with `--game`, and executes every matched game without prompting when repeated.
 A CHD or an ORE is made from one CUE sheet, so a CUE/BIN game with a BIN that sheet does not name, such as two discs with a sheet each, is skipped; so is, to CHD, a game with several sheets in an archive.
-Dreamcast GDI sets are not converted to CHD, CSO, ZSO, RVZ or ORE; a loose one with `.iso` tracks gives a warning.
+Dreamcast GDI sets are not converted to CSO, ZSO, RVZ or ORE, and one in a CHD is not recompressed; a loose one with `.iso` tracks gives a warning.
 A game held in several CHDs is not converted.
-A CD CHD whose DAT lists no CUE sheet is only recompressed.
+A CD CHD whose DAT lists no CUE or GDI sheet is only recompressed.
 A game with other loose ROMs beside its CHD, such as an `.sbi` file, is skipped with a warning to `7Z`, `ZIP` and `ORE`, which would leave them out.
 To `ORIGINAL` and with `--recompress`, its CHD is converted and those ROMs stay as they are; a single track or image is extracted under the CHD's name, and [`sort-roms`](sort-roms.md) gives it its own.
 

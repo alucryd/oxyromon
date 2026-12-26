@@ -10,7 +10,7 @@ async fn test() {
             ("Game A (2).bin", true),
         ],
         "CHD",
-        "\"Game A\" is a GDI set, not converted to CHD, skipping",
+        "\"Game A\" is a GDI set, not converted to another CHD, skipping",
     )
     .await;
 }

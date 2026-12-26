@@ -30,10 +30,17 @@ fn split_gdi_line(line: &str) -> Vec<String> {
     fields
 }
 
-/// The names of the tracks `sheet` lists, in the order of their numbers, or
-/// none when it cannot be read as a GDI sheet.
-fn read_gdi_track_names(sheet: &str) -> Option<Vec<String>> {
-    let mut track_names = BTreeMap::new();
+/// A track as its sheet lists it.
+pub struct GdiTrack {
+    pub first_sector: u64,
+    pub sector_size: u64,
+    pub name: String,
+}
+
+/// The tracks `sheet` lists, in the order of their numbers, or none when it
+/// cannot be read as a GDI sheet.
+fn read_gdi_tracks(sheet: &str) -> Option<Vec<GdiTrack>> {
+    let mut tracks = BTreeMap::new();
     // the first line is the number of tracks
     for line in sheet.lines().skip(1) {
         let mut fields = split_gdi_line(line);
@@ -45,28 +52,45 @@ fn read_gdi_track_names(sheet: &str) -> Option<Vec<String>> {
             return None;
         }
         let number: usize = fields[0].parse().ok()?;
-        track_names.insert(number, fields.swap_remove(4));
+        let track = GdiTrack {
+            first_sector: fields[1].parse().ok()?,
+            sector_size: fields[3].parse().ok()?,
+            name: fields.swap_remove(4),
+        };
+        tracks.insert(number, track);
     }
-    Some(track_names.into_values().collect())
+    Some(tracks.into_values().collect())
 }
 
-/// Puts `roms`, those of a CHD's tracks, in the order `sheet` lists them, named
-/// alike or else alike but for ASCII case. Returns none unless it lists them all
-/// and no other.
-pub fn order_gdi_track_roms<'a>(roms: &[&'a Rom], sheet: &str) -> Option<Vec<&'a Rom>> {
+/// Finds the ROM of each track `sheet` lists among `roms`, named alike or else
+/// alike but for ASCII case. Returns them in its order, each after its track, and
+/// the ROMs left over, or none when it lists another track.
+#[allow(clippy::type_complexity)]
+pub fn find_gdi_track_roms<'a>(
+    roms: &[&'a Rom],
+    sheet: &str,
+) -> Option<(Vec<(GdiTrack, &'a Rom)>, Vec<&'a Rom>)> {
     let mut left = roms.to_vec();
-    let mut ordered = Vec::with_capacity(roms.len());
-    for track_name in read_gdi_track_names(sheet)? {
+    let mut track_roms = Vec::with_capacity(roms.len());
+    for track in read_gdi_tracks(sheet)? {
         let index = left
             .iter()
-            .position(|rom| rom.name == track_name)
+            .position(|rom| rom.name == track.name)
             .or_else(|| {
                 left.iter()
-                    .position(|rom| rom.name.eq_ignore_ascii_case(&track_name))
+                    .position(|rom| rom.name.eq_ignore_ascii_case(&track.name))
             })?;
-        ordered.push(left.remove(index));
+        track_roms.push((track, left.remove(index)));
     }
-    left.is_empty().then_some(ordered)
+    Some((track_roms, left))
+}
+
+/// Puts `roms`, those of a CHD's tracks, in the order `sheet` lists them. Returns
+/// none unless it lists them all and no other.
+pub fn order_gdi_track_roms<'a>(roms: &[&'a Rom], sheet: &str) -> Option<Vec<&'a Rom>> {
+    let (track_roms, left) = find_gdi_track_roms(roms, sheet)?;
+    left.is_empty()
+        .then(|| track_roms.into_iter().map(|(_, rom)| rom).collect())
 }
 
 #[derive(Clone)]

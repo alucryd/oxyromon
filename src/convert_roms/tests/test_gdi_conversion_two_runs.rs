@@ -1,0 +1,122 @@
+use super::*;
+use std::sync::{Arc, Mutex};
+
+/// A library of one GDI set, loose or, to convert it to `ORIGINAL`, in a CHD, and
+/// its directory.
+async fn set_to_convert(format: &str) -> (TestEnv, PathBuf) {
+    let sets = [("Game", gdi_files("", BIN_EXTENSION, 1))];
+    let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
+    if format == "ORIGINAL" {
+        convert_all(&mut env, &["CHD"]).await;
+    }
+    (env, system_directory)
+}
+
+/// Another run converts the set to `format` once this one has made its files and
+/// before it moves them: the other run's files and rows stay.
+async fn assert_converted_once(format: &'static str) {
+    // given
+    let (mut env, system_directory) = set_to_convert(format).await;
+    let mut other = other_connection(&mut env).await;
+    let (progress_bar, term) = RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+    let converted = Arc::new(Mutex::new(Vec::new()));
+    let (files, directory) = (converted.clone(), system_directory.clone());
+    term.on_text("Moving to", move || {
+        block_on(async move {
+            let matches = subcommand().get_matches_from(["convert-roms", "-a", "-f", format]);
+            main(&mut other, &matches, &ProgressBar::hidden())
+                .await
+                .unwrap();
+        });
+        *files.lock().unwrap() = snapshot(&directory);
+    });
+
+    // when
+    env.run(&["convert-roms", "-a", "-f", format])
+        .await
+        .unwrap();
+
+    // then
+    let output = term.contents();
+    assert!(
+        output.contains("converted or moved meanwhile, skipping"),
+        "{output}"
+    );
+    assert_eq!(snapshot(&system_directory), *converted.lock().unwrap());
+    assert_all_complete(&mut env).await;
+}
+
+/// Something puts a file at `name`, a place this run needs to convert the set to
+/// `format`, before this run moves its files. It is not replaced, nor deleted,
+/// whether this run goes on or, `is_locked`, never gets the write lock.
+async fn assert_place_kept(format: &str, name: &str, is_locked: bool) {
+    // given
+    let (mut env, system_directory) = set_to_convert(format).await;
+    let path = system_directory.join(name);
+    let rows = env.rows().await;
+    let mut expected = contents(&system_directory);
+    expected.insert(path.clone(), b"other".to_vec());
+    let mut other = other_connection(&mut env).await;
+    if is_locked {
+        sqlx::query("PRAGMA busy_timeout = 0")
+            .execute(&mut *env.connection)
+            .await
+            .unwrap();
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut other)
+            .await
+            .unwrap();
+    }
+    let (progress_bar, term) = RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+    term.on_text("Moving to", move || std::fs::write(path, b"other").unwrap());
+
+    // when
+    let result = env.run(&["convert-roms", "-a", "-f", format]).await;
+
+    // then
+    if is_locked {
+        let error = format!("{:#}", result.unwrap_err());
+        assert!(error.contains("locked"), "{error}");
+    } else {
+        result.unwrap();
+        let output = term.contents();
+        assert!(
+            output.contains(&format!("{name}\" already exists, skipping")),
+            "{output}"
+        );
+    }
+    assert_eq!(contents(&system_directory), expected);
+    assert_eq!(env.rows().await, rows);
+}
+
+#[tokio::test]
+async fn test_other_run_committed_to_chd() {
+    assert_converted_once("CHD").await;
+}
+
+#[tokio::test]
+async fn test_other_run_committed_to_original() {
+    assert_converted_once("ORIGINAL").await;
+}
+
+#[tokio::test]
+async fn test_other_run_not_committed_to_chd() {
+    assert_place_kept("CHD", "Game.chd", true).await;
+}
+
+#[tokio::test]
+async fn test_other_run_not_committed_to_original() {
+    assert_place_kept("ORIGINAL", "track03.bin", true).await;
+}
+
+#[tokio::test]
+async fn test_place_taken_to_chd() {
+    assert_place_kept("CHD", "Game.chd", false).await;
+}
+
+#[tokio::test]
+async fn test_place_taken_to_original() {
+    assert_place_kept("ORIGINAL", "track03.bin", false).await;
+}

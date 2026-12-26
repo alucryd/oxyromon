@@ -39,6 +39,26 @@ fn test_names_alike_but_for_case() {
 }
 
 #[test]
+fn test_companion_left_over() {
+    let roms = [
+        rom(1, "IP.BIN"),
+        rom(2, "track02.raw"),
+        rom(3, "track01.bin"),
+    ];
+    let roms: Vec<&Rom> = roms.iter().collect();
+    let sheet = "2\n1 0 4 2352 TRACK01.bin 0\n2 450 0 2352 track02.raw 0\n";
+
+    let (track_roms, left) = find_gdi_track_roms(&roms, sheet).unwrap();
+
+    let track_roms: Vec<(&str, i64)> = track_roms
+        .iter()
+        .map(|(track, rom)| (track.name.as_str(), rom.id))
+        .collect();
+    assert_eq!(track_roms, [("TRACK01.bin", 3), ("track02.raw", 2)]);
+    assert_eq!(left.iter().map(|rom| rom.id).collect::<Vec<_>>(), [1]);
+}
+
+#[test]
 fn test_other_tracks() {
     let roms = [rom(1, "track01.bin"), rom(2, "track02.raw")];
 

@@ -45,18 +45,3 @@ async fn test_two_chds_skips_game() {
     )
     .await;
 }
-
-/// The set's tracks are in its CHD, which no CUE sheet comes with.
-#[tokio::test]
-async fn test_cd_chd_skips_game() {
-    assert_game_a_skipped(
-        &[
-            ("Game A.gdi", false),
-            ("Game A (1).bin", true),
-            ("Game A (2).bin", true),
-        ],
-        "ORIGINAL",
-        "No CUE file for \"Sega - Dreamcast/Game A.chd\", skipping",
-    )
-    .await;
-}
