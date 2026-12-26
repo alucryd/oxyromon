@@ -1,6 +1,6 @@
 use super::chd::AsChd;
 use super::check_roms;
-use super::common::{CommonRomfile, FromPath};
+use super::common::{CommonRomfile, FromPath, create_or_update_romfile};
 use super::compact_roms;
 use super::config;
 use super::config::{
@@ -1355,6 +1355,69 @@ FILE \"track03.bin\" BINARY
         env
     }
 
+    /// An environment with "Game A", of the ROMs `game_a`, and after it "Game B", of
+    /// ROMs with the bytes of these fixtures, each game in an archive of this
+    /// `extension`. That of "Game A" lacks its last ROM, or holds nothing at all if
+    /// `is_empty`.
+    pub async fn with_archive_without_rom(
+        system: &str,
+        extension: &str,
+        game_a: &[&str],
+        game_b: &[(&str, &str)],
+        is_empty: bool,
+    ) -> Self {
+        let mut env = Self::new().await;
+        let roms_a: Vec<(&str, &[u8])> =
+            game_a.iter().map(|name| (*name, name.as_bytes())).collect();
+        let fixtures: Vec<(&str, Vec<u8>)> = game_b
+            .iter()
+            .map(|(name, fixture)| (*name, std::fs::read(env.fixture_source(fixture)).unwrap()))
+            .collect();
+        let roms_b: Vec<(&str, &[u8])> = fixtures
+            .iter()
+            .map(|(name, data)| (*name, data.as_slice()))
+            .collect();
+        env.import_games_dat(system, "1", &[("Game A", &roms_a), ("Game B", &roms_b)])
+            .await;
+
+        let mut entries_a = roms_a;
+        *entries_a.last_mut().unwrap() = ("other.txt", b"other");
+        if is_empty {
+            entries_a.clear();
+        }
+        let system = env.system().await;
+        let directory = env.system_directory(&system).await;
+        std::fs::create_dir_all(&directory).unwrap();
+        for game in find_games(&mut env.connection).await {
+            let entries = if game.name == "Game A" {
+                &entries_a
+            } else {
+                &roms_b
+            };
+            let path = directory.join(format!("{}.{extension}", game.name));
+            if extension == "zip" {
+                write_zip(&path, entries, zip::CompressionMethod::Stored);
+            } else {
+                write_sevenzip(&path, entries);
+            }
+            let roms = find_roms_by_game_id_no_parents(&mut env.connection, game.id).await;
+            let roms: Vec<_> = roms.iter().collect();
+            create_or_update_romfile(
+                &mut env.connection,
+                &env.progress_bar,
+                &path,
+                &roms,
+                Some(system.id),
+            )
+            .await
+            .unwrap();
+        }
+        compute_system_completion(&mut env.connection, &env.progress_bar, &system)
+            .await
+            .unwrap();
+        env
+    }
+
     /// As [`TestEnv::run`], while another connection commits all through it, as
     /// the server or a second command would.
     pub async fn run_beside_another_writer(&mut self, args: &[&str]) -> Result<()> {
@@ -1527,6 +1590,16 @@ pub fn with_target_crc32(prefix: &[u8], target_crc: u32) -> Vec<u8> {
     }
     assert_eq!(crc32fast::hash(&out), target_crc);
     out
+}
+
+/// Writes a 7Z archive at `path` containing `(name, data)` entries.
+fn write_sevenzip(path: &Path, entries: &[(&str, &[u8])]) {
+    let mut writer = sevenz_rust2::ArchiveWriter::create(path).unwrap();
+    for (name, data) in entries {
+        let entry = sevenz_rust2::ArchiveEntry::new_file(name);
+        writer.push_archive_entry(entry, Some(*data)).unwrap();
+    }
+    writer.finish().unwrap();
 }
 
 /// Writes a ZIP archive at `path` containing `(name, data)` entries with `method`.

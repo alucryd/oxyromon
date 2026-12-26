@@ -1,4 +1,4 @@
-use super::archive::AsArchive;
+use super::archive::{ArchiveRomfile, AsArchive};
 use super::chd::{AsChd, ChdRomfile, ChdType};
 use super::common::*;
 use super::database::{find_romfile_by_id, find_roms_with_romfile_by_size_and_sha1_and_system_id};
@@ -24,28 +24,43 @@ pub struct Decoded<T> {
     pub inner: T,
 }
 
-/// Extracts the single file contained in an archive into the tmp directory.
+/// The file of an archive that holds `rom`, or none once a warning is shown.
+pub async fn find_archived_rom(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    rom: &Rom,
+    romfile: &Romfile,
+) -> Result<Option<ArchiveRomfile>> {
+    let archive = romfile.as_common(connection).await?;
+    let archive_romfile = archive
+        .as_archive(progress_bar, Some(rom))
+        .await?
+        .into_iter()
+        .next()
+        .with_context(|| format!("Failed to find \"{}\" in \"{archive}\"", rom.name));
+    Ok(or_skip_game(progress_bar, archive_romfile))
+}
+
+/// Extracts the file of an archive that holds `rom` into the tmp directory, or
+/// returns none once a warning is shown.
 pub async fn archive_to_common(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     rom: &Rom,
     romfile: &Romfile,
     tmp_directory: &TempDir,
-) -> Result<Decoded<CommonRomfile>> {
-    let archive_romfile = romfile
-        .as_common(connection)
-        .await?
-        .as_archive(progress_bar, Some(rom))
-        .await?
-        .pop()
-        .unwrap();
+) -> Result<Option<Decoded<CommonRomfile>>> {
+    let Some(archive_romfile) = find_archived_rom(connection, progress_bar, rom, romfile).await?
+    else {
+        return Ok(None);
+    };
     let inner = archive_romfile
         .to_common(progress_bar, &tmp_directory.path())
         .await?;
-    Ok(Decoded {
+    Ok(Some(Decoded {
         source: archive_romfile.romfile,
         inner,
-    })
+    }))
 }
 
 /// Views a plain romfile as its own source, no decoding needed.
@@ -339,7 +354,8 @@ pub async fn rvz_to_iso(
     })
 }
 
-/// Extracts a CUE/BIN set from an archive into the tmp directory.
+/// Extracts a CUE/BIN set from an archive into the tmp directory, or returns none
+/// once a warning is shown, when one of its files is not there.
 pub async fn archive_to_cue_bin(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -347,33 +363,25 @@ pub async fn archive_to_cue_bin(
     bin_roms: &[&Rom],
     romfile: &Romfile,
     tmp_directory: &TempDir,
-) -> Result<Decoded<CueBinRomfile>> {
-    let source = romfile.as_common(connection).await?;
-    let cue_romfile = source
-        .clone()
-        .as_archive(progress_bar, Some(cue_rom))
-        .await?
-        .pop()
-        .unwrap()
-        .to_common(progress_bar, &tmp_directory.path())
-        .await?;
+) -> Result<Option<Decoded<CueBinRomfile>>> {
+    let Some(cue) =
+        archive_to_common(connection, progress_bar, cue_rom, romfile, tmp_directory).await?
+    else {
+        return Ok(None);
+    };
     let mut bin_romfiles: Vec<CommonRomfile> = vec![];
     for bin_rom in bin_roms {
-        bin_romfiles.push(
-            source
-                .clone()
-                .as_archive(progress_bar, Some(bin_rom))
-                .await?
-                .pop()
-                .unwrap()
-                .to_common(progress_bar, &tmp_directory.path())
-                .await?,
-        );
+        let Some(bin) =
+            archive_to_common(connection, progress_bar, bin_rom, romfile, tmp_directory).await?
+        else {
+            return Ok(None);
+        };
+        bin_romfiles.push(bin.inner);
     }
-    Ok(Decoded {
-        source,
-        inner: cue_romfile.as_cue_bin(bin_romfiles)?,
-    })
+    Ok(Some(Decoded {
+        source: cue.source,
+        inner: cue.inner.as_cue_bin(bin_romfiles)?,
+    }))
 }
 
 /// Assembles a CUE/BIN set from loose cue and bin romfiles.
