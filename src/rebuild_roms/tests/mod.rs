@@ -3,6 +3,7 @@
 pub use super::*;
 
 mod test_already_rebuilt;
+mod test_emptied_archive_to_split;
 mod test_full_non_merged_to_non_merged;
 mod test_global_relative_non_merged_to_split;
 mod test_global_relative_split_to_merged;
