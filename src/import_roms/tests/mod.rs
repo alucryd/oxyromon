@@ -65,6 +65,7 @@ mod test_gdi_chd_beside_a_disk;
 mod test_gdi_chd_game_without_sheet;
 mod test_gdi_chd_imported_again;
 mod test_gdi_chd_of_a_disk;
+mod test_gdi_chd_prefer_archive_missing_rom;
 mod test_gdi_chd_prefer_format;
 mod test_gdi_chd_shared_tracks;
 mod test_gdi_chd_skipped_track;

@@ -1,7 +1,7 @@
 use super::*;
 
 /// `CHD_PARENTS` makes the CHD of a game's first disc the parent of the second's, both
-/// out of archives, and the second goes back to its files before the first.
+/// out of archives, and the second goes back to its archive before the first.
 #[tokio::test]
 async fn test() {
     // given
@@ -40,7 +40,22 @@ async fn test() {
     assert_eq!(parents.count(), 1);
     env.run(&["check-roms", "-a"]).await.unwrap();
 
-    // when, then
+    // when
+    convert_all(&mut env, &["7Z"]).await;
+
+    // then
+    for disc in [1, 2] {
+        assert!(
+            system_directory
+                .join(format!("Game (Disc {disc}).7z"))
+                .is_file()
+        );
+        assert!(
+            !system_directory
+                .join(format!("Game (Disc {disc}).chd"))
+                .exists()
+        );
+    }
     convert_all(&mut env, &["ORIGINAL"]).await;
     let mut after = contents(&system_directory);
     after.remove(&system_directory.join("Game.m3u"));
