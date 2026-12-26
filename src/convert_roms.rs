@@ -7,6 +7,7 @@ use super::common::*;
 use super::config::*;
 use super::database::*;
 use super::generate_playlists::DISC_REGEX;
+use super::import_dats::get_cue_file_names;
 use super::mimetype::*;
 use super::model::*;
 use super::nsz::{AsNsp, AsNsz, ToNsp, ToNsz};
@@ -1510,6 +1511,68 @@ async fn image_to_archive(
     .await
 }
 
+/// What the paths to one file have in common, however each is written: a CUE sheet
+/// can write a name in another case where the file system ignores it, which
+/// `canonicalize` keeps on Linux.
+#[cfg(unix)]
+fn file_identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = path.metadata().ok()?;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_identity(path: &Path) -> Option<PathBuf> {
+    path.canonicalize().ok()
+}
+
+/// Warns that a game is skipped, as its conversion to `format` would delete a file
+/// that the new one does not hold.
+async fn warn_lost_file(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    game_id: i64,
+    lost_file: &str,
+    format: &str,
+) {
+    let game = find_game_by_id(connection, game_id).await;
+    print_warning(
+        progress_bar,
+        &format!(
+            "\"{}\" would lose \"{}\" in a conversion to {}, skipping",
+            game.name, lost_file, format
+        ),
+    );
+}
+
+/// Skips a game with a BIN that the CUE sheet of `cue_bin_romfile` does not name,
+/// such as a second disc's: the new file would not hold it, and the conversion
+/// deletes every BIN.
+async fn skip_unnamed_bin(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    game_id: i64,
+    cue_bin_romfile: &CueBinRomfile,
+    format: &str,
+) -> Result<bool> {
+    let cue_path = &cue_bin_romfile.cue_romfile.path;
+    let cue = tokio::fs::read(cue_path).await?;
+    let named_files: Vec<_> = get_cue_file_names(&cue)
+        .into_iter()
+        .map(|name| file_identity(&cue_path.with_file_name(name)))
+        .collect();
+    let unnamed_bin = cue_bin_romfile
+        .bin_romfiles
+        .iter()
+        .find(|romfile| !named_files.contains(&file_identity(&romfile.path)));
+    let Some(romfile) = unnamed_bin else {
+        return Ok(false);
+    };
+    let name = romfile.path.file_name().unwrap().to_string_lossy();
+    warn_lost_file(connection, progress_bar, game_id, &name, format).await;
+    Ok(true)
+}
+
 /// Whether the game `roms` belong to is a GDI set, warning that it is skipped.
 /// Its DAT tells: an import converts incomplete games too, whose sheet may not
 /// be among `roms`.
@@ -1715,6 +1778,11 @@ async fn to_chd(
             }
 
             let cue_rom = cue_roms.pop().unwrap();
+            // the archive goes, and one sheet alone is taken out of it
+            if let Some(rom) = cue_roms.first() {
+                warn_lost_file(connection, progress_bar, game.id, &rom.name, "CHD").await;
+                continue;
+            }
             let decoded = archive_to_cue_bin(
                 connection,
                 progress_bar,
@@ -1725,6 +1793,9 @@ async fn to_chd(
             )
             .await?;
             let cue_bin_romfile = decoded.inner;
+            if skip_unnamed_bin(connection, progress_bar, game.id, &cue_bin_romfile, "CHD").await? {
+                continue;
+            }
             let chd_romfile = cue_bin_romfile
                 .to_chd(
                     progress_bar,
@@ -1808,6 +1879,9 @@ async fn to_chd(
             &bin_roms,
         )
         .await?;
+        if skip_unnamed_bin(connection, progress_bar, game.id, &cue_bin_romfile, "CHD").await? {
+            continue;
+        }
         let chd_romfile = cue_bin_romfile
             .to_chd(
                 progress_bar,
@@ -3246,6 +3320,17 @@ async fn to_ore(
             &tmp_directory,
         )
         .await?;
+        if skip_unnamed_bin(
+            &mut transaction,
+            progress_bar,
+            rom.game_id,
+            &decoded.inner,
+            "ORE",
+        )
+        .await?
+        {
+            continue;
+        }
         let ore_romfile = decoded
             .inner
             .to_ore(
@@ -3287,6 +3372,17 @@ async fn to_ore(
             &bin_roms,
         )
         .await?;
+        if skip_unnamed_bin(
+            connection,
+            progress_bar,
+            roms[0].game_id,
+            &cue_bin_romfile,
+            "ORE",
+        )
+        .await?
+        {
+            continue;
+        }
         let ore_romfile = cue_bin_romfile
             .to_ore(
                 progress_bar,

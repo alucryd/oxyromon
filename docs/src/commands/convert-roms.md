@@ -32,6 +32,7 @@ oxyromon convert-roms --system "%PlayStation" --format ORIGINAL --all          #
 Games and systems are selected by case-insensitive name with SQL `LIKE` wildcards (`%` and `_`) using `-g`/`--game` and `-s`/`--system`, and both flags can be repeated.
 A name is matched whole: `%PlayStation` selects `Sony - PlayStation` but not `Sony - PlayStation 2`, and `PlayStation` alone selects neither.
 To target titles containing `%` or `_` unambiguously, pass `--game-exact <NAME>` instead; it matches the exact case-sensitive catalog title, cannot be combined with `--game`, and executes every matched game without prompting when repeated.
+A CHD or an ORE is made from one CUE sheet, so a CUE/BIN game with a BIN that sheet does not name, such as two discs with a sheet each, is skipped; so is, to CHD, a game with several sheets in an archive.
 Dreamcast GDI sets are not converted to CHD, CSO, ZSO, RVZ or ORE; a loose one with `.iso` tracks gives a warning.
 A game held in several CHDs is not converted.
 A CD CHD whose DAT lists no CUE sheet is only recompressed.

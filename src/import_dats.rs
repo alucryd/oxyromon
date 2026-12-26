@@ -1479,7 +1479,8 @@ async fn find_roms_by_size_and_hash(
     roms
 }
 
-/// Where the file name a cue sheet line's FILE command gives sits, between its quotes
+/// Where the file name a cue sheet line's FILE command gives sits: between its quotes, or up to
+/// the next space without any
 fn get_cue_file_name_range(line: &[u8]) -> Option<Range<usize>> {
     let start = line.iter().position(|byte| !byte.is_ascii_whitespace())?;
     if !line.get(start..start + 4)?.eq_ignore_ascii_case(b"FILE") {
@@ -1490,15 +1491,20 @@ fn get_cue_file_name_range(line: &[u8]) -> Option<Range<usize>> {
         + line[after_command..]
             .iter()
             .position(|byte| !byte.is_ascii_whitespace())?;
-    if open == after_command || line[open] != b'"' {
+    if open == after_command {
         return None;
     }
-    let close = open + 1 + line[open + 1..].iter().position(|&byte| byte == b'"')?;
+    let quote = line[open];
+    if !matches!(quote, b'"' | b'\'') {
+        let name = line[open..].split(u8::is_ascii_whitespace).next()?;
+        return Some(open..open + name.len());
+    }
+    let close = open + 1 + line[open + 1..].iter().position(|&byte| byte == quote)?;
     Some(open + 1..close)
 }
 
 /// The file names a cue sheet's FILE commands give, in order
-fn get_cue_file_names(cue: &[u8]) -> Vec<&str> {
+pub(crate) fn get_cue_file_names(cue: &[u8]) -> Vec<&str> {
     cue.split_inclusive(|&byte| byte == b'\n')
         .filter_map(|line| {
             get_cue_file_name_range(line).and_then(|range| str::from_utf8(&line[range]).ok())
