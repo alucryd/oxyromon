@@ -2261,19 +2261,27 @@ async fn or_delete(
 /// Deletes the files created at `paths` for a game in an archive that was not
 /// converted: left behind, they would be in the way of the next run, which would
 /// skip the game. One that the library uses is kept: `import-roms` puts a file in
-/// the place of one with the same bytes.
+/// the place of one with the same bytes. A failure, as when another run deletes a
+/// file first, is only warned about, for the others to be deleted and the run to
+/// go on.
 async fn delete_unstored(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     paths: &[PathBuf],
-) -> Result<()> {
+) {
     for path in paths.iter().filter(|path| path.is_file()) {
-        let file = CommonRomfile::from_path(path)?;
-        if !is_used_file(connection, progress_bar, &file, None).await? {
-            delete_or_warn(progress_bar, &[file]).await;
+        let deleted: Result<()> = async {
+            let file = CommonRomfile::from_path(path)?;
+            if !is_used_file(connection, progress_bar, &file, None).await? {
+                file.delete(progress_bar, false).await?;
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(error) = deleted {
+            print_warning(progress_bar, &format!("{error:#}"));
         }
     }
-    Ok(())
 }
 
 async fn delete_or_warn(progress_bar: &ProgressBar, files: &[CommonRomfile]) {
@@ -4593,11 +4601,11 @@ async fn to_original(
                 .await
         }
         .await;
-        let deleted = delete_unstored(connection, progress_bar, &new_paths).await;
+        delete_unstored(connection, progress_bar, &new_paths).await;
         match converted {
             // `sort-roms` moved the archive, or another run converted the game
-            Err(error) if is_not_found(&error) && is_gone(progress_bar, &archive.path) => deleted?,
-            converted => converted.and(deleted)?,
+            Err(error) if is_not_found(&error) && is_gone(progress_bar, &archive.path) => {}
+            converted => converted?,
         }
     }
 
