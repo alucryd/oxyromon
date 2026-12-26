@@ -147,6 +147,7 @@
 - Fixed `purge-roms --orphan`, `--trash` and `--foreign` deleting a file that another run imported, gave to a game, or put in the place of the one listed, while they waited for an answer: each file is looked up again before it is deleted, and kept if it was moved or is used by then; `--foreign` no longer stops when the file is gone
 - Fixed `convert-roms` to `ORIGINAL`, 7Z and ZIP, and `export-roms` to 7Z and ZIP, crashing on a CD CHD whose DAT lists no CUE sheet: the game is now skipped with a warning
 - Fixed `convert-roms -f ORIGINAL` leaving tracks that belong to no ROM, or a ROM without its file, when a CD's CHD holds more or fewer tracks than the ROMs linked to it, and, with `--no-check`, cutting a disc of several tracks that its DAT lists as one BIN to its first track: the game is now skipped with a warning
+- Fixed `convert-roms` and `export-roms` crashing or stopping on a game whose 7Z or ZIP archive lacks one of its ROMs or has no entries, and `convert-roms -f ORE --no-check` replacing such an archive of a Wii U title with an ORE that lacks the file too: the game is now skipped with a warning
 
 # 0.26.0
 

@@ -567,24 +567,18 @@ async fn skip_shared_archives(
     roms_by_game_id.retain(|game_id, _| !skipped_game_ids.contains(game_id));
 }
 
-/// The files of an archive that hold `roms`, in the same order, or none, with an
-/// error printed, when one is not found. Their names alone don't tell: a merged
+/// The files of the archive at `path` that hold `roms`, in the same order, or none,
+/// once a warning is shown, when one is not found. Their names alone don't tell: a merged
 /// arcade set files a clone's ROM under `<clone>/` when its parent has another
 /// one of that name.
 async fn find_archived_roms<'a>(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
+    path: &Path,
     archive_romfiles: &'a [ArchiveRomfile],
     roms: &[&Rom],
     game: &Game,
 ) -> Option<Vec<&'a ArchiveRomfile>> {
-    let Some(ArchiveRomfile { romfile, .. }) = archive_romfiles.first() else {
-        print_error(
-            progress_bar,
-            &format!("The archive of \"{}\" is empty, skipping", game.name),
-        );
-        return None;
-    };
     let entries: Vec<(String, u64, String)> = archive_romfiles
         .iter()
         .map(|file| (file.path.clone(), file.size, file.crc.clone()))
@@ -594,19 +588,14 @@ async fn find_archived_roms<'a>(
         let entry = resolve_rom_entry(
             connection,
             progress_bar,
-            &romfile.path,
+            path,
             &entries,
             rom,
             Some(&game.name),
         )
         .await;
-        match entry {
-            Ok((path, ..)) => found.push(archive_romfiles.iter().find(|file| file.path == path)?),
-            Err(error) => {
-                print_error(progress_bar, &format!("{error:#}, skipping"));
-                return None;
-            }
-        }
+        let (path, ..) = or_skip_game(progress_bar, entry)?;
+        found.push(archive_romfiles.iter().find(|file| file.path == path)?);
     }
     Some(found)
 }
@@ -1153,18 +1142,23 @@ async fn to_archive(
         let romfile = romfiles_by_id
             .get(&roms.first().unwrap().romfile_id.unwrap())
             .unwrap();
-        let archive_romfiles = romfile
-            .as_common(connection)
-            .await?
-            .as_archive(progress_bar, None)
-            .await?;
-        let source_archive_type = archive_romfiles.first().unwrap().archive_type;
-        if source_archive_type == archive_type && !recompress {
+        let source = romfile.as_common(connection).await?;
+        let archive_romfiles = source.as_archive(progress_bar, None).await?;
+        let source_archive_type = archive::type_of(&source.path)?;
+        // without entries, it is left to the lookup, which warns
+        if source_archive_type == archive_type && !recompress && !archive_romfiles.is_empty() {
             continue;
         }
         let all_roms: Vec<&Rom> = roms.iter().collect();
-        let Some(archived_roms) =
-            find_archived_roms(connection, progress_bar, &archive_romfiles, &all_roms, game).await
+        let Some(archived_roms) = find_archived_roms(
+            connection,
+            progress_bar,
+            &source.path,
+            &archive_romfiles,
+            &all_roms,
+            game,
+        )
+        .await
         else {
             continue;
         };
@@ -1229,7 +1223,6 @@ async fn to_archive(
                 }
             }
 
-            let source = romfile.as_common(connection).await?;
             let archive_romfile = &archive_romfile_rom.0.romfile;
             let (archive_romfile, leftovers) = if source_archive_type != archive_type {
                 (archive_romfile.clone(), Leftovers::of(&[&source]))
@@ -1702,13 +1695,11 @@ async fn to_chd(
 
         if roms.len() == 1 {
             let rom = roms.first().unwrap();
-            let archive_romfile = romfile
-                .as_common(connection)
-                .await?
-                .as_archive(progress_bar, Some(rom))
-                .await?
-                .pop()
-                .unwrap();
+            let Some(archive_romfile) =
+                find_archived_rom(connection, progress_bar, rom, romfile).await?
+            else {
+                continue;
+            };
             let common_romfile = archive_romfile
                 .to_common(progress_bar, &tmp_directory.path())
                 .await?;
@@ -1797,7 +1788,7 @@ async fn to_chd(
                 warn_lost_file(connection, progress_bar, game.id, &rom.name, "CHD").await;
                 continue;
             }
-            let decoded = archive_to_cue_bin(
+            let Some(decoded) = archive_to_cue_bin(
                 connection,
                 progress_bar,
                 cue_rom,
@@ -1805,7 +1796,10 @@ async fn to_chd(
                 romfile,
                 &tmp_directory,
             )
-            .await?;
+            .await?
+            else {
+                continue;
+            };
             let cue_bin_romfile = decoded.inner;
             if skip_unnamed_bin(connection, progress_bar, game.id, &cue_bin_romfile, "CHD").await? {
                 continue;
@@ -2759,8 +2753,11 @@ async fn to_xso(
         let tmp_directory = create_tmp_directory(connection).await?;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let decoded =
-            archive_to_common(connection, progress_bar, rom, romfile, &tmp_directory).await?;
+        let Some(decoded) =
+            archive_to_common(connection, progress_bar, rom, romfile, &tmp_directory).await?
+        else {
+            continue;
+        };
         let xso_romfile = decoded
             .inner
             .as_iso()?
@@ -2955,8 +2952,11 @@ async fn to_nsz(
         let tmp_directory = create_tmp_directory(connection).await?;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let decoded =
-            archive_to_common(connection, progress_bar, rom, romfile, &tmp_directory).await?;
+        let Some(decoded) =
+            archive_to_common(connection, progress_bar, rom, romfile, &tmp_directory).await?
+        else {
+            continue;
+        };
         let nsz_romfile = decoded
             .inner
             .as_nsp()?
@@ -3083,8 +3083,11 @@ async fn to_wux(
         let tmp_directory = create_tmp_directory(connection).await?;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let decoded =
-            archive_to_common(connection, progress_bar, rom, romfile, &tmp_directory).await?;
+        let Some(decoded) =
+            archive_to_common(connection, progress_bar, rom, romfile, &tmp_directory).await?
+        else {
+            continue;
+        };
         let Ok(wud_romfile) = decoded.inner.as_wud() else {
             continue;
         };
@@ -3247,7 +3250,7 @@ async fn to_ore(
     let mut pending = Vec::new();
 
     // convert games of several ROMs, each one ORE
-    for (game_id, roms) in &sets {
+    'sets: for (game_id, roms) in &sets {
         let platform = platform.expect("a set is of a system ore-rs takes whole");
         let game = find_game_by_id(connection, *game_id).await;
         let tmp_directory = create_tmp_directory(connection).await?;
@@ -3262,8 +3265,13 @@ async fn to_ore(
             if has_extension(&source.path, ZIP_EXTENSION)
                 || has_extension(&source.path, SEVENZIP_EXTENSION)
             {
-                archive_to_common(&mut transaction, progress_bar, rom, romfile, &tmp_directory)
-                    .await?
+                let Some(decoded) =
+                    archive_to_common(&mut transaction, progress_bar, rom, romfile, &tmp_directory)
+                        .await?
+                else {
+                    continue 'sets;
+                };
+                decoded
                     .inner
                     .rename(progress_bar, &folder.join(&rom.name), true)
                     .await?;
@@ -3428,11 +3436,27 @@ async fn to_ore(
             let mut transaction = begin_transaction(connection).await;
             let archive = romfile.as_common(&mut transaction).await?;
             drop(transaction);
+            let files = archive.as_archive(progress_bar, None).await?;
+            let game = find_game_by_id(connection, rom.game_id).await;
+            let roms: Vec<&Rom> = roms.iter().collect();
+            if find_archived_roms(
+                connection,
+                progress_bar,
+                &archive.path,
+                &files,
+                &roms,
+                &game,
+            )
+            .await
+            .is_none()
+            {
+                continue;
+            }
             // Every file, its ticket too, which no DAT lists, in a folder
             // named after the archive
             let folder = tmp_directory.path().join(archive.path.file_stem().unwrap());
             create_directory(progress_bar, &folder, true).await?;
-            for file in archive.as_archive(progress_bar, None).await? {
+            for file in files {
                 file.to_common(progress_bar, &folder).await?;
             }
             let ore_romfile = title_to_ore(
@@ -3450,7 +3474,6 @@ async fn to_ore(
                 diff,
             )
             .await?;
-            let roms: Vec<&Rom> = roms.iter().collect();
             if check && !passes_check(connection, progress_bar, header, &roms, &ore_romfile).await?
             {
                 continue;
@@ -3486,9 +3509,12 @@ async fn to_ore(
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         if iso || cartridge {
-            let decoded =
+            let Some(decoded) =
                 archive_to_common(&mut transaction, progress_bar, rom, romfile, &tmp_directory)
-                    .await?;
+                    .await?
+            else {
+                continue;
+            };
             let destination = decoded.source.path.parent().unwrap().to_path_buf();
             let ore_romfile = if iso {
                 decoded
@@ -3538,7 +3564,7 @@ async fn to_ore(
             .await?;
             continue;
         }
-        let decoded = archive_to_cue_bin(
+        let Some(decoded) = archive_to_cue_bin(
             &mut transaction,
             progress_bar,
             cue_roms.first().unwrap(),
@@ -3546,7 +3572,10 @@ async fn to_ore(
             romfile,
             &tmp_directory,
         )
-        .await?;
+        .await?
+        else {
+            continue;
+        };
         if skip_unnamed_bin(
             &mut transaction,
             progress_bar,
@@ -4605,8 +4634,11 @@ async fn to_rvz(
         let tmp_directory = create_tmp_directory(connection).await?;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let decoded =
-            archive_to_common(connection, progress_bar, rom, romfile, &tmp_directory).await?;
+        let Some(decoded) =
+            archive_to_common(connection, progress_bar, rom, romfile, &tmp_directory).await?
+        else {
+            continue;
+        };
         let rvz_romfile = decoded
             .inner
             .as_iso()?
@@ -4778,8 +4810,15 @@ async fn to_original(
             .filter(|rom| rom.romfile_id.unwrap() == romfile.id)
             .collect();
         let game = find_game_by_id(connection, roms.first().unwrap().game_id).await;
-        let Some(archived_roms) =
-            find_archived_roms(connection, progress_bar, &archive_romfiles, &roms, &game).await
+        let Some(archived_roms) = find_archived_roms(
+            connection,
+            progress_bar,
+            &archive.path,
+            &archive_romfiles,
+            &roms,
+            &game,
+        )
+        .await
         else {
             continue;
         };

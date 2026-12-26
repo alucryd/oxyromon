@@ -37,6 +37,7 @@ mod test_nus_sevenzip_to_original;
 mod test_nus_stored_ticket_to_original;
 mod test_nus_to_original;
 mod test_nus_to_wua;
+mod test_one_archive_without_rom;
 mod test_ore_with_ore_update_to_wua;
 mod test_original_to_zip_multiple_roms;
 mod test_original_to_zip_with_correct_name;
