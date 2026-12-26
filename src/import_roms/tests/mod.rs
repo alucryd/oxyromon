@@ -58,7 +58,22 @@ mod test_force_library_patch_and_playlist;
 mod test_force_library_shared_rom;
 mod test_force_trash_restored;
 mod test_gb_ore;
+mod test_gdi_chd;
+mod test_gdi_chd_beside_a_disk;
+mod test_gdi_chd_game_without_sheet;
+mod test_gdi_chd_imported_again;
+mod test_gdi_chd_of_a_disk;
+mod test_gdi_chd_prefer_format;
+mod test_gdi_chd_shared_tracks;
+mod test_gdi_chd_skipped_track;
+#[cfg(unix)]
+mod test_gdi_chd_symlinked_recompressed;
+mod test_gdi_chd_then_sort;
+mod test_gdi_chd_unknown;
+mod test_gdi_chd_unknown_track;
+mod test_gdi_chd_unreadable_tracks;
 mod test_gdi_tracks_without_sheet_prefer_format;
+mod test_gdrom_chd_extracted_once;
 mod test_headered_prefer_format_converts_on_import;
 mod test_identical_tracks_archive;
 mod test_identical_tracks_chd;
@@ -531,4 +546,103 @@ async fn romfiles_on_disk(env: &mut crate::test_support::TestEnv) -> usize {
         );
     }
     romfiles.len()
+}
+
+/// The files of a GDI set made from `seed`, the sheet first, whose tracks only a
+/// GDI extraction of its CHD gives back: track 1 runs right up to track 2, so
+/// that a CUE/BIN one gives its last sectors to track 2.
+fn gdi_only_set(seed: u8) -> [(&'static str, Vec<u8>); 4] {
+    use crate::test_support::synthetic_bytes;
+
+    [
+        (
+            "disc.gdi",
+            b"3\n1 0 4 2048 track01.iso 0\n2 450 0 2352 track02.raw 0\n3 45000 4 2048 track03.iso 0\n"
+                .to_vec(),
+        ),
+        ("track01.iso", synthetic_bytes(450 * 2048, seed, 1)),
+        ("track02.raw", synthetic_bytes(16 * 2352, seed, 2)),
+        ("track03.iso", synthetic_bytes(16 * 2048, seed, 3)),
+    ]
+}
+
+/// The names and bytes of `files`, as a DAT's games list them.
+fn as_roms<'a>(files: &'a [(&'a str, Vec<u8>)]) -> Vec<(&'a str, &'a [u8])> {
+    files
+        .iter()
+        .map(|(name, bytes)| (*name, bytes.as_slice()))
+        .collect()
+}
+
+/// Writes `files`, a [`gdi_only_set`], in `<tmp>/sets/<name>/` and packs them in
+/// `<tmp>/<name>.chd`, whose path it returns.
+async fn gdi_only_chd(
+    env: &crate::test_support::TestEnv,
+    files: &[(&str, Vec<u8>)],
+    name: &str,
+) -> PathBuf {
+    let folder = env.tmp_directory.join("sets").join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    for (file_name, bytes) in files {
+        std::fs::write(folder.join(file_name), bytes).unwrap();
+    }
+    let chd_path = env.tmp_directory.join(format!("{name}.chd"));
+    crate::test_support::create_cd_chd(&folder.join("disc.gdi"), &chd_path).await;
+    chd_path
+}
+
+/// The tracks that a CUE/BIN extraction of the CHD at `chd_path` gives.
+async fn cue_bin_tracks(env: &crate::test_support::TestEnv, chd_path: &Path) -> Vec<Vec<u8>> {
+    let folder = env.tmp_directory.join("cue-bin");
+    std::fs::create_dir(&folder).unwrap();
+    CommonRomfile::from_path(&chd_path)
+        .unwrap()
+        .as_chd()
+        .await
+        .unwrap()
+        .to_cue_bin(&env.progress_bar, &folder, None, &[], true)
+        .await
+        .unwrap()
+        .bin_romfiles
+        .iter()
+        .map(|bin_romfile| std::fs::read(&bin_romfile.path).unwrap())
+        .collect()
+}
+
+/// Imports `path` with `flags` and returns what was printed. Checks that the
+/// temporary directory holds nothing new, and that every romfile is on disk.
+async fn import_with_output(
+    env: &mut crate::test_support::TestEnv,
+    flags: &[&str],
+    path: &Path,
+) -> String {
+    let (progress_bar, term) = crate::test_support::RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+    let names = crate::test_support::dir_entry_names(&env.tmp_directory);
+    let mut args = vec!["import-roms"];
+    args.extend(flags);
+    args.push(path.to_str().unwrap());
+    env.run(&args).await.unwrap();
+    let new_names = crate::test_support::dir_entry_names(&env.tmp_directory);
+    assert!(new_names.is_subset(&names), "{new_names:?}");
+    romfiles_on_disk(env).await;
+    term.contents()
+}
+
+/// The names of the ROMs that the romfile at `path` holds, sorted.
+async fn rom_names_at(env: &mut crate::test_support::TestEnv, path: &Path) -> Vec<String> {
+    let stored_path = env.stored_path(path);
+    let romfile = env
+        .romfiles()
+        .await
+        .into_iter()
+        .find(|romfile| romfile.path == stored_path)
+        .unwrap();
+    let mut names: Vec<String> = find_roms_by_romfile_id(&mut env.connection, romfile.id)
+        .await
+        .into_iter()
+        .map(|rom| rom.name)
+        .collect();
+    names.sort();
+    names
 }

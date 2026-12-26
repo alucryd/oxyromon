@@ -46,3 +46,25 @@ async fn test_trash() {
 async fn test_delete() {
     assert_chd_kept("-d").await;
 }
+
+#[tokio::test]
+async fn test_after_an_unknown_one() {
+    // given a CHD whose first track no DAT lists, and whose second two games list
+    let track = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/Test Game (USA, Europe) (CUE BIN) (Track 02).bin"),
+    )
+    .unwrap();
+    let roms = [("2.bin", track.as_slice())];
+    let mut env = library_with_files(&[("Game A", &roms), ("Game B", &roms)], &[]).await;
+    let chd_path = env
+        .fixture("Test Game (USA, Europe) (Multiple Tracks).chd")
+        .await;
+
+    // when
+    let output = import_with_output(&mut env, &["-u", "skip", "-d"], &chd_path).await;
+
+    // then
+    assert!(output.contains("Multiple matches, skipping"), "{output}");
+    assert!(chd_path.is_file(), "{output}");
+}

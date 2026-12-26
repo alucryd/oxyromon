@@ -710,6 +710,23 @@ impl ChdRomfile {
             .map(CommonRomfile::from_path)
             .collect()
     }
+
+    /// Whether the CHD holds a GD-ROM, by the tags MAME gives its tracks: the
+    /// older `CHGT`, or `CHGD`.
+    pub async fn is_gdrom(&self) -> Result<bool> {
+        let path = self.romfile.path.clone();
+        tokio::task::spawn_blocking(move || {
+            let chd = Chd::open(&path)?;
+            Ok::<_, chd_rs::Error>(chd.metadata().iter().any(|entry| {
+                [*b"CHGT", *b"CHGD"]
+                    .map(u32::from_be_bytes)
+                    .contains(&entry.tag)
+            }))
+        })
+        .await
+        .context("Failed to read CHD")?
+        .with_context(|| format!("Failed to open \"{}\"", self.romfile.path.display()))
+    }
 }
 
 impl ToCueBin for ChdRomfile {
