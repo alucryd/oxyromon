@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::TestEnv;
+use crate::test_support::{TestEnv, write_cd_ore};
 use tokio::fs;
 
 #[tokio::test]
@@ -27,14 +27,7 @@ async fn test() {
     let romfile_path = env
         .tmp_directory
         .join("Test Game (USA, Europe) (CUE BIN).ore");
-    ore_rs::compress(
-        &dump_cue,
-        &romfile_path,
-        &ore_rs::Options::default(),
-        &[],
-        &mut |_| {},
-    )
-    .unwrap();
+    write_cd_ore(&dump_cue, &romfile_path);
 
     let system = env.system().await;
     let system_directory = env.system_directory(&system).await;

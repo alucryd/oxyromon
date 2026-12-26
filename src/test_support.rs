@@ -250,6 +250,31 @@ pub fn synthetic_bytes(len: usize, seed: u8, salt: u8) -> Vec<u8> {
     out
 }
 
+/// The ROMs of a CD, by name: its two `tracks`, then its cue `sheets`, no two alike.
+pub fn synthetic_cd<'a>(tracks: [&'a str; 2], sheets: [&'a str; 2]) -> Vec<(&'a str, Vec<u8>)> {
+    let mut roms = vec![
+        (tracks[0], synthetic_bytes(300 * 2352, 1, 1)),
+        (tracks[1], synthetic_bytes(300 * 2352, 1, 2)),
+    ];
+    for sheet in sheets {
+        let mut text = format!("REM {sheet}\n");
+        for (index, track) in tracks.iter().enumerate() {
+            text += &format!(
+                "FILE \"{track}\" BINARY\n  TRACK {:02} AUDIO\n    INDEX 01 00:00:00\n",
+                index + 1
+            );
+        }
+        roms.push((sheet, text.into_bytes()));
+    }
+    roms
+}
+
+/// Writes the CD of the cue sheet at `cue`, its tracks beside it, to an ORE at
+/// `ore`.
+pub fn write_cd_ore(cue: &Path, ore: &Path) {
+    ore_rs::compress(cue, ore, &ore_rs::Options::default(), &[], &mut |_| {}).unwrap();
+}
+
 /// One romfile for each way a system whose `ROM_DIRECTORY` lies inside the
 /// global one can store a row after an upgrade from a release whose romfiles
 /// did not record their system, as [`TestEnv::legacy_rows`] builds them.

@@ -532,8 +532,9 @@ pub async fn import_rom<P: AsRef<Path>>(
     .await
 }
 
-/// [`import_rom`] for a file whose row a DAT update has just deleted: it follows
-/// its game even when another ROM's row leads to it through a symlink.
+/// [`import_rom`] for a file whose row a DAT update has just deleted, or a copy
+/// made of it: it follows its game even when another ROM's row leads to it
+/// through a symlink.
 pub async fn import_orphan_rom<P: AsRef<Path>>(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -3550,7 +3551,8 @@ async fn import_zso(
     Ok(None)
 }
 
-/// The CD ORE holding a game's tracks, and its romfile's id.
+/// The CD ORE holding a game's tracks, and its romfile's id, unless a ROM's cue
+/// sheet is already in it: the ORE holds one, which another would replace.
 async fn find_cd_ore(
     connection: &mut SqliteConnection,
     game: &Game,
@@ -3563,12 +3565,27 @@ async fn find_cd_ore(
         if !romfile.path.ends_with(&format!(".{ORE_EXTENSION}")) {
             continue;
         }
+        let holds_sheet_of_a_rom = find_roms_by_romfile_id(connection, romfile.id)
+            .await
+            .iter()
+            .any(|rom| has_extension(Path::new(&rom.name), CUE_EXTENSION));
+        if holds_sheet_of_a_rom {
+            continue;
+        }
         let ore_romfile = romfile.as_common(connection).await?.as_ore()?;
         if ore_romfile.is_cd()? {
             return Ok(Some((romfile.id, ore_romfile)));
         }
     }
     Ok(None)
+}
+
+/// Whether a cue sheet of the same game other than `sheet` has no file.
+async fn is_another_sheet_missing(connection: &mut SqliteConnection, sheet: &Rom) -> bool {
+    find_roms_without_romfile_by_game_ids(connection, &[sheet.game_id])
+        .await
+        .iter()
+        .any(|rom| rom.id != sheet.id && has_extension(Path::new(&rom.name), CUE_EXTENSION))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3633,8 +3650,11 @@ pub async fn import_other(
                 let system = match_result.system.unwrap();
                 let game = match_result.game.unwrap();
                 let rom = match_result.rom.unwrap();
-                // a CD's cue sheet goes into the ORE holding its tracks
+                // a CD's cue sheet goes into the ORE holding its tracks, but not one a DAT update
+                // moves while another sheet of the game has no file: that may be the ORE's own,
+                // until the update imports the ORE again
                 if rom.name.ends_with(CUE_EXTENSION)
+                    && !(relocating && is_another_sheet_missing(connection, &rom).await)
                     && let Some((ore_romfile_id, ore_romfile)) =
                         find_cd_ore(connection, &game).await?
                 {

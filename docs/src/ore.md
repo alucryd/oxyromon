@@ -134,7 +134,7 @@ For any other emulator, [`export-roms`](commands/export-roms.md) what you play: 
 Set `PREFER_FORMAT` to `ORE` to convert games as they are imported, or [`convert-roms --format ORE`](commands/convert-roms.md) a library already there; `convert-roms` lists what converts to and from ORE.
 `ORE_COMPRESSION_ALGORITHM` and `ORE_PROFILE` trade size for reading speed: see [Formats](formats.md#settings).
 
-Importing a CD ORE needs every track it holds to match the DAT; when its cue sheet is not the DAT's, import the DAT's, and it goes into the ORE in its place, its metadata alone written again.
+Importing a CD ORE needs every track it holds to match the DAT; when its cue sheet is not the DAT's, import the DAT's, and it goes into the ORE in its place, its metadata alone written again. When the DAT lists several cue sheets for the CD, the ORE keeps the one it holds, and the others stay beside it.
 
 ## Inspecting an ORE
 
