@@ -37,6 +37,7 @@ mod test_dat_nus;
 mod test_dat_outdated_forced;
 mod test_dat_outdated_should_do_nothing;
 mod test_dat_parent_clone;
+mod test_dat_parent_unreadable_name;
 mod test_dat_path_traversal;
 mod test_dat_serials;
 mod test_dat_updated;
