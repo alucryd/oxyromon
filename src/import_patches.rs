@@ -17,6 +17,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use strum::{Display, EnumString};
+use tempfile::TempPath;
 
 #[derive(Clone, Copy, Display, EnumString, PartialEq, Eq)]
 #[strum(serialize_all = "lowercase")]
@@ -339,13 +340,31 @@ async fn do_import_patch<P: AsRef<Path>>(
             existing.zip(old.as_ref()),
         )
         .await?;
-        let stored = CommonRomfile::from_path(patch_path)?
-            .rename(progress_bar, &romfile_path, false)
-            .await?;
+        let staged = stage_replacement(
+            progress_bar,
+            patch_path.as_ref(),
+            &romfile_path,
+            old.as_ref(),
+        )
+        .await?;
+        let stored = match staged {
+            Some(_) => CommonRomfile::from_path(&romfile_path)?,
+            None => {
+                CommonRomfile::from_path(patch_path)?
+                    .rename(progress_bar, &romfile_path, false)
+                    .await?
+            }
+        };
         let romfile_id = if let Some(patch) = existing {
-            stored
-                .update(&mut transaction, progress_bar, patch.romfile_id)
-                .await?;
+            if let Some(staged) = &staged {
+                let row = find_romfile_by_id(&mut transaction, patch.romfile_id).await;
+                let size = staged.metadata()?.len();
+                update_romfile(&mut transaction, row.id, &row.path, size, row.system_id).await?;
+            } else {
+                stored
+                    .update(&mut transaction, progress_bar, patch.romfile_id)
+                    .await?;
+            }
             patch.romfile_id
         } else {
             let id = stored
@@ -366,20 +385,7 @@ async fn do_import_patch<P: AsRef<Path>>(
             payload::use_stored(recipe, &romfile_path)?;
         }
         commit_transaction(transaction).await;
-        if let Some(old) = old
-            && old.path != stored.path
-            && old.path.is_file()
-            && let Err(error) = old.delete(progress_bar, true).await
-        {
-            // the import is committed: the deltas are still to be rebuilt
-            print_warning(
-                progress_bar,
-                &format!(
-                    "Could not delete the patch replaced, \"{}\": {error:#}",
-                    old.path.display()
-                ),
-            );
-        }
+        finish_replacement(progress_bar, patch_path.as_ref(), &stored.path, staged, old).await?;
     }
 
     // a recipe replacing a patch changes what later patches apply to, so
@@ -394,6 +400,53 @@ async fn do_import_patch<P: AsRef<Path>>(
         );
     }
     Ok(true)
+}
+
+/// Copies the patch at `patch_path` beside the one it replaces under the same
+/// name, which stays, as the copy's source does, until the import is committed.
+/// None when no such patch is replaced.
+async fn stage_replacement(
+    progress_bar: &ProgressBar,
+    patch_path: &Path,
+    romfile_path: &Path,
+    old: Option<&CommonRomfile>,
+) -> Result<Option<TempPath>> {
+    if old.is_none_or(|old| old.path != romfile_path)
+        || paths_refer_to_same_file(patch_path, romfile_path)
+    {
+        return Ok(None);
+    }
+    let staged = create_part_file(romfile_path.parent().unwrap())?.into_temp_path();
+    copy_file(progress_bar, &patch_path, &staged, true).await?;
+    Ok(Some(staged))
+}
+
+/// Once the import is committed, puts a staged patch in its place, `stored`, and
+/// deletes what is left: the file it was copied from, or the patch replaced.
+async fn finish_replacement(
+    progress_bar: &ProgressBar,
+    patch_path: &Path,
+    stored: &Path,
+    staged: Option<TempPath>,
+    old: Option<CommonRomfile>,
+) -> Result<()> {
+    let leftover = if let Some(staged) = staged {
+        print_action(progress_bar, &format!("Moving to \"{}\"", stored.display()));
+        staged
+            .persist(stored)
+            .with_context(|| format!("Failed to replace \"{}\"", stored.display()))?;
+        Some(patch_path.to_path_buf())
+    } else {
+        old.map(|old| old.path)
+            .filter(|path| path != stored && path.is_file())
+    };
+    if let Some(path) = leftover
+        && let Err(error) = remove_file(progress_bar, &path, true).await
+    {
+        // the patch is imported all the same, its deltas still to be rebuilt
+        print_warning(progress_bar, &format!("{error:#}"));
+    }
+    Ok(())
 }
 
 /// The patch's name, asked for or its file's. None when none is given.

@@ -153,7 +153,7 @@
 - Fixed `convert-roms` to `ORIGINAL`, 7Z and ZIP, and `export-roms` to 7Z and ZIP, crashing on a CD CHD whose DAT lists no CUE sheet: the game is now skipped with a warning
 - Fixed `convert-roms -f ORIGINAL` leaving tracks that belong to no ROM, or a ROM without its file, when a CD's CHD holds more or fewer tracks than the ROMs linked to it, and, with `--no-check`, cutting a disc of several tracks that its DAT lists as one BIN to its first track: the game is now skipped with a warning
 - Fixed `convert-roms` and `export-roms` crashing or stopping on a game whose 7Z or ZIP archive lacks one of its ROMs or has no entries, and `convert-roms -f ORE --no-check` replacing such an archive of a Wii U title with an ORE that lacks the file too: the game is now skipped with a warning
-- `import-patches --force` deletes the patch it replaces, when the new one takes another name, only once the database is updated, so an interruption no longer leaves it pointing at a deleted file
+- Fixed `import-patches --force` replacing or deleting the previous patch before the database was updated: an import that failed or was interrupted lost that patch
 
 # 0.26.0
 
