@@ -264,27 +264,8 @@ async fn do_import_patch<P: AsRef<Path>>(
     Options { name, force }: Options,
     rom: &Rom,
 ) -> Result<bool> {
-    let patch_name = match name {
-        true => match editor("Please enter a name for the patch")? {
-            Some(name) => name,
-            None => {
-                print_skip(progress_bar, "Skipping patch");
-                return Ok(false);
-            }
-        },
-        // the patch name is stored in the database as text: a lossy
-        // stand-in would name a different patch
-        false => patch_path
-            .as_ref()
-            .file_stem()
-            .and_then(OsStr::to_str)
-            .map(str::to_owned)
-            .with_context(|| {
-                format!(
-                    "Patch name \"{}\" is not valid UTF-8",
-                    patch_path.as_ref().display()
-                )
-            })?,
+    let Some(patch_name) = choose_patch_name(progress_bar, patch_path.as_ref(), name)? else {
+        return Ok(false);
     };
 
     let mut extension = match patch_format {
@@ -336,29 +317,8 @@ async fn do_import_patch<P: AsRef<Path>>(
         && !force
     {
         print_skip(progress_bar, "Name already exists, skipping patch");
-        // the patch kept is this one when their bytes are the same
-        let kept = find_romfile_by_id(connection, patch.romfile_id)
-            .await
-            .as_common(connection)
-            .await?;
-        let same = matches!(
-            (std::fs::read(&kept.path), std::fs::read(patch_path)),
-            (Ok(kept), Ok(new)) if kept == new
-        );
-        // Retry an earlier conversion that lacked its source.
-        if !same {
-            return Ok(false);
-        }
-        if let Some(recipe) = recipe {
-            // A duplicate rebuilds from the collection's files, never
-            // another payload supplied with identical TOML.
-            payload::use_stored(recipe, &kept.path)?;
-            return Ok(true);
-        }
-        if let Some(child) = delta::companion(connection, patch).await
-            && child.as_common(connection).await?.path.is_file()
-        {
-            return Ok(true);
+        if let Some(imported) = keep_patch(connection, patch_path.as_ref(), recipe, patch).await? {
+            return Ok(imported);
         }
     } else {
         let mut transaction = begin_immediate_transaction(connection).await;
@@ -405,13 +365,13 @@ async fn do_import_patch<P: AsRef<Path>>(
         if let Some(recipe) = recipe.as_mut() {
             payload::use_stored(recipe, &romfile_path)?;
         }
+        commit_transaction(transaction).await;
         if let Some(old) = old
             && old.path != stored.path
             && old.path.is_file()
         {
             old.delete(progress_bar, true).await?;
         }
-        commit_transaction(transaction).await;
     }
 
     // a recipe replacing a patch changes what later patches apply to, so
@@ -426,6 +386,70 @@ async fn do_import_patch<P: AsRef<Path>>(
         );
     }
     Ok(true)
+}
+
+/// The patch's name, asked for or its file's. None when none is given.
+fn choose_patch_name(
+    progress_bar: &ProgressBar,
+    patch_path: &Path,
+    ask: bool,
+) -> Result<Option<String>> {
+    Ok(match ask {
+        true => match editor("Please enter a name for the patch")? {
+            Some(name) => Some(name),
+            None => {
+                print_skip(progress_bar, "Skipping patch");
+                None
+            }
+        },
+        // the patch name is stored in the database as text: a lossy
+        // stand-in would name a different patch
+        false => Some(
+            patch_path
+                .file_stem()
+                .and_then(OsStr::to_str)
+                .map(str::to_owned)
+                .with_context(|| {
+                    format!("Patch name \"{}\" is not valid UTF-8", patch_path.display())
+                })?,
+        ),
+    })
+}
+
+/// Keep `patch`, stored under the name of the one at `patch_path`. None when
+/// they are the same and its delta is still to be built, else whether the
+/// import counts as done.
+async fn keep_patch(
+    connection: &mut SqliteConnection,
+    patch_path: &Path,
+    recipe: Option<&mut alloy::Recipe>,
+    patch: &super::model::Patch,
+) -> Result<Option<bool>> {
+    // the patch kept is this one when their bytes are the same
+    let kept = find_romfile_by_id(connection, patch.romfile_id)
+        .await
+        .as_common(connection)
+        .await?;
+    let same = matches!(
+        (std::fs::read(&kept.path), std::fs::read(patch_path)),
+        (Ok(kept), Ok(new)) if kept == new
+    );
+    // Retry an earlier conversion that lacked its source.
+    if !same {
+        return Ok(Some(false));
+    }
+    if let Some(recipe) = recipe {
+        // A duplicate rebuilds from the collection's files, never
+        // another payload supplied with identical TOML.
+        payload::use_stored(recipe, &kept.path)?;
+        return Ok(Some(true));
+    }
+    if let Some(child) = delta::companion(connection, patch).await
+        && child.as_common(connection).await?.path.is_file()
+    {
+        return Ok(Some(true));
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
