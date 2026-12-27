@@ -618,8 +618,6 @@ async fn import_rom_with_options<P: AsRef<Path>>(
     );
 
     let mut transaction = begin_transaction(connection).await;
-    let mut system_ids: HashSet<i64> = HashSet::new();
-    let mut game_ids: HashSet<i64> = HashSet::new();
 
     // delete empty files immediately unless adopting in place
     let romfile = CommonRomfile::from_path(path)?;
@@ -635,7 +633,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
             print_skip(progress_bar, "Empty file, deleting");
             romfile.delete(progress_bar, false).await?;
         }
-        return Ok((system_ids, game_ids));
+        return Ok(Default::default());
     }
 
     // abort if the romfile is already in the database, not merely another
@@ -647,7 +645,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
             .is_some()
     {
         print_skip(progress_bar, "Already in database");
-        return Ok((system_ids, game_ids));
+        return Ok(Default::default());
     }
 
     let mimetype = get_mimetype(&romfile.path).await?;
@@ -672,10 +670,10 @@ async fn import_rom_with_options<P: AsRef<Path>>(
             romfile.path.extension().and_then(|ext| ext.to_str()) == Some(ZIP_EXTENSION);
         if !is_zip_content || !has_lowercase_zip_ext {
             print_skip(progress_bar, "Skipping non-ZIP file in --in-place mode");
-            return Ok((system_ids, game_ids));
+            return Ok(Default::default());
         }
         let target_system = system.expect("--in-place requires a target arcade system");
-        let (new_system_ids, new_game_ids) = in_place::import_archive_in_place(
+        let ids = in_place::import_archive_in_place(
             &mut transaction,
             progress_bar,
             target_system,
@@ -684,276 +682,299 @@ async fn import_rom_with_options<P: AsRef<Path>>(
             force,
         )
         .await?;
-        system_ids.extend(new_system_ids);
-        game_ids.extend(new_game_ids);
         commit_transaction(transaction).await;
-        return Ok((system_ids, game_ids));
+        return Ok(ids);
     }
 
-    if ARCHIVE_EXTENSIONS.contains(&extension.as_str()) && !as_is {
-        let (new_system_ids, new_game_ids) = import_archive(
-            &mut transaction,
-            progress_bar,
-            system,
-            header,
-            &game_ids,
-            romfile,
-            &extension,
-            trash,
-            delete,
-            unattended_mode,
-            relocating,
-        )
-        .await?;
-        system_ids.extend(new_system_ids);
-        game_ids.extend(new_game_ids);
-    } else if CHD_EXTENSION == extension && !as_is {
-        if let Some(ids) = import_chd_with_options(
-            &mut transaction,
-            progress_bar,
-            system,
-            &game_ids,
-            romfile,
-            trash,
-            delete,
-            unattended_mode,
-            relocating,
-        )
-        .await?
-        {
-            system_ids.insert(ids[0]);
-            game_ids.insert(ids[1]);
-        };
-    } else if CIA_EXTENSION == extension && !as_is {
-        let (new_system_ids, new_game_ids) = import_cia(
-            &mut transaction,
-            progress_bar,
-            system,
-            &game_ids,
-            romfile,
-            trash,
-            delete,
-            unattended_mode,
-            relocating,
-        )
-        .await?;
-        system_ids.extend(new_system_ids);
-        game_ids.extend(new_game_ids);
-    } else if CSO_EXTENSION == extension && !as_is {
-        if let Some(ids) = import_cso(
-            &mut transaction,
-            progress_bar,
-            system,
-            &game_ids,
-            romfile,
-            trash,
-            delete,
-            unattended_mode,
-            relocating,
-        )
-        .await?
-        {
-            system_ids.insert(ids[0]);
-            game_ids.insert(ids[1]);
-        };
-    } else if NSZ_EXTENSION == extension && !as_is {
-        if let Some(ids) = import_nsz(
-            &mut transaction,
-            progress_bar,
-            system,
-            &game_ids,
-            romfile,
-            trash,
-            delete,
-            unattended_mode,
-            relocating,
-        )
-        .await?
-        {
-            system_ids.insert(ids[0]);
-            game_ids.insert(ids[1]);
-        };
-    } else if ORE_EXTENSION == extension && !as_is {
-        let ore_romfile = romfile.as_ore()?;
-        let ids = if ore_romfile.is_cd()? {
-            import_ore_cd(
-                &mut transaction,
-                progress_bar,
-                system,
-                &game_ids,
-                ore_romfile,
-                trash,
-                delete,
-                unattended_mode,
-                relocating,
-            )
-            .await?
-        } else if ore_romfile.is_title()? {
-            import_ore_title(
-                &mut transaction,
-                progress_bar,
-                system,
-                ore_romfile,
-                unattended_mode,
-                relocating,
-            )
-            .await?
-        } else if ore_romfile.is_set()? {
-            import_ore_set(
-                &mut transaction,
-                progress_bar,
-                system,
-                &game_ids,
-                ore_romfile,
-                unattended_mode,
-                relocating,
-            )
-            .await?
-        } else {
-            import_disc(
-                &mut transaction,
-                progress_bar,
-                system,
-                &game_ids,
-                ore_romfile,
-                ORE_EXTENSION,
-                trash,
-                delete,
-                unattended_mode,
-                relocating,
-            )
-            .await?
-        };
-        if let Some(ids) = ids {
-            system_ids.insert(ids[0]);
-            game_ids.insert(ids[1]);
-        };
-    } else if RVZ_EXTENSION == extension && !as_is {
-        if let Some(ids) = import_rvz(
-            &mut transaction,
-            progress_bar,
-            system,
-            &game_ids,
-            romfile,
-            trash,
-            delete,
-            unattended_mode,
-            relocating,
-        )
-        .await?
-        {
-            system_ids.insert(ids[0]);
-            game_ids.insert(ids[1]);
-        };
-    } else if let Some(psv_romfile) = ([PSV_EXTENSION, VCI_EXTENSION].contains(&extension.as_str())
-        && !as_is)
-        .then(|| romfile.clone().as_psv().ok())
-        .flatten()
-    {
-        // a card's image behind a PSV or VCI header; a BlackFin dump, also
-        // a .psv, is imported as it is
-        if let Some(ids) = import_disc(
-            &mut transaction,
-            progress_bar,
-            system,
-            &game_ids,
-            psv_romfile,
-            &extension,
-            trash,
-            delete,
-            unattended_mode,
-            relocating,
-        )
-        .await?
-        {
-            system_ids.insert(ids[0]);
-            game_ids.insert(ids[1]);
-        };
-    } else if WUX_EXTENSION == extension && !as_is {
-        if let Some(ids) = import_disc(
-            &mut transaction,
-            progress_bar,
-            system,
-            &game_ids,
-            romfile.as_wux()?,
-            WUX_EXTENSION,
-            trash,
-            delete,
-            unattended_mode,
-            relocating,
-        )
-        .await?
-        {
-            system_ids.insert(ids[0]);
-            game_ids.insert(ids[1]);
-        };
-    } else if let Some(wua_romfile) = (WUA_EXTENSION == extension && !as_is)
-        .then(|| romfile.clone().as_wua().ok())
-        .flatten()
-    {
-        // only a lossless WUA, which knows the disc it holds
-        if let Some(ids) = import_disc(
-            &mut transaction,
-            progress_bar,
-            system,
-            &game_ids,
-            wua_romfile,
-            WUA_EXTENSION,
-            trash,
-            delete,
-            unattended_mode,
-            relocating,
-        )
-        .await?
-        {
-            system_ids.insert(ids[0]);
-            game_ids.insert(ids[1]);
-        };
-    } else if ZSO_EXTENSION == extension && !as_is {
-        if let Some(ids) = import_zso(
-            &mut transaction,
-            progress_bar,
-            system,
-            &game_ids,
-            romfile,
-            trash,
-            delete,
-            unattended_mode,
-            relocating,
-        )
-        .await?
-        {
-            system_ids.insert(ids[0]);
-            game_ids.insert(ids[1]);
-        };
-    } else if PUP_EXTENSION == extension
-        && !as_is
-        && let Some((new_system_ids, new_game_ids)) =
-            ps3::import_pup(&mut transaction, progress_bar, system, &romfile, relocating).await?
-    {
-        system_ids.extend(new_system_ids);
-        game_ids.extend(new_game_ids);
-    } else if let Some(ids) = import_other(
+    // as it is, whatever its format
+    let format = (!as_is).then_some(extension.as_str());
+    let ids = import_format(
         &mut transaction,
         progress_bar,
         system,
         header,
-        &game_ids,
         romfile,
+        format,
         trash,
         delete,
         unattended_mode,
         relocating,
     )
-    .await?
-    {
-        system_ids.insert(ids[0]);
-        game_ids.insert(ids[1]);
-    };
-
+    .await?;
     commit_transaction(transaction).await;
 
-    Ok((system_ids, game_ids))
+    Ok(ids)
+}
+
+/// Import a file of the given `format`, an extension, or as it is without
+/// one, and give the systems and games it belongs to.
+#[allow(clippy::too_many_arguments)]
+async fn import_format(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &Option<&System>,
+    header: &Option<Header>,
+    romfile: CommonRomfile,
+    format: Option<&str>,
+    trash: bool,
+    delete: bool,
+    unattended_mode: UnattendedMode,
+    relocating: bool,
+) -> Result<(HashSet<i64>, HashSet<i64>)> {
+    let game_ids: HashSet<i64> = HashSet::new();
+    if format == Some(PUP_EXTENSION)
+        && let Some(ids) =
+            ps3::import_pup(connection, progress_bar, system, &romfile, relocating).await?
+    {
+        return Ok(ids);
+    }
+    let ids = match format {
+        Some(extension) if ARCHIVE_EXTENSIONS.contains(&extension) => {
+            return import_archive(
+                connection,
+                progress_bar,
+                system,
+                header,
+                &game_ids,
+                romfile,
+                extension,
+                trash,
+                delete,
+                unattended_mode,
+                relocating,
+            )
+            .await;
+        }
+        Some(CIA_EXTENSION) => {
+            return import_cia(
+                connection,
+                progress_bar,
+                system,
+                &game_ids,
+                romfile,
+                trash,
+                delete,
+                unattended_mode,
+                relocating,
+            )
+            .await;
+        }
+        Some(CHD_EXTENSION) => {
+            import_chd_with_options(
+                connection,
+                progress_bar,
+                system,
+                &game_ids,
+                romfile,
+                trash,
+                delete,
+                unattended_mode,
+                relocating,
+            )
+            .await?
+        }
+        Some(CSO_EXTENSION) => {
+            import_cso(
+                connection,
+                progress_bar,
+                system,
+                &game_ids,
+                romfile,
+                trash,
+                delete,
+                unattended_mode,
+                relocating,
+            )
+            .await?
+        }
+        Some(NSZ_EXTENSION) => {
+            import_nsz(
+                connection,
+                progress_bar,
+                system,
+                &game_ids,
+                romfile,
+                trash,
+                delete,
+                unattended_mode,
+                relocating,
+            )
+            .await?
+        }
+        Some(ORE_EXTENSION) => {
+            import_ore(
+                connection,
+                progress_bar,
+                system,
+                &game_ids,
+                romfile.as_ore()?,
+                trash,
+                delete,
+                unattended_mode,
+                relocating,
+            )
+            .await?
+        }
+        Some(RVZ_EXTENSION) => {
+            import_rvz(
+                connection,
+                progress_bar,
+                system,
+                &game_ids,
+                romfile,
+                trash,
+                delete,
+                unattended_mode,
+                relocating,
+            )
+            .await?
+        }
+        // a card's image behind a PSV or VCI header; a BlackFin dump, also
+        // a .psv, is imported as it is
+        Some(extension @ (PSV_EXTENSION | VCI_EXTENSION)) if romfile.clone().as_psv().is_ok() => {
+            import_disc(
+                connection,
+                progress_bar,
+                system,
+                &game_ids,
+                romfile.as_psv()?,
+                extension,
+                trash,
+                delete,
+                unattended_mode,
+                relocating,
+            )
+            .await?
+        }
+        Some(WUX_EXTENSION) => {
+            import_disc(
+                connection,
+                progress_bar,
+                system,
+                &game_ids,
+                romfile.as_wux()?,
+                WUX_EXTENSION,
+                trash,
+                delete,
+                unattended_mode,
+                relocating,
+            )
+            .await?
+        }
+        // only a lossless WUA, which knows the disc it holds
+        Some(WUA_EXTENSION) if romfile.clone().as_wua().is_ok() => {
+            import_disc(
+                connection,
+                progress_bar,
+                system,
+                &game_ids,
+                romfile.as_wua()?,
+                WUA_EXTENSION,
+                trash,
+                delete,
+                unattended_mode,
+                relocating,
+            )
+            .await?
+        }
+        Some(ZSO_EXTENSION) => {
+            import_zso(
+                connection,
+                progress_bar,
+                system,
+                &game_ids,
+                romfile,
+                trash,
+                delete,
+                unattended_mode,
+                relocating,
+            )
+            .await?
+        }
+        _ => {
+            import_other(
+                connection,
+                progress_bar,
+                system,
+                header,
+                &game_ids,
+                romfile,
+                trash,
+                delete,
+                unattended_mode,
+                relocating,
+            )
+            .await?
+        }
+    };
+    Ok(match ids {
+        Some([system_id, game_id]) => (HashSet::from([system_id]), HashSet::from([game_id])),
+        None => Default::default(),
+    })
+}
+
+/// Import an ORE, as the CD, title, set of ROMs or single image it holds.
+#[allow(clippy::too_many_arguments)]
+async fn import_ore(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &Option<&System>,
+    game_ids: &HashSet<i64>,
+    ore_romfile: OreRomfile,
+    trash: bool,
+    delete: bool,
+    unattended_mode: UnattendedMode,
+    relocating: bool,
+) -> Result<Option<[i64; 2]>> {
+    if ore_romfile.is_cd()? {
+        import_ore_cd(
+            connection,
+            progress_bar,
+            system,
+            game_ids,
+            ore_romfile,
+            trash,
+            delete,
+            unattended_mode,
+            relocating,
+        )
+        .await
+    } else if ore_romfile.is_title()? {
+        import_ore_title(
+            connection,
+            progress_bar,
+            system,
+            ore_romfile,
+            unattended_mode,
+            relocating,
+        )
+        .await
+    } else if ore_romfile.is_set()? {
+        import_ore_set(
+            connection,
+            progress_bar,
+            system,
+            game_ids,
+            ore_romfile,
+            unattended_mode,
+            relocating,
+        )
+        .await
+    } else {
+        import_disc(
+            connection,
+            progress_bar,
+            system,
+            game_ids,
+            ore_romfile,
+            ORE_EXTENSION,
+            trash,
+            delete,
+            unattended_mode,
+            relocating,
+        )
+        .await
+    }
 }
 
 /// Import a NUS title's folder: an update or DLC as Nintendo's servers deliver
