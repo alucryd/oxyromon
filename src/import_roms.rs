@@ -3977,6 +3977,38 @@ async fn find_rom_by_size_and_hash(
     Ok(match_result)
 }
 
+/// The one of `roms`, which all match a file, that the file is, when it can be
+/// told without asking: `roms` otherwise.
+fn pick_rom(
+    mut roms: Vec<Rom>,
+    game_ids: &HashSet<i64>,
+    rom_name: Option<&str>,
+    unattended_first: bool,
+) -> Result<Rom, Vec<Rom>> {
+    if roms.is_empty() {
+        return Err(roms);
+    }
+    // select the rom if there is only one, or if they are all one game's: the same bytes
+    // twice in a game, like a CD's identical tracks, so any is right, the file's namesake first
+    let index = if roms.iter().all(|rom| rom.game_id == roms[0].game_id) {
+        rom_name
+            .and_then(|rom_name| roms.iter().position(|rom| rom.name == rom_name))
+            .unwrap_or(0)
+    // select the first rom from a game that's been previously imported during this session
+    } else if let Some(index) = roms.iter().position(|rom| game_ids.contains(&rom.game_id)) {
+        index
+    // select the rom closest to the file name if unattended mode is first
+    } else if let Some(rom_name) = rom_name.filter(|_| unattended_first) {
+        let similarity =
+            |rom: &Rom| jaro_winkler(&rom_name.to_lowercase(), &rom.name.to_lowercase());
+        roms.sort_by(|a, b| similarity(b).partial_cmp(&similarity(a)).unwrap());
+        0
+    } else {
+        return Err(roms);
+    };
+    Ok(roms.swap_remove(index))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn match_rom_by_size_and_hash(
     connection: &mut SqliteConnection,
@@ -3996,6 +4028,29 @@ async fn match_rom_by_size_and_hash(
     // files are recorded together once all are matched, so a CD's identical tracks would
     // all take the first
     let unclaimed = |rom: &Rom| !claimed.contains(&rom.id);
+
+    let result = |state, found: Option<(Rom, Game, System)>| {
+        let (rom, game, system) = match found {
+            Some((rom, game, system)) => (Some(rom), Some(game), Some(system)),
+            None => (None, None, None),
+        };
+        MatchResult {
+            state,
+            system,
+            game,
+            rom,
+            hash_algorithm: Some(hash_algorithm.to_string().to_lowercase()),
+            hash: Some(hash.to_string()),
+        }
+    };
+    let skipped = MatchResult {
+        state: MatchState::Skipped,
+        system: None,
+        game: None,
+        rom: None,
+        hash_algorithm: None,
+        hash: None,
+    };
 
     // first try matching with game and rom names, then with game names only, finally
     // without any
@@ -4050,136 +4105,55 @@ async fn match_rom_by_size_and_hash(
         };
         if rom_count > 0 {
             print_skip(progress_bar, "Already imported");
-            return Ok(MatchResult {
-                state: MatchState::Duplicate,
-                system: None,
-                game: None,
-                rom: None,
-                hash_algorithm: Some(hash_algorithm.to_string().to_lowercase()),
-                hash: Some(hash.to_string()),
-            });
-        } else {
-            return Ok(MatchResult {
-                state: MatchState::Invalid,
-                system: None,
-                game: None,
-                rom: None,
-                hash_algorithm: Some(hash_algorithm.to_string().to_lowercase()),
-                hash: Some(hash.to_string()),
-            });
+            return Ok(result(MatchState::Duplicate, None));
         }
+        return Ok(result(MatchState::Invalid, None));
     }
 
-    let mut rom_game_system: Option<(Rom, Game, System)> = None;
-
-    // select the rom if there is only one, or if they are all one game's: the same bytes
-    // twice in a game, like a CD's identical tracks, so any is right, the file's namesake first
-    if roms.iter().all(|rom| rom.game_id == roms[0].game_id) {
-        let index = rom_name
-            .and_then(|rom_name| roms.iter().position(|rom| rom.name == rom_name))
-            .unwrap_or(0);
-        let rom = roms.remove(index);
-        let game = find_game_by_id(connection, rom.game_id).await;
-        let system = find_system_by_id(connection, game.system_id).await;
-        print_success(progress_bar, &format!("Matches \"{}\"", rom.name));
-        rom_game_system = Some((rom, game, system));
-    // select the first rom from a game that's been previously imported during this session
-    } else if roms.iter().any(|rom| game_ids.contains(&rom.game_id)) {
-        let rom = roms
-            .into_iter()
-            .find(|rom| game_ids.contains(&rom.game_id))
-            .unwrap();
-        let game = find_game_by_id(connection, rom.game_id).await;
-        let system = find_system_by_id(connection, game.system_id).await;
-        print_success(progress_bar, &format!("Matches \"{}\"", rom.name));
-        rom_game_system = Some((rom, game, system));
-    // select the rom closest to the file name if unattended mode is first
-    } else if unattended_mode == UnattendedMode::First
-        && let Some(rom_name) = rom_name
-    {
-        roms.sort_by(|a, b| {
-            let a_similarity = jaro_winkler(&rom_name.to_lowercase(), &a.name.to_lowercase());
-            let b_similarity = jaro_winkler(&rom_name.to_lowercase(), &b.name.to_lowercase());
-            b_similarity.partial_cmp(&a_similarity).unwrap()
-        });
-        let rom = roms.remove(0);
-        let game = find_game_by_id(connection, rom.game_id).await;
-        let system = find_system_by_id(connection, game.system_id).await;
-        print_success(progress_bar, &format!("Matches \"{}\"", rom.name));
-        rom_game_system = Some((rom, game, system));
-    } else if system.is_some() && unattended_mode == UnattendedMode::None {
-        let mut roms_games: Vec<(Rom, Game)> = vec![];
-        for rom in roms {
-            let game = find_game_by_id(connection, rom.game_id).await;
-            roms_games.push((rom, game));
-        }
-        if let Some((rom, game)) = prompt_for_roms(&mut roms_games, |(rom, game)| {
-            format!("{} ({})", rom.name, game.name)
-        })? {
-            let system = find_system_by_id(connection, game.system_id).await;
-            rom_game_system = Some((rom, game, system));
-        };
-    // Anything unattended that got this far could not be resolved on its own —
-    // `first` only picks a match when there is a file name to rank against — so
-    // skip rather than falling through to a prompt nobody is there to answer.
-    } else if unattended_mode != UnattendedMode::None {
-        print_warning(progress_bar, "Multiple matches, skipping");
-        return Ok(MatchResult {
-            state: MatchState::Skipped,
-            system: None,
-            game: None,
-            rom: None,
-            hash_algorithm: None,
-            hash: None,
-        });
-    } else {
-        let mut roms_games_systems: Vec<(Rom, Game, System)> = vec![];
-        for rom in roms {
+    let unattended_first = unattended_mode == UnattendedMode::First;
+    let found = match pick_rom(roms, game_ids, rom_name, unattended_first) {
+        Ok(rom) => {
             let game = find_game_by_id(connection, rom.game_id).await;
             let system = find_system_by_id(connection, game.system_id).await;
-            roms_games_systems.push((rom, game, system));
+            print_success(progress_bar, &format!("Matches \"{}\"", rom.name));
+            Some((rom, game, system))
         }
-        rom_game_system = prompt_for_roms(&mut roms_games_systems, |(rom, game, system)| {
-            format!("{} ({}) [{}]", rom.name, game.name, system.name)
-        })?;
-    }
+        // Anything unattended that got this far could not be resolved on its own —
+        // `first` only picks a match when there is a file name to rank against — so
+        // skip rather than falling through to a prompt nobody is there to answer.
+        Err(_) if unattended_mode != UnattendedMode::None => {
+            print_warning(progress_bar, "Multiple matches, skipping");
+            return Ok(skipped);
+        }
+        Err(roms) => {
+            let mut roms_games_systems: Vec<(Rom, Game, System)> = vec![];
+            for rom in roms {
+                let game = find_game_by_id(connection, rom.game_id).await;
+                let system = find_system_by_id(connection, game.system_id).await;
+                roms_games_systems.push((rom, game, system));
+            }
+            prompt_for_roms(
+                &mut roms_games_systems,
+                |(rom, game, found_in)| match system {
+                    Some(_) => format!("{} ({})", rom.name, game.name),
+                    None => format!("{} ({}) [{}]", rom.name, game.name, found_in.name),
+                },
+            )?
+        }
+    };
+    let Some((rom, game, system)) = found else {
+        print_skip(progress_bar, "No ROM selected, skipping");
+        return Ok(skipped);
+    };
 
     // abort if rom already has a file
-    if let Some((rom, _, _)) = &rom_game_system
-        && let Some(romfile_id) = rom.romfile_id
-    {
+    let mut state = MatchState::Valid;
+    if let Some(romfile_id) = rom.romfile_id {
         let romfile = find_romfile_by_id(connection, romfile_id).await;
         print_skip(progress_bar, &format!("Duplicate of \"{}\"", romfile.path));
-        let (rom, game, system) = rom_game_system.unwrap();
-        return Ok(MatchResult {
-            state: MatchState::Duplicate,
-            system: Some(system),
-            game: Some(game),
-            rom: Some(rom),
-            hash_algorithm: Some(hash_algorithm.to_string().to_lowercase()),
-            hash: Some(hash.to_string()),
-        });
+        state = MatchState::Duplicate;
     }
-
-    let Some((rom, game, system)) = rom_game_system else {
-        print_skip(progress_bar, "No ROM selected, skipping");
-        return Ok(MatchResult {
-            state: MatchState::Skipped,
-            system: None,
-            game: None,
-            rom: None,
-            hash_algorithm: None,
-            hash: None,
-        });
-    };
-    Ok(MatchResult {
-        state: MatchState::Valid,
-        system: Some(system),
-        game: Some(game),
-        rom: Some(rom),
-        hash_algorithm: Some(hash_algorithm.to_string().to_lowercase()),
-        hash: Some(hash.to_string()),
-    })
+    Ok(result(state, Some((rom, game, system))))
 }
 
 async fn find_sfb_rom_by_md5(
