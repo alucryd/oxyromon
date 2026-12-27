@@ -105,18 +105,18 @@ impl KeyRing {
                     .with_context(|| format!("Failed to read \"{}\"", wiiu_path.display()))?,
             );
         }
-        let ps3_path = data_directory.join(PS3_KEYS_FILE);
-        if ps3_path.is_file() {
-            keys.ps3.extend(load_ps3_keys(&ps3_path)?);
-        }
         keys.switch.extend(named(SWITCH_KEYS_FILE)?);
         keys.n3ds.extend(
             named(N3DS_KEYS_FILE)?
                 .into_iter()
                 .map(|(name, value)| (canonical_3ds_name(name), value)),
         );
-        keys.title_keys.extend(named(N3DS_TITLE_KEYS_FILE)?);
+        let ps3_path = data_directory.join(PS3_KEYS_FILE);
+        if ps3_path.is_file() {
+            keys.ps3.extend(load_ps3_keys(&ps3_path)?);
+        }
         keys.vita.extend(named(VITA_KEYS_FILE)?);
+        keys.title_keys.extend(named(N3DS_TITLE_KEYS_FILE)?);
         Ok(keys)
     }
 
