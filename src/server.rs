@@ -28,6 +28,7 @@ use rust_embed::RustEmbed;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::sqlite::SqlitePool;
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
 use std::path::PathBuf;
@@ -272,13 +273,14 @@ pub async fn main(pool: SqlitePool, matches: &ArgMatches) -> Result<()> {
 /// twice before exposing this beyond it.
 async fn upload_rom(State(state): State<AppState>, multipart: Multipart) -> Response<Body> {
     let names = ["url", "system", "unattended"];
-    let form = match read_upload_form("upload_rom", &state, multipart, &names).await {
+    let any = |_: &str| true;
+    let mut form = match read_upload_form("upload_rom", &state, multipart, &names, any).await {
         Ok(form) => form,
         Err(response) => return response,
     };
-    let url = form.text("url");
-    let system = form.text("system");
-    let unattended = form.text("unattended");
+    let url = form.fields.remove("url");
+    let system = form.fields.remove("system");
+    let unattended = form.fields.remove("unattended");
     let source = match (form.file, url) {
         (Some((filename, directory)), _) => RomSource::Upload {
             filename,
@@ -309,11 +311,11 @@ async fn upload_rom(State(state): State<AppState>, multipart: Multipart) -> Resp
 /// Takes multipart with a `file` field and a `rom` field (the id of the target
 /// ROM). Returns as soon as the work is queued; progress arrives over SSE.
 async fn upload_patch(State(state): State<AppState>, multipart: Multipart) -> Response<Body> {
-    let form = match read_upload_form("upload_patch", &state, multipart, &["rom"]).await {
+    let form = match read_upload_form("upload_patch", &state, multipart, &["rom"], is_id).await {
         Ok(form) => form,
         Err(response) => return response,
     };
-    let rom_id = form.id("upload_patch", "rom");
+    let rom_id = form.id("rom");
     let Some((filename, directory)) = form.file else {
         return bad_request("No file provided".to_string());
     };
@@ -387,11 +389,11 @@ fn not_found() -> Response<Body> {
 
 /// Import an uploaded PlayStation 3 IRD against a given system.
 async fn upload_ird(State(state): State<AppState>, multipart: Multipart) -> Response<Body> {
-    let form = match read_upload_form("upload_ird", &state, multipart, &["system"]).await {
+    let form = match read_upload_form("upload_ird", &state, multipart, &["system"], is_id).await {
         Ok(form) => form,
         Err(response) => return response,
     };
-    let system_id = form.id("upload_ird", "system");
+    let system_id = form.id("system");
     let Some((filename, directory)) = form.file else {
         return bad_request("No file provided".to_string());
     };
@@ -466,45 +468,34 @@ async fn upload_directory(state: &AppState) -> std::result::Result<PathBuf, Resp
 struct UploadForm {
     /// The `file` field: its name, and the temporary directory it was written to.
     file: Option<(String, tempfile::TempDir)>,
-    /// The text fields the route reads, in order, trimmed, without the empty ones.
-    fields: Vec<(&'static str, String)>,
+    /// The last valid value of each text field the route reads, trimmed.
+    fields: HashMap<&'static str, String>,
 }
 
 impl UploadForm {
-    /// The values of a field, last first: a field sent again replaces the first.
-    fn values(&self, name: &str) -> impl Iterator<Item = &String> {
-        self.fields
-            .iter()
-            .rev()
-            .filter(move |(field, _)| *field == name)
-            .map(|(_, text)| text)
-    }
-
-    fn text(&self, name: &str) -> Option<String> {
-        self.values(name).next().cloned()
-    }
-
-    /// The last value that is an ID: an invalid one does not replace it.
-    fn id(&self, handler: &str, name: &str) -> Option<i64> {
-        self.values(name).find_map(|text| {
-            text.parse()
-                .inspect_err(|_| log::warn!("{handler}: invalid {name} field: {text}"))
-                .ok()
-        })
+    fn id(&self, name: &str) -> Option<i64> {
+        self.fields.get(name)?.parse().ok()
     }
 }
 
-/// Read a form's `file` and the text fields in `names`, skipping any other.
+fn is_id(text: &str) -> bool {
+    text.parse::<i64>().is_ok()
+}
+
+/// Read a form's `file` and the text fields in `names`, skipping any other and
+/// the values that are not `valid`. One value is kept per field, as nothing
+/// limits how many a client sends.
 async fn read_upload_form(
     handler: &str,
     state: &AppState,
     mut multipart: Multipart,
     names: &[&'static str],
+    valid: fn(&str) -> bool,
 ) -> std::result::Result<UploadForm, Response<Body>> {
     let tmp_directory = upload_directory(state).await?;
     let mut form = UploadForm {
         file: None,
-        fields: vec![],
+        fields: HashMap::new(),
     };
 
     loop {
@@ -532,10 +523,11 @@ async fn read_upload_form(
             }
         } else if let Some(name) = names.iter().find(|name| **name == field_name) {
             match field.text().await {
-                Ok(text) if !text.trim().is_empty() => {
-                    form.fields.push((name, text.trim().to_owned()));
+                Ok(text) if text.trim().is_empty() => {}
+                Ok(text) if valid(text.trim()) => {
+                    form.fields.insert(name, text.trim().to_owned());
                 }
-                Ok(_) => {}
+                Ok(text) => log::warn!("{handler}: invalid {name} field: {text}"),
                 Err(e) => log::warn!("{handler}: failed to read {name} field: {e}"),
             }
         } else {
