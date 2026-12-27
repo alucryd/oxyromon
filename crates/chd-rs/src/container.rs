@@ -665,7 +665,10 @@ impl Chd {
                     // chd_file::read_bytes bounds by hunks, not by logical
                     // size: a clone's hunk may map onto the parent's last,
                     // partial hunk
-                    return parent.read_hunk_bytes(block_offs * unit_bytes, dest);
+                    let offset = block_offs.checked_mul(unit_bytes).ok_or_else(|| {
+                        Error::Corrupt(format!("invalid hunk at unit {block_offs}"))
+                    })?;
+                    return parent.read_hunk_bytes(offset, dest);
                 }
                 return Err(Error::Unsupported("CHD requires its parent file".into()));
             }
@@ -700,7 +703,12 @@ impl Chd {
         let mut pos = offset;
         let mut done = 0usize;
         while done < dest.len() {
-            let hunk = (pos / hunk_bytes) as u32;
+            let hunk = pos / hunk_bytes;
+            // before the cache is looked at: empty, it is that of hunk u32::MAX
+            if hunk >= u64::from(self.hunk_count) {
+                return Err(Error::Corrupt(format!("invalid hunk {hunk}")));
+            }
+            let hunk = hunk as u32;
             let start = (pos % hunk_bytes) as usize;
             let length =
                 std::cmp::min(hunk_bytes - start as u64, (dest.len() - done) as u64) as usize;
@@ -954,6 +962,12 @@ fn decompress_v5_map(
     let length_bits = u32::from(header[12]);
     let self_bits = u32::from(header[13]);
     let parent_bits = u32::from(header[14]);
+    if [length_bits, self_bits, parent_bits]
+        .iter()
+        .any(|bits| *bits > 32)
+    {
+        return Err(Error::Corrupt("map fields too wide".into()));
+    }
     let mut source = vec![0u8; map_bytes];
     read_at(file, map_offset + 16, &mut source)?;
     let mut bitbuf = BitstreamIn::new(&source);
@@ -989,7 +1003,7 @@ fn decompress_v5_map(
 
     // second pass: fill in the offset, length and CRC of each entry
     let mut cur_offset = first_offs;
-    let mut last_self = 0u32;
+    let mut last_self = 0u64;
     let mut last_parent = 0u64;
     for (hunknum, hunk) in rawmap.chunks_mut(12).enumerate() {
         let mut offset = cur_offset;
@@ -1007,8 +1021,8 @@ fn decompress_v5_map(
                 crc = bitbuf.read(16) as u16;
             }
             TYPE_SELF => {
-                last_self = bitbuf.read(self_bits);
-                offset = u64::from(last_self);
+                last_self = u64::from(bitbuf.read(self_bits));
+                offset = last_self;
             }
             TYPE_PARENT => {
                 offset = u64::from(bitbuf.read(parent_bits));
@@ -1017,11 +1031,11 @@ fn decompress_v5_map(
             TYPE_SELF_1 => {
                 last_self += 1;
                 hunk[0] = TYPE_SELF;
-                offset = u64::from(last_self);
+                offset = last_self;
             }
             TYPE_SELF_0 => {
                 hunk[0] = TYPE_SELF;
-                offset = u64::from(last_self);
+                offset = last_self;
             }
             TYPE_PARENT_SELF => {
                 // in 64 bits, as chd_file does: a DVD clone's hunks pass 4 GiB
@@ -1266,5 +1280,52 @@ mod tests {
         put_u48be(&mut chd.rawmap[12 + 4..], 1);
         let error = chd.read_hunk(1, &mut hunk).unwrap_err().to_string();
         assert!(error.contains("in a loop"), "{error}");
+    }
+
+    /// A place in the parent past its end is refused, however far: not wrapped
+    /// around to a hunk it has, nor taken for the one in the cache.
+    #[test]
+    fn references_past_the_parent_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("disc.iso");
+        std::fs::write(&image, vec![1; 8192]).unwrap();
+        let codecs = [crate::codec::CODEC_ZLIB, 0, 0, 0];
+        let (parent_path, path) = (dir.path().join("parent.chd"), dir.path().join("v5.chd"));
+        let create = |path: &Path, parent: Option<&mut Chd>| {
+            crate::create(&image, path, 2048, 4096, codecs, parent, &[], &mut |_| {}).unwrap();
+        };
+        create(&parent_path, None);
+        create(&path, Some(&mut Chd::open(&parent_path).unwrap()));
+        let mut hunk = [0; 4096];
+        let units = |hunk: u64| hunk * 2;
+        for (offset, unit_bytes) in [
+            (units(2), 2048),
+            (units(u64::from(u32::MAX)), 2048),
+            (units(1 << 32), 2048),
+            // past 64 bits
+            (1 << 44, 1 << 20),
+        ] {
+            let mut clone = Chd::open_with_parent(&path, &parent_path).unwrap();
+            clone.read_hunk(0, &mut hunk).unwrap();
+            assert_eq!(clone.rawmap[0], TYPE_PARENT);
+            put_u48be(&mut clone.rawmap[4..], offset);
+            clone.parent.as_mut().unwrap().unit_bytes = unit_bytes;
+            let error = clone.read_hunk(0, &mut hunk).unwrap_err().to_string();
+            assert!(error.contains("invalid hunk"), "{offset}: {error}");
+        }
+    }
+
+    /// A map whose fields are wider than the 32 bits they are read into.
+    #[test]
+    fn map_fields_too_wide_are_refused() {
+        for field in 12..15 {
+            let mut header = [0; 64];
+            header[3] = 32;
+            header[field] = 255;
+            let mut file = tempfile::tempfile().unwrap();
+            file.write_all(&[&[0; 16][..], &header].concat()).unwrap();
+            let error = decompress_v5_map(&mut file, 16, 1, 4096, 2048).unwrap_err();
+            assert!(error.to_string().contains("too wide"), "{error}");
+        }
     }
 }
