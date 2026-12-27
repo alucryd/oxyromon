@@ -193,6 +193,30 @@ fn decompress(
     Ok(ui::wrote(&output))
 }
 
+/// Write the ORE `input`, `size` bytes long, again into `dir`: attached to
+/// `store`, or detached from its own without one.
+fn rewrite(
+    input: &Path,
+    dir: &Path,
+    size: u64,
+    store: Option<&PathBuf>,
+    options: &Options,
+    outputs: &mut ui::Outputs,
+    batch: &mut Option<StoreBatch>,
+) -> Result<String, String> {
+    let output = outputs.claim(ui::output_path(dir, input, "ore"))?;
+    let bar = ui::progress_bar(size, "Rewriting", input);
+    let result = match store {
+        Some(store) => {
+            open(batch, store, options)?.attach(input, &output, options, &mut |n| bar.inc(n))
+        }
+        None => ore_rs::detach(input, &output, options, &mut |n| bar.inc(n)),
+    };
+    bar.finish_and_clear();
+    result.map_err(|e| e.to_string())?;
+    Ok(ui::wrote(&output))
+}
+
 /// Load the Switch, PS Vita and 3DS keys asked for into `options`.
 fn load_console_keys(matches: &ArgMatches, options: &mut Options) -> Result<(), String> {
     if let Some(path) = matches.get_one::<PathBuf>("switch-keys") {
@@ -260,18 +284,7 @@ fn convert(
     }
     if is_ore {
         if store.is_some() || matches.get_flag("detach") {
-            let output = outputs.claim(ui::output_path(&dir, input, "ore"))?;
-            let bar = ui::progress_bar(size, "Rewriting", input);
-            let result = match store {
-                Some(store) => {
-                    open(batch, store, &options)?
-                        .attach(input, &output, &options, &mut |n| bar.inc(n))
-                }
-                None => ore_rs::detach(input, &output, &options, &mut |n| bar.inc(n)),
-            };
-            bar.finish_and_clear();
-            result.map_err(|e| e.to_string())?;
-            return Ok(ui::wrote(&output));
+            return rewrite(input, &dir, size, store, &options, outputs, batch);
         }
         return decompress(input, &dir, size, outputs);
     }

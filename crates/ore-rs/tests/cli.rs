@@ -245,3 +245,43 @@ fn a_3ds_title_is_stored_decrypted_with_its_keys_file() {
     let decrypted = size("decrypted", &[Path::new("--3ds-keys"), &keys]);
     assert!(decrypted * 3 < kept, "{decrypted} decrypted, {kept} kept");
 }
+
+#[test]
+fn an_ore_is_attached_to_a_store_and_detached_again() {
+    let dir = TempDir::new().unwrap();
+    let [alone, thin, back] = ["alone", "thin", "back"].map(|name| dir.path().join(name));
+    for folder in [&alone, &thin, &back] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    let rom = rom(dir.path(), "1.sfc", 1);
+    let run = |output: &Path, extra: &[&Path], input: &Path| {
+        let status = Command::new(env!("CARGO_BIN_EXE_orers"))
+            .args(["--platform", "snes", "-o"])
+            .arg(output)
+            .args(extra)
+            .arg(input)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{input:?}");
+    };
+    let in_store = |ore: &Path| {
+        let details = ore_rs::Reader::inspect(ore).unwrap().details();
+        details.store.is_some()
+    };
+
+    run(&alone, &[], &rom);
+    assert!(!in_store(&alone.join("1.ore")));
+    let store = dir.path().join(".ore-store");
+    run(&thin, &[Path::new("--store"), &store], &alone.join("1.ore"));
+    assert!(in_store(&thin.join("1.ore")));
+    run(&back, &[Path::new("--detach")], &thin.join("1.ore"));
+    assert!(!in_store(&back.join("1.ore")));
+
+    // It needs its store no more
+    std::fs::remove_dir_all(&store).unwrap();
+    let out = dir.path().join("1.out");
+    ore_rs::decompress(&back.join("1.ore"), &out, &mut |_| {}).unwrap();
+    assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&rom).unwrap());
+}
