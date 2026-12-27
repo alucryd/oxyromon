@@ -13,6 +13,7 @@ mod test_add_delete_take;
 mod test_arm9_footer;
 mod test_capacity;
 mod test_crafted_fnt;
+mod test_damaged;
 mod test_delta;
 mod test_latin_1;
 mod test_longer_file;
