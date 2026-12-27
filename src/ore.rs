@@ -726,6 +726,52 @@ fn is_encrypted_ctr_card(source: &Path) -> bool {
     })
 }
 
+/// The Switch keys an ORE's NCAs are decrypted with, a warning telling when
+/// there are none.
+fn load_switch_keys(progress_bar: &ProgressBar) -> Option<Arc<ore_rs::SwitchKeys>> {
+    match super::nsz::load_ore_keys() {
+        Ok(Some(keys)) => Some(Arc::new(keys)),
+        Ok(None) => {
+            print_warning(
+                progress_bar,
+                "No Switch keys imported, its NCAs go in encrypted",
+            );
+            None
+        }
+        Err(error) => {
+            print_warning(
+                progress_bar,
+                &format!("Failed to read the Switch keys, its NCAs go in encrypted: {error:#}"),
+            );
+            None
+        }
+    }
+}
+
+/// Warn of a ROM, or each of a set's, whose header disagrees with its system,
+/// which it is taken whole as all the same.
+fn warn_header_mismatch(progress_bar: &ProgressBar, source: &Path, platform: &str) -> Result<()> {
+    let roms = match source.is_dir() {
+        true => std::fs::read_dir(source)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<std::io::Result<Vec<PathBuf>>>()?,
+        false => vec![source.to_path_buf()],
+    };
+    for rom in roms {
+        if ore_rs::cartridge_header_matches(&rom, platform)? == Some(false) {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "\"{}\" has no {} header, taken as its DAT says",
+                    rom.file_name().unwrap().to_string_lossy(),
+                    platform
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Compress `source`, an ISO, a ROM or a cue sheet, into `destination_directory`,
 /// `size` the input bytes the progress bar counts; into `sink`'s store when
 /// there is one, the ORE landing once the sink is committed.
@@ -774,25 +820,7 @@ async fn compress(
         switch_keys: match has_extension(source, NSP_EXTENSION)
             || has_extension(source, XCI_EXTENSION)
         {
-            true => match super::nsz::load_ore_keys() {
-                Ok(Some(keys)) => Some(Arc::new(keys)),
-                Ok(None) => {
-                    print_warning(
-                        progress_bar,
-                        "No Switch keys imported, its NCAs go in encrypted",
-                    );
-                    None
-                }
-                Err(error) => {
-                    print_warning(
-                        progress_bar,
-                        &format!(
-                            "Failed to read the Switch keys, its NCAs go in encrypted: {error:#}"
-                        ),
-                    );
-                    None
-                }
-            },
+            true => load_switch_keys(progress_bar),
             false => None,
         },
         // a BlackFin dump has no header, and so no card secret: its files
@@ -823,27 +851,8 @@ async fn compress(
             false => None,
         },
     };
-    // Taken whole as its system says, but told when its header disagrees:
-    // a ROM's, or each of a set's
     if let Some(platform) = platform {
-        let roms = match source.is_dir() {
-            true => std::fs::read_dir(source)?
-                .map(|entry| entry.map(|entry| entry.path()))
-                .collect::<std::io::Result<Vec<PathBuf>>>()?,
-            false => vec![source.to_path_buf()],
-        };
-        for rom in roms {
-            if ore_rs::cartridge_header_matches(&rom, platform)? == Some(false) {
-                print_warning(
-                    progress_bar,
-                    &format!(
-                        "\"{}\" has no {} header, taken as its DAT says",
-                        rom.file_name().unwrap().to_string_lossy(),
-                        platform
-                    ),
-                );
-            }
-        }
+        warn_header_mismatch(progress_bar, source, platform)?;
     }
     // a PS3 disc's key is told among them by what it decrypts
     let mut keys = load_wii_keys()?;
