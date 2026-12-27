@@ -2429,10 +2429,10 @@ async fn gdi_to_chd(
     };
     // named after the game: sheets of the same name are common
     let chd_path = directory.join(format!("{}.{CHD_EXTENSION}", game.name));
-    if is_taken(progress_bar, &chd_path)
-        || new_files
-            .iter()
-            .any(|(rom, _)| is_taken(progress_bar, &directory.join(&rom.name)))
+    let new_places = new_files.iter().map(|(rom, _)| directory.join(&rom.name));
+    if std::iter::once(chd_path.clone())
+        .chain(new_places)
+        .any(|place| is_taken(progress_bar, &place) || is_folder_taken(progress_bar, &place))
     {
         return Ok(());
     }
@@ -2512,6 +2512,7 @@ async fn gdi_to_chd(
         roms.push(vec![rom]);
     }
     let parent_id = parent_chd_romfile.as_ref().map(|parent| parent.id);
+    let is_new_directory = !directory.exists();
     let stored = match stage_files(progress_bar, &files).await {
         Ok(staged_files) => {
             store_gdi_set(
@@ -2528,8 +2529,8 @@ async fn gdi_to_chd(
         }
         Err(error) => Err(error),
     };
-    if archive.is_some() {
-        // a folder made for a set that was not stored; one with files in it stays
+    if is_new_directory {
+        // made for a set that was not stored; one with files in it stays
         let _ = std::fs::remove_dir(directory);
     }
     stored
@@ -2798,6 +2799,13 @@ fn is_taken(progress_bar: &ProgressBar, path: &Path) -> bool {
         warn_taken(progress_bar, path);
     }
     taken
+}
+
+/// Whether a file, or a link to nothing, stands where a folder of `path` would go.
+fn is_folder_taken(progress_bar: &ProgressBar, path: &Path) -> bool {
+    let mut folders = path.ancestors().skip(1);
+    let existing = folders.find(|folder| folder.exists() || folder.is_symlink());
+    existing.is_some_and(|folder| !folder.is_dir() && is_taken(progress_bar, folder))
 }
 
 fn warn_taken(progress_bar: &ProgressBar, path: &Path) {

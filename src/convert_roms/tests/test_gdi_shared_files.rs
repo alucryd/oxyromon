@@ -66,12 +66,53 @@ async fn test_archive_in_one_run() {
     assert_all_complete(&mut env).await;
 }
 
-/// Another run converts one of the two games once this one has made its files, and keeps
-/// the archive for the other: this one leaves that game alone.
+/// A file, or a link to nothing, stands where the folder of "Game A" would go: that game
+/// is skipped, and not the other.
+#[tokio::test]
+async fn test_archive_folder_taken() {
+    for is_link in [false, true] {
+        // given
+        let (mut env, directory) = games_of_the_same_files(BIN_EXTENSION).await;
+        let folder = directory.join("Game A");
+        if is_link {
+            std::os::unix::fs::symlink("nothing", &folder).unwrap();
+        } else {
+            std::fs::write(&folder, b"stray").unwrap();
+        }
+
+        // when
+        let output = convert_all(&mut env, &["CHD"]).await;
+
+        // then
+        assert!(
+            output.contains("Game A\" already exists, skipping"),
+            "{output}"
+        );
+        assert_eq!(folder.is_symlink(), is_link);
+        assert!(is_link || std::fs::read(&folder).unwrap() == b"stray");
+        assert!(directory.join("Games.zip").is_file());
+        for path in converted_paths(&directory, "Game B") {
+            assert!(path.is_file(), "{}", path.display());
+        }
+    }
+}
+
+/// The folder made for a game that is then left alone goes, one that was there stays.
 #[tokio::test]
 async fn test_archive_converted_meanwhile() {
+    for has_folder in [false, true] {
+        assert_left_alone_meanwhile(has_folder).await;
+    }
+}
+
+/// Another run converts one of the two games once this one has made its files, and keeps
+/// the archive for the other: this one leaves that game alone.
+async fn assert_left_alone_meanwhile(has_folder: bool) {
     // given
     let (mut env, directory) = games_of_the_same_files(BIN_EXTENSION).await;
+    if has_folder {
+        std::fs::create_dir(directory.join("Game A")).unwrap();
+    }
     let mut other = other_connection(&mut env).await;
     let (progress_bar, term) = RecordingTerm::progress_bar();
     env.progress_bar = progress_bar;
@@ -102,7 +143,7 @@ async fn test_archive_converted_meanwhile() {
             .into_keys()
             .eq([directory.join("Games.zip")])
     );
-    assert!(!directory.join("Game A").exists());
+    assert_eq!(directory.join("Game A").exists(), has_folder);
 }
 
 /// Converts one of two games that list the same tracks from their CHD to `format`, which
