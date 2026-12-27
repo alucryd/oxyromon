@@ -240,6 +240,38 @@ fn hash_region(
     Ok(hash.finalize().into())
 }
 
+/// The primary and secondary keys of the NCCH of this header, or `None` when
+/// it needs a seed or a key `keys` lack.
+fn ncch_keys(header: &[u8], keys: &CtrKeys) -> Option<([u8; 16], [u8; 16])> {
+    let flags = &header[0x188..0x190];
+    let program_id = u64::from_le_bytes(header[0x118..0x120].try_into().unwrap());
+    if flags[7] & 0x01 != 0 {
+        // an application's fixed key is zeros, for both regions
+        return Some(([0; 16], [0; 16]));
+    }
+    let slot = match flags[3] {
+        0x00 => 0x2C,
+        0x01 => 0x25,
+        0x0A => 0x18,
+        0x0B => 0x1B,
+        _ => return None,
+    };
+    let y = u128::from_be_bytes(header[..16].try_into().unwrap());
+    // A seed changes the secondary keyY, and its hash in the header tells the
+    // right one
+    let secondary_y = match flags[7] & 0x20 != 0 {
+        true => {
+            let seed = keys.seeds.get(&program_id)?;
+            if seed_check(seed, program_id) != header[0x114..0x118] {
+                return None;
+            }
+            seeded_y(header[..16].try_into().unwrap(), seed)
+        }
+        false => y,
+    };
+    Some((keys.ncch_key(0x2C, y)?, keys.ncch_key(slot, secondary_y)?))
+}
+
 /// The CTR pieces of the NCCH a content or a card's partition holds, `read`
 /// reading its bytes, `outer` a content's CDN chain: `None` when it is no
 /// NCCH, is stored plain already, or needs a seed, a system fixed key or a
@@ -273,39 +305,8 @@ fn ncch_pieces(
     {
         return Ok(None);
     }
-    let y = u128::from_be_bytes(header[..16].try_into().unwrap());
-    let (primary, secondary) = match fixed {
-        // an application's fixed key is zeros, for both regions
-        true => ([0; 16], [0; 16]),
-        false => {
-            let slot = match flags[3] {
-                0x00 => 0x2C,
-                0x01 => 0x25,
-                0x0A => 0x18,
-                0x0B => 0x1B,
-                _ => return Ok(None),
-            };
-            // A seed changes the secondary keyY, and its hash in the header
-            // tells the right one
-            let secondary_y = match flags[7] & 0x20 != 0 {
-                true => {
-                    let Some(seed) = keys.seeds.get(&program_id) else {
-                        return Ok(None);
-                    };
-                    if seed_check(seed, program_id) != header[0x114..0x118] {
-                        return Ok(None);
-                    }
-                    seeded_y(header[..16].try_into().unwrap(), seed)
-                }
-                false => y,
-            };
-            let (Some(primary), Some(secondary)) =
-                (keys.ncch_key(0x2C, y), keys.ncch_key(slot, secondary_y))
-            else {
-                return Ok(None);
-            };
-            (primary, secondary)
-        }
+    let Some((primary, secondary)) = ncch_keys(&header, keys) else {
+        return Ok(None);
     };
     let partition = u64::from_le_bytes(header[0x108..0x110].try_into().unwrap());
     let unit = 0x200u64 << flags[6].min(20);
