@@ -400,20 +400,9 @@ impl StoreWriter {
         Ok(games)
     }
 
-    /// Copy what games still use of the segments at least `threshold` dead,
-    /// by the bytes of their chunks, and of the small segments if there
-    /// are several, into new segments, and drop them from the index. Their
-    /// files go once the index is saved.
-    ///
-    /// `progress` is called with the bytes of the groups read since the
-    /// last call, scaled so the calls add up to the store's size.
-    fn compact_segments(
-        &mut self,
-        threshold: f64,
-        recompress: bool,
-        progress: &mut dyn FnMut(u64),
-    ) -> Result<()> {
-        let total = store_size(&self.dir)?;
+    /// The segments [`Self::compact_segments`] rewrites, by number: a group
+    /// under `half` of the size aimed for is partial.
+    fn segments_to_drop(&self, threshold: f64, recompress: bool, half: u64) -> HashSet<u32> {
         // Dead and all bytes of chunks, by segment
         let mut bytes: HashMap<u32, (u64, u64)> = HashMap::new();
         for chunk in &self.index.chunks {
@@ -463,7 +452,6 @@ impl StoreWriter {
         // A segment mostly of groups less than half full, several of them,
         // as games written a write each leave, which compress better packed
         // together
-        let half = self.packer.group_size() as u64 / 2;
         let mut partial: HashMap<u32, (u64, u64, u64)> = HashMap::new();
         for group in &self.index.groups {
             let (count, bytes, all) = partial.entry(group.segment).or_default();
@@ -479,6 +467,59 @@ impl StoreWriter {
                 .filter(|&(_, &(count, bytes, all))| count > 1 && bytes * 2 >= all)
                 .map(|(&segment, _)| segment),
         );
+        dropped
+    }
+
+    /// Drop the segments of these numbers from the index, with their groups.
+    fn drop_segments(&mut self, dropped: &HashSet<u32>) {
+        // The groups left take new numbers; a chunk still in a group
+        // dropped is nowhere
+        let mut numbers = vec![NOWHERE; self.index.groups.len()];
+        let mut kept = Vec::new();
+        for (number, group) in std::mem::take(&mut self.index.groups)
+            .into_iter()
+            .enumerate()
+        {
+            if !dropped.contains(&group.segment) {
+                numbers[number] = kept.len() as u32;
+                kept.push(group);
+            }
+        }
+        self.index.groups = kept;
+        for chunk in &mut self.index.chunks {
+            if chunk.group != NOWHERE {
+                chunk.group = numbers[chunk.group as usize];
+            }
+        }
+        for group in &mut self.index.groups {
+            group.group.chunks = 0;
+        }
+        for chunk in &self.index.chunks {
+            if chunk.group != NOWHERE {
+                self.index.groups[chunk.group as usize].group.chunks += 1;
+            }
+        }
+        self.index
+            .segments
+            .retain(|segment| !dropped.contains(&segment.number));
+    }
+
+    /// Copy what games still use of the segments at least `threshold` dead,
+    /// by the bytes of their chunks, and of the small segments if there
+    /// are several, into new segments, and drop them from the index. Their
+    /// files go once the index is saved.
+    ///
+    /// `progress` is called with the bytes of the groups read since the
+    /// last call, scaled so the calls add up to the store's size.
+    fn compact_segments(
+        &mut self,
+        threshold: f64,
+        recompress: bool,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<()> {
+        let total = store_size(&self.dir)?;
+        let half = self.packer.group_size() as u64 / 2;
+        let dropped = self.segments_to_drop(threshold, recompress, half);
         if dropped.is_empty() {
             progress(total);
             return Ok(());
@@ -558,36 +599,7 @@ impl StoreWriter {
         self.write(true)?;
         scaled.finish();
 
-        // The groups left take new numbers; a chunk still in a group
-        // dropped is nowhere
-        let mut numbers = vec![NOWHERE; self.index.groups.len()];
-        let mut kept = Vec::new();
-        for (number, group) in std::mem::take(&mut self.index.groups)
-            .into_iter()
-            .enumerate()
-        {
-            if !dropped.contains(&group.segment) {
-                numbers[number] = kept.len() as u32;
-                kept.push(group);
-            }
-        }
-        self.index.groups = kept;
-        for chunk in &mut self.index.chunks {
-            if chunk.group != NOWHERE {
-                chunk.group = numbers[chunk.group as usize];
-            }
-        }
-        for group in &mut self.index.groups {
-            group.group.chunks = 0;
-        }
-        for chunk in &self.index.chunks {
-            if chunk.group != NOWHERE {
-                self.index.groups[chunk.group as usize].group.chunks += 1;
-            }
-        }
-        self.index
-            .segments
-            .retain(|segment| !dropped.contains(&segment.number));
+        self.drop_segments(&dropped);
         Ok(())
     }
 
