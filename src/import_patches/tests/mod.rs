@@ -11,8 +11,11 @@ mod test_alloy_payload_check;
 mod test_alloy_payload_invalid;
 mod test_alloy_payload_numbered;
 mod test_alloy_payload_replace;
+mod test_alloy_payload_replace_failed;
 mod test_alloy_payload_reshape;
 mod test_alloy_payload_sort;
+#[cfg(unix)]
+mod test_alloy_payload_undeletable;
 mod test_alloy_payload_zip;
 mod test_alloy_rebuilt;
 mod test_alloy_thin;

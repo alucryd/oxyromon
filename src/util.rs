@@ -200,25 +200,28 @@ pub fn create_part_file(parent: &Path) -> Result<tempfile::NamedTempFile> {
 /// [kept](Self::keep).
 #[derive(Default)]
 pub struct Swap {
-    /// Where each file was, and where it is now, in order.
-    renamed: Vec<(PathBuf, PathBuf)>,
+    steps: Vec<SwapStep>,
     /// The private names, deleted when dropped, by then those of the files that
     /// lost: replaced ones when kept, new ones when put back.
     files: Vec<TempPath>,
 }
 
+enum SwapStep {
+    CreatedDirectory(PathBuf),
+    /// Where a file was, and where it is now.
+    Renamed(PathBuf, PathBuf),
+}
+
 impl Swap {
-    /// Moves the file at `path`, if any, under a private name beside it.
-    pub fn set_aside(&mut self, path: &Path) -> Result<()> {
+    /// Moves the file at `path`, if any, under a private name in `directory`,
+    /// on the same file system.
+    pub fn set_aside(&mut self, path: &Path, directory: &Path) -> Result<()> {
         if path
             .symlink_metadata()
             .is_err_and(|error| error.kind() == ErrorKind::NotFound)
         {
             return Ok(());
         }
-        let directory = path
-            .parent()
-            .context("No directory to set a file aside in")?;
         let aside = create_part_file(directory)?.into_temp_path();
         self.rename(path, &aside)?;
         self.files.push(aside);
@@ -226,10 +229,21 @@ impl Swap {
     }
 
     /// Puts a file staged on the same file system at `path`, where there must
-    /// be nothing, not even a broken link.
+    /// be nothing, not even a broken link, creating the directories it needs.
     pub fn place(&mut self, staged: TempPath, path: &Path) -> Result<()> {
         if path.symlink_metadata().is_ok() {
             bail!("\"{}\" already exists", path.display());
+        }
+        let missing: Vec<&Path> = path
+            .ancestors()
+            .skip(1)
+            .take_while(|directory| !directory.is_dir())
+            .collect();
+        for directory in missing.into_iter().rev() {
+            std::fs::create_dir(directory)
+                .with_context(|| format!("Failed to create \"{}\"", directory.display()))?;
+            self.steps
+                .push(SwapStep::CreatedDirectory(directory.to_path_buf()));
         }
         self.rename(&staged, path)?;
         self.files.push(staged);
@@ -244,19 +258,32 @@ impl Swap {
                 to.display()
             )
         })?;
-        self.renamed.push((from.to_path_buf(), to.to_path_buf()));
+        self.steps
+            .push(SwapStep::Renamed(from.to_path_buf(), to.to_path_buf()));
         Ok(())
     }
 
     /// Once the transaction is committed: deletes the files replaced.
     pub fn keep(mut self) {
-        self.renamed.clear();
+        self.steps.clear();
     }
 }
 
 impl Drop for Swap {
     fn drop(&mut self) {
-        for (from, to) in self.renamed.drain(..).rev() {
+        for step in self.steps.drain(..).rev() {
+            let (from, to) = match step {
+                // not empty when something else was put in it meanwhile
+                SwapStep::CreatedDirectory(directory) => {
+                    let _ = std::fs::remove_dir(directory);
+                    continue;
+                }
+                SwapStep::Renamed(from, to) => (from, to),
+            };
+            // the caller may have deleted the directory, emptied
+            if let Some(directory) = from.parent() {
+                let _ = std::fs::create_dir_all(directory);
+            }
             if let Err(error) = std::fs::rename(&to, &from) {
                 log::error!(
                     "Failed to move \"{}\" back to \"{}\": {error}",

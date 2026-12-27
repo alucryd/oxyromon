@@ -322,26 +322,28 @@ async fn do_import_patch<P: AsRef<Path>>(
             return Ok(imported);
         }
     } else {
-        // this can be a slow copy, so it is made before taking the write lock
-        let staged = stage_patch(progress_bar, patch_path.as_ref(), &romfile_path).await?;
-        let mut transaction = begin_immediate_transaction(connection).await;
         let old = if let Some(patch) = existing {
             Some(
-                find_romfile_by_id(&mut transaction, patch.romfile_id)
+                find_romfile_by_id(connection, patch.romfile_id)
                     .await
-                    .as_common(&mut transaction)
+                    .as_common(connection)
                     .await?,
             )
         } else {
             None
         };
-        let payload = payload::Import::prepare(
-            &mut transaction,
+        let mut payload = payload::Import::prepare(
+            connection,
             recipe.as_deref(),
             &romfile_path,
             existing.zip(old.as_ref()),
         )
         .await?;
+        // the copies can be slow, so they are made before taking the write lock
+        payload.stage(progress_bar).await?;
+        let staged = stage_patch(progress_bar, patch_path.as_ref(), &romfile_path).await?;
+        let mut transaction = begin_immediate_transaction(connection).await;
+        payload.check(&romfile_path, old.as_ref())?;
         let size = match &staged {
             Some(staged) => staged.metadata()?.len(),
             None => romfile_path.metadata()?.len(),
@@ -369,29 +371,35 @@ async fn do_import_patch<P: AsRef<Path>>(
             id
         };
         payload
-            .store(&mut transaction, progress_bar, romfile_id, system.id)
+            .store(&mut transaction, romfile_id, system.id)
             .await?;
+        // last before the commit: undone, as the rows are, if either fails
+        let mut swap = Swap::default();
+        payload.swap(&mut swap)?;
         if let Some(recipe) = recipe.as_mut() {
             payload::use_stored(recipe, &romfile_path)?;
         }
-        // last before the commit: undone, as the rows are, if either fails
-        let mut swap = Swap::default();
         let copied = staged.is_some();
         if let Some(old) = &old
             && (copied || old.path != romfile_path)
         {
-            swap.set_aside(&old.path)?;
+            let directory = old.path.parent().context("A patch has a directory")?;
+            swap.set_aside(&old.path, directory)?;
         }
         if let Some(staged) = staged {
             swap.place(staged, &romfile_path)?;
         }
         commit_transaction(transaction).await;
         swap.keep();
+        // from here on the patch is imported, its deltas still to be rebuilt:
+        // what cannot be deleted is left with a warning
+        if let Err(error) = payload.clean(connection, progress_bar).await {
+            print_warning(progress_bar, &format!("{error:#}"));
+        }
         if copied
             && patch_path.as_ref().symlink_metadata().is_ok()
             && let Err(error) = remove_file(progress_bar, patch_path, true).await
         {
-            // the patch is imported all the same, its deltas still to be rebuilt
             print_warning(progress_bar, &format!("{error:#}"));
         }
     }

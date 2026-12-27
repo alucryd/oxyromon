@@ -5,6 +5,7 @@ use alloy::Op;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
+use tempfile::TempPath;
 
 pub fn folder(recipe: &Path) -> PathBuf {
     // All a ROM's patches have the same stem. Reserve the plain stem for
@@ -219,24 +220,30 @@ fn clear(root: &Path, target: &Path, from: &Path, previous: &BTreeMap<PathBuf, i
 
 #[derive(Default)]
 pub struct Import {
+    root: PathBuf,
     // Key both by destination to distinguish replacements from stale files.
     moves: BTreeMap<PathBuf, PathBuf>,
     previous: BTreeMap<PathBuf, i64>,
     source_directories: BTreeSet<PathBuf>,
+    /// The copies that take the place of their destination last before the
+    /// import is committed. A file imported from its own destination has none.
+    staged: BTreeMap<PathBuf, TempPath>,
+    /// The sources of the copies put in their place.
+    copied: Vec<PathBuf>,
 }
 
 impl Import {
-    /// Check the entire folder and all destinations before moving the TOML.
+    /// Check the entire folder and all destinations before anything changes.
     pub async fn prepare(
         connection: &mut SqliteConnection,
         recipe: Option<&Recipe>,
         destination: &Path,
         existing: Option<(&crate::model::Patch, &CommonRomfile)>,
     ) -> Result<Self> {
-        let mut plan = Self::default();
-        if destination.try_exists()? && existing.is_none_or(|(_, old)| old.path != destination) {
-            bail!("{} already exists", destination.display());
-        }
+        let mut plan = Self {
+            root: folder(destination),
+            ..Self::default()
+        };
         if let Some((patch, old)) = existing
             && (recipe.is_some() || is_recipe(&old.path))
         {
@@ -252,78 +259,93 @@ impl Import {
                 plan.previous.insert(file.path, child.id);
             }
         }
-        let Some(recipe) = recipe else {
-            return Ok(plan);
-        };
-        let root = folder(destination);
-        check_references(recipe)?;
-        if let Some(source) = &recipe.payload {
-            for relative in inspect(source)? {
-                let target = root.join(&relative);
-                let from = source.join(&relative);
-                clear(&root, &target, &from, &plan.previous)?;
-                for dir in from
-                    .ancestors()
-                    .skip(1)
-                    .take_while(|dir| dir.starts_with(source))
-                {
-                    plan.source_directories.insert(dir.to_owned());
+        if let Some(recipe) = recipe {
+            check_references(recipe)?;
+            if let Some(source) = &recipe.payload {
+                for relative in inspect(source)? {
+                    let from = source.join(&relative);
+                    for dir in from
+                        .ancestors()
+                        .skip(1)
+                        .take_while(|dir| dir.starts_with(source))
+                    {
+                        plan.source_directories.insert(dir.to_owned());
+                    }
+                    plan.moves.insert(plan.root.join(&relative), from);
                 }
-                plan.moves.insert(target, from);
             }
         }
+        plan.check(destination, existing.map(|(_, old)| old))?;
         Ok(plan)
     }
 
+    /// Refuse to replace a file that is not the import's to replace. Done again
+    /// under the write lock, others having had the time of the copies.
+    pub fn check(&self, destination: &Path, old: Option<&CommonRomfile>) -> Result<()> {
+        if destination.try_exists()? && old.is_none_or(|old| old.path != destination) {
+            bail!("{} already exists", destination.display());
+        }
+        for (target, source) in &self.moves {
+            clear(&self.root, target, source, &self.previous)?;
+        }
+        Ok(())
+    }
+
+    /// Copy the files under private names beside the payload folder, where a
+    /// rename is enough to put them in their place. Their sources are kept.
+    pub async fn stage(&mut self, bar: &ProgressBar) -> Result<()> {
+        let directory = self.root.parent().context("Missing payload parent")?;
+        for (target, source) in &self.moves {
+            if paths_refer_to_same_file(source, target) {
+                continue;
+            }
+            let staged = create_part_file(directory)?.into_temp_path();
+            copy_file(bar, source, &staged, true).await?;
+            self.staged.insert(target.clone(), staged);
+        }
+        Ok(())
+    }
+
+    /// Store the rows alone: the files change in [`Self::swap`].
     pub async fn store(
-        self,
+        &self,
         connection: &mut SqliteConnection,
-        bar: &ProgressBar,
         parent: i64,
         system: i64,
     ) -> Result<()> {
-        let mut stale = BTreeSet::new();
-        for (path, id) in self.previous {
-            if !self.moves.contains_key(&path) && path.is_file() {
-                stale.insert(path);
-            }
-            delete_romfile_by_id(connection, id).await;
+        for id in self.previous.values() {
+            delete_romfile_by_id(connection, *id).await;
         }
-        // a stale file where a move's folder goes, or beneath where a move
-        // goes, is removed first, so the move finds its way clear
-        let mut blocking = BTreeSet::new();
         for target in self.moves.keys() {
-            blocking.extend(
-                target
-                    .ancestors()
-                    .skip(1)
-                    .filter(|dir| stale.contains(*dir))
-                    .map(Path::to_path_buf),
-            );
+            let file = CommonRomfile::from_path(target)?.with_system(Some(system));
+            let path = file.get_relative_path(connection).await?;
+            let path = path.to_str().context("Non-UTF-8 payload path")?;
+            let size = match self.staged.get(target) {
+                Some(staged) => staged.metadata()?.len(),
+                None => target.metadata()?.len(),
+            };
+            let id = create_romfile(connection, path, size, RomfileType::Patch, Some(system))
+                .await
+                .with_context(|| format!("Failed to store \"{path}\""))?;
+            update_romfile_parent(connection, id, Some(parent)).await;
         }
-        blocking.extend(
-            stale
-                .iter()
-                .filter(|path| {
-                    path.ancestors()
-                        .skip(1)
-                        .any(|dir| self.moves.contains_key(dir))
-                })
-                .cloned(),
-        );
-        if !blocking.is_empty() {
-            let kept = get_kept_directories(connection).await?;
-            for path in &blocking {
-                stale.remove(path);
-                remove_file(bar, path, true).await?;
-                if let Some(directory) = path.parent() {
-                    remove_empty_directories(directory, &kept).await?;
-                }
+        Ok(())
+    }
+
+    /// Put the copies in their place, and the previous payload aside, for as
+    /// long as `swap` is not kept.
+    pub fn swap(&mut self, swap: &mut Swap) -> Result<()> {
+        let staged = std::mem::take(&mut self.staged);
+        let directory = self.root.parent().context("Missing payload parent")?;
+        for path in self.previous.keys() {
+            // a file imported from its own destination stays there
+            if !self.moves.contains_key(path) || staged.contains_key(path) {
+                swap.set_aside(path, directory)?;
             }
         }
-        for (target, source) in self.moves {
+        for (target, staged) in staged {
             // a folder where the file goes held only managed files, now
-            // gone, and folders: those left empty go too, deepest first,
+            // aside, and folders: those left empty go too, deepest first,
             // and one that is not, filled meanwhile, fails the import
             if target.is_dir() {
                 for entry in walkdir::WalkDir::new(&target).contents_first(true) {
@@ -335,19 +357,30 @@ impl Import {
                     }
                 }
             }
-            rename_file(bar, &source, &target, true).await?;
-            let id = CommonRomfile::from_path(&target)?
-                .create(connection, bar, RomfileType::Patch, Some(system))
-                .await?;
-            update_romfile_parent(connection, id, Some(parent)).await;
+            swap.place(staged, &target)?;
+            self.copied.push(self.moves[&target].clone());
         }
-        if !stale.is_empty() {
-            let kept = get_kept_directories(connection).await?;
-            for path in stale {
-                remove_file(bar, &path, true).await?;
-                if let Some(directory) = path.parent() {
-                    remove_empty_directories(directory, &kept).await?;
-                }
+        Ok(())
+    }
+
+    /// Once the import is committed, delete the files copied, and the folders
+    /// left empty. What cannot be deleted is left with a warning.
+    pub async fn clean(self, connection: &mut SqliteConnection, bar: &ProgressBar) -> Result<()> {
+        let kept = get_kept_directories(connection).await?;
+        for path in self.previous.keys() {
+            if let Some(directory) = path.parent()
+                && let Err(error) = remove_empty_directories(directory, &kept).await
+            {
+                print_warning(bar, &format!("{error:#}"));
+            }
+        }
+        for source in self.copied {
+            // one in the previous payload may be gone, or be a new file's place
+            if !self.moves.contains_key(&source)
+                && source.is_file()
+                && let Err(error) = remove_file(bar, &source, true).await
+            {
+                print_warning(bar, &format!("{error:#}"));
             }
         }
         // Only empty directories beneath the original payload, deepest first.
