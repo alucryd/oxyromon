@@ -369,8 +369,16 @@ async fn do_import_patch<P: AsRef<Path>>(
         if let Some(old) = old
             && old.path != stored.path
             && old.path.is_file()
+            && let Err(error) = old.delete(progress_bar, true).await
         {
-            old.delete(progress_bar, true).await?;
+            // the import is committed: the deltas are still to be rebuilt
+            print_warning(
+                progress_bar,
+                &format!(
+                    "Could not delete the patch replaced, \"{}\": {error:#}",
+                    old.path.display()
+                ),
+            );
         }
     }
 
