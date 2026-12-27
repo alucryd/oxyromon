@@ -160,72 +160,15 @@ fn read_exefs(
     Ok(())
 }
 
-/// Input `input`'s card, `len` bytes long.
-pub fn read_card(sources: &mut Sources, input: usize, len: u64) -> Result<Card> {
-    let ncsd = read(sources, input, 0, 0x200)?;
-    if ncsd[0x100..0x104] != *b"NCSD" {
-        return Err(Error::BadMagic {
-            expected: "NCSD".into(),
-            found: String::from_utf8_lossy(&ncsd[0x100..0x104]).into(),
-        });
-    }
-    let unit = 0x200 << ncsd[0x18E].min(16);
-    let partitions: [(u64, u64); 8] = std::array::from_fn(|i| {
-        (
-            le32(&ncsd, 0x120 + 8 * i) * unit,
-            le32(&ncsd, 0x124 + 8 * i) * unit,
-        )
-    });
-    let (start, size) = partitions[0];
-    if start < 0x200 || size == 0 || start + size > len {
-        return Err(corrupt("no game partition"));
-    }
-    for &(other, other_size) in &partitions[1..] {
-        if other_size > 0 && (other < start + size || other + other_size > len) {
-            return Err(Error::Unsupported(
-                "a partition before the game's, or past the image".into(),
-            ));
-        }
-    }
-    let header = read(sources, input, 0, start)?;
-
-    let ncch = read(sources, input, start, 0x200)?;
-    if ncch[0x100..0x104] != *b"NCCH" {
-        return Err(Error::BadMagic {
-            expected: "NCCH".into(),
-            found: String::from_utf8_lossy(&ncch[0x100..0x104]).into(),
-        });
-    }
-    // NoCrypto
-    if ncch[0x18F] & 4 == 0 {
-        return Err(Error::Unsupported(
-            "an encrypted NCCH: decrypt the card first".into(),
-        ));
-    }
-    let ncch_unit = 0x200 << ncch[0x18E].min(16);
-    let romfs = start + le32(&ncch, 0x1B0) * ncch_unit;
-    let romfs_len = le32(&ncch, 0x1B4) * ncch_unit;
-    if romfs_len == 0 || romfs + romfs_len != start + le32(&ncch, 0x104) * ncch_unit {
-        return Err(Error::Unsupported(
-            "a game partition whose RomFS is not last".into(),
-        ));
-    }
-
-    if romfs < start + 0x200 || romfs + romfs_len > start + size {
-        return Err(corrupt("RomFS outside the game partition"));
-    }
-    let mut tree = Tree::default();
-    let exefs = start + le32(&ncch, 0x1A0) * ncch_unit;
-    let exefs_len = le32(&ncch, 0x1A4) * ncch_unit;
-    if exefs_len != 0 {
-        if exefs < start + 0x200 || exefs + exefs_len > romfs {
-            return Err(corrupt(
-                "ExeFS outside the game partition or overlapping the RomFS",
-            ));
-        }
-        read_exefs(sources, input, exefs, exefs_len, &mut tree)?;
-    }
-
+/// The RomFS's folders and files, from its level 3, the hashes of the levels
+/// above it left to the builder.
+fn read_romfs(
+    sources: &mut Sources,
+    input: usize,
+    romfs: u64,
+    romfs_len: u64,
+    tree: &mut Tree,
+) -> Result<()> {
     let ivfc = read(sources, input, romfs, 0x60)?;
     if ivfc[..4] != *b"IVFC" || le32(&ivfc, 4) != 0x10000 {
         return Err(corrupt("no IVFC header"));
@@ -310,6 +253,76 @@ pub fn read_card(sources: &mut Sources, input: usize, len: u64) -> Result<Card> 
         tree.files.insert(path, data);
         at += 0x20 + len.next_multiple_of(4);
     }
+    Ok(())
+}
+
+/// Input `input`'s card, `len` bytes long.
+pub fn read_card(sources: &mut Sources, input: usize, len: u64) -> Result<Card> {
+    let ncsd = read(sources, input, 0, 0x200)?;
+    if ncsd[0x100..0x104] != *b"NCSD" {
+        return Err(Error::BadMagic {
+            expected: "NCSD".into(),
+            found: String::from_utf8_lossy(&ncsd[0x100..0x104]).into(),
+        });
+    }
+    let unit = 0x200 << ncsd[0x18E].min(16);
+    let partitions: [(u64, u64); 8] = std::array::from_fn(|i| {
+        (
+            le32(&ncsd, 0x120 + 8 * i) * unit,
+            le32(&ncsd, 0x124 + 8 * i) * unit,
+        )
+    });
+    let (start, size) = partitions[0];
+    if start < 0x200 || size == 0 || start + size > len {
+        return Err(corrupt("no game partition"));
+    }
+    for &(other, other_size) in &partitions[1..] {
+        if other_size > 0 && (other < start + size || other + other_size > len) {
+            return Err(Error::Unsupported(
+                "a partition before the game's, or past the image".into(),
+            ));
+        }
+    }
+    let header = read(sources, input, 0, start)?;
+
+    let ncch = read(sources, input, start, 0x200)?;
+    if ncch[0x100..0x104] != *b"NCCH" {
+        return Err(Error::BadMagic {
+            expected: "NCCH".into(),
+            found: String::from_utf8_lossy(&ncch[0x100..0x104]).into(),
+        });
+    }
+    // NoCrypto
+    if ncch[0x18F] & 4 == 0 {
+        return Err(Error::Unsupported(
+            "an encrypted NCCH: decrypt the card first".into(),
+        ));
+    }
+    let ncch_unit = 0x200 << ncch[0x18E].min(16);
+    let romfs = start + le32(&ncch, 0x1B0) * ncch_unit;
+    let romfs_len = le32(&ncch, 0x1B4) * ncch_unit;
+    if romfs_len == 0 || romfs + romfs_len != start + le32(&ncch, 0x104) * ncch_unit {
+        return Err(Error::Unsupported(
+            "a game partition whose RomFS is not last".into(),
+        ));
+    }
+
+    if romfs < start + 0x200 || romfs + romfs_len > start + size {
+        return Err(corrupt("RomFS outside the game partition"));
+    }
+    let mut tree = Tree::default();
+    let exefs = start + le32(&ncch, 0x1A0) * ncch_unit;
+    let exefs_len = le32(&ncch, 0x1A4) * ncch_unit;
+    if exefs_len != 0 {
+        if exefs < start + 0x200 || exefs + exefs_len > romfs {
+            return Err(corrupt(
+                "ExeFS outside the game partition or overlapping the RomFS",
+            ));
+        }
+        read_exefs(sources, input, exefs, exefs_len, &mut tree)?;
+    }
+
+    read_romfs(sources, input, romfs, romfs_len, &mut tree)?;
 
     Ok(Card {
         len,

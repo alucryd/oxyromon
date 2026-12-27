@@ -273,6 +273,51 @@ fn l3_at(img: &[u8]) -> usize {
 }
 
 #[test]
+fn a_damaged_romfs_is_refused() {
+    let files = tempfile::tempdir().unwrap();
+    std::fs::write(files.path().join("new"), [1; 50]).unwrap();
+    let ops = r#"
+        [[ops]]
+        delete = "romfs/text"
+        [[ops]]
+        add = "romfs/dir/a.bin"
+        file = "new"
+        [[ops]]
+        add = "romfs/dir/b.bin"
+        file = "new"
+    "#;
+    let base = card(&exefs(), &[("text", vec![3; 7])]).img;
+    let img = build(&[&base], ops, Some(files.path())).unwrap();
+    let romfs = 0x4000 + le32(&img[0x4000..], 0x1B0) as usize * 0x200;
+    let l3 = l3_at(&img);
+    // the entries of `dir`, past the root's, and of its two files
+    let dir = l3 + le32(&img[l3..], 0xC) as usize + 0x18;
+    let a = l3 + le32(&img[l3..], 0x1C) as usize;
+    let b = a + 0x20 + 12;
+    for (at, bytes, message) in [
+        (romfs, &b"NOPE"[..], "no IVFC header"),
+        (romfs + 0x1C, &[13], "IVFC blocks other than 4 KiB"),
+        (romfs + 0x44 + 4, &[1], "level 3 past the RomFS"),
+        (l3, &[0], "RomFS metadata"),
+        (dir + 0x14, &[0xFF, 0xFF], "a RomFS folder's name"),
+        (dir, &[0x18], "a RomFS folder's parent"),
+        (dir + 0x18, b"/", "RomFS name \"/ir\""),
+        (a + 0x1C, &[0xFF, 0xFF], "a RomFS file's name"),
+        (a, &[1], "a RomFS file's folder"),
+        (a + 0x10 + 4, &[1], "\"romfs/dir/a.bin\" past level 3"),
+        (b + 0x20, b"a", "\"romfs/dir/a.bin\" twice"),
+    ] {
+        let mut img = img.clone();
+        img[at..at + bytes.len()].copy_from_slice(bytes);
+        let error = read_card(&mut sources(&[&img], None), 0, img.len() as u64)
+            .err()
+            .unwrap_or_else(|| panic!("{message}: accepted"))
+            .to_string();
+        assert!(error.contains(message), "{message}: {error}");
+    }
+}
+
+#[test]
 fn exefs_edits_rehash_the_files_and_move_the_romfs_and_manual() {
     let dir = tempfile::tempdir().unwrap();
     let code = vec![0x55; 0x1234];
