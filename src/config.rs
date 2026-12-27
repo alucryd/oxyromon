@@ -293,51 +293,23 @@ pub async fn main(
         }
     };
 
+    let value = |id| matches.get_one::<String>(id);
+    let pair = |id| Some(matches.get_many::<String>(id)?.collect::<Vec<_>>());
+
     for system_id in system_ids {
         if matches.get_flag("LIST") {
             list_settings(connection, progress_bar, system_id).await;
-        } else if matches.contains_id("GET") {
-            print_setting(
-                connection,
-                progress_bar,
-                matches.get_one::<String>("GET").unwrap(),
-                system_id,
-            )
-            .await;
-        } else if matches.contains_id("SET") {
-            if let [key, value] = matches
-                .get_many::<String>("SET")
-                .unwrap()
-                .collect::<Vec<_>>()
-                .as_slice()
-            {
-                set_setting(connection, progress_bar, key, value, system_id).await?;
-            };
-        } else if matches.contains_id("UNSET") {
-            unset_setting(
-                connection,
-                matches.get_one::<String>("UNSET").unwrap(),
-                system_id,
-            )
-            .await?;
-        } else if matches.contains_id("ADD") {
-            if let [key, value] = matches
-                .get_many::<String>("ADD")
-                .unwrap()
-                .collect::<Vec<_>>()
-                .as_slice()
-            {
-                add_to_list(connection, progress_bar, key, value, system_id).await?;
-            };
-        } else if matches.contains_id("REMOVE")
-            && let [key, value] = matches
-                .get_many::<String>("REMOVE")
-                .unwrap()
-                .collect::<Vec<_>>()
-                .as_slice()
-        {
+        } else if let Some(key) = value("GET") {
+            print_setting(connection, progress_bar, key, system_id).await;
+        } else if let Some([key, value]) = pair("SET").as_deref() {
+            set_setting(connection, progress_bar, key, value, system_id).await?;
+        } else if let Some(key) = value("UNSET") {
+            unset_setting(connection, key, system_id).await?;
+        } else if let Some([key, value]) = pair("ADD").as_deref() {
+            add_to_list(connection, progress_bar, key, value, system_id).await?;
+        } else if let Some([key, value]) = pair("REMOVE").as_deref() {
             remove_from_list(connection, progress_bar, key, value, system_id).await?;
-        };
+        }
     }
 
     Ok(())
