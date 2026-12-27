@@ -177,18 +177,7 @@ pub async fn main(
     let in_place = matches.get_flag("IN_PLACE");
 
     let mut in_place_index = if in_place {
-        let [Some(target)] = systems.as_slice() else {
-            bail!("--in-place requires --system (-s) matching a single arcade system");
-        };
-        if !target.arcade {
-            bail!("--in-place is only supported for arcade systems");
-        }
-        if !matches!(
-            Merging::from_i64(target.merging),
-            Some(Merging::Split | Merging::Merged)
-        ) {
-            bail!("--in-place requires a Split or Merged arcade system");
-        }
+        let target = in_place_target(&systems)?;
         Some(in_place::InPlaceIndex::load(connection, target).await)
     } else {
         None
@@ -204,47 +193,14 @@ pub async fn main(
         .cloned()
         .collect();
 
-    // Create a list with priority information
-    let mut paths_with_priority: Vec<(PathBuf, i32)> = Vec::new();
+    let mut paths_with_priority: Vec<(PathBuf, u8)> = Vec::new();
     for path in paths {
-        let priority = if path.is_file() {
-            if let Ok(Some(mimetype)) = get_mimetype(&path).await {
-                if mimetype.extension() == CHD_EXTENSION {
-                    let romfile = CommonRomfile {
-                        path: path.clone(),
-                        system_id: None,
-                    };
-                    if let Ok((_, _, _, _, parent_sha1, _)) = romfile.parse_chd().await {
-                        if parent_sha1.is_some() {
-                            0 // CHD with parent (child) comes first
-                        } else {
-                            1 // CHD without parent comes after
-                        }
-                    } else {
-                        2 // Failed to parse, treat as regular
-                    }
-                } else {
-                    2 // Not a CHD
-                }
-            } else {
-                2 // No mimetype or failed to get mimetype
-            }
-        } else {
-            2 // Directory or not a file
-        };
+        let priority = import_priority(&path).await;
         paths_with_priority.push((path, priority));
     }
-
-    // Sort by priority
     paths_with_priority.sort_by_key(|(_, priority)| *priority);
 
-    // Extract sorted paths
-    let sorted_paths: Vec<PathBuf> = paths_with_priority
-        .into_iter()
-        .map(|(path, _)| path)
-        .collect();
-
-    for path in sorted_paths {
+    for (path, _) in paths_with_priority {
         let tmp_directory = if in_place {
             None
         } else {
@@ -306,119 +262,34 @@ pub async fn main(
                             path.file_name().unwrap().to_string_lossy()
                         ),
                     );
-                    match system.as_ref() {
-                        Some(system) => {
-                            let system_id = import_jbfolder(
-                                connection,
-                                progress_bar,
-                                system,
-                                &path,
-                                unattended_mode,
-                            )
-                            .await?;
-                            system_ids.insert(system_id);
-                        }
-                        // A jukebox folder names no system of its own, so
-                        // without one on the command line there is nothing to
-                        // resolve it against but a question.
-                        None if unattended_mode != UnattendedMode::None => {
-                            print_warning(
-                                progress_bar,
-                                "PlayStation 3 folder needs a system, skipping",
-                            );
-                        }
-                        None => {
-                            let system =
-                                prompt_for_system_like(connection, None, "%PlayStation 3%").await?;
-                            let system_id = import_jbfolder(
-                                connection,
-                                progress_bar,
-                                &system,
-                                &path,
-                                unattended_mode,
-                            )
-                            .await?;
-                            system_ids.insert(system_id);
-                        }
+                    if let Some(system_id) = import_ps3_folder(
+                        connection,
+                        progress_bar,
+                        system.as_ref(),
+                        &path,
+                        unattended_mode,
+                    )
+                    .await?
+                    {
+                        system_ids.insert(system_id);
                     }
                 } else {
-                    let mut walker = WalkDir::new(&path).into_iter();
-                    while let Some(entry) = walker.next() {
-                        let Ok(entry) = entry else { continue };
-                        // an ORE store, its thin OREs', or the update partitions of
-                        // legacy lossless WUAs
-                        if entry.path().is_dir()
-                            && (entry.file_name() == ore_rs::STORE_DIR
-                                || entry.file_name() == wux_rs::STORE_DIR)
-                        {
-                            walker.skip_current_dir();
-                            continue;
-                        }
-                        if in_place && entry.path().is_dir() && entry.file_name() == "Trash" {
-                            walker.skip_current_dir();
-                            continue;
-                        }
-                        // a NUS title's folder is imported whole
-                        if !in_place
-                            && entry.path().is_dir()
-                            && wux_rs::tmd_path(entry.path()).is_some()
-                        {
-                            walker.skip_current_dir();
-                            print_subheader(
-                                progress_bar,
-                                &format!("Processing \"{}\"", entry.file_name().to_string_lossy()),
-                            );
-                            match import_nus(
-                                connection,
-                                progress_bar,
-                                &system.as_ref(),
-                                &entry.path(),
-                                unattended_mode,
-                            )
-                            .await
-                            {
-                                Ok(Some([system_id, game_id])) => {
-                                    system_ids.insert(system_id);
-                                    game_ids.insert(game_id);
-                                }
-                                Ok(None) => {}
-                                Err(e) => {
-                                    print_error(progress_bar, &format!("{e:#}"));
-                                    print_info(progress_bar, "Continuing");
-                                }
-                            }
-                            continue;
-                        }
-                        if entry.path().is_file() {
-                            let result = import_rom_with_options(
-                                connection,
-                                progress_bar,
-                                &system.as_ref(),
-                                &header,
-                                &entry.path(),
-                                trash,
-                                delete,
-                                force,
-                                unattended_mode,
-                                as_is,
-                                in_place_index.as_mut(),
-                                false,
-                            )
-                            .await;
-                            let (new_system_ids, new_game_ids) = match result {
-                                Ok(v) => v,
-                                Err(e) => {
-                                    // never write to stdout: it can be an MCP
-                                    // protocol channel (see src/mcp.rs)
-                                    print_error(progress_bar, &format!("{e:#}"));
-                                    print_info(progress_bar, "Continuing");
-                                    continue;
-                                }
-                            };
-                            system_ids.extend(new_system_ids);
-                            game_ids.extend(new_game_ids);
-                        }
-                    }
+                    let (new_system_ids, new_game_ids) = import_folder(
+                        connection,
+                        progress_bar,
+                        &system.as_ref(),
+                        &header,
+                        &path,
+                        trash,
+                        delete,
+                        force,
+                        unattended_mode,
+                        as_is,
+                        in_place_index.as_mut(),
+                    )
+                    .await;
+                    system_ids.extend(new_system_ids);
+                    game_ids.extend(new_game_ids);
                 }
             } else {
                 let (new_system_ids, new_game_ids) = import_rom_with_options(
@@ -453,6 +324,170 @@ pub async fn main(
     }
 
     Ok(())
+}
+
+/// The one arcade system `--in-place` imports into.
+fn in_place_target(systems: &[Option<System>]) -> Result<&System> {
+    let [Some(target)] = systems else {
+        bail!("--in-place requires --system (-s) matching a single arcade system");
+    };
+    if !target.arcade {
+        bail!("--in-place is only supported for arcade systems");
+    }
+    if !matches!(
+        Merging::from_i64(target.merging),
+        Some(Merging::Split | Merging::Merged)
+    ) {
+        bail!("--in-place requires a Split or Merged arcade system");
+    }
+    Ok(target)
+}
+
+/// When to import `path`: 0 for a CHD with a parent, 1 for another CHD, 2 for
+/// anything else, a CHD that can't be read included.
+async fn import_priority(path: &Path) -> u8 {
+    if !path.is_file() {
+        return 2;
+    }
+    match get_mimetype(&path).await {
+        Ok(Some(mimetype)) if mimetype.extension() == CHD_EXTENSION => {}
+        _ => return 2,
+    }
+    let romfile = CommonRomfile {
+        path: path.to_path_buf(),
+        system_id: None,
+    };
+    match romfile.parse_chd().await {
+        Ok((_, _, _, _, Some(_), _)) => 0,
+        Ok(_) => 1,
+        Err(_) => 2,
+    }
+}
+
+/// Import the PlayStation 3 folder `path`, and give its system, unless it was
+/// skipped for want of one.
+async fn import_ps3_folder(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: Option<&System>,
+    path: &PathBuf,
+    unattended_mode: UnattendedMode,
+) -> Result<Option<i64>> {
+    let prompted;
+    let system = match system {
+        Some(system) => system,
+        // A jukebox folder names no system of its own, so without one on the
+        // command line there is nothing to resolve it against but a question.
+        None if unattended_mode != UnattendedMode::None => {
+            print_warning(
+                progress_bar,
+                "PlayStation 3 folder needs a system, skipping",
+            );
+            return Ok(None);
+        }
+        None => {
+            prompted = prompt_for_system_like(connection, None, "%PlayStation 3%").await?;
+            &prompted
+        }
+    };
+    import_jbfolder(connection, progress_bar, system, path, unattended_mode)
+        .await
+        .map(Some)
+}
+
+/// Import the files under `path`, and give the systems and games they belong
+/// to. A file that can't be imported is reported, and the others still are.
+#[allow(clippy::too_many_arguments)]
+async fn import_folder(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &Option<&System>,
+    header: &Option<Header>,
+    path: &Path,
+    trash: bool,
+    delete: bool,
+    force: bool,
+    unattended_mode: UnattendedMode,
+    as_is: bool,
+    mut in_place_index: Option<&mut in_place::InPlaceIndex>,
+) -> (HashSet<i64>, HashSet<i64>) {
+    let in_place = in_place_index.is_some();
+    let mut system_ids: HashSet<i64> = HashSet::new();
+    let mut game_ids: HashSet<i64> = HashSet::new();
+    let mut walker = WalkDir::new(path).into_iter();
+    while let Some(entry) = walker.next() {
+        let Ok(entry) = entry else { continue };
+        // an ORE store, its thin OREs', or the update partitions of
+        // legacy lossless WUAs
+        if entry.path().is_dir()
+            && (entry.file_name() == ore_rs::STORE_DIR || entry.file_name() == wux_rs::STORE_DIR)
+        {
+            walker.skip_current_dir();
+            continue;
+        }
+        if in_place && entry.path().is_dir() && entry.file_name() == "Trash" {
+            walker.skip_current_dir();
+            continue;
+        }
+        // a NUS title's folder is imported whole
+        if !in_place && entry.path().is_dir() && wux_rs::tmd_path(entry.path()).is_some() {
+            walker.skip_current_dir();
+            print_subheader(
+                progress_bar,
+                &format!("Processing \"{}\"", entry.file_name().to_string_lossy()),
+            );
+            match import_nus(
+                connection,
+                progress_bar,
+                system,
+                &entry.path(),
+                unattended_mode,
+            )
+            .await
+            {
+                Ok(Some([system_id, game_id])) => {
+                    system_ids.insert(system_id);
+                    game_ids.insert(game_id);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    print_error(progress_bar, &format!("{e:#}"));
+                    print_info(progress_bar, "Continuing");
+                }
+            }
+            continue;
+        }
+        if entry.path().is_file() {
+            let result = import_rom_with_options(
+                connection,
+                progress_bar,
+                system,
+                header,
+                &entry.path(),
+                trash,
+                delete,
+                force,
+                unattended_mode,
+                as_is,
+                in_place_index.as_deref_mut(),
+                false,
+            )
+            .await;
+            let (new_system_ids, new_game_ids) = match result {
+                Ok(v) => v,
+                Err(e) => {
+                    // never write to stdout: it can be an MCP
+                    // protocol channel (see src/mcp.rs)
+                    print_error(progress_bar, &format!("{e:#}"));
+                    print_info(progress_bar, "Continuing");
+                    continue;
+                }
+            };
+            system_ids.extend(new_system_ids);
+            game_ids.extend(new_game_ids);
+        }
+    }
+    (system_ids, game_ids)
 }
 
 /// Convert the games imported in this run to each system's `PREFER_FORMAT`, if
