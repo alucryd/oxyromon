@@ -28,7 +28,9 @@ use rust_embed::RustEmbed;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::sqlite::SqlitePool;
+use std::collections::HashMap;
 use std::convert::Infallible;
+use std::future::Future;
 use std::path::PathBuf;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
@@ -269,68 +271,13 @@ pub async fn main(pool: SqlitePool, matches: &ArgMatches) -> Result<()> {
 /// it useful — the file never travels via the client — and also means it can
 /// reach anything the server can. That is fine for the loopback default; think
 /// twice before exposing this beyond it.
-async fn upload_rom(State(state): State<AppState>, mut multipart: Multipart) -> Response<Body> {
-    let tmp_directory = match upload_directory(&state).await {
-        Ok(directory) => directory,
+async fn upload_rom(State(state): State<AppState>, multipart: Multipart) -> Response<Body> {
+    let names = ["url", "system", "unattended"];
+    let mut form = match read_upload_form("upload_rom", &state, multipart, &names).await {
+        Ok(form) => form,
         Err(response) => return response,
     };
-    let mut upload = None;
-    let mut url = None;
-    let mut system = None;
-    let mut unattended = None;
-
-    loop {
-        let field = match multipart.next_field().await {
-            Ok(Some(field)) => field,
-            Ok(None) => break,
-            Err(e) => {
-                log::error!("upload_rom: multipart error: {}", e);
-                return bad_request(e.to_string());
-            }
-        };
-
-        let field_name = field.name().map(|name| name.to_owned());
-        let file_name = field.file_name().map(|name| name.to_owned());
-
-        match field_name.as_deref() {
-            Some("file") => {
-                // Straight to disk, a chunk at a time: ROMs run to gigabytes, and
-                // holding one in memory only to write it out afterwards is one
-                // copy of a disc image too many.
-                let filename = safe_filename(file_name.as_deref().unwrap_or_default());
-                match stream_field_to_directory(field, &filename, &tmp_directory).await {
-                    Ok(directory) => upload = Some((filename, directory)),
-                    Err(e) => {
-                        log::error!("upload_rom: failed to store the upload: {:#}", e);
-                        return bad_request(e.to_string());
-                    }
-                }
-            }
-            Some("url") => match field.text().await {
-                Ok(text) if !text.trim().is_empty() => url = Some(text.trim().to_owned()),
-                Ok(_) => {}
-                Err(e) => log::warn!("upload_rom: failed to read url field: {}", e),
-            },
-            Some("system") => match field.text().await {
-                Ok(text) if !text.trim().is_empty() => system = Some(text.trim().to_owned()),
-                Ok(_) => {}
-                Err(e) => log::warn!("upload_rom: failed to read system field: {}", e),
-            },
-            Some("unattended") => match field.text().await {
-                Ok(text) if !text.trim().is_empty() => {
-                    unattended = Some(text.trim().to_owned());
-                }
-                Ok(_) => {}
-                Err(e) => log::warn!("upload_rom: failed to read unattended field: {}", e),
-            },
-            other => {
-                log::debug!("upload_rom: skipping unknown field {:?}", other);
-                let _ = field.bytes().await;
-            }
-        }
-    }
-
-    let source = match (upload, url) {
+    let source = match (form.file, form.fields.remove("url")) {
         (Some((filename, directory)), _) => RomSource::Upload {
             filename,
             directory,
@@ -338,135 +285,40 @@ async fn upload_rom(State(state): State<AppState>, mut multipart: Multipart) -> 
         (_, Some(url)) => RomSource::Url(url),
         _ => return bad_request("No file or url provided".to_string()),
     };
+    let system = form.fields.remove("system");
+    let unattended = form.fields.remove("unattended");
 
-    let sse_tx = state.sse_tx.clone();
+    let label = source.label();
+    let title = format!("\"{label}\"");
     let pool = state.pool.clone();
-
-    tokio::spawn(async move {
-        let progress_bar = ProgressBar::hidden();
-        let label = source.label();
-
-        sse_send(
-            &sse_tx,
-            "import_rom_started",
-            json!({
-                "name": label,
-                "message": format!("Importing \"{}\"", label),
-            }),
-        );
-
-        let _write_guard = WRITE_LOCK.lock().await;
-        // Acquired in here, so a failure is reported like any other: the client
-        // has already been told the import is queued.
-        let outcome = async {
-            let mut connection = pool.acquire().await?;
-            import_rom_source(
-                &mut connection,
-                &progress_bar,
-                source,
-                system.as_deref(),
-                unattended.as_deref(),
-            )
-            .await
-        }
-        .await;
-        match outcome {
-            Ok(()) => {
-                sse_send(
-                    &sse_tx,
-                    "import_rom_complete",
-                    json!({
-                        "name": label,
-                        "success": true,
-                        "message": format!("Imported \"{}\"", label),
-                    }),
-                );
-            }
-            Err(e) => {
-                log::error!("upload_rom: import failed: {:#}", e);
-                sse_send(
-                    &sse_tx,
-                    "import_rom_error",
-                    json!({
-                        "name": label,
-                        "success": false,
-                        "error": format!("{:#}", e),
-                        "message": format!("Failed to import \"{}\": {:#}", label, e),
-                    }),
-                );
-            }
-        }
-    });
-
-    Response::builder()
-        .status(StatusCode::ACCEPTED)
-        .body(Body::from("Import queued"))
-        .unwrap()
+    queue_import(&state, "import_rom", label, title, async move {
+        let mut connection = pool.acquire().await?;
+        import_rom_source(
+            &mut connection,
+            &ProgressBar::hidden(),
+            source,
+            system.as_deref(),
+            unattended.as_deref(),
+        )
+        .await
+    })
 }
 
 /// Import a patch file for a specific ROM, uploaded by the client.
 ///
 /// Takes multipart with a `file` field and a `rom` field (the id of the target
 /// ROM). Returns as soon as the work is queued; progress arrives over SSE.
-async fn upload_patch(State(state): State<AppState>, mut multipart: Multipart) -> Response<Body> {
-    let tmp_directory = match upload_directory(&state).await {
-        Ok(directory) => directory,
+async fn upload_patch(State(state): State<AppState>, multipart: Multipart) -> Response<Body> {
+    let form = match read_upload_form("upload_patch", &state, multipart, &["rom"]).await {
+        Ok(form) => form,
         Err(response) => return response,
     };
-    let mut upload = None;
-    let mut rom_id = None;
-
-    loop {
-        let field = match multipart.next_field().await {
-            Ok(Some(field)) => field,
-            Ok(None) => break,
-            Err(e) => {
-                log::error!("upload_patch: multipart error: {}", e);
-                return bad_request(e.to_string());
-            }
-        };
-
-        let field_name = field.name().map(|name| name.to_owned());
-        let file_name = field.file_name().map(|name| name.to_owned());
-
-        match field_name.as_deref() {
-            Some("file") => {
-                // Straight to disk, a chunk at a time, for the same reason as
-                // `upload_rom` — although patches are small, the path is shared.
-                let filename = safe_filename(file_name.as_deref().unwrap_or_default());
-                match stream_field_to_directory(field, &filename, &tmp_directory).await {
-                    Ok(directory) => upload = Some((filename, directory)),
-                    Err(e) => {
-                        log::error!("upload_patch: failed to store the upload: {:#}", e);
-                        return bad_request(e.to_string());
-                    }
-                }
-            }
-            Some("rom") => match field.text().await {
-                Ok(text) if !text.trim().is_empty() => match text.trim().parse::<i64>() {
-                    Ok(id) => rom_id = Some(id),
-                    Err(_) => log::warn!("upload_patch: invalid rom field: {text}"),
-                },
-                Ok(_) => {}
-                Err(e) => log::warn!("upload_patch: failed to read rom field: {}", e),
-            },
-            other => {
-                log::debug!("upload_patch: skipping unknown field {:?}", other);
-                let _ = field.bytes().await;
-            }
-        }
-    }
-
-    let (filename, directory) = match upload {
-        Some(upload) => upload,
-        None => return bad_request("No file provided".to_string()),
+    let rom_id = form.id("upload_patch", "rom");
+    let Some((filename, directory)) = form.file else {
+        return bad_request("No file provided".to_string());
     };
-    let rom_id = match rom_id {
-        Some(rom_id) => rom_id,
-        None => {
-            drop(directory);
-            return bad_request("No rom provided".to_string());
-        }
+    let Some(rom_id) = rom_id else {
+        return bad_request("No rom provided".to_string());
     };
 
     // Reject an unknown ROM up front so the client gets a 400 rather than a task
@@ -477,35 +329,27 @@ async fn upload_patch(State(state): State<AppState>, mut multipart: Multipart) -
             Err(e) => return unavailable(e),
         };
         if find_rom_by_id_opt(&mut connection, rom_id).await.is_none() {
-            drop(directory);
             return bad_request(format!("ROM {rom_id} not found"));
         }
     }
 
-    let sse_tx = state.sse_tx.clone();
+    let title = format!("patch \"{filename}\"");
     let pool = state.pool.clone();
-
-    tokio::spawn(async move {
-        // Keep the upload directory alive until the queued import finishes.
-        let patch_path = directory.path().join(&filename);
-        let progress_bar = ProgressBar::hidden();
-
-        sse_send(
-            &sse_tx,
-            "import_patch_started",
-            json!({ "name": filename, "message": format!("Importing patch \"{}\"", filename) }),
-        );
-
-        let _write_guard = WRITE_LOCK.lock().await;
-
-        let outcome = async {
+    queue_import(
+        &state,
+        "import_patch",
+        filename.clone(),
+        title,
+        async move {
+            // Names `directory`, so the upload lives until the queued import finishes.
+            let patch_path = directory.path().join(&filename);
             let mut connection = pool.acquire().await?;
             let patch_format = parse_patch(&patch_path)
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("Unsupported patch format"))?;
             import_patch(
                 &mut connection,
-                &progress_bar,
+                &ProgressBar::hidden(),
                 &patch_path,
                 &patch_format,
                 false,
@@ -513,34 +357,9 @@ async fn upload_patch(State(state): State<AppState>, mut multipart: Multipart) -
                 Some(rom_id),
             )
             .await?;
-            Ok::<(), anyhow::Error>(())
-        }
-        .await;
-
-        match outcome {
-            Ok(()) => {
-                sse_send(
-                    &sse_tx,
-                    "import_patch_complete",
-                    json!({ "name": filename, "success": true, "message": format!("Imported patch \"{}\"", filename) }),
-                );
-            }
-            Err(e) => {
-                log::error!("upload_patch: import failed: {:#}", e);
-                sse_send(
-                    &sse_tx,
-                    "import_patch_error",
-                    json!({ "name": filename, "success": false, "error": format!("{:#}", e), "message": format!("Failed to import patch \"{}\": {:#}", filename, e) }),
-                );
-            }
-        }
-        // `directory` is dropped here, removing the now-imported temporary file.
-    });
-
-    Response::builder()
-        .status(StatusCode::ACCEPTED)
-        .body(Body::from("Import queued"))
-        .unwrap()
+            Ok(())
+        },
+    )
 }
 
 /// For a request that needs the database when every connection is taken.
@@ -567,63 +386,17 @@ fn not_found() -> Response<Body> {
 }
 
 /// Import an uploaded PlayStation 3 IRD against a given system.
-async fn upload_ird(State(state): State<AppState>, mut multipart: Multipart) -> Response<Body> {
-    let tmp_directory = match upload_directory(&state).await {
-        Ok(directory) => directory,
+async fn upload_ird(State(state): State<AppState>, multipart: Multipart) -> Response<Body> {
+    let form = match read_upload_form("upload_ird", &state, multipart, &["system"]).await {
+        Ok(form) => form,
         Err(response) => return response,
     };
-    let mut upload = None;
-    let mut system_id = None;
-
-    loop {
-        let field = match multipart.next_field().await {
-            Ok(Some(field)) => field,
-            Ok(None) => break,
-            Err(e) => {
-                log::error!("upload_ird: multipart error: {}", e);
-                return bad_request(e.to_string());
-            }
-        };
-
-        let field_name = field.name().map(|name| name.to_owned());
-        let file_name = field.file_name().map(|name| name.to_owned());
-
-        match field_name.as_deref() {
-            Some("file") => {
-                let filename = safe_filename(file_name.as_deref().unwrap_or_default());
-                match stream_field_to_directory(field, &filename, &tmp_directory).await {
-                    Ok(directory) => upload = Some((filename, directory)),
-                    Err(e) => {
-                        log::error!("upload_ird: failed to store the upload: {:#}", e);
-                        return bad_request(e.to_string());
-                    }
-                }
-            }
-            Some("system") => match field.text().await {
-                Ok(text) if !text.trim().is_empty() => match text.trim().parse::<i64>() {
-                    Ok(id) => system_id = Some(id),
-                    Err(_) => log::warn!("upload_ird: invalid system field: {text}"),
-                },
-                Ok(_) => {}
-                Err(e) => log::warn!("upload_ird: failed to read system field: {}", e),
-            },
-            other => {
-                log::debug!("upload_ird: skipping unknown field {:?}", other);
-                let _ = field.bytes().await;
-            }
-        }
-    }
-
-    let (filename, directory) = match upload {
-        Some(upload) => upload,
-        None => return bad_request("No file provided".to_string()),
+    let system_id = form.id("upload_ird", "system");
+    let Some((filename, directory)) = form.file else {
+        return bad_request("No file provided".to_string());
     };
-    let system_id = match system_id {
-        Some(id) => id,
-        None => {
-            drop(directory);
-            return bad_request("No system provided".to_string());
-        }
+    let Some(system_id) = system_id else {
+        return bad_request("No system provided".to_string());
     };
 
     // Reject an unknown system up front so the client gets a 400, and keep the
@@ -635,66 +408,25 @@ async fn upload_ird(State(state): State<AppState>, mut multipart: Multipart) -> 
         };
         match find_system_by_id_opt(&mut connection, system_id).await {
             Some(system) => system.name,
-            None => {
-                drop(directory);
-                return bad_request(format!("System {system_id} not found"));
-            }
+            None => return bad_request(format!("System {system_id} not found")),
         }
     };
 
-    let sse_tx = state.sse_tx.clone();
+    let title = format!("IRD \"{filename}\"");
     let pool = state.pool.clone();
-
-    tokio::spawn(async move {
-        let progress_bar = ProgressBar::hidden();
+    queue_import(&state, "import_irds", filename.clone(), title, async move {
+        // Names `directory`, so the upload lives until the queued import finishes.
         let ird_path = directory.path().join(&filename);
-
-        sse_send(
-            &sse_tx,
-            "import_irds_started",
-            json!({ "name": filename, "message": format!("Importing IRD \"{}\"", filename) }),
-        );
-
-        let _write_guard = WRITE_LOCK.lock().await;
-
         // The IRD path is the single positional; `--system` keeps it unattended.
-        let arguments = vec![
+        let matches = import_irds::subcommand().try_get_matches_from([
             "import-irds".to_string(),
             ird_path.to_string_lossy().to_string(),
             "--system".to_string(),
             system_name,
-        ];
-        let outcome = async {
-            let matches = import_irds::subcommand().try_get_matches_from(arguments)?;
-            let mut connection = pool.acquire().await?;
-            import_irds::main(&mut connection, &matches, &progress_bar).await
-        }
-        .await;
-
-        match outcome {
-            Ok(()) => {
-                sse_send(
-                    &sse_tx,
-                    "import_irds_complete",
-                    json!({ "name": filename, "success": true, "message": format!("Imported IRD \"{}\"", filename) }),
-                );
-            }
-            Err(e) => {
-                log::error!("upload_ird: import failed: {:#}", e);
-                sse_send(
-                    &sse_tx,
-                    "import_irds_error",
-                    json!({ "name": filename, "success": false, "error": format!("{:#}", e), "message": format!("Failed to import IRD \"{}\": {:#}", filename, e) }),
-                );
-            }
-        }
-        // `directory` is dropped here, removing the now-imported temporary file.
-    });
-
-    Response::builder()
-        .status(StatusCode::ACCEPTED)
-        .body(Body::from("Import queued"))
-        .unwrap()
+        ])?;
+        let mut connection = pool.acquire().await?;
+        import_irds::main(&mut connection, &matches, &ProgressBar::hidden()).await
+    })
 }
 
 /// Where a ROM to import came from.
@@ -728,6 +460,127 @@ async fn upload_directory(state: &AppState) -> std::result::Result<PathBuf, Resp
         Err(e) => return Err(unavailable(e)),
     };
     Ok(get_tmp_directory(&mut connection).await)
+}
+
+/// What a client sent to one of the import routes.
+struct UploadForm {
+    /// The `file` field: its name, and the temporary directory it was written to.
+    file: Option<(String, tempfile::TempDir)>,
+    /// The text fields the route reads, trimmed, without the empty ones.
+    fields: HashMap<&'static str, String>,
+}
+
+impl UploadForm {
+    fn id(&self, handler: &str, name: &str) -> Option<i64> {
+        let text = self.fields.get(name)?;
+        match text.parse() {
+            Ok(id) => Some(id),
+            Err(_) => {
+                log::warn!("{handler}: invalid {name} field: {text}");
+                None
+            }
+        }
+    }
+}
+
+/// Read a form's `file` and the text fields in `names`, skipping any other.
+async fn read_upload_form(
+    handler: &str,
+    state: &AppState,
+    mut multipart: Multipart,
+    names: &[&'static str],
+) -> std::result::Result<UploadForm, Response<Body>> {
+    let tmp_directory = upload_directory(state).await?;
+    let mut form = UploadForm {
+        file: None,
+        fields: HashMap::new(),
+    };
+
+    loop {
+        let field = match multipart.next_field().await {
+            Ok(Some(field)) => field,
+            Ok(None) => return Ok(form),
+            Err(e) => {
+                log::error!("{handler}: multipart error: {e}");
+                return Err(bad_request(e.to_string()));
+            }
+        };
+        let field_name = field.name().unwrap_or_default().to_owned();
+
+        if field_name == "file" {
+            // Straight to disk, a chunk at a time: ROMs run to gigabytes, and
+            // holding one in memory only to write it out afterwards is one
+            // copy of a disc image too many.
+            let filename = safe_filename(field.file_name().unwrap_or_default());
+            match stream_field_to_directory(field, &filename, &tmp_directory).await {
+                Ok(directory) => form.file = Some((filename, directory)),
+                Err(e) => {
+                    log::error!("{handler}: failed to store the upload: {e:#}");
+                    return Err(bad_request(e.to_string()));
+                }
+            }
+        } else if let Some(name) = names.iter().find(|name| **name == field_name) {
+            match field.text().await {
+                Ok(text) if !text.trim().is_empty() => {
+                    form.fields.insert(name, text.trim().to_owned());
+                }
+                Ok(_) => {}
+                Err(e) => log::warn!("{handler}: failed to read {name} field: {e}"),
+            }
+        } else {
+            log::debug!("{handler}: skipping unknown field {field_name:?}");
+            let _ = field.bytes().await;
+        }
+    }
+}
+
+/// Run `import` in the background once no other write does, and answer that it
+/// is queued. Its progress goes out as `<job>_started`, then `<job>_complete` or
+/// `<job>_error`, names the web UI listens for. `import` acquires its own
+/// connection, so that failing to is reported like any other error.
+fn queue_import(
+    state: &AppState,
+    job: &'static str,
+    name: String,
+    title: String,
+    import: impl Future<Output = Result<()>> + Send + 'static,
+) -> Response<Body> {
+    let sse_tx = state.sse_tx.clone();
+
+    tokio::spawn(async move {
+        sse_send(
+            &sse_tx,
+            &format!("{job}_started"),
+            json!({ "name": name, "message": format!("Importing {title}") }),
+        );
+
+        let _write_guard = WRITE_LOCK.lock().await;
+        match import.await {
+            Ok(()) => sse_send(
+                &sse_tx,
+                &format!("{job}_complete"),
+                json!({ "name": name, "success": true, "message": format!("Imported {title}") }),
+            ),
+            Err(e) => {
+                log::error!("{job}: import failed: {e:#}");
+                sse_send(
+                    &sse_tx,
+                    &format!("{job}_error"),
+                    json!({
+                        "name": name,
+                        "success": false,
+                        "error": format!("{e:#}"),
+                        "message": format!("Failed to import {title}: {e:#}"),
+                    }),
+                );
+            }
+        }
+    });
+
+    Response::builder()
+        .status(StatusCode::ACCEPTED)
+        .body(Body::from("Import queued"))
+        .unwrap()
 }
 
 /// Write a multipart field to a fresh temporary directory under `parent`,
