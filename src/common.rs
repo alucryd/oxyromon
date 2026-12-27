@@ -449,6 +449,105 @@ impl fmt::Display for CommonRomfile {
     }
 }
 
+/// The folder a game's file is sorted into, if any: arcade, jbfolder and NUS
+/// titles have one unless they are archives, and other games as
+/// GAME_SUBFOLDERS says: every one, or those of several files, so a game stays
+/// together. The discs of a game share one, named as their playlist is. An ORE
+/// is a container as an archive is: a JB folder's or a NUS title's sits where
+/// its game's would.
+async fn game_folder(
+    connection: &mut SqliteConnection,
+    system: &System,
+    game: &Game,
+    rom: &Rom,
+    extension: Option<&str>,
+    disk_per_rom: bool,
+    is_title_cia: bool,
+) -> Option<String> {
+    let is_archive = extension.is_some_and(|ext| ARCHIVE_EXTENSIONS.contains(&ext));
+    let is_container = is_archive || extension == Some(ORE_EXTENSION) || is_title_cia;
+    if (system.arcade && !is_archive)
+        || disk_per_rom
+        || (game.jbfolder && rom.parent_id.is_some() && !is_container)
+        || (!is_container && is_nus_title(connection, game).await)
+    {
+        return Some(game.name.clone());
+    } else if !system.arcade {
+        let nested = match get_game_subfolders(connection, system).await {
+            GameSubfolders::Never => false,
+            GameSubfolders::Always => true,
+            // a disc of a game of several, or a game whose ROMs are stored as they are
+            // rather than in one archive or disc image
+            GameSubfolders::Multiple => {
+                DISC_REGEX.is_match(&game.name)
+                    || (!extension.is_some_and(|ext| NON_ORIGINAL_EXTENSIONS.contains(&ext))
+                        && !is_title_cia
+                        && find_roms_by_game_id_no_parents(connection, game.id)
+                            .await
+                            .len()
+                            > 1)
+            }
+        };
+        if nested {
+            return Some(DISC_REGEX.replace(&game.name, "").into_owned());
+        }
+    }
+    None
+}
+
+/// The name a game's file is sorted under. A game of several ROMs stored an ORE
+/// a ROM, its floppies or a cartridge's chips, keeps each ORE under its ROM's
+/// name, as converting names it.
+async fn sorted_file_name(
+    connection: &mut SqliteConnection,
+    system: &System,
+    game: &Game,
+    rom: &Rom,
+    extension: Option<&str>,
+    disk_per_rom: bool,
+    is_title_cia: bool,
+) -> String {
+    let ore_per_rom = extension == Some(ORE_EXTENSION) && {
+        let roms = find_roms_by_game_id_no_parents(connection, game.id).await;
+        roms.len() > 1
+            && roms
+                .iter()
+                .filter(|other| other.romfile_id == rom.romfile_id)
+                .count()
+                == 1
+    };
+    match extension {
+        Some(ext) if ore_per_rom => Path::new(&rom.name)
+            .with_extension(ext)
+            .to_string_lossy()
+            .into_owned(),
+        // a PSV or VCI dump holds the image its ROM names: the ROM's name
+        // with its own extension; a BlackFin dump is its ROM, named as any
+        Some(ext @ (PSV_EXTENSION | VCI_EXTENSION))
+            if Path::new(&rom.name)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                != Some(ext) =>
+        {
+            Path::new(&rom.name)
+                .with_extension(ext)
+                .to_string_lossy()
+                .into_owned()
+        }
+        Some(ext) if is_title_cia || NON_ORIGINAL_EXTENSIONS.contains(&ext) => {
+            if (system.arcade && !ARCHIVE_EXTENSIONS.contains(&ext)) || disk_per_rom {
+                format!("{}.{}", rom.name, ext)
+            } else {
+                format!("{}.{}", game.name, ext)
+            }
+        }
+        _ => match &system.custom_extension {
+            Some(custom_ext) => format!("{}.{}", game.name, custom_ext),
+            None => rom.name.clone(),
+        },
+    }
+}
+
 impl CommonFile for CommonRomfile {
     async fn get_relative_path(&self, connection: &mut SqliteConnection) -> Result<&Path> {
         // relative to the system's directory when the file lies beneath it,
@@ -551,15 +650,9 @@ impl CommonFile for CommonRomfile {
             sorted_path.push(compute_alpha_subfolder(&game.name));
         }
 
-        // arcade, jbfolder and NUS titles in subdirectories unless they are archives, and other
-        // games as GAME_SUBFOLDERS says: every one, or those of several files, so a game stays
-        // together. The discs of a game share one, named as their playlist is. An ORE is a
-        // container as an archive is: a JB folder's or a NUS title's sits where its game's would
-        let is_archive = extension.is_some_and(|ext| ARCHIVE_EXTENSIONS.contains(&ext));
         // a CIA imported for a CDN title holds all its ROMs, named after its game as import names it
         let is_title_cia =
             extension == Some(CIA_EXTENSION) && !has_extension(Path::new(&rom.name), CIA_EXTENSION);
-        let is_container = is_archive || extension == Some(ORE_EXTENSION) || is_title_cia;
         // a game of several MAME disks keeps each CHD in its folder under the disk's name, as
         // arcade does, so that one disk does not take another's place
         let disk_per_rom = !system.arcade
@@ -571,75 +664,30 @@ impl CommonFile for CommonRomfile {
                 .filter(|rom| rom.disk)
                 .count()
                 > 1;
-        if (system.arcade && !is_archive)
-            || disk_per_rom
-            || (game.jbfolder && rom.parent_id.is_some() && !is_container)
-            || (!is_container && is_nus_title(connection, game).await)
+        if let Some(folder) = game_folder(
+            connection,
+            system,
+            game,
+            rom,
+            extension,
+            disk_per_rom,
+            is_title_cia,
+        )
+        .await
         {
-            sorted_path.push(&game.name);
-        } else if !system.arcade {
-            let nested = match get_game_subfolders(connection, system).await {
-                GameSubfolders::Never => false,
-                GameSubfolders::Always => true,
-                // a disc of a game of several, or a game whose ROMs are stored as they are
-                // rather than in one archive or disc image
-                GameSubfolders::Multiple => {
-                    DISC_REGEX.is_match(&game.name)
-                        || (!extension.is_some_and(|ext| NON_ORIGINAL_EXTENSIONS.contains(&ext))
-                            && !is_title_cia
-                            && find_roms_by_game_id_no_parents(connection, game.id)
-                                .await
-                                .len()
-                                > 1)
-                }
-            };
-            if nested {
-                sorted_path.push(DISC_REGEX.replace(&game.name, "").as_ref());
-            }
+            sorted_path.push(folder);
         }
 
-        // file name: a game of several ROMs stored an ORE a ROM, its floppies or a
-        // cartridge's chips, keeps each ORE under its ROM's name, as converting names it
-        let ore_per_rom = extension == Some(ORE_EXTENSION) && {
-            let roms = find_roms_by_game_id_no_parents(connection, game.id).await;
-            roms.len() > 1
-                && roms
-                    .iter()
-                    .filter(|other| other.romfile_id == rom.romfile_id)
-                    .count()
-                    == 1
-        };
-        let filename = match extension {
-            Some(ext) if ore_per_rom => Path::new(&rom.name)
-                .with_extension(ext)
-                .to_string_lossy()
-                .into_owned(),
-            // a PSV or VCI dump holds the image its ROM names: the ROM's name
-            // with its own extension; a BlackFin dump is its ROM, named as any
-            Some(ext @ (PSV_EXTENSION | VCI_EXTENSION))
-                if Path::new(&rom.name)
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    != Some(ext) =>
-            {
-                Path::new(&rom.name)
-                    .with_extension(ext)
-                    .to_string_lossy()
-                    .into_owned()
-            }
-            Some(ext) if is_title_cia || NON_ORIGINAL_EXTENSIONS.contains(&ext) => {
-                if (system.arcade && !ARCHIVE_EXTENSIONS.contains(&ext)) || disk_per_rom {
-                    format!("{}.{}", rom.name, ext)
-                } else {
-                    format!("{}.{}", game.name, ext)
-                }
-            }
-            _ => match &system.custom_extension {
-                Some(custom_ext) => format!("{}.{}", game.name, custom_ext),
-                None => rom.name.clone(),
-            },
-        };
-
+        let filename = sorted_file_name(
+            connection,
+            system,
+            game,
+            rom,
+            extension,
+            disk_per_rom,
+            is_title_cia,
+        )
+        .await;
         sorted_path.push(filename);
         Ok(sorted_path)
     }
