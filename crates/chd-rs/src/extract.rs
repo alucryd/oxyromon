@@ -502,6 +502,31 @@ fn source_frame(toc: &Toc, t: usize, frame: u32) -> (usize, u32) {
     }
 }
 
+/// Reads the frame at `lba`, one of `track`, into `dest`, its subcode too when
+/// `mode` keeps it and its samples swapped if `swap_audio`, and returns its
+/// length.
+fn read_frame(
+    reader: &mut Reader,
+    mode: Mode,
+    track: &cdrom::TrackInfo,
+    swap_audio: bool,
+    lba: u32,
+    dest: &mut [u8],
+) -> Result<usize> {
+    let datasize = track.datasize as usize;
+    reader.read_data(lba, dest, track.trktype)?;
+    if swap_audio && track.trktype == TRACK_AUDIO {
+        for pair in dest[..datasize].as_chunks_mut::<2>().0 {
+            pair.swap(0, 1);
+        }
+    }
+    if track.subtype == SUB_NONE || mode != Mode::Normal {
+        return Ok(datasize);
+    }
+    reader.read_subcode(lba, &mut dest[datasize..])?;
+    Ok(datasize + track.subsize as usize)
+}
+
 /// Writes the sheet and the BINs to their `.part` files, returning the
 /// progress reported.
 #[allow(clippy::too_many_arguments)]
@@ -515,7 +540,13 @@ fn extract_inner(
     logical_size: u64,
     progress: &mut dyn FnMut(u64),
 ) -> Result<u64> {
-    let version = chd.info().version;
+    // CUE and GDI audio is little-endian; a GDI from a version 4 CHD is
+    // assumed to be a legacy GD-ROM, already little-endian
+    let swap_audio = match mode {
+        Mode::Normal => false,
+        Mode::CueBin => true,
+        Mode::Gdi => chd.info().version > 4,
+    };
     let mut text = sheet_header(mode, toc);
     if is_gdrom && mode == Mode::CueBin {
         redump_gdrom_layout(toc);
@@ -591,25 +622,15 @@ fn extract_inner(
             if buffer.len() < need {
                 buffer.resize(need, 0);
             }
-            reader.read_data(lba, &mut buffer[bufferoffs..], track.trktype)?;
-            // CUE and GDI audio is little-endian; a GDI from a version 4
-            // CHD is assumed to be a legacy GD-ROM, already little-endian
-            if ((mode == Mode::Gdi && version > 4) || mode == Mode::CueBin)
-                && track.trktype == TRACK_AUDIO
-            {
-                for pair in buffer[bufferoffs..bufferoffs + track.datasize as usize]
-                    .as_chunks_mut::<2>()
-                    .0
-                {
-                    pair.swap(0, 1);
-                }
-            }
-            bufferoffs += track.datasize as usize;
+            bufferoffs += read_frame(
+                &mut reader,
+                mode,
+                &track,
+                swap_audio,
+                lba,
+                &mut buffer[bufferoffs..],
+            )?;
             discoffs = discoffs.wrapping_add(1);
-            if track.subtype != SUB_NONE && mode == Mode::Normal {
-                reader.read_subcode(lba, &mut buffer[bufferoffs..])?;
-                bufferoffs += track.subsize as usize;
-            }
             let step = u64::from(cdrom::FRAME_SIZE).min(logical_size - reported);
             reported += step;
             progress(step);
