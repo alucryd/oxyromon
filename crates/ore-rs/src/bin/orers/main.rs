@@ -158,6 +158,63 @@ fn commit(batch: StoreBatch, input: &Path) -> Result<(), String> {
 /// what is left of it into a new one.
 const COMPACT_THRESHOLD: f64 = 0.5;
 
+/// Decompress the ORE `input`, `size` bytes long, into `dir`.
+fn decompress(
+    input: &Path,
+    dir: &Path,
+    size: u64,
+    outputs: &mut ui::Outputs,
+) -> Result<String, String> {
+    // A CD comes back as its cue sheet, its tracks beside it; a title
+    // or a set as its folder; a ROM with the extension it had
+    let reader = ore_rs::Reader::inspect(input).ok();
+    if reader
+        .as_ref()
+        .is_some_and(|reader| reader.is_title() || reader.is_set())
+    {
+        let output = outputs.claim(dir.join(input.file_stem().unwrap_or_default()))?;
+        let bar = ui::progress_bar(size, "Decompressing", input);
+        let result = ore_rs::decompress(input, &output, &mut |n| bar.inc(n));
+        bar.finish_and_clear();
+        result.map_err(|e| e.to_string())?;
+        return Ok(ui::wrote(&output));
+    }
+    let rom = reader.as_ref().and_then(|reader| reader.file_name());
+    let extension = match (&reader, rom.and_then(|name| Path::new(name).extension())) {
+        (Some(reader), _) if reader.is_cd() => "cue",
+        (_, Some(extension)) => extension.to_str().unwrap_or("iso"),
+        _ => "iso",
+    };
+    let output = outputs.claim(ui::output_path(dir, input, extension))?;
+    let bar = ui::progress_bar(size, "Decompressing", input);
+    let result = ore_rs::decompress(input, &output, &mut |n| bar.inc(n));
+    bar.finish_and_clear();
+    result.map_err(|e| e.to_string())?;
+    Ok(ui::wrote(&output))
+}
+
+/// Load the Switch, PS Vita and 3DS keys asked for into `options`.
+fn load_console_keys(matches: &ArgMatches, options: &mut Options) -> Result<(), String> {
+    if let Some(path) = matches.get_one::<PathBuf>("switch-keys") {
+        let failed = |e: ore_rs::Error| format!("{}: {e}", path.display());
+        let mut keys = ore_rs::SwitchKeys::load(path).map_err(failed)?;
+        let title_keys = path.with_file_name("title.keys");
+        if title_keys.is_file() {
+            keys.load_title_keys(&title_keys).map_err(failed)?;
+        }
+        options.switch_keys = Some(std::sync::Arc::new(keys));
+    }
+    if let Some(path) = matches.get_one::<PathBuf>("vita-keys") {
+        let keys = ore_rs::VitaKeys::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        options.vita_keys = Some(std::sync::Arc::new(keys));
+    }
+    if let Some(path) = matches.get_one::<PathBuf>("3ds-keys") {
+        let keys = ore_rs::CtrKeys::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        options.ctr_keys = Some(std::sync::Arc::new(keys));
+    }
+    Ok(())
+}
+
 /// Check and repair `input` if it is a store, and compact it with `--compact`; with an ORE, attach it to a store,
 /// detach it, or decompress it; compress anything else.
 fn convert(
@@ -216,55 +273,14 @@ fn convert(
             result.map_err(|e| e.to_string())?;
             return Ok(ui::wrote(&output));
         }
-        // A CD comes back as its cue sheet, its tracks beside it; a title
-        // or a set as its folder; a ROM with the extension it had
-        let reader = ore_rs::Reader::inspect(input).ok();
-        if reader
-            .as_ref()
-            .is_some_and(|reader| reader.is_title() || reader.is_set())
-        {
-            let output = outputs.claim(dir.join(input.file_stem().unwrap_or_default()))?;
-            let bar = ui::progress_bar(size, "Decompressing", input);
-            let result = ore_rs::decompress(input, &output, &mut |n| bar.inc(n));
-            bar.finish_and_clear();
-            result.map_err(|e| e.to_string())?;
-            return Ok(ui::wrote(&output));
-        }
-        let rom = reader.as_ref().and_then(|reader| reader.file_name());
-        let extension = match (&reader, rom.and_then(|name| Path::new(name).extension())) {
-            (Some(reader), _) if reader.is_cd() => "cue",
-            (_, Some(extension)) => extension.to_str().unwrap_or("iso"),
-            _ => "iso",
-        };
-        let output = outputs.claim(ui::output_path(&dir, input, extension))?;
-        let bar = ui::progress_bar(size, "Decompressing", input);
-        let result = ore_rs::decompress(input, &output, &mut |n| bar.inc(n));
-        bar.finish_and_clear();
-        result.map_err(|e| e.to_string())?;
-        return Ok(ui::wrote(&output));
+        return decompress(input, &dir, size, outputs);
     }
 
     let keys = match matches.get_one::<PathBuf>("keys") {
         Some(path) => ore_rs::load_keys(path).map_err(|e| format!("{}: {e}", path.display()))?,
         None => Vec::new(),
     };
-    if let Some(path) = matches.get_one::<PathBuf>("switch-keys") {
-        let failed = |e: ore_rs::Error| format!("{}: {e}", path.display());
-        let mut keys = ore_rs::SwitchKeys::load(path).map_err(failed)?;
-        let title_keys = path.with_file_name("title.keys");
-        if title_keys.is_file() {
-            keys.load_title_keys(&title_keys).map_err(failed)?;
-        }
-        options.switch_keys = Some(std::sync::Arc::new(keys));
-    }
-    if let Some(path) = matches.get_one::<PathBuf>("vita-keys") {
-        let keys = ore_rs::VitaKeys::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        options.vita_keys = Some(std::sync::Arc::new(keys));
-    }
-    if let Some(path) = matches.get_one::<PathBuf>("3ds-keys") {
-        let keys = ore_rs::CtrKeys::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        options.ctr_keys = Some(std::sync::Arc::new(keys));
-    }
+    load_console_keys(matches, &mut options)?;
     // A folder's name may hold a dot, which is not an extension
     let output = match title {
         true => dir.join(format!(
