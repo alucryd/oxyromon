@@ -41,10 +41,16 @@ async fn test() {
         .find(|romfile| romfile.path.ends_with("clonedisk.chd"))
         .unwrap();
     let (size, _, _, sha1) = rom_hashes(&image);
-    let image_rom =
-        find_roms_without_romfile_by_size_and_sha1(&mut env.connection, size as u64, &sha1)
-            .await
-            .remove(0);
+    let image_rom = find_roms_without_romfile_by_size_and_sha1(
+        &mut env.connection,
+        size as u64,
+        &sha1,
+        None,
+        &[],
+        None,
+    )
+    .await
+    .remove(0);
     update_rom_romfile(&mut env.connection, image_rom.id, Some(delta.id)).await;
     let parent_sha1 = chd_sha1(&parent_path).await;
     env.update_mame_disk_dat(

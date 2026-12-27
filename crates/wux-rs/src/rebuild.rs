@@ -15,8 +15,8 @@ use crate::disc::{self, SECTOR};
 use crate::error::{Error, Result, corrupt};
 use crate::io::{finish, part, read_exact_at};
 use crate::lossless::{
-    DISC_DIR, ENTRY_WINDOW_LOG, Kind, Layout, Region, Step, Storage, Transform, common_by_sha1,
-    parse_transforms, pieces, read_entry_head, store_name, ticket_key, title_crypt,
+    DISC_DIR, ENTRY_WINDOW_LOG, Kind, Layout, PartitionLayout, Region, Step, Storage, Transform,
+    common_by_sha1, parse_transforms, pieces, read_entry_head, store_name, ticket_key, title_crypt,
 };
 use crate::revert::{Contents, REVERT_DIR, encrypt};
 use crate::wux::{HEADER_SIZE, Header, SECTOR_SIZE};
@@ -459,6 +459,70 @@ impl Encoder {
     }
 }
 
+/// The stream a partition is rebuilt from: none, one in the archive's disc
+/// folder, or an update partition's, in the store.
+fn open_stream(
+    input: &Path,
+    dir: NodeId,
+    i: usize,
+    p: &PartitionLayout,
+    store: Option<&Path>,
+    keys: &[Key],
+) -> Result<Option<Stream>> {
+    Ok(match p.storage {
+        Storage::None => None,
+        Storage::Embedded => {
+            let reader = Reader::open(input)?;
+            let node = reader
+                .lookup(dir, &format!("{i:02}"))
+                .ok_or_else(|| corrupt(format!("the WUA has no stream for {}", p.name)))?;
+            Some(Stream::in_archive(
+                reader,
+                node,
+                &p.name,
+                p.stream_len,
+                keys,
+            )?)
+        }
+        Storage::Store => {
+            let name = store_name(&p.stream_sha1);
+            let path = store
+                .map(|store| store.join(&name))
+                .filter(|path| path.is_file());
+            let Some(path) = path else {
+                return Err(Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("update partition {} is not in the store, as {name}", p.name),
+                )));
+            };
+            Some(Stream::in_entry(&path, p.stream_len, keys)?)
+        }
+    })
+}
+
+/// Writes a content of the game, `len` its region's length.
+fn write_content(
+    game: &Contents,
+    reader: &mut Reader,
+    index: u16,
+    len: u64,
+    disc: &mut Disc,
+) -> Result<()> {
+    let content = game
+        .tmd
+        .contents
+        .iter()
+        .find(|c| c.index == index)
+        .ok_or_else(|| corrupt(format!("the game has no content {index}")))?;
+    if content.size != len {
+        return Err(corrupt(format!(
+            "content {index} is not the size of its region"
+        )));
+    }
+    game.write(reader, content, &mut |chunk| disc.push(chunk), &mut |_| {})?;
+    Ok(())
+}
+
 fn rebuild(
     input: &Path,
     layout: &Layout,
@@ -542,35 +606,7 @@ fn rebuild(
                 p.name
             )));
         }
-        let mut stream = match p.storage {
-            Storage::None => None,
-            Storage::Embedded => {
-                let reader = Reader::open(input)?;
-                let node = reader
-                    .lookup(dir, &format!("{i:02}"))
-                    .ok_or_else(|| corrupt(format!("the WUA has no stream for {}", p.name)))?;
-                Some(Stream::in_archive(
-                    reader,
-                    node,
-                    &p.name,
-                    p.stream_len,
-                    keys,
-                )?)
-            }
-            Storage::Store => {
-                let name = store_name(&p.stream_sha1);
-                let path = store
-                    .map(|store| store.join(&name))
-                    .filter(|path| path.is_file());
-                let Some(path) = path else {
-                    return Err(Error::Io(std::io::Error::new(
-                        std::io::ErrorKind::NotFound,
-                        format!("update partition {} is not in the store, as {name}", p.name),
-                    )));
-                };
-                Some(Stream::in_entry(&path, p.stream_len, keys)?)
-            }
-        };
+        let mut stream = open_stream(input, dir, i, p, store, keys)?;
         let offsets = p.stream_offsets();
         let mut stream_sha1 = Sha1::new();
         let mut written = 0u64;
@@ -594,25 +630,7 @@ fn rebuild(
                     }
                     match region.kind {
                         Kind::Content(index) => {
-                            let content = game
-                                .tmd
-                                .contents
-                                .iter()
-                                .find(|c| c.index == index)
-                                .ok_or_else(|| {
-                                    corrupt(format!("the game has no content {index}"))
-                                })?;
-                            if content.size != region.len {
-                                return Err(corrupt(format!(
-                                    "content {index} is not the size of its region"
-                                )));
-                            }
-                            game.write(
-                                &mut game_reader,
-                                content,
-                                &mut |chunk| disc.push(chunk),
-                                &mut |_| {},
-                            )?;
+                            write_content(&game, &mut game_reader, index, region.len, &mut disc)?;
                         }
                         kind => {
                             let stream = stream.as_mut().ok_or_else(|| {

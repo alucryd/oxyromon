@@ -267,6 +267,68 @@ fn read_fnt(fnt: &[u8], fat: &[(u64, u64)], input: usize, tree: &mut Tree) -> Re
     Ok(first_file)
 }
 
+/// The start and end of each file, from the FAT, of a card `len` bytes long.
+fn read_fat(
+    sources: &mut Sources,
+    input: usize,
+    fat_at: u64,
+    fat_len: u64,
+    len: u64,
+) -> Result<Vec<(u64, u64)>> {
+    if fat_len == 0 {
+        return Err(Error::Unsupported("a card without a FAT".into()));
+    }
+    let fat: Vec<(u64, u64)> = read(sources, input, fat_at, fat_len)?
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|entry| (le32(entry, 0), le32(entry, 4)))
+        .collect();
+    for (id, &(start, end)) in fat.iter().enumerate() {
+        if start > end || end > len {
+            return Err(corrupt(format!("FAT entry {id}")));
+        }
+    }
+    Ok(fat)
+}
+
+/// Measure the gap after each of `regions`, in order, the DS area ending at
+/// `used`.
+fn set_gaps(regions: &mut [Region], used: u64) -> Result<()> {
+    for i in 0..regions.len() {
+        let end = regions[i].start + regions[i].len;
+        let next = regions.get(i + 1).map_or(used, |next| next.start);
+        if next < end {
+            return Err(Error::Unsupported(format!("regions overlap at {next:#x}")));
+        }
+        regions[i].gap = next - end;
+    }
+    Ok(())
+}
+
+/// How much of the card is kept: its DS area, `used` bytes long, with the
+/// download play signature past it, or its DSi area.
+fn kept_len(
+    sources: &mut Sources,
+    input: usize,
+    header: &[u8],
+    used: u64,
+    len: u64,
+) -> Result<u64> {
+    let twl = header[0x12] & 2 != 0;
+    Ok(if twl && header.len() >= 0x214 {
+        let twl_used = le32(header, 0x210);
+        if twl_used < used || twl_used > len {
+            return Err(corrupt("the DSi area"));
+        }
+        twl_used
+    } else if used + SIGNATURE_LEN <= len && read(sources, input, used, 2)? == SIGNATURE {
+        used + SIGNATURE_LEN
+    } else {
+        used
+    })
+}
+
 /// Input `input`'s card, `len` bytes long.
 pub fn read_card(sources: &mut Sources, input: usize, len: u64) -> Result<Card> {
     if len < 0x200 {
@@ -305,20 +367,7 @@ pub fn read_card(sources: &mut Sources, input: usize, len: u64) -> Result<Card> 
     if !(8..=MAX_TABLE).contains(&fnt_len) || fat_len > MAX_TABLE || fat_len % 8 != 0 {
         return Err(corrupt("FNT or FAT size"));
     }
-    if fat_len == 0 {
-        return Err(Error::Unsupported("a card without a FAT".into()));
-    }
-    let fat: Vec<(u64, u64)> = read(sources, input, fat_at, fat_len)?
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|entry| (le32(entry, 0), le32(entry, 4)))
-        .collect();
-    for (id, &(start, end)) in fat.iter().enumerate() {
-        if start > end || end > len {
-            return Err(corrupt(format!("FAT entry {id}")));
-        }
-    }
+    let fat = read_fat(sources, input, fat_at, fat_len, len)?;
     let mut tree = Tree::default();
     let fnt = read(sources, input, fnt_at, fnt_len)?;
     let first_file = read_fnt(&fnt, &fat, input, &mut tree)?;
@@ -416,28 +465,11 @@ pub fn read_card(sources: &mut Sources, input: usize, len: u64) -> Result<Card> 
     }
 
     let used = le32(&header, 0x80);
-    for i in 0..regions.len() {
-        let end = regions[i].start + regions[i].len;
-        let next = regions.get(i + 1).map_or(used, |next| next.start);
-        if next < end {
-            return Err(Error::Unsupported(format!("regions overlap at {next:#x}")));
-        }
-        regions[i].gap = next - end;
-    }
+    set_gaps(&mut regions, used)?;
     if used > len {
         return Err(corrupt("the DS area past the image"));
     }
-    let keep = if twl && header.len() >= 0x214 {
-        let twl_used = le32(&header, 0x210);
-        if twl_used < used || twl_used > len {
-            return Err(corrupt("the DSi area"));
-        }
-        twl_used
-    } else if used + SIGNATURE_LEN <= len && read(sources, input, used, 2)? == SIGNATURE {
-        used + SIGNATURE_LEN
-    } else {
-        used
-    };
+    let keep = kept_len(sources, input, &header, used, len)?;
     let fill = if keep < len {
         read(sources, input, keep, 1)?[0]
     } else {

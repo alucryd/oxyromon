@@ -225,9 +225,16 @@ pub async fn check_gamea_linked_to_gameb_chd(
     let chd_path = env.fixture(held).await;
     env.import_roms(&[&chd_path]).await;
     let romfile = env.single_romfile().await;
-    let other = find_roms_without_romfile_by_size_and_sha1(&mut env.connection, 0, &other_sha1)
-        .await
-        .remove(0);
+    let other = find_roms_without_romfile_by_size_and_sha1(
+        &mut env.connection,
+        0,
+        &other_sha1,
+        None,
+        &[],
+        None,
+    )
+    .await
+    .remove(0);
     update_rom_romfile(&mut env.connection, other.id, Some(romfile.id)).await;
     let system = env.system().await;
     compute_system_completion(&mut env.connection, &env.progress_bar, &system)

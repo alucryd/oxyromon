@@ -143,6 +143,77 @@ impl Model {
     }
 }
 
+/// Code a sound group of `stream`: its parameters, their copies, then the
+/// samples of each of its units.
+fn code_group(
+    coder: &mut impl Coder,
+    model: &mut Model,
+    channels: &mut HashMap<u32, Channel>,
+    stream: u32,
+    stereo: bool,
+    group: &mut [u8; 128],
+) {
+    let key = |unit: usize| stream | (stereo && unit & 1 == 1) as u32;
+    for unit in 0..8 {
+        let channel = channels.entry(key(unit)).or_default();
+        coder.byte(
+            &mut model.params[channel.last_param as usize],
+            &mut group[4 + unit],
+        );
+        channel.last_param = group[4 + unit];
+    }
+    let same = group[..4] == group[4..8] && group[12..16] == group[8..12];
+    if coder.bit(&mut model.copies, same as u32) == 1 {
+        group.copy_within(4..8, 0);
+        group.copy_within(8..12, 12);
+    } else {
+        for i in (0..4).chain(12..16) {
+            coder.byte(&mut model.raw, &mut group[i]);
+        }
+    }
+    let mut left = [0; 28];
+    for unit in 0..8 {
+        let channel = channels.get_mut(&key(unit)).expect("its parameter made it");
+        let param = group[4 + unit];
+        // Shifts past 12 the hardware takes as 9
+        let shift = match param & 15 {
+            s @ 0..=12 => s as u32,
+            _ => 9,
+        };
+        let filter = (param >> 4 & 3) as usize;
+        let right = stereo && unit & 1 == 1;
+        for j in 0..28 {
+            if right {
+                for (d, input) in channel.inputs[ORDER..].iter_mut().enumerate() {
+                    *input = left[(j + d).saturating_sub(1).min(27)];
+                }
+            }
+            let pred = (channel.old * K0[filter] + channel.older * K1[filter] + 32) >> 6;
+            let predicted = channel.predict();
+            // Where the predictor puts the nibble, in 256ths of a step
+            let expected = (predicted - pred as i64) << shift >> 4;
+            let half_steps = ((expected + 64) >> 7).clamp(-16, 15) + 16;
+            let confidence = (channel.error >> 7).min(CONFIDENCE as i64 - 1);
+            let context = half_steps as usize * CONFIDENCE + confidence as usize;
+            let (at, high) = (16 + j * 4 + unit / 2, (unit & 1) * 4);
+            let nibble = coder.tree(
+                &mut model.nibbles[context],
+                4,
+                (group[at] >> high & 15) as u32,
+            );
+            group[at] = group[at] & !(15 << high) | (nibble as u8) << high;
+            let signed = (nibble as i32) << 28 >> 28;
+            let sample = (((signed << 12) >> shift) + pred).clamp(-32768, 32767);
+            let off = ((signed as i64) << 8) - expected;
+            channel.error = (channel.error * 9 + off.abs().min(16 << 8)) / 10;
+            channel.push(sample, predicted);
+            if !stereo || unit & 1 == 0 {
+                left[j] = sample;
+            }
+        }
+    }
+}
+
 /// Code `data`: encoding reads it, decoding writes it.
 fn code(coder: &mut impl Coder, data: &mut [u8]) {
     let mut model = Model::new();
@@ -162,66 +233,8 @@ fn code(coder: &mut impl Coder, data: &mut [u8]) {
         }
         let stereo = subheader[3] & 3 == 1;
         let stream = (subheader[0] as u32) << 16 | (subheader[1] as u32) << 8;
-        let key = |unit: usize| stream | (stereo && unit & 1 == 1) as u32;
         for group in sector[..GROUPS * 128].as_chunks_mut::<128>().0 {
-            for unit in 0..8 {
-                let channel = channels.entry(key(unit)).or_default();
-                coder.byte(
-                    &mut model.params[channel.last_param as usize],
-                    &mut group[4 + unit],
-                );
-                channel.last_param = group[4 + unit];
-            }
-            let same = group[..4] == group[4..8] && group[12..16] == group[8..12];
-            if coder.bit(&mut model.copies, same as u32) == 1 {
-                group.copy_within(4..8, 0);
-                group.copy_within(8..12, 12);
-            } else {
-                for i in (0..4).chain(12..16) {
-                    coder.byte(&mut model.raw, &mut group[i]);
-                }
-            }
-            let mut left = [0; 28];
-            for unit in 0..8 {
-                let channel = channels.get_mut(&key(unit)).expect("its parameter made it");
-                let param = group[4 + unit];
-                // Shifts past 12 the hardware takes as 9
-                let shift = match param & 15 {
-                    s @ 0..=12 => s as u32,
-                    _ => 9,
-                };
-                let filter = (param >> 4 & 3) as usize;
-                let right = stereo && unit & 1 == 1;
-                for j in 0..28 {
-                    if right {
-                        for (d, input) in channel.inputs[ORDER..].iter_mut().enumerate() {
-                            *input = left[(j + d).saturating_sub(1).min(27)];
-                        }
-                    }
-                    let pred = (channel.old * K0[filter] + channel.older * K1[filter] + 32) >> 6;
-                    let predicted = channel.predict();
-                    // Where the predictor puts the nibble, in 256ths of a step
-                    let expected = (predicted - pred as i64) << shift >> 4;
-                    let half_steps = ((expected + 64) >> 7).clamp(-16, 15) + 16;
-                    let confidence = (channel.error >> 7).min(CONFIDENCE as i64 - 1);
-                    let context = half_steps as usize * CONFIDENCE + confidence as usize;
-                    let (at, high) = (16 + j * 4 + unit / 2, (unit & 1) * 4);
-                    let nibble = coder.tree(
-                        &mut model.nibbles[context],
-                        4,
-                        (group[at] >> high & 15) as u32,
-                    );
-                    group[at] = group[at] & !(15 << high) | (nibble as u8) << high;
-                    let signed = (nibble as i32) << 28 >> 28;
-                    let sample = (((signed << 12) >> shift) + pred).clamp(-32768, 32767);
-                    let off = ((signed as i64) << 8) - expected;
-                    channel.error = (channel.error * 9 + off.abs().min(16 << 8)) / 10;
-                    channel.push(sample, predicted);
-                    if !stereo || unit & 1 == 0 {
-                        left[j] = sample;
-                    }
-                }
-            }
+            code_group(coder, &mut model, &mut channels, stream, stereo, group);
         }
         let tail = &mut sector[GROUPS * 128..];
         let zero = tail.iter().all(|&b| b == 0);

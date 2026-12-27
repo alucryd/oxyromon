@@ -18,7 +18,7 @@ use crate::wiiu::disc::{self as wiiu_disc, SECTOR};
 use crate::wiiu::error::Error as WiiuError;
 use crate::wiiu::image::Image;
 use crate::wiiu::nus;
-use crate::wiiu::plan::{self, Kind, Plan, Step};
+use crate::wiiu::plan::{self, Kind, PartitionPlan, Plan, Region, Step};
 use crate::wiiu_crypt::{BLOCK as WIIU_BLOCK, Layers};
 
 const _: () = assert!(SECTOR == WIIU_SECTOR);
@@ -252,6 +252,91 @@ pub(super) fn layer(
     })
 }
 
+/// What a title's content is encrypted in.
+fn content_mode(hashed: bool) -> LayerMode {
+    match hashed {
+        true => LayerMode::Hashed,
+        false => LayerMode::Chain,
+    }
+}
+
+/// What encrypts the content `index` of the game partition, `len` bytes at
+/// `at` in `image`.
+fn content_layers(
+    image: &Image,
+    at: u64,
+    len: u64,
+    title_key: &Key,
+    index: u16,
+    hashed: bool,
+) -> Result<Wiiu> {
+    let mode = content_mode(hashed);
+    let layer = layer(mode, title_key, index, len, &mut |offset, iv| {
+        Ok(image.read_exact_at(iv, at + offset)?)
+    })?;
+    Ok(Wiiu {
+        outer: None,
+        pieces: vec![Piece {
+            offset: 0,
+            len,
+            layer,
+        }],
+    })
+}
+
+/// What encrypts `region`, at `at` in `image` and `stream` in what
+/// `disc_key` decrypts of `partition`: the disc key, then the title keys of
+/// the contents it holds.
+fn stream_layers(
+    image: &Image,
+    at: u64,
+    partition: &PartitionPlan,
+    region: &Region,
+    index: u16,
+    stream: u64,
+    disc_key: &Key,
+) -> Result<Wiiu> {
+    let outer_mode = match region.kind {
+        Kind::Raw(_) => LayerMode::Chain,
+        _ => LayerMode::Blocks,
+    };
+    let outer = layer(
+        outer_mode,
+        disc_key,
+        index,
+        region.len,
+        &mut |offset, iv| Ok(image.read_exact_at(iv, at + offset)?),
+    )?;
+    let mut pieces = Vec::new();
+    for (offset, len, transform) in plan::pieces(stream, region.len, &partition.transforms)? {
+        let Some(t) = transform else { continue };
+        let t = &partition.transforms[t];
+        // A piece's chain is in what the disc key decrypts
+        let layer = layer(
+            content_mode(t.hashed),
+            &partition.keys[&t.ticket],
+            t.index,
+            len,
+            &mut |within, iv| {
+                let from = offset + within;
+                Ok(plan::read_plain(
+                    image,
+                    at,
+                    region.kind,
+                    disc_key,
+                    from,
+                    iv,
+                )?)
+            },
+        )?;
+        pieces.push(Piece { offset, len, layer });
+    }
+    Ok(Wiiu {
+        outer: Some(outer),
+        pieces,
+    })
+}
+
 /// Write the Wii U disc at `input`, a WUD, WUX or ISO, opened with `keys`,
 /// to `part`.
 pub(super) fn encode(
@@ -323,83 +408,18 @@ pub(super) fn encode(
                                 false => region.len.next_multiple_of(16),
                             }
                             .min(whole);
-                            let mode = match hashed {
-                                true => LayerMode::Hashed,
-                                false => LayerMode::Chain,
-                            };
-                            let layer =
-                                layer(mode, &game.title_key, index, len, &mut |offset, iv| {
-                                    Ok(image.read_exact_at(iv, at + offset)?)
-                                })?;
-                            disc.region(
-                                at,
-                                len,
-                                Wiiu {
-                                    outer: None,
-                                    pieces: vec![Piece {
-                                        offset: 0,
-                                        len,
-                                        layer,
-                                    }],
-                                },
-                            )?;
+                            let wiiu =
+                                content_layers(image, at, len, &game.title_key, index, hashed)?;
+                            disc.region(at, len, wiiu)?;
                             len
                         }
                         Kind::Raw(index) | Kind::Blocks(index) => {
-                            let kind = region.kind;
-                            let len = region.len;
-                            let outer_mode = match kind {
-                                Kind::Raw(_) => LayerMode::Chain,
-                                _ => LayerMode::Blocks,
-                            };
-                            let outer =
-                                layer(outer_mode, &disc_key, index, len, &mut |offset, iv| {
-                                    Ok(image.read_exact_at(iv, at + offset)?)
-                                })?;
                             let stream = offsets[i].expect("a disc-key region is in the stream");
-                            let mut pieces = Vec::new();
-                            for (offset, piece_len, transform) in
-                                plan::pieces(stream, len, &partition.transforms)?
-                            {
-                                let Some(t) = transform else { continue };
-                                let t = &partition.transforms[t];
-                                let mode = match t.hashed {
-                                    true => LayerMode::Hashed,
-                                    false => LayerMode::Chain,
-                                };
-                                // A piece's chain is in what the disc key
-                                // decrypts
-                                let layer = layer(
-                                    mode,
-                                    &partition.keys[&t.ticket],
-                                    t.index,
-                                    piece_len,
-                                    &mut |within, iv| {
-                                        Ok(plan::read_plain(
-                                            image,
-                                            at,
-                                            kind,
-                                            &disc_key,
-                                            offset + within,
-                                            iv,
-                                        )?)
-                                    },
-                                )?;
-                                pieces.push(Piece {
-                                    offset,
-                                    len: piece_len,
-                                    layer,
-                                });
-                            }
-                            disc.region(
-                                at,
-                                len,
-                                Wiiu {
-                                    outer: Some(outer),
-                                    pieces,
-                                },
+                            let wiiu = stream_layers(
+                                image, at, partition, region, index, stream, &disc_key,
                             )?;
-                            len
+                            disc.region(at, region.len, wiiu)?;
+                            region.len
                         }
                     };
                     // The rest of its last sector
@@ -646,4 +666,80 @@ pub(super) fn encode_title(
         input_size: size,
         output_size: encoder.finish(meta, options, logical_hash)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wiiu::crypto::cbc_decrypt;
+    use crate::wiiu::plan::Transform;
+
+    #[test]
+    fn a_long_region_keeps_the_ivs_of_both_its_chains() {
+        const DISC_KEY: Key = [1; 16];
+        const TITLE_KEY: Key = [2; 16];
+        const BLOCK: usize = WIIU_BLOCK as usize;
+        let (at, index, content) = (SECTOR as usize, 3, 0x8000);
+        // the region as it is on the disc: any bytes, no two IVs alike
+        let region: Vec<u8> = (0..3 * BLOCK as u32 / 4)
+            .flat_map(|word| word.wrapping_mul(0x9E37_79B1).to_le_bytes())
+            .collect();
+        let mut stream = region.clone();
+        let mut iv = wiiu_disc::block_iv(index, 0);
+        cbc_decrypt(&DISC_KEY, &mut iv, &mut stream);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("disc.wud");
+        std::fs::write(&path, [vec![0; at], region.clone()].concat()).unwrap();
+        // a content chained under its title key, past the region's start
+        let ticket = (0, 0);
+        let partition = PartitionPlan {
+            name: "UP".into(),
+            start: 0,
+            end: 0,
+            header_sectors: 0,
+            game: false,
+            regions: Vec::new(),
+            transforms: vec![Transform {
+                offset: content as u64,
+                len: (stream.len() - content) as u64,
+                hashed: false,
+                index: 4,
+                ticket,
+                common: [0; 20],
+            }],
+            keys: HashMap::from([(ticket, TITLE_KEY)]),
+            tickets: HashMap::new(),
+        };
+
+        let wiiu = stream_layers(
+            &Image::open(&path).unwrap(),
+            at as u64,
+            &partition,
+            &Region {
+                start: 1,
+                len: region.len() as u64,
+                kind: Kind::Raw(index),
+            },
+            index,
+            0,
+            &DISC_KEY,
+        )
+        .unwrap();
+
+        // each block's IV is the 16 bytes before it, as its own key sees them
+        let ivs =
+            |bytes: &[u8]| [&bytes[BLOCK - 16..BLOCK], &bytes[2 * BLOCK - 16..][..16]].concat();
+        let outer = wiiu.outer.unwrap();
+        assert_eq!((outer.key, outer.index), (DISC_KEY.to_vec(), index));
+        assert_eq!(outer.ivs, ivs(&region));
+        let [piece] = &wiiu.pieces[..] else {
+            panic!("one content, {} pieces", wiiu.pieces.len());
+        };
+        assert_eq!(piece.offset, content as u64);
+        assert_eq!(
+            (&piece.layer.key[..], piece.layer.index),
+            (&TITLE_KEY[..], 4)
+        );
+        assert_eq!(piece.layer.ivs, ivs(&stream[content..]));
+    }
 }

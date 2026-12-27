@@ -1,4 +1,6 @@
-use crate::archive::{entry_matches, hash_zip_entries, parse_archive_entries, rom_matches_hashes};
+use crate::archive::{
+    ZipEntryHash, entry_matches, hash_zip_entries, parse_archive_entries, rom_matches_hashes,
+};
 use crate::common::*;
 use crate::database::*;
 use crate::model::*;
@@ -39,10 +41,226 @@ impl InPlaceIndex {
         }
     }
 
+    /// The game at `target_idx`, then, for a parent, all its descendant clones.
+    /// BIOS games use bios_id (not parent_id) so they stay scoped to
+    /// themselves, and standalone split clone ZIPs stay scoped to that clone.
+    fn family(&self, target_idx: usize) -> Vec<&Game> {
+        let target_game = &self.all_games[target_idx];
+        let mut family = vec![target_game];
+        if target_game.parent_id.is_some() {
+            return family;
+        }
+        let mut seen = HashSet::from([target_game.id]);
+        let mut cursor = 0;
+        while cursor < family.len() {
+            let clones = self.clones_by_parent.get(&family[cursor].id);
+            cursor += 1;
+            for &idx in clones.into_iter().flatten() {
+                let clone = &self.all_games[idx];
+                if seen.insert(clone.id) {
+                    family.push(clone);
+                }
+            }
+        }
+        family
+    }
+
     #[cfg(test)]
     pub(super) fn merging(&self) -> i64 {
         self.merging
     }
+}
+
+/// Whether an archive already in the database as `existing` may be adopted,
+/// saying why when it may not.
+fn can_adopt_again(
+    progress_bar: &ProgressBar,
+    system: &System,
+    romfile: &CommonRomfile,
+    existing: &Romfile,
+    force: bool,
+) -> bool {
+    let reason = if existing.system_id.is_some() && existing.system_id != Some(system.id) {
+        "already owned by another system"
+    } else if existing.romfile_type == RomfileType::Stub as i64 {
+        "path is tracked as a clone stub"
+    } else {
+        if !force {
+            print_skip(progress_bar, "Already in database");
+        }
+        return force;
+    };
+    print_warning(
+        progress_bar,
+        &format!("Skipping \"{}\": {reason}", romfile.path.display()),
+    );
+    false
+}
+
+/// The ROMs a family's archive may hold, disks aside.
+struct FamilyRoms {
+    own: Vec<Rom>,
+    /// Loaded only to classify bundled copies as informational rather than
+    /// unmatched, the BIOS ones included.
+    inherited: Vec<Rom>,
+}
+
+async fn load_family_roms(connection: &mut SqliteConnection, family: &[&Game]) -> FamilyRoms {
+    let mut own = Vec::new();
+    let mut inherited = Vec::new();
+    // a BIOS in the family has its ROMs loaded as its own
+    let mut seen_ids: HashSet<i64> = family.iter().map(|game| game.id).collect();
+    for game in family {
+        own.extend(find_roms_by_game_id_no_parents(connection, game.id).await);
+        inherited.extend(find_roms_by_game_id_parents_only(connection, game.id).await);
+        if let Some(bios_id) = game.bios_id
+            && seen_ids.insert(bios_id)
+        {
+            inherited.extend(find_roms_by_game_id_no_parents(connection, bios_id).await);
+        }
+    }
+    own.retain(|rom| !rom.disk);
+    inherited.retain(|rom| !rom.disk);
+    FamilyRoms { own, inherited }
+}
+
+/// The archive members matching a ROM, as indices of its entries.
+#[derive(Clone, Default)]
+struct RomMembers {
+    direct: Vec<usize>,
+    /// Those under the subfolder of another game of the family.
+    fallback: Vec<usize>,
+}
+
+fn is_rom(entry: &ZipEntryHash, rom: &Rom) -> bool {
+    rom_matches_hashes(
+        rom,
+        entry.size,
+        &entry.crc,
+        Some(&entry.md5),
+        Some(&entry.sha1),
+    )
+}
+
+/// The members matching each of `own_roms`, in their order. A member matching
+/// none is reported.
+fn match_members(
+    progress_bar: &ProgressBar,
+    entries: &[ZipEntryHash],
+    family: &[&Game],
+    own_roms: &[Rom],
+    inherited_roms: &[Rom],
+) -> Vec<RomMembers> {
+    let ids_by_name: HashMap<&str, i64> = family
+        .iter()
+        .map(|game| (game.name.as_str(), game.id))
+        .collect();
+    let mut members = vec![RomMembers::default(); own_roms.len()];
+    for (entry_idx, entry) in entries.iter().enumerate() {
+        let name = entry.path.as_str();
+        // a member in a game's subfolder
+        let scoped = name
+            .split_once('/')
+            .and_then(|(dir, rest)| Some((*ids_by_name.get(dir)?, rest)));
+        let mut matched_any = false;
+        for (rom, members) in own_roms.iter().zip(&mut members) {
+            let is_direct = rom.name == name || scoped == Some((rom.game_id, rom.name.as_str()));
+            // a ROM shared by sibling clones whose name collides with the
+            // parent's may be stored once under one clone's subfolder
+            let is_fallback = scoped.is_some_and(|(_, rest)| rom.name == rest);
+            if (is_direct || is_fallback) && is_rom(entry, rom) {
+                matched_any = true;
+                match is_direct {
+                    true => members.direct.push(entry_idx),
+                    false => members.fallback.push(entry_idx),
+                }
+            }
+        }
+        if matched_any {
+            continue;
+        }
+        if inherited_roms
+            .iter()
+            .any(|rom| entry_matches(name, &rom.name) && is_rom(entry, rom))
+        {
+            print_skip(
+                progress_bar,
+                &format!("Skipping inherited/BIOS member \"{name}\""),
+            );
+        } else {
+            print_warning(
+                progress_bar,
+                &format!("Unmatched archive member \"{name}\""),
+            );
+        }
+    }
+    members
+}
+
+/// The ROMs to link to the archive: those with a member, unless their members
+/// differ or, without `force`, another archive has them already.
+fn choose_roms<'a>(
+    progress_bar: &ProgressBar,
+    entries: &[ZipEntryHash],
+    family: &[&Game],
+    own_roms: &'a [Rom],
+    members: &[RomMembers],
+    existing_romfile_id: Option<i64>,
+    force: bool,
+) -> Vec<&'a Rom> {
+    let names_by_id: HashMap<i64, &str> = family
+        .iter()
+        .map(|game| (game.id, game.name.as_str()))
+        .collect();
+    let mut chosen = Vec::new();
+    for (rom, RomMembers { direct, fallback }) in own_roms.iter().zip(members) {
+        let entry_indices = if direct.is_empty() { fallback } else { direct };
+        let Some((&first, others)) = entry_indices.split_first() else {
+            continue;
+        };
+        let game_name = names_by_id[&rom.game_id];
+
+        let first = &entries[first];
+        let all_identical = others.iter().all(|&idx| {
+            let other = &entries[idx];
+            other.size == first.size
+                && other.crc == first.crc
+                && other.md5 == first.md5
+                && other.sha1 == first.sha1
+        });
+        if !all_identical {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "Ambiguous archive members for \"{}\" in \"{game_name}\", skipping ROM",
+                    rom.name
+                ),
+            );
+            continue;
+        }
+        if direct.len() > 1 {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "Duplicate archive members for \"{}\" in \"{game_name}\"",
+                    rom.name
+                ),
+            );
+        }
+
+        if rom.romfile_id.is_some() && rom.romfile_id != existing_romfile_id && !force {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "ROM \"{}\" in \"{game_name}\" is already linked to another archive, skipping (use --force to override)",
+                    rom.name
+                ),
+            );
+            continue;
+        }
+        chosen.push(rom);
+    }
+    chosen
 }
 
 /// Adopt an existing arcade ZIP archive where it sits inside `ROM_DIRECTORY`
@@ -85,31 +303,10 @@ pub(super) async fn import_archive_in_place(
     }
 
     let existing = find_romfile_by_file(connection, Some(system.id), &romfile.path).await?;
-    if let Some(ref existing_row) = existing {
-        if existing_row.system_id.is_some() && existing_row.system_id != Some(system.id) {
-            print_warning(
-                progress_bar,
-                &format!(
-                    "Skipping \"{}\": already owned by another system",
-                    romfile.path.display()
-                ),
-            );
-            return Ok((system_ids, game_ids));
-        }
-        if existing_row.romfile_type == RomfileType::Stub as i64 {
-            print_warning(
-                progress_bar,
-                &format!(
-                    "Skipping \"{}\": path is tracked as a clone stub",
-                    romfile.path.display()
-                ),
-            );
-            return Ok((system_ids, game_ids));
-        }
-        if !force {
-            print_skip(progress_bar, "Already in database");
-            return Ok((system_ids, game_ids));
-        }
+    if let Some(existing_row) = &existing
+        && !can_adopt_again(progress_bar, system, &romfile, existing_row, force)
+    {
+        return Ok((system_ids, game_ids));
     }
 
     let Some(stem) = romfile.path.file_stem().and_then(|s| s.to_str()) else {
@@ -132,65 +329,11 @@ pub(super) async fn import_archive_in_place(
     };
 
     let target_game = &index.all_games[target_idx];
-    let mut family_indices: Vec<usize> = vec![target_idx];
-    let mut family_game_ids: HashSet<i64> = HashSet::from([target_game.id]);
-
-    // a parent pulls in all descendant clones; BIOS games use bios_id (not
-    // parent_id) so they stay scoped to themselves, and standalone split clone
-    // ZIPs stay scoped to that clone
-    if target_game.parent_id.is_none() {
-        let mut cursor = 0;
-        while cursor < family_indices.len() {
-            let parent_id = index.all_games[family_indices[cursor]].id;
-            cursor += 1;
-            if let Some(children) = index.clones_by_parent.get(&parent_id) {
-                for &child_idx in children {
-                    let child_id = index.all_games[child_idx].id;
-                    if family_game_ids.insert(child_id) {
-                        family_indices.push(child_idx);
-                    }
-                }
-            }
-        }
-    }
-
-    let family_games_by_name: HashMap<&str, i64> = family_indices
-        .iter()
-        .map(|&idx| (index.all_games[idx].name.as_str(), index.all_games[idx].id))
-        .collect();
-    let family_games_by_id: HashMap<i64, &Game> = family_indices
-        .iter()
-        .map(|&idx| (index.all_games[idx].id, &index.all_games[idx]))
-        .collect();
-
-    // inherited and BIOS ROMs are loaded only to classify bundled copies as
-    // informational rather than unmatched
-    let mut own_roms: Vec<Rom> = Vec::new();
-    let mut own_roms_by_game: HashMap<i64, Vec<usize>> = HashMap::new();
-    let mut inherited_or_bios_roms: Vec<Rom> = Vec::new();
-    let mut seen_bios_ids: HashSet<i64> = HashSet::new();
-
-    for &idx in &family_indices {
-        let game = &index.all_games[idx];
-        let roms = find_roms_by_game_id_no_parents(connection, game.id).await;
-        for rom in roms {
-            if !rom.disk {
-                let rom_idx = own_roms.len();
-                own_roms.push(rom);
-                own_roms_by_game.entry(game.id).or_default().push(rom_idx);
-            }
-        }
-        let inherited = find_roms_by_game_id_parents_only(connection, game.id).await;
-        inherited_or_bios_roms.extend(inherited.into_iter().filter(|rom| !rom.disk));
-
-        if let Some(bios_id) = game.bios_id
-            && !family_game_ids.contains(&bios_id)
-            && seen_bios_ids.insert(bios_id)
-        {
-            let bios_roms = find_roms_by_game_id_no_parents(connection, bios_id).await;
-            inherited_or_bios_roms.extend(bios_roms.into_iter().filter(|rom| !rom.disk));
-        }
-    }
+    let family: Vec<&Game> = index.family(target_idx);
+    let FamilyRoms {
+        own: own_roms,
+        inherited: inherited_roms,
+    } = load_family_roms(connection, &family).await;
 
     // check-roms would move the whole ZIP to the trash
     if let Some((name, _, _)) = parse_archive_entries(&romfile.path)
@@ -216,152 +359,18 @@ pub(super) async fn import_archive_in_place(
     )
     .await?;
 
-    let mut direct_matches_by_rom: HashMap<usize, Vec<usize>> = HashMap::new();
-    let mut fallback_matches_by_rom: HashMap<usize, Vec<usize>> = HashMap::new();
-    for (entry_idx, entry) in entries.iter().enumerate() {
-        let name = entry.path.as_str();
-        let mut matched_any = false;
+    let members = match_members(progress_bar, &entries, &family, &own_roms, &inherited_roms);
+    let matched_roms = choose_roms(
+        progress_bar,
+        &entries,
+        &family,
+        &own_roms,
+        &members,
+        existing.as_ref().map(|row| row.id),
+        force,
+    );
 
-        if let Some((dir, rest)) = name.split_once('/')
-            && let Some(&scoped_game_id) = family_games_by_name.get(dir)
-        {
-            for (rom_idx, rom) in own_roms.iter().enumerate() {
-                let is_direct = if rom.game_id == scoped_game_id {
-                    rom.name == rest || rom.name == name
-                } else {
-                    rom.name == name
-                };
-                // a ROM shared by sibling clones whose name collides with the
-                // parent's may be stored once under one clone's subfolder
-                let is_fallback = !is_direct && rom.game_id != scoped_game_id && rom.name == rest;
-                if (is_direct || is_fallback)
-                    && rom_matches_hashes(
-                        rom,
-                        entry.size,
-                        &entry.crc,
-                        Some(&entry.md5),
-                        Some(&entry.sha1),
-                    )
-                {
-                    matched_any = true;
-                    if is_direct {
-                        direct_matches_by_rom
-                            .entry(rom_idx)
-                            .or_default()
-                            .push(entry_idx);
-                    } else {
-                        fallback_matches_by_rom
-                            .entry(rom_idx)
-                            .or_default()
-                            .push(entry_idx);
-                    }
-                }
-            }
-        } else {
-            for (rom_idx, rom) in own_roms.iter().enumerate() {
-                if rom.name == name
-                    && rom_matches_hashes(
-                        rom,
-                        entry.size,
-                        &entry.crc,
-                        Some(&entry.md5),
-                        Some(&entry.sha1),
-                    )
-                {
-                    matched_any = true;
-                    direct_matches_by_rom
-                        .entry(rom_idx)
-                        .or_default()
-                        .push(entry_idx);
-                }
-            }
-        }
-
-        if !matched_any {
-            let is_inherited_or_bios = inherited_or_bios_roms.iter().any(|rom| {
-                entry_matches(name, &rom.name)
-                    && rom_matches_hashes(
-                        rom,
-                        entry.size,
-                        &entry.crc,
-                        Some(&entry.md5),
-                        Some(&entry.sha1),
-                    )
-            });
-            if is_inherited_or_bios {
-                print_skip(
-                    progress_bar,
-                    &format!("Skipping inherited/BIOS member \"{}\"", entry.path),
-                );
-            } else {
-                print_warning(
-                    progress_bar,
-                    &format!("Unmatched archive member \"{}\"", entry.path),
-                );
-            }
-        }
-    }
-
-    let existing_romfile_id = existing.as_ref().map(|row| row.id);
-    let mut matched_rom_indices: Vec<usize> = Vec::new();
-    for (rom_idx, rom) in own_roms.iter().enumerate() {
-        let (entry_indices, from_fallback) = match direct_matches_by_rom.get(&rom_idx) {
-            Some(indices) => (indices, false),
-            None => match fallback_matches_by_rom.get(&rom_idx) {
-                Some(indices) => (indices, true),
-                None => continue,
-            },
-        };
-        let game = family_games_by_id[&rom.game_id];
-
-        if entry_indices.len() > 1 {
-            let first = &entries[entry_indices[0]];
-            let all_identical = entry_indices[1..].iter().all(|&idx| {
-                let other = &entries[idx];
-                other.size == first.size
-                    && other.crc == first.crc
-                    && other.md5 == first.md5
-                    && other.sha1 == first.sha1
-            });
-            if !all_identical {
-                print_warning(
-                    progress_bar,
-                    &format!(
-                        "Ambiguous archive members for \"{}\" in \"{}\", skipping ROM",
-                        rom.name, game.name
-                    ),
-                );
-                continue;
-            }
-            if !from_fallback {
-                print_warning(
-                    progress_bar,
-                    &format!(
-                        "Duplicate archive members for \"{}\" in \"{}\"",
-                        rom.name, game.name
-                    ),
-                );
-            }
-        }
-
-        if let Some(other_rf_id) = rom.romfile_id
-            && Some(other_rf_id) != existing_romfile_id
-            && !force
-        {
-            print_warning(
-                progress_bar,
-                &format!(
-                    "ROM \"{}\" in \"{}\" is already linked to another archive, skipping (use --force to override)",
-                    rom.name, game.name
-                ),
-            );
-            continue;
-        }
-
-        matched_rom_indices.push(rom_idx);
-    }
-
-    if matched_rom_indices.is_empty() {
+    if matched_roms.is_empty() {
         if force && let Some(existing_row) = existing {
             let previously_linked = find_roms_by_romfile_id(connection, existing_row.id).await;
             if !previously_linked.is_empty() {
@@ -399,10 +408,9 @@ pub(super) async fn import_archive_in_place(
         }
     };
 
-    let mut matched_rom_ids: HashSet<i64> = HashSet::with_capacity(matched_rom_indices.len());
+    let mut matched_rom_ids: HashSet<i64> = HashSet::with_capacity(matched_roms.len());
     let mut linked_clone_rom = false;
-    for &rom_idx in &matched_rom_indices {
-        let rom = &own_roms[rom_idx];
+    for rom in matched_roms {
         update_rom_romfile(connection, rom.id, Some(romfile_id)).await;
         matched_rom_ids.insert(rom.id);
         game_ids.insert(rom.game_id);
@@ -424,25 +432,14 @@ pub(super) async fn import_archive_in_place(
     }
 
     let check_clones_completion = linked_clone_rom || index.merging == Merging::Merged as i64;
-    for &idx in &family_indices {
-        let game = &index.all_games[idx];
+    for game in family {
         if game.id != target_game.id && !check_clones_completion && !game_ids.contains(&game.id) {
             continue;
         }
-        let missing = own_roms_by_game
-            .get(&game.id)
-            .into_iter()
-            .flatten()
-            .filter(|&&rom_idx| {
-                let rom = &own_roms[rom_idx];
-                if matched_rom_ids.contains(&rom.id) {
-                    false
-                } else if cleared_rom_ids.contains(&rom.id) {
-                    true
-                } else {
-                    rom.romfile_id.is_none()
-                }
-            })
+        let missing = own_roms
+            .iter()
+            .filter(|rom| rom.game_id == game.id && !matched_rom_ids.contains(&rom.id))
+            .filter(|rom| rom.romfile_id.is_none() || cleared_rom_ids.contains(&rom.id))
             .count();
         if missing > 0 {
             print_warning(

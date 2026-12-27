@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/alucryd/oxyromon",
-      "revision": "76a4c38ae6ef00172ae3802f6d02831331cc3d17"
+      "revision": "b43901ed021f5778b0606f17516a7a289f6c3919"
     },
     "legend": {
       "mode": "hidden"
@@ -158,8 +158,8 @@
       "sources": [
         {
           "path": "src/server.rs",
-          "line": 216,
-          "end_line": 239
+          "line": 218,
+          "end_line": 241
         },
         {
           "path": "src/query.rs",
@@ -304,7 +304,7 @@
         {
           "path": "src/import_roms.rs",
           "line": 3879,
-          "end_line": 3892
+          "end_line": 3891
         },
         {
           "path": "src/check_roms.rs",
@@ -364,8 +364,8 @@
       "sources": [
         {
           "path": "src/convert_roms.rs",
-          "line": 2633,
-          "end_line": 2675
+          "line": 2635,
+          "end_line": 2677
         },
         {
           "path": "src/export_roms.rs",
@@ -671,8 +671,8 @@
       "citations": [
         {
           "path": "src/import_dats.rs",
-          "line": 720,
-          "end_line": 729
+          "line": 840,
+          "end_line": 851
         }
       ]
     },

@@ -322,42 +322,17 @@ impl Reader<'_> {
     }
 }
 
-/// Extracts a CD CHD the way `chdman extractcd` does.
-///
-/// The sheet's extension picks its format: `.cue` for a CUE sheet, `.gdi`
-/// for a GDI, anything else a cdrdao TOC, the only one which keeps
-/// subcode. `bin` names the BIN, by default the sheet's name with `.bin`;
-/// `splitbin` writes a BIN per track, as a GDI and a GD-ROM CUE always do,
-/// the name then needing a `%t` for the track number (added to the default
-/// one). Returns the files written, the sheet first.
-///
-/// Progress is reported as CHD logical bytes, adding up to its logical
-/// size. Every file lands on `<file>.part` and is renamed into place once
-/// all are complete; a failed run leaves none behind.
-pub fn extract_cd(
-    chd: &mut Chd,
-    sheet: &Path,
+/// The name of each track's BIN, from the sheet's name or from `bin`, the one
+/// given.
+fn bin_names(
+    sheet_name: &str,
     bin: Option<&Path>,
+    mode: Mode,
+    is_gdrom: bool,
     splitbin: bool,
-    progress: &mut dyn FnMut(u64),
-) -> Result<Vec<PathBuf>> {
-    if chd.info().chd_type != ChdType::Cd {
-        return Err(Error::Unsupported("not a CD CHD".to_owned()));
-    }
-    let mut toc = cdrom::toc_from_chd(chd)?;
-    let is_gdrom = toc.flags & (cdrom::FLAG_GDROM | FLAG_GDROMLE) != 0;
-    let sheet_name = sheet.to_string_lossy().into_owned();
-    let lower = sheet_name.to_ascii_lowercase();
-    let mode = if lower.ends_with(".cue") {
-        Mode::CueBin
-    } else if lower.ends_with(".gdi") {
-        Mode::Gdi
-    } else {
-        Mode::Normal
-    };
-
-    // the BIN names, from the sheet's or the one given
-    let mut default_name = sheet_name.clone();
+    toc: &Toc,
+) -> Result<Vec<String>> {
+    let mut default_name = sheet_name.to_owned();
     if let Some(chop) = default_name.rfind('.') {
         default_name.truncate(chop);
     }
@@ -409,7 +384,44 @@ pub fn extract_cd(
         }
         track_filenames.push(name);
     }
+    Ok(track_filenames)
+}
 
+/// Extracts a CD CHD the way `chdman extractcd` does.
+///
+/// The sheet's extension picks its format: `.cue` for a CUE sheet, `.gdi`
+/// for a GDI, anything else a cdrdao TOC, the only one which keeps
+/// subcode. `bin` names the BIN, by default the sheet's name with `.bin`;
+/// `splitbin` writes a BIN per track, as a GDI and a GD-ROM CUE always do,
+/// the name then needing a `%t` for the track number (added to the default
+/// one). Returns the files written, the sheet first.
+///
+/// Progress is reported as CHD logical bytes, adding up to its logical
+/// size. Every file lands on `<file>.part` and is renamed into place once
+/// all are complete; a failed run leaves none behind.
+pub fn extract_cd(
+    chd: &mut Chd,
+    sheet: &Path,
+    bin: Option<&Path>,
+    splitbin: bool,
+    progress: &mut dyn FnMut(u64),
+) -> Result<Vec<PathBuf>> {
+    if chd.info().chd_type != ChdType::Cd {
+        return Err(Error::Unsupported("not a CD CHD".to_owned()));
+    }
+    let mut toc = cdrom::toc_from_chd(chd)?;
+    let is_gdrom = toc.flags & (cdrom::FLAG_GDROM | FLAG_GDROMLE) != 0;
+    let sheet_name = sheet.to_string_lossy().into_owned();
+    let lower = sheet_name.to_ascii_lowercase();
+    let mode = if lower.ends_with(".cue") {
+        Mode::CueBin
+    } else if lower.ends_with(".gdi") {
+        Mode::Gdi
+    } else {
+        Mode::Normal
+    };
+
+    let track_filenames = bin_names(&sheet_name, bin, mode, is_gdrom, splitbin, &toc)?;
     let mut outputs: Vec<PathBuf> = vec![sheet.to_path_buf()];
     for name in &track_filenames {
         let path = PathBuf::from(name);
@@ -446,6 +458,75 @@ pub fn extract_cd(
     }
 }
 
+/// What a sheet starts with: a GDI's track count, a cdrdao TOC's disc type.
+fn sheet_header(mode: Mode, toc: &Toc) -> String {
+    match mode {
+        Mode::Gdi => format!("{}\n", toc.numtrks),
+        Mode::CueBin => String::new(),
+        Mode::Normal => {
+            let (mut mode1, mut mode2, mut cdda) = (false, false, false);
+            for track in &toc.tracks[..toc.numtrks] {
+                match track.trktype {
+                    TRACK_MODE1 | TRACK_MODE1_RAW => mode1 = true,
+                    TRACK_MODE2 | TRACK_MODE2_FORM1 | TRACK_MODE2_FORM2 | TRACK_MODE2_FORM_MIX
+                    | TRACK_MODE2_RAW => mode2 = true,
+                    TRACK_AUDIO => cdda = true,
+                    _ => {}
+                }
+            }
+            if mode2 {
+                "CD_ROM_XA\n\n\n"
+            } else if cdda && !mode1 {
+                "CD_DA\n\n\n"
+            } else {
+                "CD_ROM\n\n\n"
+            }
+            .to_owned()
+        }
+    }
+}
+
+/// The track holding a frame of track `t`'s BIN, and the frame's place in it:
+/// the first frames of a split track come from the previous one, the reverse
+/// of how they are moved when creating the CHD.
+fn source_frame(toc: &Toc, t: usize, frame: u32) -> (usize, u32) {
+    let splitframes = toc.tracks[t].splitframes as u32;
+    if t > 0 && frame < splitframes {
+        let previous = toc.tracks[t - 1].frames as u32;
+        (
+            t - 1,
+            previous.wrapping_sub(splitframes).wrapping_add(frame),
+        )
+    } else {
+        (t, frame.wrapping_sub(splitframes))
+    }
+}
+
+/// Reads the frame at `lba`, one of `track`, into `dest`, its subcode too when
+/// `mode` keeps it and its samples swapped if `swap_audio`, and returns its
+/// length.
+fn read_frame(
+    reader: &mut Reader,
+    mode: Mode,
+    track: &cdrom::TrackInfo,
+    swap_audio: bool,
+    lba: u32,
+    dest: &mut [u8],
+) -> Result<usize> {
+    let datasize = track.datasize as usize;
+    reader.read_data(lba, dest, track.trktype)?;
+    if swap_audio && track.trktype == TRACK_AUDIO {
+        for pair in dest[..datasize].as_chunks_mut::<2>().0 {
+            pair.swap(0, 1);
+        }
+    }
+    if track.subtype == SUB_NONE || mode != Mode::Normal {
+        return Ok(datasize);
+    }
+    reader.read_subcode(lba, &mut dest[datasize..])?;
+    Ok(datasize + track.subsize as usize)
+}
+
 /// Writes the sheet and the BINs to their `.part` files, returning the
 /// progress reported.
 #[allow(clippy::too_many_arguments)]
@@ -459,30 +540,14 @@ fn extract_inner(
     logical_size: u64,
     progress: &mut dyn FnMut(u64),
 ) -> Result<u64> {
-    let version = chd.info().version;
-    let mut text = String::new();
-    if mode == Mode::Gdi {
-        text.push_str(&format!("{}\n", toc.numtrks));
-    } else if mode == Mode::Normal {
-        let (mut mode1, mut mode2, mut cdda) = (false, false, false);
-        for track in &toc.tracks[..toc.numtrks] {
-            match track.trktype {
-                TRACK_MODE1 | TRACK_MODE1_RAW => mode1 = true,
-                TRACK_MODE2 | TRACK_MODE2_FORM1 | TRACK_MODE2_FORM2 | TRACK_MODE2_FORM_MIX
-                | TRACK_MODE2_RAW => mode2 = true,
-                TRACK_AUDIO => cdda = true,
-                _ => {}
-            }
-        }
-        text.push_str(if mode2 {
-            "CD_ROM_XA\n\n\n"
-        } else if cdda && !mode1 {
-            "CD_DA\n\n\n"
-        } else {
-            "CD_ROM\n\n\n"
-        });
-    }
-
+    // CUE and GDI audio is little-endian; a GDI from a version 4 CHD is
+    // assumed to be a legacy GD-ROM, already little-endian
+    let swap_audio = match mode {
+        Mode::Normal => false,
+        Mode::CueBin => true,
+        Mode::Gdi => chd.info().version > 4,
+    };
+    let mut text = sheet_header(mode, toc);
     if is_gdrom && mode == Mode::CueBin {
         redump_gdrom_layout(toc);
     }
@@ -550,43 +615,22 @@ fn extract_inner(
             .wrapping_sub(info.padframes as u32)
             .wrapping_add(info.splitframes as u32);
         for frame in 0..actualframes {
-            // the first frames of a split track come from the previous one,
-            // the reverse of how they are moved when creating the CHD
-            let (trk, frameofs) = if t > 0 && frame < info.splitframes as u32 {
-                (
-                    t - 1,
-                    (toc.tracks[t - 1].frames as u32)
-                        .wrapping_sub(info.splitframes as u32)
-                        .wrapping_add(frame),
-                )
-            } else {
-                (t, frame.wrapping_sub(info.splitframes as u32))
-            };
+            let (trk, frameofs) = source_frame(toc, t, frame);
             let track = toc.tracks[trk];
             let lba = (track.physframeofs as u32).wrapping_add(frameofs);
             let need = bufferoffs + track.datasize as usize + track.subsize as usize;
             if buffer.len() < need {
                 buffer.resize(need, 0);
             }
-            reader.read_data(lba, &mut buffer[bufferoffs..], track.trktype)?;
-            // CUE and GDI audio is little-endian; a GDI from a version 4
-            // CHD is assumed to be a legacy GD-ROM, already little-endian
-            if ((mode == Mode::Gdi && version > 4) || mode == Mode::CueBin)
-                && track.trktype == TRACK_AUDIO
-            {
-                for pair in buffer[bufferoffs..bufferoffs + track.datasize as usize]
-                    .as_chunks_mut::<2>()
-                    .0
-                {
-                    pair.swap(0, 1);
-                }
-            }
-            bufferoffs += track.datasize as usize;
+            bufferoffs += read_frame(
+                &mut reader,
+                mode,
+                &track,
+                swap_audio,
+                lba,
+                &mut buffer[bufferoffs..],
+            )?;
             discoffs = discoffs.wrapping_add(1);
-            if track.subtype != SUB_NONE && mode == Mode::Normal {
-                reader.read_subcode(lba, &mut buffer[bufferoffs..])?;
-                bufferoffs += track.subsize as usize;
-            }
             let step = u64::from(cdrom::FRAME_SIZE).min(logical_size - reported);
             reported += step;
             progress(step);

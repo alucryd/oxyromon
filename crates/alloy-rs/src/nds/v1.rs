@@ -265,6 +265,174 @@ fn parts(base: &Card, tree: &mut Tree) -> Result<Parts> {
     Ok(Parts { system, files, fnt })
 }
 
+/// Place the data of `files`, and give each one's piece. Files whose data is
+/// still the base's keep its place, then files whose path's data is gone take
+/// that place, then the rest go last. An empty file has no piece.
+fn place_files(
+    base: &Card,
+    files: &[(Data, Option<(u64, u64)>)],
+    pieces: &mut Vec<Piece>,
+    by_slot: &mut HashMap<usize, usize>,
+) -> Vec<Option<usize>> {
+    let file_slots: HashMap<(u64, u64), usize> = base
+        .regions
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.role == Role::File)
+        .map(|(i, r)| ((r.start, r.len), i))
+        .collect();
+    let mut by_data: HashMap<&Data, usize> = HashMap::new();
+    let mut of_file: Vec<Option<usize>> = vec![None; files.len()];
+    for (i, (data, _)) in files.iter().enumerate() {
+        if let Data::Input {
+            input: 0,
+            offset,
+            len,
+        } = *data
+            && let Some(&slot) = file_slots.get(&(offset, len))
+        {
+            let piece = match by_data.get(data) {
+                Some(&piece) => piece,
+                None => place(
+                    pieces,
+                    by_slot,
+                    Content::Data(data.clone()),
+                    len,
+                    Some(slot),
+                ),
+            };
+            by_data.insert(data, piece);
+            of_file[i] = Some(piece);
+        }
+    }
+    for (i, (data, old)) in files.iter().enumerate() {
+        if of_file[i].is_some() || data.is_empty() {
+            continue;
+        }
+        let piece = match by_data.get(data) {
+            Some(&piece) => piece,
+            None => {
+                let slot = old
+                    .and_then(|old| file_slots.get(&old).copied())
+                    .filter(|slot| !by_slot.contains_key(slot));
+                place(
+                    pieces,
+                    by_slot,
+                    Content::Data(data.clone()),
+                    data.len(),
+                    slot,
+                )
+            }
+        };
+        by_data.insert(data, piece);
+        of_file[i] = Some(piece);
+    }
+    of_file
+}
+
+/// The FAT of `files`, whose pieces `of_file` gives: `pieces` go in `order`,
+/// each from its `starts`, up to `used`.
+fn new_fat(
+    base: &Card,
+    files: &[(Data, Option<(u64, u64)>)],
+    of_file: &[Option<usize>],
+    pieces: &[Piece],
+    order: &[usize],
+    starts: &[u64],
+    used: u64,
+) -> Vec<u8> {
+    // an empty file points where the first region after its old place is
+    let after = |at: u64| {
+        order
+            .iter()
+            .find(|&&p| {
+                pieces[p]
+                    .slot
+                    .is_some_and(|slot| base.regions[slot].start >= at)
+            })
+            .map_or(used, |&p| starts[p])
+    };
+    let mut fat = Vec::with_capacity(8 * files.len());
+    for (i, (_, old)) in files.iter().enumerate() {
+        let (start, end) = match of_file[i] {
+            Some(p) => (starts[p], starts[p] + pieces[p].len),
+            None => {
+                let at = old.map_or(used, |(start, _)| after(start));
+                (at, at)
+            }
+        };
+        fat.extend_from_slice(&(start as u32).to_le_bytes());
+        fat.extend_from_slice(&(end as u32).to_le_bytes());
+    }
+    fat
+}
+
+/// The base's header with its `capacity`, the DS area's end `used` and where
+/// `region` says each of its regions now starts and how long it is.
+fn new_header(
+    base: &Card,
+    capacity: u8,
+    used: u64,
+    arm9_footer: bool,
+    region: impl Fn(Role) -> Option<(u64, u64)>,
+) -> Vec<u8> {
+    let mut header = base.header.clone();
+    header[0x14] = capacity;
+    // where each role's start and length go
+    for (role, at, len_at) in [
+        (Role::Arm9, 0x20, Some(0x2C)),
+        (Role::Arm7, 0x30, Some(0x3C)),
+        (Role::Fnt, 0x40, Some(0x44)),
+        (Role::Fat, 0x48, Some(0x4C)),
+        (Role::Overlays9, 0x50, Some(0x54)),
+        (Role::Overlays7, 0x58, Some(0x5C)),
+        (Role::Banner, 0x68, None),
+    ] {
+        let Some((start, mut len)) = region(role) else {
+            continue;
+        };
+        if role == Role::Arm9 && arm9_footer {
+            len -= FOOTER_LEN;
+        }
+        put32(&mut header, at, start);
+        if let Some(len_at) = len_at {
+            put32(&mut header, len_at, len);
+        }
+    }
+    put32(&mut header, 0x80, used);
+    let crc = crc16(&header[..HEADER_CRC]);
+    header[HEADER_CRC..HEADER_CRC + 2].copy_from_slice(&crc.to_le_bytes());
+    header
+}
+
+/// Whether `piece` is what the base has in its place, `header` and `fat`
+/// being the new card's.
+fn is_kept(
+    base: &Card,
+    sources: &mut Sources,
+    piece: &Piece,
+    header: &[u8],
+    fat: &[u8],
+) -> Result<bool> {
+    let Some(slot) = piece.slot else {
+        return Ok(false);
+    };
+    let region = &base.regions[slot];
+    Ok(match &piece.content {
+        Content::Header => header == base.header,
+        Content::Data(data) => {
+            *data
+                == Data::Input {
+                    input: 0,
+                    offset: region.start,
+                    len: region.len,
+                }
+        }
+        Content::Fnt(bytes) => *bytes == super::read(sources, 0, region.start, region.len)?,
+        Content::Fat(_) => fat == super::read(sources, 0, region.start, region.len)?,
+    })
+}
+
 /// The card `recipe` makes from `sources`, whose images are `lens` long.
 /// `progress` called with the bytes a delta hashes.
 pub fn layout(
@@ -333,61 +501,7 @@ pub fn layout(
         Some(role_slot(Role::Fat)),
     );
 
-    // files whose data is still the base's keep its place, then files whose
-    // path's data is gone take that place, then the rest go last
-    let file_slots: HashMap<(u64, u64), usize> = base
-        .regions
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| r.role == Role::File)
-        .map(|(i, r)| ((r.start, r.len), i))
-        .collect();
-    let mut by_data: HashMap<&Data, usize> = HashMap::new();
-    let mut of_file: Vec<Option<usize>> = vec![None; files.len()];
-    for (i, (data, _)) in files.iter().enumerate() {
-        if let Data::Input {
-            input: 0,
-            offset,
-            len,
-        } = *data
-            && let Some(&slot) = file_slots.get(&(offset, len))
-        {
-            let piece = match by_data.get(data) {
-                Some(&piece) => piece,
-                None => place(
-                    &mut pieces,
-                    &mut by_slot,
-                    Content::Data(data.clone()),
-                    len,
-                    Some(slot),
-                ),
-            };
-            by_data.insert(data, piece);
-            of_file[i] = Some(piece);
-        }
-    }
-    for (i, (data, old)) in files.iter().enumerate() {
-        if of_file[i].is_some() || data.is_empty() {
-            continue;
-        }
-        let piece = match by_data.get(data) {
-            Some(&piece) => piece,
-            None => {
-                let slot = old
-                    .and_then(|old| file_slots.get(&old).copied())
-                    .filter(|slot| !by_slot.contains_key(slot));
-                place(
-                    &mut pieces,
-                    &mut by_slot,
-                    Content::Data(data.clone()),
-                    data.len(),
-                    slot,
-                )
-            }
-        };
-        by_data.insert(data, piece);
-        of_file[i] = Some(piece);
-    }
+    let of_file = place_files(base, &files, &mut pieces, &mut by_slot);
     let mut order: Vec<usize> = (0..base.regions.len())
         .filter_map(|slot| by_slot.get(&slot).copied())
         .collect();
@@ -433,30 +547,7 @@ pub fn layout(
     }
     let used = cursor;
 
-    // an empty file points where the first region after its old place is
-    let after = |at: u64| {
-        order
-            .iter()
-            .find(|&&p| {
-                pieces[p]
-                    .slot
-                    .is_some_and(|slot| base.regions[slot].start >= at)
-            })
-            .map_or(used, |&p| starts[p])
-    };
-    let mut fat = Vec::with_capacity(fat_len as usize);
-    for (i, (_, old)) in files.iter().enumerate() {
-        let (start, end) = match of_file[i] {
-            Some(p) => (starts[p], starts[p] + pieces[p].len),
-            None => {
-                let at = old.map_or(used, |(start, _)| after(start));
-                (at, at)
-            }
-        };
-        fat.extend_from_slice(&(start as u32).to_le_bytes());
-        fat.extend_from_slice(&(end as u32).to_le_bytes());
-    }
-
+    let fat = new_fat(base, &files, &of_file, &pieces, &order, &starts, used);
     let tail = base.keep - base.used;
     let end = used + tail;
     if end > u32::MAX.into() {
@@ -469,67 +560,21 @@ pub fn layout(
         Some((_, data)) => ends_with_footer(sources, data)?,
         None => false,
     };
-    let mut header = base.header.clone();
-    let mut capacity = header[0x14];
+    let mut capacity = base.header[0x14];
     while 0x20000u64 << capacity < end {
         capacity += 1;
     }
-    header[0x14] = capacity;
-    let mut start_of = |role: Role, at: usize| {
-        if let Some(&p) = base
-            .regions
-            .iter()
-            .position(|r| r.role == role)
-            .and_then(|s| by_slot.get(&s))
-        {
-            put32(&mut header, at, starts[p]);
-            let len = match role {
-                Role::Arm9 if arm9_footer => pieces[p].len - FOOTER_LEN,
-                _ => pieces[p].len,
-            };
-            match role {
-                Role::Banner => {}
-                Role::Arm9 => put32(&mut header, 0x2C, len),
-                Role::Arm7 => put32(&mut header, 0x3C, len),
-                _ => put32(&mut header, at + 4, len),
-            }
-        }
-    };
-    start_of(Role::Arm9, 0x20);
-    start_of(Role::Arm7, 0x30);
-    start_of(Role::Fnt, 0x40);
-    start_of(Role::Fat, 0x48);
-    start_of(Role::Overlays9, 0x50);
-    start_of(Role::Overlays7, 0x58);
-    start_of(Role::Banner, 0x68);
-    put32(&mut header, 0x80, used);
-    let crc = crc16(&header[..HEADER_CRC]);
-    header[HEADER_CRC..HEADER_CRC + 2].copy_from_slice(&crc.to_le_bytes());
+    let header = new_header(base, capacity, used, arm9_footer, |role| {
+        let slot = base.regions.iter().position(|r| r.role == role)?;
+        let &p = by_slot.get(&slot)?;
+        Some((starts[p], pieces[p].len))
+    });
 
     if base.twl {
-        let mut same = |p: usize| -> Result<bool> {
-            let Some(slot) = pieces[p].slot else {
-                return Ok(false);
-            };
-            let region = &base.regions[slot];
-            Ok(match &pieces[p].content {
-                Content::Header => header == base.header,
-                Content::Data(data) => {
-                    *data
-                        == Data::Input {
-                            input: 0,
-                            offset: region.start,
-                            len: region.len,
-                        }
-                }
-                Content::Fnt(bytes) => *bytes == super::read(sources, 0, region.start, region.len)?,
-                Content::Fat(_) => fat == super::read(sources, 0, region.start, region.len)?,
-            })
-        };
-        let unchanged = order.len() == base.regions.len()
-            && order
-                .iter()
-                .try_fold(true, |all, &p| Ok::<_, Error>(all && same(p)?))?;
+        let mut unchanged = order.len() == base.regions.len();
+        for &p in &order {
+            unchanged = unchanged && is_kept(base, sources, &pieces[p], &header, &fat)?;
+        }
         if !unchanged {
             return Err(Error::Unsupported(
                 "a DSi-enhanced card changed: its digests and signature are not rebuilt".into(),

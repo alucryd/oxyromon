@@ -63,13 +63,9 @@ fn main() -> ExitCode {
     ui::run(cli(), convert)
 }
 
-/// Convert `input` to the format asked for, or the other of WUD and WUX.
-fn convert(
-    input: &Path,
-    matches: &ArgMatches,
-    outputs: &mut ui::Outputs,
-) -> Result<String, String> {
-    let size = std::fs::metadata(input).map_err(|e| e.to_string())?.len();
+/// The format of `input`, and whether it is a WUA holding what rebuilds its
+/// disc.
+fn source_format(input: &Path) -> Result<(&'static str, bool), String> {
     let from = match ui::extension(input).as_str() {
         "wua" => "wua",
         _ => match wux_rs::Image::open(input)
@@ -84,7 +80,16 @@ fn convert(
         && wux_rs::disc_info(input)
             .map_err(|e| e.to_string())?
             .is_some();
-    let to = match matches.get_one::<String>("format").map(String::as_str) {
+    Ok((from, lossless))
+}
+
+/// The format to convert `from` to: the one asked for, or its usual one.
+fn target_format<'a>(
+    from: &str,
+    lossless: bool,
+    format: Option<&'a str>,
+) -> Result<&'a str, String> {
+    Ok(match format {
         Some(to) if to == from => return Err(format!("already a {}", to.to_uppercase())),
         Some("wud" | "wux") if from == "wua" && !lossless => {
             return Err("this WUA does not hold what rebuilds its disc".into());
@@ -94,7 +99,28 @@ fn convert(
         None if from == "wua" => "nus",
         None if from == "wux" => "wud",
         None => "wux",
+    })
+}
+
+/// The keys of the file asked for, or of Cemu's.
+fn load_keys(matches: &ArgMatches) -> Result<Vec<wux_rs::Key>, String> {
+    let path = match matches.get_one::<PathBuf>("keys") {
+        Some(path) => path.clone(),
+        None => wux_rs::cemu_keys_path().ok_or("no data directory to find Cemu's keys.txt in")?,
     };
+    wux_rs::load_keys(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Convert `input` to the format asked for, or the other of WUD and WUX.
+fn convert(
+    input: &Path,
+    matches: &ArgMatches,
+    outputs: &mut ui::Outputs,
+) -> Result<String, String> {
+    let size = std::fs::metadata(input).map_err(|e| e.to_string())?.len();
+    let (from, lossless) = source_format(input)?;
+    let format = matches.get_one::<String>("format").map(String::as_str);
+    let to = target_format(from, lossless, format)?;
     let added: Vec<&Path> = matches
         .get_many::<PathBuf>("add")
         .into_iter()
@@ -110,13 +136,7 @@ fn convert(
         }
     }
     let keys = if matches!(to, "wua" | "nus") || from == "wua" {
-        let path = match matches.get_one::<PathBuf>("keys") {
-            Some(path) => path.clone(),
-            None => {
-                wux_rs::cemu_keys_path().ok_or("no data directory to find Cemu's keys.txt in")?
-            }
-        };
-        wux_rs::load_keys(&path).map_err(|e| format!("{}: {e}", path.display()))?
+        load_keys(matches)?
     } else {
         Vec::new()
     };
@@ -207,5 +227,30 @@ mod tests {
         assert_eq!(matches.get_many::<PathBuf>("INPUTS").unwrap().count(), 2);
         assert!(matches.get_one::<String>("format").is_none());
         assert!(matches.get_one::<PathBuf>("keys").is_none());
+    }
+
+    #[test]
+    fn target_formats() {
+        for (from, lossless, format, to) in [
+            ("wud", false, None, Ok("wux")),
+            ("wux", false, None, Ok("wud")),
+            ("wua", true, None, Ok("wux")),
+            ("wua", false, None, Ok("nus")),
+            ("wud", false, Some("wua"), Ok("wua")),
+            ("wua", true, Some("wud"), Ok("wud")),
+            (
+                "wua",
+                false,
+                Some("wud"),
+                Err("this WUA does not hold what rebuilds its disc".to_owned()),
+            ),
+            ("wux", false, Some("wux"), Err("already a WUX".to_owned())),
+        ] {
+            assert_eq!(
+                target_format(from, lossless, format),
+                to,
+                "{from} to {format:?}"
+            );
+        }
     }
 }

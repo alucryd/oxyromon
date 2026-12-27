@@ -786,197 +786,260 @@ fn is_gdicue(data: &[u8]) -> bool {
     single && high
 }
 
+/// The words of a CUE line, read one after the other.
+struct Words<'a> {
+    line: &'a [u8],
+    i: usize,
+}
+
+impl<'a> Words<'a> {
+    fn next(&mut self) -> Vec<u8> {
+        let (token, i) = tokenize(self.line, self.i);
+        self.i = i;
+        token
+    }
+
+    /// What is left of the line, from its next word on.
+    fn rest(&mut self) -> &'a [u8] {
+        self.i = skip_spaces(self.line, self.i);
+        &self.line[self.i.min(self.line.len())..]
+    }
+}
+
+/// What `parse_cue` knows so far of the sheet it reads.
+struct CueParser {
+    toc: Toc,
+    info: Vec<TrackInput>,
+    path: String,
+    is_gdrom: bool,
+    current_area: i32,
+    is_multibin: bool,
+    leadin: i32,
+    lastfname: String,
+    trknum: i64,
+    wavlen: u32,
+    wavoffs: u32,
+    sessionnum: i64,
+    session_pregap: i32,
+}
+
+impl CueParser {
+    /// A `REM` line, of which only the extensions are read.
+    fn rem(&mut self, words: &mut Words) -> Result<()> {
+        let rest = words.rest();
+        if rest.starts_with(b"SESSION") {
+            // the IsoBuster extension
+            words.next();
+            self.sessionnum = strtoul(&words.next()).wrapping_sub(1) as i32 as i64;
+            if self.sessionnum >= 1 {
+                self.toc.flags |= FLAG_MULTISESSION;
+            }
+        } else if self.toc.flags & FLAG_MULTISESSION != 0 && rest.starts_with(b"PREGAP") {
+            // a pregap tied to the session rather than the track
+            words.next();
+            self.session_pregap = msf_to_frames(&words.next());
+        } else if rest.starts_with(b"LEAD-OUT") {
+            words.next();
+            let leadout = msf_to_frames(&words.next());
+            self.info[slot(self.trknum)?].leadout = leadout;
+        } else if rest.starts_with(b"LEAD-IN") {
+            words.next();
+            self.leadin = msf_to_frames(&words.next());
+        } else if self.is_gdrom && rest.starts_with(b"SINGLE-DENSITY AREA") {
+            self.current_area = SINGLE_DENSITY;
+        } else if self.is_gdrom && rest.starts_with(b"HIGH-DENSITY AREA") {
+            self.current_area = HIGH_DENSITY;
+        }
+        Ok(())
+    }
+
+    fn file(&mut self, words: &mut Words) -> Result<()> {
+        let token = words.next();
+        let prevfname = std::mem::take(&mut self.lastfname);
+        self.lastfname = format!("{}{}", self.path, token_str(&token));
+        if !self.is_multibin {
+            self.is_multibin = !prevfname.is_empty() && self.lastfname != prevfname;
+        }
+        let filetype = words.next();
+        match filetype.as_slice() {
+            b"BINARY" => self.info[slot(self.trknum + 1)?].swap = false,
+            b"MOTOROLA" => self.info[slot(self.trknum + 1)?].swap = true,
+            b"WAVE" => {
+                (self.wavlen, self.wavoffs) = parse_wav_sample(&self.lastfname);
+                if self.wavlen == 0 {
+                    return Err(Error::Corrupt(format!(
+                        "couldn't read [{}] or not a valid .WAV",
+                        self.lastfname
+                    )));
+                }
+            }
+            _ => {
+                return Err(Error::Unsupported(format!(
+                    "Unhandled track type {}",
+                    token_str(&filetype)
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn track(&mut self, words: &mut Words) -> Result<()> {
+        self.trknum = strtoul(&words.next()).wrapping_sub(1) as i32 as i64;
+        let t = slot(self.trknum)?;
+        let typename = words.next();
+        let track = &mut self.toc.tracks[t];
+        track.session = self.sessionnum as u32;
+        track.subtype = SUB_NONE;
+        track.subsize = 0;
+        track.pgsub = SUB_NONE;
+        track.pregap = 0;
+        track.padframes = 0;
+        track.datasize = 0;
+        track.multicuearea = if self.is_gdrom { self.current_area } else { 0 };
+        let input = &mut self.info[t];
+        input.offset = 0;
+        input.idx = [-1; MAX_INDEX + 1];
+        input.leadout = -1;
+        input.leadin = self.leadin;
+        self.leadin = -1;
+        if self.session_pregap != 0 {
+            // the session's pregap is folded into the lead-in
+            input.leadin = if input.leadin == -1 {
+                self.session_pregap
+            } else {
+                input.leadin.wrapping_add(self.session_pregap)
+            };
+            self.session_pregap = 0;
+        }
+        if self.wavlen != 0 {
+            track.frames = (self.wavlen / 2352) as i32;
+            input.offset = self.wavoffs;
+            self.wavoffs = 0;
+            self.wavlen = 0;
+        }
+        input.fname = self.lastfname.clone();
+        if let Some((trktype, datasize)) = info_from_type_string(&typename) {
+            track.trktype = trktype;
+            track.datasize = datasize;
+        }
+        if track.datasize == 0 {
+            return Err(Error::Unsupported(format!(
+                "Unknown track type [{}].  Contact MAMEDEV.",
+                token_str(&typename)
+            )));
+        }
+        // the optional subcode type
+        match words.next().as_slice() {
+            b"RW" => {
+                track.subtype = SUB_NORMAL;
+                track.subsize = 96;
+            }
+            b"RW_RAW" => {
+                track.subtype = SUB_RAW;
+                track.subsize = 96;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn index(&mut self, words: &mut Words) -> Result<()> {
+        let idx = strtoul(&words.next()) as i32;
+        let frames = msf_to_frames(&words.next());
+        if !(0..=MAX_INDEX as i32).contains(&idx) {
+            return Err(Error::Corrupt(format!("encountered invalid index {idx}")));
+        }
+        let t = slot(self.trknum)?;
+        self.info[t].idx[idx as usize] = frames;
+        if idx == 1 {
+            let track = &mut self.toc.tracks[t];
+            if track.pregap == 0 && self.info[t].idx[0] != -1 {
+                track.pregap = frames.wrapping_sub(self.info[t].idx[0]);
+                track.pgtype = track.trktype;
+                track.pgdatasize = track.datasize as i32;
+            } else if self.info[t].idx[0] == -1 {
+                // the pregap is not in the file, but index 0 is what
+                // the track lengths are computed from
+                self.info[t].idx[0] = frames;
+            }
+        }
+        Ok(())
+    }
+
+    fn flags(&mut self, words: &mut Words) -> Result<()> {
+        let t = slot(self.trknum)?;
+        self.toc.tracks[t].control_flags = 0;
+        loop {
+            let last = words.i;
+            let flag = words.next();
+            if words.i == last {
+                break;
+            }
+            match flag.as_slice() {
+                b"DCP" => self.toc.tracks[t].control_flags |= CONTROL_DIGITAL_COPY_PERMITTED,
+                b"4CH" => self.toc.tracks[t].control_flags |= CONTROL_4CH,
+                b"PRE" => self.toc.tracks[t].control_flags |= CONTROL_PREEMPHASIS,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
 /// `cdrom_file::parse_cue`: a CUE sheet, with the IsoBuster, Redump and
 /// DiscImageCreator extensions for multisession discs and the Redump
 /// multi-CUE layout of GD-ROMs.
 fn parse_cue(tocfname: &str) -> Result<(Toc, Vec<TrackInput>)> {
     let data = read_toc(tocfname)?;
-    let path = get_file_path(tocfname);
     let is_gdrom = is_gdicue(&data);
-    let (mut toc, mut info) = empty_tables();
-    let mut current_area = SINGLE_DENSITY;
-    let mut is_multibin = false;
-    let mut leadin: i32 = -1;
-    let mut lastfname = String::new();
-    let mut trknum: i64 = -1;
-    let mut wavlen: u32 = 0;
-    let mut wavoffs: u32 = 0;
-    let mut sessionnum: i64 = 0;
-    let mut session_pregap: i32 = 0;
+    let (mut toc, info) = empty_tables();
     if is_gdrom {
         toc.flags = FLAG_GDROM;
     }
+    let mut cue = CueParser {
+        toc,
+        info,
+        path: get_file_path(tocfname),
+        is_gdrom,
+        current_area: SINGLE_DENSITY,
+        is_multibin: false,
+        leadin: -1,
+        lastfname: String::new(),
+        trknum: -1,
+        wavlen: 0,
+        wavoffs: 0,
+        sessionnum: 0,
+        session_pregap: 0,
+    };
 
     for line in c_lines(&data) {
-        let (token, mut i) = tokenize(line, 0);
-        let next = |i: &mut usize| {
-            let (token, j) = tokenize(line, *i);
-            *i = j;
-            token
-        };
-        match token.as_slice() {
-            b"REM" => {
-                i = skip_spaces(line, i);
-                let rest = &line[i.min(line.len())..];
-                if rest.starts_with(b"SESSION") {
-                    // the IsoBuster extension
-                    next(&mut i);
-                    sessionnum = strtoul(&next(&mut i)).wrapping_sub(1) as i32 as i64;
-                    if sessionnum >= 1 {
-                        toc.flags |= FLAG_MULTISESSION;
-                    }
-                } else if toc.flags & FLAG_MULTISESSION != 0 && rest.starts_with(b"PREGAP") {
-                    // a pregap tied to the session rather than the track
-                    next(&mut i);
-                    session_pregap = msf_to_frames(&next(&mut i));
-                } else if rest.starts_with(b"LEAD-OUT") {
-                    next(&mut i);
-                    let leadout = msf_to_frames(&next(&mut i));
-                    info[slot(trknum)?].leadout = leadout;
-                } else if rest.starts_with(b"LEAD-IN") {
-                    next(&mut i);
-                    leadin = msf_to_frames(&next(&mut i));
-                } else if is_gdrom && rest.starts_with(b"SINGLE-DENSITY AREA") {
-                    current_area = SINGLE_DENSITY;
-                } else if is_gdrom && rest.starts_with(b"HIGH-DENSITY AREA") {
-                    current_area = HIGH_DENSITY;
-                }
-            }
-            b"FILE" => {
-                let token = next(&mut i);
-                let prevfname = std::mem::take(&mut lastfname);
-                lastfname = format!("{path}{}", token_str(&token));
-                if !is_multibin {
-                    is_multibin = !prevfname.is_empty() && lastfname != prevfname;
-                }
-                let filetype = next(&mut i);
-                match filetype.as_slice() {
-                    b"BINARY" => info[slot(trknum + 1)?].swap = false,
-                    b"MOTOROLA" => info[slot(trknum + 1)?].swap = true,
-                    b"WAVE" => {
-                        (wavlen, wavoffs) = parse_wav_sample(&lastfname);
-                        if wavlen == 0 {
-                            return Err(Error::Corrupt(format!(
-                                "couldn't read [{lastfname}] or not a valid .WAV"
-                            )));
-                        }
-                    }
-                    _ => {
-                        return Err(Error::Unsupported(format!(
-                            "Unhandled track type {}",
-                            token_str(&filetype)
-                        )));
-                    }
-                }
-            }
-            b"TRACK" => {
-                trknum = strtoul(&next(&mut i)).wrapping_sub(1) as i32 as i64;
-                let t = slot(trknum)?;
-                let typename = next(&mut i);
-                let track = &mut toc.tracks[t];
-                track.session = sessionnum as u32;
-                track.subtype = SUB_NONE;
-                track.subsize = 0;
-                track.pgsub = SUB_NONE;
-                track.pregap = 0;
-                track.padframes = 0;
-                track.datasize = 0;
-                track.multicuearea = if is_gdrom { current_area } else { 0 };
-                let input = &mut info[t];
-                input.offset = 0;
-                input.idx = [-1; MAX_INDEX + 1];
-                input.leadout = -1;
-                input.leadin = leadin;
-                leadin = -1;
-                if session_pregap != 0 {
-                    // the session's pregap is folded into the lead-in
-                    input.leadin = if input.leadin == -1 {
-                        session_pregap
-                    } else {
-                        input.leadin.wrapping_add(session_pregap)
-                    };
-                    session_pregap = 0;
-                }
-                if wavlen != 0 {
-                    track.frames = (wavlen / 2352) as i32;
-                    input.offset = wavoffs;
-                    wavoffs = 0;
-                    wavlen = 0;
-                }
-                input.fname = lastfname.clone();
-                if let Some((trktype, datasize)) = info_from_type_string(&typename) {
-                    track.trktype = trktype;
-                    track.datasize = datasize;
-                }
-                if track.datasize == 0 {
-                    return Err(Error::Unsupported(format!(
-                        "Unknown track type [{}].  Contact MAMEDEV.",
-                        token_str(&typename)
-                    )));
-                }
-                // the optional subcode type
-                match next(&mut i).as_slice() {
-                    b"RW" => {
-                        track.subtype = SUB_NORMAL;
-                        track.subsize = 96;
-                    }
-                    b"RW_RAW" => {
-                        track.subtype = SUB_RAW;
-                        track.subsize = 96;
-                    }
-                    _ => {}
-                }
-            }
-            b"INDEX" => {
-                let idx = strtoul(&next(&mut i)) as i32;
-                let frames = msf_to_frames(&next(&mut i));
-                if !(0..=MAX_INDEX as i32).contains(&idx) {
-                    return Err(Error::Corrupt(format!("encountered invalid index {idx}")));
-                }
-                let t = slot(trknum)?;
-                info[t].idx[idx as usize] = frames;
-                if idx == 1 {
-                    let track = &mut toc.tracks[t];
-                    if track.pregap == 0 && info[t].idx[0] != -1 {
-                        track.pregap = frames.wrapping_sub(info[t].idx[0]);
-                        track.pgtype = track.trktype;
-                        track.pgdatasize = track.datasize as i32;
-                    } else if info[t].idx[0] == -1 {
-                        // the pregap is not in the file, but index 0 is what
-                        // the track lengths are computed from
-                        info[t].idx[0] = frames;
-                    }
-                }
-            }
+        let mut words = Words { line, i: 0 };
+        match words.next().as_slice() {
+            b"REM" => cue.rem(&mut words)?,
+            b"FILE" => cue.file(&mut words)?,
+            b"TRACK" => cue.track(&mut words)?,
+            b"INDEX" => cue.index(&mut words)?,
             b"PREGAP" => {
-                let frames = msf_to_frames(&next(&mut i));
-                toc.tracks[slot(trknum)?].pregap = frames;
+                let frames = msf_to_frames(&words.next());
+                cue.toc.tracks[slot(cue.trknum)?].pregap = frames;
             }
             b"POSTGAP" => {
-                let frames = msf_to_frames(&next(&mut i));
-                toc.tracks[slot(trknum)?].postgap = frames;
+                let frames = msf_to_frames(&words.next());
+                cue.toc.tracks[slot(cue.trknum)?].postgap = frames;
             }
-            b"FLAGS" => {
-                let t = slot(trknum)?;
-                toc.tracks[t].control_flags = 0;
-                loop {
-                    let last = i;
-                    let flag = next(&mut i);
-                    if i == last {
-                        break;
-                    }
-                    match flag.as_slice() {
-                        b"DCP" => toc.tracks[t].control_flags |= CONTROL_DIGITAL_COPY_PERMITTED,
-                        b"4CH" => toc.tracks[t].control_flags |= CONTROL_4CH,
-                        b"PRE" => toc.tracks[t].control_flags |= CONTROL_PREEMPHASIS,
-                        _ => {}
-                    }
-                }
-            }
+            b"FLAGS" => cue.flags(&mut words)?,
             _ => {}
         }
     }
 
+    let CueParser {
+        mut toc,
+        mut info,
+        is_multibin,
+        trknum,
+        sessionnum,
+        ..
+    } = cue;
     if trknum < 0 {
         return Err(Error::Corrupt("CUE declares no tracks".to_owned()));
     }
@@ -1522,6 +1585,52 @@ impl<'a> CdSource<'a> {
         self.pos = pos + dest.len() as u64;
         Ok(())
     }
+
+    /// Read frame `frame` of track `t` into `dest`, zeros that are left for a
+    /// frame its file doesn't hold.
+    fn read_track_frame(&mut self, t: usize, frame: u64, dest: &mut [u8]) -> Result<()> {
+        let track = self.toc.tracks[t];
+        let bytesperframe = u64::from(track.datasize.wrapping_add(track.subsize));
+        let src_track_start = u64::from(self.info[t].offset);
+        let src_track_end =
+            src_track_start.wrapping_add(bytesperframe * u64::from(track.frames as u32));
+        let mut split_track_start =
+            src_track_end.wrapping_sub(u64::from(track.splitframes as u32) * bytesperframe);
+        let pad_track_start =
+            split_track_start.wrapping_sub(u64::from(track.padframes as u32) * bytesperframe);
+        // no split unless a split-bin read is needed
+        if track.splitframes == 0 {
+            split_track_start = u64::MAX;
+        }
+        let src_frame_start = src_track_start.wrapping_add(frame * bytesperframe);
+        if src_frame_start >= src_track_end {
+            return Ok(());
+        }
+        // a split-bin read moves on to the next track's file
+        if src_frame_start >= split_track_start {
+            let next = self.info.get(t + 1).map(|input| input.fname.clone());
+            if let Some(next) = next
+                && self.lastfile.as_deref() != Some(next.as_str())
+            {
+                self.open(&next)?;
+            }
+        }
+        // the padding is not in the file
+        if src_frame_start < pad_track_start || src_frame_start >= split_track_start {
+            let pos = if src_frame_start >= split_track_start {
+                src_frame_start - split_track_start
+            } else {
+                src_frame_start
+            };
+            self.read_frame(pos, &mut dest[..bytesperframe as usize])?;
+        }
+        if self.info[t].swap {
+            for pair in dest[..2352].as_chunks_mut::<2>().0 {
+                pair.swap(0, 1);
+            }
+        }
+        Ok(())
+    }
 }
 
 impl crate::writer::Source for CdSource<'_> {
@@ -1538,58 +1647,16 @@ impl crate::writer::Source for CdSource<'_> {
             let endoffs = startoffs
                 + u64::from((track.frames as u32).wrapping_add(track.extraframes as u32))
                     * frame_size;
-            if offset >= startoffs && offset < endoffs {
-                if !self.is_open(&self.info[t].fname) {
-                    let fname = self.info[t].fname.clone();
-                    self.open(&fname)?;
-                }
-                let bytesperframe = u64::from(track.datasize.wrapping_add(track.subsize));
-                let src_track_start = u64::from(self.info[t].offset);
-                let src_track_end =
-                    src_track_start.wrapping_add(bytesperframe * u64::from(track.frames as u32));
-                let mut split_track_start =
-                    src_track_end.wrapping_sub(u64::from(track.splitframes as u32) * bytesperframe);
-                let pad_track_start = split_track_start
-                    .wrapping_sub(u64::from(track.padframes as u32) * bytesperframe);
-                // no split unless a split-bin read is needed
-                if track.splitframes == 0 {
-                    split_track_start = u64::MAX;
-                }
-                while remaining != 0 && offset < endoffs {
-                    let src_frame_start = src_track_start
-                        .wrapping_add((offset - startoffs) / frame_size * bytesperframe);
-                    // a split-bin read moves on to the next track's file
-                    if src_frame_start >= split_track_start && src_frame_start < src_track_end {
-                        let next = self.info.get(t + 1).map(|input| input.fname.clone());
-                        if let Some(next) = next
-                            && self.lastfile.as_deref() != Some(next.as_str())
-                        {
-                            self.open(&next)?;
-                        }
-                    }
-                    if src_frame_start < src_track_end {
-                        let frame = &mut dest[d..d + bytesperframe as usize];
-                        if src_frame_start >= pad_track_start && src_frame_start < split_track_start
-                        {
-                            frame.fill(0);
-                        } else {
-                            let pos = if src_frame_start >= split_track_start {
-                                src_frame_start - split_track_start
-                            } else {
-                                src_frame_start
-                            };
-                            self.read_frame(pos, frame)?;
-                        }
-                        if self.info[t].swap {
-                            for pair in dest[d..d + 2352].as_chunks_mut::<2>().0 {
-                                pair.swap(0, 1);
-                            }
-                        }
-                    }
-                    offset += frame_size;
-                    d += frame_size as usize;
-                    remaining -= frame_size;
-                }
+            if offset >= startoffs && offset < endoffs && !self.is_open(&self.info[t].fname) {
+                let fname = self.info[t].fname.clone();
+                self.open(&fname)?;
+            }
+            while remaining != 0 && offset >= startoffs && offset < endoffs {
+                let frame = (offset - startoffs) / frame_size;
+                self.read_track_frame(t, frame, &mut dest[d..d + frame_size as usize])?;
+                offset += frame_size;
+                d += frame_size as usize;
+                remaining -= frame_size;
             }
             startoffs = endoffs;
         }
@@ -1796,6 +1863,58 @@ mod tests {
     }
 
     #[test]
+    fn cue_flags_subcode_and_lead_in() {
+        let (toc, info) = parse(
+            "REM LEAD-IN 00:02:10\nFILE \"t1.bin\" BINARY\n\
+             TRACK 01 MODE1/2352 RW\nFLAGS DCP PRE\nINDEX 01 00:00:00\n\
+             FILE \"t2.bin\" MOTOROLA\n\
+             TRACK 02 MODE1/2352 RW_RAW\nFLAGS 4CH\nINDEX 01 00:00:00\n",
+            &[("t1.bin", 20 * 2448), ("t2.bin", 10 * 2448)],
+        );
+        let tracks: Vec<_> = toc
+            .tracks
+            .iter()
+            .map(|t| (t.frames, t.subtype, t.subsize, t.control_flags))
+            .collect();
+        assert_eq!(
+            tracks,
+            [
+                (
+                    20,
+                    SUB_NORMAL,
+                    96,
+                    CONTROL_DIGITAL_COPY_PERMITTED | CONTROL_PREEMPHASIS
+                ),
+                (10, SUB_RAW, 96, CONTROL_4CH)
+            ]
+        );
+        assert_eq!((info[0].leadin, info[1].leadin), (160, -1));
+        assert_eq!((info[0].swap, info[1].swap), (false, true));
+    }
+
+    #[test]
+    fn malformed_cues_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("t1.bin"), vec![0; 2352]).unwrap();
+        let path = dir.path().join("disc.cue");
+        let file = "FILE \"t1.bin\" BINARY\n";
+        for (cue, message) in [
+            (String::new(), "no tracks"),
+            ("FILE \"t1.bin\" MP3\n".to_owned(), "Unhandled track type"),
+            ("FILE \"t1.bin\" WAVE\n".to_owned(), "not a valid .WAV"),
+            (format!("{file}TRACK 01 BAD\n"), "Unknown track type [BAD]"),
+            (
+                format!("{file}TRACK 01 AUDIO\nINDEX 100 00:00:00\n"),
+                "invalid index 100",
+            ),
+        ] {
+            std::fs::write(&path, &cue).unwrap();
+            let error = parse_toc(&path).err().unwrap().to_string();
+            assert!(error.contains(message), "{cue}: {error}");
+        }
+    }
+
+    #[test]
     fn cue_redump_gdrom() {
         let (toc, info) = parse(
             "REM SINGLE-DENSITY AREA\n\
@@ -1860,6 +1979,79 @@ mod tests {
                 (10, 0, 0),
                 (20, 0, 10 * 2048),
                 (5, 0, 10 * 2048 + 20 * 2448)
+            ]
+        );
+    }
+
+    #[test]
+    fn frames_of_a_padded_track_split_over_two_files() {
+        let dir = tempfile::tempdir().unwrap();
+        // each frame repeats its number and that plus 100
+        let frames = |numbers: &[u8]| -> Vec<u8> {
+            let frame = |n: &u8| [*n, *n + 100].repeat(2352 / 2);
+            numbers.iter().flat_map(frame).collect()
+        };
+        let input = |name: &str, numbers: &[u8], offset, swap| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, frames(numbers)).unwrap();
+            TrackInput {
+                fname: path.to_string_lossy().into_owned(),
+                offset,
+                swap,
+                ..Default::default()
+            }
+        };
+        // three frames of the first file, two of padding, one of the second
+        // file, whose own track follows it, then two up to a multiple of four
+        let info = [
+            input("1.bin", &[1, 2, 3], 0, true),
+            input("2.bin", &[4, 5, 6], 2352, false),
+        ];
+        let track = |frames, padframes, splitframes, extraframes| TrackInfo {
+            trktype: TRACK_AUDIO,
+            datasize: 2352,
+            frames,
+            padframes,
+            splitframes,
+            extraframes,
+            ..Default::default()
+        };
+        let toc = Toc {
+            numtrks: 2,
+            numsessions: 1,
+            flags: 0,
+            tracks: vec![track(6, 2, 1, 2), track(2, 0, 0, 0)],
+        };
+        let frame_size = FRAME_SIZE as usize;
+        let mut read = vec![0xFF; 10 * frame_size];
+        let mut source = CdSource::new(&toc, &info, 6 * 2352, read.len() as u64);
+        // a read ends inside the split track, and the next goes on past it
+        let (start, end) = read.split_at_mut(4 * frame_size);
+        crate::writer::Source::read(&mut source, 0, start).unwrap();
+        crate::writer::Source::read(&mut source, start.len() as u64, end).unwrap();
+        let first_bytes: Vec<[u8; 2]> = read
+            .chunks_exact(frame_size)
+            .map(|frame| {
+                let pair = [frame[0], frame[1]];
+                assert_eq!(frame[..2352], pair.repeat(2352 / 2));
+                assert_eq!(frame[2352..], [0; 96]);
+                pair
+            })
+            .collect();
+        let zeros = [0, 0];
+        assert_eq!(
+            first_bytes,
+            [
+                [101, 1],
+                [102, 2],
+                [103, 3],
+                zeros,
+                zeros,
+                [104, 4],
+                zeros,
+                zeros,
+                [5, 105],
+                [6, 106]
             ]
         );
     }
