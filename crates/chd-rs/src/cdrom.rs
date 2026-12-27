@@ -1982,4 +1982,77 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn frames_of_a_padded_track_split_over_two_files() {
+        let dir = tempfile::tempdir().unwrap();
+        // each frame repeats its number and that plus 100
+        let frames = |numbers: &[u8]| -> Vec<u8> {
+            let frame = |n: &u8| [*n, *n + 100].repeat(2352 / 2);
+            numbers.iter().flat_map(frame).collect()
+        };
+        let input = |name: &str, numbers: &[u8], offset, swap| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, frames(numbers)).unwrap();
+            TrackInput {
+                fname: path.to_string_lossy().into_owned(),
+                offset,
+                swap,
+                ..Default::default()
+            }
+        };
+        // three frames of the first file, two of padding, one of the second
+        // file, whose own track follows it, then two up to a multiple of four
+        let info = [
+            input("1.bin", &[1, 2, 3], 0, true),
+            input("2.bin", &[4, 5, 6], 2352, false),
+        ];
+        let track = |frames, padframes, splitframes, extraframes| TrackInfo {
+            trktype: TRACK_AUDIO,
+            datasize: 2352,
+            frames,
+            padframes,
+            splitframes,
+            extraframes,
+            ..Default::default()
+        };
+        let toc = Toc {
+            numtrks: 2,
+            numsessions: 1,
+            flags: 0,
+            tracks: vec![track(6, 2, 1, 2), track(2, 0, 0, 0)],
+        };
+        let frame_size = FRAME_SIZE as usize;
+        let mut read = vec![0xFF; 10 * frame_size];
+        let mut source = CdSource::new(&toc, &info, 6 * 2352, read.len() as u64);
+        // a read ends inside the split track, and the next goes on past it
+        let (start, end) = read.split_at_mut(4 * frame_size);
+        crate::writer::Source::read(&mut source, 0, start).unwrap();
+        crate::writer::Source::read(&mut source, start.len() as u64, end).unwrap();
+        let first_bytes: Vec<[u8; 2]> = read
+            .chunks_exact(frame_size)
+            .map(|frame| {
+                let pair = [frame[0], frame[1]];
+                assert_eq!(frame[..2352], pair.repeat(2352 / 2));
+                assert_eq!(frame[2352..], [0; 96]);
+                pair
+            })
+            .collect();
+        let zeros = [0, 0];
+        assert_eq!(
+            first_bytes,
+            [
+                [101, 1],
+                [102, 2],
+                [103, 3],
+                zeros,
+                zeros,
+                [104, 4],
+                zeros,
+                zeros,
+                [5, 105],
+                [6, 106]
+            ]
+        );
+    }
 }
