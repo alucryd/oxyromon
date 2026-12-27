@@ -1550,6 +1550,68 @@ async fn skip_gdi_set(
     is_gdi_set
 }
 
+/// Where and how [`to_chd`] writes CHDs.
+struct ChdOutput<'a> {
+    destination_directory: &'a PathBuf,
+    cd_compression_algorithms: &'a [String],
+    cd_hunk_size: &'a Option<usize>,
+    dvd_compression_algorithms: &'a [String],
+    dvd_hunk_size: &'a Option<usize>,
+}
+
+impl ChdOutput<'_> {
+    /// Write the CD of `game`, against the CHD of its parent if there is one.
+    async fn write_cd(
+        &self,
+        connection: &mut SqliteConnection,
+        progress_bar: &ProgressBar,
+        disc: CueBinRomfile,
+        game: &Game,
+    ) -> Result<()> {
+        let parent = find_parent_chd(connection, game).await?;
+        disc.to_chd(
+            progress_bar,
+            self.destination_directory,
+            self.cd_compression_algorithms,
+            self.cd_hunk_size,
+            parent,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Same, for a DVD.
+    async fn write_dvd(
+        &self,
+        connection: &mut SqliteConnection,
+        progress_bar: &ProgressBar,
+        disc: IsoRomfile,
+        game: &Game,
+    ) -> Result<()> {
+        let parent = find_parent_chd(connection, game).await?;
+        disc.to_chd(
+            progress_bar,
+            self.destination_directory,
+            self.dvd_compression_algorithms,
+            self.dvd_hunk_size,
+            parent,
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+/// The CHD of the parent of `game`, if it has one.
+async fn find_parent_chd(
+    connection: &mut SqliteConnection,
+    game: &Game,
+) -> Result<Option<CommonRomfile>> {
+    match find_parent_chd_romfile_by_game(connection, game).await {
+        Some(romfile) => Ok(Some(romfile.as_common(connection).await?)),
+        None => Ok(None),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn to_chd(
     connection: &mut SqliteConnection,
@@ -1563,6 +1625,14 @@ async fn to_chd(
     dvd_compression_algorithms: &[String],
     dvd_hunk_size: &Option<usize>,
 ) -> Result<()> {
+    let output = ChdOutput {
+        destination_directory,
+        cd_compression_algorithms,
+        cd_hunk_size,
+        dvd_compression_algorithms,
+        dvd_hunk_size,
+    };
+
     // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
@@ -1614,34 +1684,17 @@ async fn to_chd(
             continue;
         }
         let tmp_directory = create_tmp_directory(connection).await?;
-        let parent_chd_romfile = match find_parent_chd_romfile_by_game(connection, game).await {
-            Some(romfile) => Some(romfile.as_common(connection).await?),
-            None => None,
-        };
         let mut files = ore_to_files(progress_bar, &ore, roms, tmp_directory.path()).await?;
         if ore.is_cd()? {
             let cue_romfile = files.remove(0);
-            cue_romfile
-                .as_cue_bin(files)?
-                .to_chd(
-                    progress_bar,
-                    destination_directory,
-                    cd_compression_algorithms,
-                    cd_hunk_size,
-                    parent_chd_romfile,
-                )
+            let disc = cue_romfile.as_cue_bin(files)?;
+            output
+                .write_cd(connection, progress_bar, disc, game)
                 .await?;
         } else {
-            files
-                .remove(0)
-                .as_iso()?
-                .to_chd(
-                    progress_bar,
-                    destination_directory,
-                    dvd_compression_algorithms,
-                    dvd_hunk_size,
-                    parent_chd_romfile,
-                )
+            let disc = files.remove(0).as_iso()?;
+            output
+                .write_dvd(connection, progress_bar, disc, game)
                 .await?;
         }
     }
@@ -1676,7 +1729,6 @@ async fn to_chd(
         }
 
         let game = games_by_id.get(&roms.first().unwrap().game_id).unwrap();
-        let parent_chd_romfile = find_parent_chd_romfile_by_game(connection, game).await;
 
         let (cue_roms, bin_iso_roms): (Vec<&Rom>, Vec<&Rom>) = roms
             .iter()
@@ -1707,44 +1759,23 @@ async fn to_chd(
 
         match cue_romfile {
             Some(cue_romfile) => {
-                cue_romfile
-                    .as_cue_bin(bin_iso_romfiles)?
-                    .to_chd(
-                        progress_bar,
-                        destination_directory,
-                        cd_compression_algorithms,
-                        cd_hunk_size,
-                        match parent_chd_romfile.as_ref() {
-                            Some(romfile) => Some(romfile.as_common(connection).await.unwrap()),
-                            None => None,
-                        },
-                    )
-                    .await?
+                let disc = cue_romfile.as_cue_bin(bin_iso_romfiles)?;
+                output
+                    .write_cd(connection, progress_bar, disc, game)
+                    .await?;
             }
             None => {
-                bin_iso_romfiles
-                    .pop()
-                    .unwrap()
-                    .as_iso()?
-                    .to_chd(
-                        progress_bar,
-                        destination_directory,
-                        dvd_compression_algorithms,
-                        dvd_hunk_size,
-                        match parent_chd_romfile.as_ref() {
-                            Some(romfile) => Some(romfile.as_common(connection).await.unwrap()),
-                            None => None,
-                        },
-                    )
-                    .await?
+                let disc = bin_iso_romfiles.pop().unwrap().as_iso()?;
+                output
+                    .write_dvd(connection, progress_bar, disc, game)
+                    .await?;
             }
-        };
+        }
     }
 
     // export CUE/BIN
     for roms in cue_bins.values() {
         let game = games_by_id.get(&roms.first().unwrap().game_id).unwrap();
-        let parent_chd_romfile = find_parent_chd_romfile_by_game(connection, game).await;
         let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
             .iter()
             .partition(|rom| rom.name.ends_with(CUE_EXTENSION));
@@ -1763,18 +1794,9 @@ async fn to_chd(
                     .await?,
             );
         }
-        cue_romfile
-            .as_cue_bin(bin_romfiles)?
-            .to_chd(
-                progress_bar,
-                destination_directory,
-                cd_compression_algorithms,
-                cd_hunk_size,
-                match parent_chd_romfile.as_ref() {
-                    Some(romfile) => Some(romfile.as_common(connection).await.unwrap()),
-                    None => None,
-                },
-            )
+        let disc = cue_romfile.as_cue_bin(bin_romfiles)?;
+        output
+            .write_cd(connection, progress_bar, disc, game)
             .await?;
     }
 
@@ -1786,75 +1808,22 @@ async fn to_chd(
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
-        let parent_chd_romfile = find_parent_chd_romfile_by_game(connection, game).await;
-        romfile
-            .as_common(connection)
-            .await?
-            .as_iso()?
-            .to_chd(
-                progress_bar,
-                destination_directory,
-                dvd_compression_algorithms,
-                dvd_hunk_size,
-                match parent_chd_romfile.as_ref() {
-                    Some(romfile) => Some(romfile.as_common(connection).await.unwrap()),
-                    None => None,
-                },
-            )
+        let disc = romfile.as_common(connection).await?.as_iso()?;
+        output
+            .write_dvd(connection, progress_bar, disc, game)
             .await?;
     }
 
-    // export CSOs
-    for roms in csos.values() {
+    // export CSOs, then ZSOs
+    for roms in csos.values().chain(zsos.values()) {
         let tmp_directory = create_tmp_directory(connection).await?;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let game = games_by_id.get(&rom.game_id).unwrap();
-        let parent_chd_romfile = find_parent_chd_romfile_by_game(connection, game).await;
-        romfile
-            .as_common(connection)
-            .await?
-            .as_xso()
-            .await?
-            .to_iso(progress_bar, &tmp_directory.path())
-            .await?
-            .to_chd(
-                progress_bar,
-                destination_directory,
-                dvd_compression_algorithms,
-                dvd_hunk_size,
-                match parent_chd_romfile.as_ref() {
-                    Some(romfile) => Some(romfile.as_common(connection).await.unwrap()),
-                    None => None,
-                },
-            )
-            .await?;
-    }
-
-    // export ZSOs
-    for roms in zsos.values() {
-        let tmp_directory = create_tmp_directory(connection).await?;
-        let rom = roms.first().unwrap();
-        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let game = games_by_id.get(&rom.game_id).unwrap();
-        let parent_chd_romfile = find_parent_chd_romfile_by_game(connection, game).await;
-        romfile
-            .as_common(connection)
-            .await?
-            .as_xso()
-            .await?
-            .to_iso(progress_bar, &tmp_directory.path())
-            .await?
-            .to_chd(
-                progress_bar,
-                destination_directory,
-                dvd_compression_algorithms,
-                dvd_hunk_size,
-                match parent_chd_romfile.as_ref() {
-                    Some(romfile) => Some(romfile.as_common(connection).await.unwrap()),
-                    None => None,
-                },
-            )
+        let xso = romfile.as_common(connection).await?.as_xso().await?;
+        let disc = xso.to_iso(progress_bar, &tmp_directory.path()).await?;
+        output
+            .write_dvd(connection, progress_bar, disc, game)
             .await?;
     }
 
