@@ -92,6 +92,7 @@ mod test_strip_header_zip_to_zip;
 mod test_thin_ore_to_original_and_ore;
 mod test_two_games_colliding_on_a_loose_rom_name;
 mod test_two_games_colliding_on_an_extracted_rom_name;
+mod test_unsupported_system;
 mod test_wua_to_nus;
 mod test_wua_to_wux;
 mod test_wux_to_nus;
