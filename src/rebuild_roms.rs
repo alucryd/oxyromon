@@ -109,127 +109,7 @@ async fn rebuild_system(
 ) -> Result<()> {
     start_action(progress_bar, None);
 
-    let tmp_directory = create_tmp_directory(connection).await?;
-    let partial_games = find_partial_games_by_system_id(connection, system.id).await;
-    let missing_roms = find_roms_without_romfile_by_game_ids(
-        connection,
-        &partial_games
-            .iter()
-            .map(|game| game.id)
-            .collect::<Vec<i64>>(),
-    )
-    .await;
-    let mut entries_by_romfile_id: HashMap<i64, Vec<(String, u64, String)>> = HashMap::new();
-    let mut hash_caches_by_romfile_id: HashMap<i64, ArchiveHashCache> = HashMap::new();
-    let mut game_names_by_id: HashMap<i64, String> = HashMap::new();
-    for missing_rom in missing_roms {
-        if missing_rom.size == 0 {
-            continue;
-        }
-        let mut existing_rom: Option<Rom> = None;
-        if let Some(crc) = missing_rom.crc {
-            let mut roms = find_roms_with_romfile_by_size_and_crc_and_system_id(
-                connection,
-                missing_rom.size,
-                &crc,
-                system.id,
-            )
-            .await;
-            existing_rom = roms.pop();
-        }
-        if existing_rom.is_none()
-            && let Some(md5) = missing_rom.md5
-        {
-            let mut roms = find_roms_with_romfile_by_size_and_md5_and_system_id(
-                connection,
-                missing_rom.size,
-                &md5,
-                system.id,
-            )
-            .await;
-            existing_rom = roms.pop();
-        }
-        if existing_rom.is_none()
-            && let Some(sha1) = missing_rom.sha1
-        {
-            let mut roms = find_roms_with_romfile_by_size_and_sha1_and_system_id(
-                connection,
-                missing_rom.size,
-                &sha1,
-                system.id,
-            )
-            .await;
-            existing_rom = roms.pop();
-        }
-        if let Some(existing_rom) = existing_rom {
-            let romfile_id = existing_rom.romfile_id.unwrap();
-            let romfile = find_romfile_by_id(connection, romfile_id)
-                .await
-                .as_common(connection)
-                .await?;
-            let mimetype = get_mimetype(&romfile.path).await?;
-            let new_romfile = if mimetype.is_some()
-                && ARCHIVE_EXTENSIONS.contains(&mimetype.as_ref().unwrap().extension())
-            {
-                let source_game_name = match game_names_by_id.entry(existing_rom.game_id) {
-                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(entry) => {
-                        entry.insert(find_game_by_id(connection, existing_rom.game_id).await.name)
-                    }
-                };
-                let entries = match entries_by_romfile_id.entry(romfile_id) {
-                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(entry) => {
-                        entry.insert(parse_archive_entries(&romfile.path).await?)
-                    }
-                };
-                let hash_cache = hash_caches_by_romfile_id
-                    .entry(romfile_id)
-                    .or_insert_with(|| {
-                        ArchiveHashCache::new(
-                            false,
-                            existing_rom.md5.is_some(),
-                            existing_rom.sha1.is_some(),
-                        )
-                    });
-                let (entry_path, size, crc) = resolve_rom_entry_cached(
-                    connection,
-                    progress_bar,
-                    &romfile.path,
-                    entries,
-                    &existing_rom,
-                    Some(source_game_name.as_str()),
-                    Some(hash_cache),
-                )
-                .await?;
-                let archive_type = type_of(&romfile.path)?;
-                ArchiveRomfile {
-                    romfile,
-                    path: entry_path,
-                    archive_type,
-                    size,
-                    crc,
-                }
-                .to_common(progress_bar, &tmp_directory)
-                .await?
-            } else {
-                romfile.copy(progress_bar, &tmp_directory, false).await?
-            };
-            import_other(
-                connection,
-                progress_bar,
-                &Some(system),
-                &None,
-                &HashSet::from_iter(vec![missing_rom.game_id]),
-                new_romfile,
-                false,
-                false,
-                UnattendedMode::Skip,
-                false,
-            )
-            .await?;
-        }
-    }
+    recover_missing_roms(connection, progress_bar, system).await?;
     compute_system_completion(connection, progress_bar, system).await?;
 
     if system.merging == merging as i64 && !force {
@@ -334,6 +214,133 @@ async fn rebuild_system(
     sync_clone_stubs(connection, progress_bar, &system, true).await?;
 
     Ok(())
+}
+
+/// Give the games missing ROMs a copy of those another game of the system has,
+/// loose or in its archive.
+async fn recover_missing_roms(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &System,
+) -> Result<()> {
+    let tmp_directory = create_tmp_directory(connection).await?;
+    let partial_games = find_partial_games_by_system_id(connection, system.id).await;
+    let missing_roms = find_roms_without_romfile_by_game_ids(
+        connection,
+        &partial_games
+            .iter()
+            .map(|game| game.id)
+            .collect::<Vec<i64>>(),
+    )
+    .await;
+    let mut entries_by_romfile_id: HashMap<i64, Vec<(String, u64, String)>> = HashMap::new();
+    let mut hash_caches_by_romfile_id: HashMap<i64, ArchiveHashCache> = HashMap::new();
+    let mut game_names_by_id: HashMap<i64, String> = HashMap::new();
+    for missing_rom in missing_roms {
+        if missing_rom.size == 0 {
+            continue;
+        }
+        if let Some(existing_rom) = find_same_rom(connection, system, &missing_rom).await {
+            let romfile_id = existing_rom.romfile_id.unwrap();
+            let romfile = find_romfile_by_id(connection, romfile_id)
+                .await
+                .as_common(connection)
+                .await?;
+            let mimetype = get_mimetype(&romfile.path).await?;
+            let new_romfile = if mimetype.is_some()
+                && ARCHIVE_EXTENSIONS.contains(&mimetype.as_ref().unwrap().extension())
+            {
+                let source_game_name = match game_names_by_id.entry(existing_rom.game_id) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(find_game_by_id(connection, existing_rom.game_id).await.name)
+                    }
+                };
+                let entries = match entries_by_romfile_id.entry(romfile_id) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(parse_archive_entries(&romfile.path).await?)
+                    }
+                };
+                let hash_cache = hash_caches_by_romfile_id
+                    .entry(romfile_id)
+                    .or_insert_with(|| {
+                        ArchiveHashCache::new(
+                            false,
+                            existing_rom.md5.is_some(),
+                            existing_rom.sha1.is_some(),
+                        )
+                    });
+                let (entry_path, size, crc) = resolve_rom_entry_cached(
+                    connection,
+                    progress_bar,
+                    &romfile.path,
+                    entries,
+                    &existing_rom,
+                    Some(source_game_name.as_str()),
+                    Some(hash_cache),
+                )
+                .await?;
+                let archive_type = type_of(&romfile.path)?;
+                ArchiveRomfile {
+                    romfile,
+                    path: entry_path,
+                    archive_type,
+                    size,
+                    crc,
+                }
+                .to_common(progress_bar, &tmp_directory)
+                .await?
+            } else {
+                romfile.copy(progress_bar, &tmp_directory, false).await?
+            };
+            import_other(
+                connection,
+                progress_bar,
+                &Some(system),
+                &None,
+                &HashSet::from_iter(vec![missing_rom.game_id]),
+                new_romfile,
+                false,
+                false,
+                UnattendedMode::Skip,
+                false,
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// A ROM of the system that has its file and is the same as `rom`, by CRC, then
+/// by MD5, then by SHA1.
+async fn find_same_rom(
+    connection: &mut SqliteConnection,
+    system: &System,
+    rom: &Rom,
+) -> Option<Rom> {
+    if let Some(crc) = &rom.crc
+        && let Some(same_rom) = find_roms_with_romfile_by_size_and_crc_and_system_id(
+            connection, rom.size, crc, system.id,
+        )
+        .await
+        .pop()
+    {
+        return Some(same_rom);
+    }
+    if let Some(md5) = &rom.md5
+        && let Some(same_rom) = find_roms_with_romfile_by_size_and_md5_and_system_id(
+            connection, rom.size, md5, system.id,
+        )
+        .await
+        .pop()
+    {
+        return Some(same_rom);
+    }
+    let sha1 = rom.sha1.as_ref()?;
+    find_roms_with_romfile_by_size_and_sha1_and_system_id(connection, rom.size, sha1, system.id)
+        .await
+        .pop()
 }
 
 async fn expand_game(
