@@ -1634,6 +1634,86 @@ async fn import_jbfolder<P: AsRef<Path>>(
     Ok(system.id)
 }
 
+/// The hash and size of a member of an archive, without its header if the
+/// system's files have one.
+async fn hash_archive_member(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    member: &archive::ArchiveRomfile,
+    header: &Option<Header>,
+    tmp_directory: &Path,
+    hash_algorithm: &HashAlgorithm,
+) -> Result<(String, u64)> {
+    let Some(header) = header else {
+        return member
+            .get_hash_and_size(connection, progress_bar, 1, 1, hash_algorithm)
+            .await;
+    };
+    let romfile = member.to_common(progress_bar, &tmp_directory).await?;
+    let hash_and_size = romfile
+        .get_headered_hash_and_size(connection, progress_bar, header, 1, 1, hash_algorithm)
+        .await?;
+    romfile.delete(progress_bar, true).await?;
+    Ok(hash_and_size)
+}
+
+/// Where an archive of all the `roms` of `game` goes: under the name of its
+/// only ROM, or the game's.
+fn archive_path(
+    system_directory: &Path,
+    system: &System,
+    game: &Game,
+    roms: &[&Rom],
+    romfile_extension: &str,
+) -> PathBuf {
+    if let [rom] = roms
+        && !system.arcade
+        && !PS3_EXTENSIONS
+            .iter()
+            .any(|extension| has_extension(Path::new(&rom.name), extension))
+    {
+        return system_directory
+            .join(&rom.name)
+            .with_extension(romfile_extension);
+    }
+    system_directory.join(format!("{}.{}", game.name, romfile_extension))
+}
+
+/// Import a member of an archive as a file of its own. False when another file
+/// has its place, which is reported.
+async fn extract_archive_member(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    member: &archive::ArchiveRomfile,
+    rom: &Rom,
+    game: &Game,
+    system: &System,
+    tmp_directory: &Path,
+) -> Result<bool> {
+    let original_romfile = member.to_common(progress_bar, &tmp_directory).await?;
+
+    let system_directory = get_system_directory(connection, system).await?;
+
+    // put arcade roms and JB folders in subdirectories
+    let new_path = if system.arcade || (game.jbfolder && rom.parent_id.is_some()) {
+        let game = find_game_by_id(connection, rom.game_id).await;
+        system_directory.join(game.name).join(&rom.name)
+    } else {
+        system_directory.join(&rom.name)
+    };
+
+    if is_place_taken(connection, progress_bar, &original_romfile, &new_path).await? {
+        return Ok(false);
+    }
+
+    // move file
+    rename_file(progress_bar, &original_romfile.path, &new_path, false).await?;
+
+    // persist in database
+    create_or_update_romfile(connection, progress_bar, &new_path, &[rom], Some(system.id)).await?;
+    Ok(true)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn import_archive(
     connection: &mut SqliteConnection,
@@ -1678,30 +1758,15 @@ async fn import_archive(
 
         let mut invalid_match_results: Vec<MatchResult> = vec![];
         for hash_algorithm in &hash_algorithms {
-            let (hash, size) = match header {
-                Some(header) => {
-                    let romfile = archive_romfile
-                        .to_common(progress_bar, &tmp_directory.path())
-                        .await?;
-                    let (hash, size) = romfile
-                        .get_headered_hash_and_size(
-                            connection,
-                            progress_bar,
-                            header,
-                            1,
-                            1,
-                            hash_algorithm,
-                        )
-                        .await?;
-                    romfile.delete(progress_bar, true).await?;
-                    (hash, size)
-                }
-                None => {
-                    archive_romfile
-                        .get_hash_and_size(connection, progress_bar, 1, 1, hash_algorithm)
-                        .await?
-                }
-            };
+            let (hash, size) = hash_archive_member(
+                connection,
+                progress_bar,
+                &archive_romfile,
+                header,
+                tmp_directory.path(),
+                hash_algorithm,
+            )
+            .await?;
 
             // the archive's own name is only a hint, and only when it is
             // valid UTF-8; the hash still matches without it
@@ -1818,29 +1883,11 @@ async fn import_archive(
             let system = &roms_games_systems_archive_romfiles.first().unwrap().2;
             let system_directory = get_system_directory(connection, system).await?;
 
-            let new_path = match roms_games_systems_archive_romfiles.len() {
-                1 => {
-                    let rom = &roms_games_systems_archive_romfiles.first().unwrap().0;
-                    let rom_extension = Path::new(&rom.name)
-                        .extension()
-                        .unwrap_or(&OsString::new())
-                        .to_str()
-                        .unwrap()
-                        .to_lowercase();
-                    if system.arcade || PS3_EXTENSIONS.contains(&rom_extension.as_str()) {
-                        system_directory.join(format!("{}.{}", game.name, romfile_extension))
-                    } else {
-                        system_directory
-                            .join(&rom.name)
-                            .with_extension(romfile_extension)
-                    }
-                }
-                _ => system_directory.join(format!("{}.{}", game.name, romfile_extension)),
-            };
             let roms: Vec<&Rom> = roms_games_systems_archive_romfiles
                 .iter()
                 .map(|(rom, _, _, _)| rom)
                 .collect();
+            let new_path = archive_path(&system_directory, system, game, &roms, romfile_extension);
             if is_place_taken(connection, progress_bar, &romfile, &new_path).await? {
                 return Ok((HashSet::new(), HashSet::new()));
             }
@@ -1881,40 +1928,21 @@ async fn import_archive(
     new_system_ids.clear();
     new_game_ids.clear();
     for (rom, game, system, archive_romfile) in roms_games_systems_archive_romfiles {
-        let original_romfile = archive_romfile
-            .to_common(progress_bar, &tmp_directory.path())
-            .await?;
-
-        let system_directory = get_system_directory(connection, &system).await?;
-
-        // put arcade roms and JB folders in subdirectories
-        let new_path = if system.arcade || (game.jbfolder && rom.parent_id.is_some()) {
-            let game = find_game_by_id(connection, rom.game_id).await;
-            system_directory.join(game.name).join(&rom.name)
-        } else {
-            system_directory.join(&rom.name)
-        };
-
-        if is_place_taken(connection, progress_bar, &original_romfile, &new_path).await? {
-            continue;
-        }
-
-        // move file
-        rename_file(progress_bar, &original_romfile.path, &new_path, false).await?;
-
-        // persist in database
-        create_or_update_romfile(
+        let extracted = extract_archive_member(
             connection,
             progress_bar,
-            &new_path,
-            &[&rom],
-            Some(system.id),
+            &archive_romfile,
+            &rom,
+            &game,
+            &system,
+            tmp_directory.path(),
         )
         .await?;
-
-        extracted_count += 1;
-        new_system_ids.insert(system.id);
-        new_game_ids.insert(game.id);
+        if extracted {
+            extracted_count += 1;
+            new_system_ids.insert(system.id);
+            new_game_ids.insert(game.id);
+        }
     }
 
     // an archive being relocated has no row anymore, and still holds the only
