@@ -330,6 +330,43 @@ fn place_files(
     of_file
 }
 
+/// The FAT of `files`, whose pieces `of_file` gives: `pieces` go in `order`,
+/// each from its `starts`, up to `used`.
+fn new_fat(
+    base: &Card,
+    files: &[(Data, Option<(u64, u64)>)],
+    of_file: &[Option<usize>],
+    pieces: &[Piece],
+    order: &[usize],
+    starts: &[u64],
+    used: u64,
+) -> Vec<u8> {
+    // an empty file points where the first region after its old place is
+    let after = |at: u64| {
+        order
+            .iter()
+            .find(|&&p| {
+                pieces[p]
+                    .slot
+                    .is_some_and(|slot| base.regions[slot].start >= at)
+            })
+            .map_or(used, |&p| starts[p])
+    };
+    let mut fat = Vec::with_capacity(8 * files.len());
+    for (i, (_, old)) in files.iter().enumerate() {
+        let (start, end) = match of_file[i] {
+            Some(p) => (starts[p], starts[p] + pieces[p].len),
+            None => {
+                let at = old.map_or(used, |(start, _)| after(start));
+                (at, at)
+            }
+        };
+        fat.extend_from_slice(&(start as u32).to_le_bytes());
+        fat.extend_from_slice(&(end as u32).to_le_bytes());
+    }
+    fat
+}
+
 /// The base's header with its `capacity`, the DS area's end `used` and where
 /// `region` says each of its regions now starts and how long it is.
 fn new_header(
@@ -510,30 +547,7 @@ pub fn layout(
     }
     let used = cursor;
 
-    // an empty file points where the first region after its old place is
-    let after = |at: u64| {
-        order
-            .iter()
-            .find(|&&p| {
-                pieces[p]
-                    .slot
-                    .is_some_and(|slot| base.regions[slot].start >= at)
-            })
-            .map_or(used, |&p| starts[p])
-    };
-    let mut fat = Vec::with_capacity(fat_len as usize);
-    for (i, (_, old)) in files.iter().enumerate() {
-        let (start, end) = match of_file[i] {
-            Some(p) => (starts[p], starts[p] + pieces[p].len),
-            None => {
-                let at = old.map_or(used, |(start, _)| after(start));
-                (at, at)
-            }
-        };
-        fat.extend_from_slice(&(start as u32).to_le_bytes());
-        fat.extend_from_slice(&(end as u32).to_le_bytes());
-    }
-
+    let fat = new_fat(base, &files, &of_file, &pieces, &order, &starts, used);
     let tail = base.keep - base.used;
     let end = used + tail;
     if end > u32::MAX.into() {
