@@ -382,6 +382,69 @@ fn scan_geometry(text: &str, prefixes: [&str; 4]) -> Option<[u32; 4]> {
     Some(values)
 }
 
+/// A version 5 header, without what is only known once the hunks are written.
+fn new_header(
+    logical_size: u64,
+    unit_bytes: u32,
+    hunk_bytes: u32,
+    compression: &[u32; 4],
+    parent_sha1: Option<&[u8; 20]>,
+) -> [u8; HEADER_SIZE] {
+    let mut header = [0u8; HEADER_SIZE];
+    header[..8].copy_from_slice(MAGIC);
+    header[8..12].copy_from_slice(&(HEADER_SIZE as u32).to_be_bytes());
+    header[12..16].copy_from_slice(&5u32.to_be_bytes());
+    for (index, tag) in compression.iter().enumerate() {
+        header[16 + index * 4..20 + index * 4].copy_from_slice(&tag.to_be_bytes());
+    }
+    header[32..40].copy_from_slice(&logical_size.to_be_bytes());
+    if compression[0] == CODEC_NONE {
+        // an uncompressed CHD holds its map, four bytes a hunk, right after
+        // the header, and carries no hash of its own
+        header[MAPOFFSET_OFFSET..48].copy_from_slice(&(HEADER_SIZE as u64).to_be_bytes());
+    }
+    header[56..60].copy_from_slice(&hunk_bytes.to_be_bytes());
+    header[60..64].copy_from_slice(&unit_bytes.to_be_bytes());
+    if let Some(sha1) = parent_sha1 {
+        header[PARENT_SHA1_OFFSET..HEADER_SIZE].copy_from_slice(sha1);
+    }
+    header
+}
+
+/// The map of an uncompressed CHD, written behind the hunks as they come.
+#[derive(Default)]
+struct Table {
+    /// Where the next entries go.
+    pos: u64,
+    pending: Vec<u8>,
+}
+
+impl Table {
+    /// Write the next hunk and its entry, which is 0 for one of zeros only.
+    fn push(&mut self, out: &mut FileWriter, hunk: &[u8]) -> Result<()> {
+        let entry = if hunk.iter().all(|byte| *byte == 0) {
+            0
+        } else {
+            let hunk_bytes = hunk.len() as u64;
+            (out.append_aligned(hunk, hunk_bytes)? / hunk_bytes) as u32
+        };
+        self.pending.extend_from_slice(&entry.to_be_bytes());
+        if self.pending.len() >= PENDING_LIMIT {
+            self.flush(out)?;
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self, out: &mut FileWriter) -> Result<()> {
+        if !self.pending.is_empty() {
+            out.write_at(self.pos, &self.pending)?;
+            self.pos += self.pending.len() as u64;
+            self.pending.clear();
+        }
+        Ok(())
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn create_inner(
     source: &mut dyn Source,
@@ -412,35 +475,24 @@ fn create_inner(
         .create(true)
         .truncate(true)
         .open(part)?;
-    let mut header = [0u8; HEADER_SIZE];
-    header[..8].copy_from_slice(MAGIC);
-    header[8..12].copy_from_slice(&(HEADER_SIZE as u32).to_be_bytes());
-    header[12..16].copy_from_slice(&5u32.to_be_bytes());
-    for (index, tag) in compression.iter().enumerate() {
-        header[16 + index * 4..20 + index * 4].copy_from_slice(&tag.to_be_bytes());
-    }
-    header[32..40].copy_from_slice(&logical_size.to_be_bytes());
-    if !compressed {
-        // an uncompressed CHD holds its map, four bytes a hunk, right after
-        // the header, and carries no hash of its own
-        header[MAPOFFSET_OFFSET..48].copy_from_slice(&(HEADER_SIZE as u64).to_be_bytes());
-    }
-    header[56..60].copy_from_slice(&hunk_bytes.to_be_bytes());
-    header[60..64].copy_from_slice(&unit_bytes.to_be_bytes());
-    if let Some(sha1) = parent_info.as_ref().and_then(|info| info.sha1.as_ref()) {
-        header[PARENT_SHA1_OFFSET..HEADER_SIZE].copy_from_slice(sha1);
-    }
+    let parent_sha1 = parent_info.as_ref().and_then(|info| info.sha1.as_ref());
+    let header = new_header(
+        logical_size,
+        unit_bytes,
+        hunk_bytes,
+        &compression,
+        parent_sha1,
+    );
 
     let mut out = FileWriter::new(&mut file);
     out.append(&header)?;
 
     let mut rawmap = Vec::new();
-    let mut table = Vec::new();
-    let mut table_pos = 0;
+    let mut table = Table::default();
     if compressed {
         rawmap = vec![0u8; hunk_count as usize * ENTRY_SIZE];
     } else {
-        table_pos = out.append_zeros(u64::from(hunk_count) * 4)?;
+        table.pos = out.append_zeros(u64::from(hunk_count) * 4)?;
     }
     // like chdman, the metadata goes in before any hunk
     let last_metadata = write_metadata(&mut out, metadata, None)?;
@@ -453,7 +505,6 @@ fn create_inner(
 
     let mut current_map: HashMap<(u16, [u8; 20]), u32> = HashMap::new();
     let mut rawsha1 = Sha1::new();
-    let mut table_written: u64 = 0;
     for (done, numbytes) in ring.chunks() {
         let (data, hunks) = ring.fill(done, numbytes, |buf| source.read(done, buf), progress)?;
         // Each hunk's hash and best encoding are worked out on every core, the
@@ -516,17 +567,7 @@ fn create_inner(
                     current_map.insert(hash, hunknum as u32);
                 }
             } else {
-                if data.iter().all(|byte| *byte == 0) {
-                    table.extend_from_slice(&0u32.to_be_bytes());
-                } else {
-                    let offset = out.append_aligned(data, hunk_bytes64)?;
-                    table.extend_from_slice(&((offset / hunk_bytes64) as u32).to_be_bytes());
-                }
-                if table.len() >= PENDING_LIMIT {
-                    out.write_at(table_pos + table_written, &table)?;
-                    table_written += table.len() as u64;
-                    table.clear();
-                }
+                table.push(&mut out, data)?;
             }
         }
     }
@@ -541,9 +582,7 @@ fn create_inner(
         let overall = overall_sha1(&raw, metadata);
         out.write_at(SHA1_OFFSET as u64, &overall)?;
     } else {
-        if !table.is_empty() {
-            out.write_at(table_pos + table_written, &table)?;
-        }
+        table.flush(&mut out)?;
     }
     out.flush()?;
     Ok(())
