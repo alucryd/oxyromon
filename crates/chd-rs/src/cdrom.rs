@@ -1859,6 +1859,58 @@ mod tests {
     }
 
     #[test]
+    fn cue_flags_subcode_and_lead_in() {
+        let (toc, info) = parse(
+            "REM LEAD-IN 00:02:10\nFILE \"t1.bin\" BINARY\n\
+             TRACK 01 MODE1/2352 RW\nFLAGS DCP PRE\nINDEX 01 00:00:00\n\
+             FILE \"t2.bin\" MOTOROLA\n\
+             TRACK 02 MODE1/2352 RW_RAW\nFLAGS 4CH\nINDEX 01 00:00:00\n",
+            &[("t1.bin", 20 * 2448), ("t2.bin", 10 * 2448)],
+        );
+        let tracks: Vec<_> = toc
+            .tracks
+            .iter()
+            .map(|t| (t.frames, t.subtype, t.subsize, t.control_flags))
+            .collect();
+        assert_eq!(
+            tracks,
+            [
+                (
+                    20,
+                    SUB_NORMAL,
+                    96,
+                    CONTROL_DIGITAL_COPY_PERMITTED | CONTROL_PREEMPHASIS
+                ),
+                (10, SUB_RAW, 96, CONTROL_4CH)
+            ]
+        );
+        assert_eq!((info[0].leadin, info[1].leadin), (160, -1));
+        assert_eq!((info[0].swap, info[1].swap), (false, true));
+    }
+
+    #[test]
+    fn malformed_cues_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("t1.bin"), vec![0; 2352]).unwrap();
+        let path = dir.path().join("disc.cue");
+        let file = "FILE \"t1.bin\" BINARY\n";
+        for (cue, message) in [
+            (String::new(), "no tracks"),
+            ("FILE \"t1.bin\" MP3\n".to_owned(), "Unhandled track type"),
+            ("FILE \"t1.bin\" WAVE\n".to_owned(), "not a valid .WAV"),
+            (format!("{file}TRACK 01 BAD\n"), "Unknown track type [BAD]"),
+            (
+                format!("{file}TRACK 01 AUDIO\nINDEX 100 00:00:00\n"),
+                "invalid index 100",
+            ),
+        ] {
+            std::fs::write(&path, &cue).unwrap();
+            let error = parse_toc(&path).err().unwrap().to_string();
+            assert!(error.contains(message), "{cue}: {error}");
+        }
+    }
+
+    #[test]
     fn cue_redump_gdrom() {
         let (toc, info) = parse(
             "REM SINGLE-DENSITY AREA\n\
