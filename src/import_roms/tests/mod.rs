@@ -4,6 +4,7 @@ pub use super::*;
 
 pub(crate) mod merged_fixture;
 mod test_another_games_file_of_the_same_name;
+mod test_archive_path;
 mod test_cd_image_partly_imported;
 mod test_chd_skipped_track;
 #[cfg(unix)]
