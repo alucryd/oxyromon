@@ -1914,26 +1914,41 @@ pub async fn find_roms_with_romfile_by_size_and_md5_and_system_id(
     .expect("Error while finding roms with romfile")
 }
 
+/// The ROMs of `size` and `md5` no file is linked to, those of the system
+/// `system_id`, of games named one of `game_names` and named `name`, when given.
 pub async fn find_roms_without_romfile_by_size_and_md5(
     connection: &mut SqliteConnection,
     size: u64,
     md5: &str,
+    system_id: Option<i64>,
+    game_names: &[&str],
+    name: Option<&str>,
 ) -> Vec<Rom> {
     let size = i64::try_from(size).unwrap();
     let md5 = md5.to_lowercase();
+    let game_names = (!game_names.is_empty()).then(|| serde_json::to_string(game_names).unwrap());
+    // the + keeps SQLite off those columns' indexes: with stale statistics it reads every
+    // ROM without a parent rather than those of this size and hash
     sqlx::query_as!(
         Rom,
         "
-        SELECT *
-        FROM roms
-        WHERE romfile_id IS NULL
-        AND size = ?
-        AND md5 = ?
-        AND parent_id IS NULL
-        ORDER BY name
+        SELECT r.*
+        FROM roms AS r
+        JOIN games AS g ON r.game_id = g.id
+        WHERE +r.romfile_id IS NULL
+        AND r.size = ?1
+        AND r.md5 = ?2
+        AND +r.parent_id IS NULL
+        AND (?3 IS NULL OR g.system_id = ?3)
+        AND (?4 IS NULL OR g.name IN (SELECT value FROM json_each(?4)))
+        AND (?5 IS NULL OR r.name = ?5)
+        ORDER BY r.name
         ",
         size,
         md5,
+        system_id,
+        game_names,
+        name,
     )
     .fetch_all(connection)
     .await
@@ -1945,239 +1960,13 @@ pub async fn find_roms_without_romfile_by_size_and_md5(
     })
 }
 
-pub async fn find_roms_without_romfile_by_size_and_md5_and_system_id(
-    connection: &mut SqliteConnection,
-    size: u64,
-    md5: &str,
-    system_id: i64,
-) -> Vec<Rom> {
-    let size = i64::try_from(size).unwrap();
-    let md5 = md5.to_lowercase();
-    sqlx::query_as!(
-        Rom,
-        "
-        SELECT r.*
-        FROM roms AS r
-        JOIN games AS g ON r.game_id = g.id
-        WHERE r.romfile_id IS NULL
-        AND r.size = ?
-        AND r.md5 = ?
-        AND r.parent_id IS NULL
-        AND g.system_id = ?
-        ORDER BY r.name
-        ",
-        size,
-        md5,
-        system_id,
-    )
-    .fetch_all(connection)
-    .await
-    .unwrap_or_else(|_| {
-        panic!(
-            "Error while finding roms with size {} and MD5 {} and system id {}",
-            size, md5, system_id
-        )
-    })
-}
-
-pub async fn find_roms_without_romfile_by_size_and_md5_and_game_names(
-    connection: &mut SqliteConnection,
-    size: u64,
-    md5: &str,
-    game_names: &[&str],
-) -> Vec<Rom> {
-    let size = i64::try_from(size).unwrap();
-    let md5 = md5.to_lowercase();
-    let sql = format!(
-        "
-        SELECT r.*
-        FROM roms AS r
-        JOIN games AS g ON r.game_id = g.id
-        WHERE r.romfile_id IS NULL
-        AND r.size = {}
-        AND r.md5 = '{}'
-        AND r.parent_id IS NULL
-        AND g.name IN ({})
-        ORDER BY r.name
-        ",
-        size,
-        md5,
-        game_names
-            .iter()
-            .map(|game_name| format!("'{}'", game_name.replace('\'', "''")))
-            .join(","),
-    );
-    sqlx::query_as::<_, Rom>(AssertSqlSafe(sql.as_str()))
-        .fetch_all(connection)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "Error while finding roms with size {} and MD5 {} and game names {:?}",
-                size, md5, game_names
-            )
-        })
-}
-
-pub async fn find_roms_without_romfile_by_size_and_md5_and_game_names_and_system_id(
-    connection: &mut SqliteConnection,
-    size: u64,
-    md5: &str,
-    game_names: &[&str],
-    system_id: i64,
-) -> Vec<Rom> {
-    let size = i64::try_from(size).unwrap();
-    let md5 = md5.to_lowercase();
-    let sql = format!(
-        "
-        SELECT r.*
-        FROM roms AS r
-        JOIN games AS g ON r.game_id = g.id
-        WHERE r.romfile_id IS NULL
-        AND r.size = {}
-        AND r.md5 = '{}'
-        AND r.parent_id IS NULL
-        AND g.name IN ({})
-        AND g.system_id = {}
-        ORDER BY r.name
-        ",
-        size,
-        md5,
-        game_names
-            .iter()
-            .map(|game_name| format!("'{}'", game_name.replace('\'', "''")))
-            .join(","),
-        system_id,
-    );
-    sqlx::query_as::<_, Rom>(AssertSqlSafe(sql.as_str()))
-        .fetch_all(connection)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-            "Error while finding roms with size {} and MD5 {} and game names {:?} and system id {}",
-            size, md5, game_names, system_id
-        )
-        })
-}
-
-pub async fn find_roms_without_romfile_by_name_and_size_and_md5_and_game_names(
-    connection: &mut SqliteConnection,
-    name: &str,
-    size: u64,
-    md5: &str,
-    game_names: &[&str],
-) -> Vec<Rom> {
-    let size = i64::try_from(size).unwrap();
-    let md5 = md5.to_lowercase();
-    let sql = format!(
-        "
-        SELECT r.*
-        FROM roms AS r
-        JOIN games AS g ON r.game_id = g.id
-        WHERE r.romfile_id IS NULL
-        AND r.name = '{}'
-        AND r.size = {}
-        AND r.md5 = '{}'
-        AND r.parent_id IS NULL
-        AND g.name IN ({})
-        ORDER BY r.name
-        ",
-        name.replace('\'', "''"),
-        size,
-        md5,
-        game_names
-            .iter()
-            .map(|game_name| format!("'{}'", game_name.replace('\'', "''")))
-            .join(","),
-    );
-    sqlx::query_as::<_, Rom>(AssertSqlSafe(sql.as_str()))
-        .fetch_all(connection)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "Error while finding roms with name {} and size {} and MD5 {} and game names {:?}",
-                name, size, md5, game_names
-            )
-        })
-}
-
-pub async fn find_roms_without_romfile_by_name_and_size_and_md5_and_game_names_and_system_id(
-    connection: &mut SqliteConnection,
-    name: &str,
-    size: u64,
-    md5: &str,
-    game_names: &[&str],
-    system_id: i64,
-) -> Vec<Rom> {
-    let size = i64::try_from(size).unwrap();
-    let md5 = md5.to_lowercase();
-    let sql = format!(
-        "
-        SELECT r.*
-        FROM roms AS r
-        JOIN games AS g ON r.game_id = g.id
-        WHERE r.romfile_id IS NULL
-        AND r.name = '{}'
-        AND r.size = {}
-        AND r.md5 = '{}'
-        AND r.parent_id IS NULL
-        AND g.name IN ({})
-        AND g.system_id = {}
-        ORDER BY r.name
-        ",
-        name.replace('\'', "''"),
-        size,
-        md5,
-        game_names
-            .iter()
-            .map(|game_name| format!("'{}'", game_name.replace('\'', "''")))
-            .join(","),
-        system_id,
-    );
-    sqlx::query_as::<_, Rom>(AssertSqlSafe(sql.as_str()))
-        .fetch_all(connection)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-            "Error while finding roms with name {} and size {} and MD5 {} and game names {:?} and system id {}",
-            name, size, md5, game_names, system_id
-        )
-        })
-}
-
+/// How many ROMs of `size` and `md5`, of the system `system_id` when given,
+/// have a file.
 pub async fn count_roms_with_romfile_by_size_and_md5(
     connection: &mut SqliteConnection,
     size: u64,
     md5: &str,
-) -> i64 {
-    let size = i64::try_from(size).unwrap();
-    let md5 = md5.to_lowercase();
-    sqlx::query!(
-        "
-        SELECT COUNT(id) AS 'count!'
-        FROM roms
-        WHERE romfile_id IS NOT NULL
-        AND size = ?
-        AND md5 = ?
-        ",
-        size,
-        md5,
-    )
-    .fetch_one(connection)
-    .await
-    .unwrap_or_else(|_| {
-        panic!(
-            "Error while finding roms with size {} and MD5 {}",
-            size, md5
-        )
-    })
-    .count
-}
-
-pub async fn count_roms_with_romfile_by_size_and_md5_and_system_id(
-    connection: &mut SqliteConnection,
-    size: u64,
-    md5: &str,
-    system_id: i64,
+    system_id: Option<i64>,
 ) -> i64 {
     let size = i64::try_from(size).unwrap();
     let md5 = md5.to_lowercase();
@@ -2187,9 +1976,9 @@ pub async fn count_roms_with_romfile_by_size_and_md5_and_system_id(
         FROM roms AS r
         JOIN games AS g ON r.game_id = g.id
         WHERE r.romfile_id IS NOT NULL
-        AND r.size = ?
-        AND r.md5 = ?
-        AND g.system_id = ?
+        AND r.size = ?1
+        AND r.md5 = ?2
+        AND (?3 IS NULL OR g.system_id = ?3)
         ",
         size,
         md5,
@@ -2199,8 +1988,8 @@ pub async fn count_roms_with_romfile_by_size_and_md5_and_system_id(
     .await
     .unwrap_or_else(|_| {
         panic!(
-            "Error while finding roms with size {} and MD5 {} and system id {}",
-            size, md5, system_id
+            "Error while finding roms with size {} and MD5 {}",
+            size, md5
         )
     })
     .count
@@ -2255,26 +2044,41 @@ pub async fn find_roms_with_romfile_by_sha1(
     .expect("Error while finding roms with romfile")
 }
 
+/// The ROMs of `size` and `sha1` no file is linked to, those of the system
+/// `system_id`, of games named one of `game_names` and named `name`, when given.
 pub async fn find_roms_without_romfile_by_size_and_sha1(
     connection: &mut SqliteConnection,
     size: u64,
     sha1: &str,
+    system_id: Option<i64>,
+    game_names: &[&str],
+    name: Option<&str>,
 ) -> Vec<Rom> {
     let size = i64::try_from(size).unwrap();
     let sha1 = sha1.to_lowercase();
+    let game_names = (!game_names.is_empty()).then(|| serde_json::to_string(game_names).unwrap());
+    // the + keeps SQLite off those columns' indexes: with stale statistics it reads every
+    // ROM without a parent rather than those of this size and hash
     sqlx::query_as!(
         Rom,
         "
-        SELECT *
-        FROM roms
-        WHERE romfile_id IS NULL
-        AND size = ?
-        AND sha1 = ?
-        AND parent_id IS NULL
-        ORDER BY name
+        SELECT r.*
+        FROM roms AS r
+        JOIN games AS g ON r.game_id = g.id
+        WHERE +r.romfile_id IS NULL
+        AND r.size = ?1
+        AND r.sha1 = ?2
+        AND +r.parent_id IS NULL
+        AND (?3 IS NULL OR g.system_id = ?3)
+        AND (?4 IS NULL OR g.name IN (SELECT value FROM json_each(?4)))
+        AND (?5 IS NULL OR r.name = ?5)
+        ORDER BY r.name
         ",
         size,
         sha1,
+        system_id,
+        game_names,
+        name,
     )
     .fetch_all(connection)
     .await
@@ -2286,240 +2090,13 @@ pub async fn find_roms_without_romfile_by_size_and_sha1(
     })
 }
 
-pub async fn find_roms_without_romfile_by_size_and_sha1_and_system_id(
-    connection: &mut SqliteConnection,
-    size: u64,
-    sha1: &str,
-    system_id: i64,
-) -> Vec<Rom> {
-    let size = i64::try_from(size).unwrap();
-    let sha1 = sha1.to_lowercase();
-    sqlx::query_as!(
-        Rom,
-        "
-        SELECT r.*
-        FROM roms AS r
-        JOIN games AS g ON r.game_id = g.id
-        WHERE r.romfile_id IS NULL
-        AND r.size = ?
-        AND r.sha1 = ?
-        AND r.parent_id IS NULL
-        AND g.system_id = ?
-        ORDER BY r.name
-        ",
-        size,
-        sha1,
-        system_id,
-    )
-    .fetch_all(connection)
-    .await
-    .unwrap_or_else(|_| {
-        panic!(
-            "Error while finding roms with size {} and SHA1 {} and system id {}",
-            size, sha1, system_id
-        )
-    })
-}
-
-pub async fn find_roms_without_romfile_by_size_and_sha1_and_game_names(
-    connection: &mut SqliteConnection,
-    size: u64,
-    sha1: &str,
-    game_names: &[&str],
-) -> Vec<Rom> {
-    let size = i64::try_from(size).unwrap();
-    let sha1 = sha1.to_lowercase();
-    let sql = format!(
-        "
-        SELECT r.*
-        FROM roms AS r
-        JOIN games AS g ON r.game_id = g.id
-        WHERE r.romfile_id IS NULL
-        AND r.size = {}
-        AND r.sha1 = '{}'
-        AND r.parent_id IS NULL
-        AND g.name IN ({})
-        ORDER BY r.name
-        ",
-        size,
-        sha1,
-        game_names
-            .iter()
-            .map(|game_name| format!("'{}'", game_name.replace('\'', "''")))
-            .join(","),
-    );
-    sqlx::query_as::<_, Rom>(AssertSqlSafe(sql.as_str()))
-        .fetch_all(connection)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "Error while finding roms with size {} and SHA1 {} and game names {:?}",
-                size, sha1, game_names
-            )
-        })
-}
-
-pub async fn find_roms_without_romfile_by_size_and_sha1_and_game_names_and_system_id(
-    connection: &mut SqliteConnection,
-    size: u64,
-    sha1: &str,
-    game_names: &[&str],
-    system_id: i64,
-) -> Vec<Rom> {
-    let size = i64::try_from(size).unwrap();
-    let sha1 = sha1.to_lowercase();
-    let sql = format!(
-        "
-        SELECT r.*
-        FROM roms AS r
-        JOIN games AS g ON r.game_id = g.id
-        WHERE r.romfile_id IS NULL
-        AND r.size = {}
-        AND r.sha1 = '{}'
-        AND r.parent_id IS NULL
-        AND g.name IN ({})
-        AND g.system_id = {}
-        ORDER BY r.name
-        ",
-        size,
-        sha1,
-        game_names
-            .iter()
-            .map(|game_name| format!("'{}'", game_name.replace('\'', "''")))
-            .join(","),
-        system_id,
-    );
-    sqlx::query_as::<_, Rom>(AssertSqlSafe(sql.as_str()))
-        .fetch_all(connection)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-            "Error while finding roms with size {} and SHA1 {} and game names {:?} and system id {}",
-            size, sha1, game_names, system_id
-        )
-    })
-}
-
-pub async fn find_roms_without_romfile_by_name_and_size_and_sha1_and_game_names(
-    connection: &mut SqliteConnection,
-    name: &str,
-    size: u64,
-    sha1: &str,
-    game_names: &[&str],
-) -> Vec<Rom> {
-    let size = i64::try_from(size).unwrap();
-    let sha1 = sha1.to_lowercase();
-    let sql = format!(
-        "
-        SELECT r.*
-        FROM roms AS r
-        JOIN games AS g ON r.game_id = g.id
-        WHERE r.romfile_id IS NULL
-        AND r.name = '{}'
-        AND r.size = {}
-        AND r.sha1 = '{}'
-        AND r.parent_id IS NULL
-        AND g.name IN ({})
-        ORDER BY r.name
-        ",
-        name.replace('\'', "''"),
-        size,
-        sha1,
-        game_names
-            .iter()
-            .map(|game_name| format!("'{}'", game_name.replace('\'', "''")))
-            .join(","),
-    );
-    sqlx::query_as::<_, Rom>(AssertSqlSafe(sql.as_str()))
-        .fetch_all(connection)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "Error while finding roms with name {} and size {} and SHA1 {} and game names {:?}",
-                name, size, sha1, game_names
-            )
-        })
-}
-
-pub async fn find_roms_without_romfile_by_name_and_size_and_sha1_and_game_names_and_system_id(
-    connection: &mut SqliteConnection,
-    name: &str,
-    size: u64,
-    sha1: &str,
-    game_names: &[&str],
-    system_id: i64,
-) -> Vec<Rom> {
-    let size = i64::try_from(size).unwrap();
-    let sha1 = sha1.to_lowercase();
-    let sql = format!(
-        "
-        SELECT r.*
-        FROM roms AS r
-        JOIN games AS g ON r.game_id = g.id
-        WHERE r.romfile_id IS NULL
-        AND r.name = '{}'
-        AND r.size = {}
-        AND r.sha1 = '{}'
-        AND r.parent_id IS NULL
-        AND g.name IN ({})
-        AND g.system_id = {}
-        ORDER BY r.name
-        ",
-        name.replace('\'', "''"),
-        size,
-        sha1,
-        game_names
-            .iter()
-            .map(|game_name| format!("'{}'", game_name.replace('\'', "''")))
-            .join(","),
-        system_id,
-    );
-    sqlx::query_as::<_, Rom>(AssertSqlSafe(sql.as_str()))
-        .fetch_all(connection)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-            "Error while finding roms with name {} and size {} and SHA1 {} and game names {:?} and system id {}",
-            name, size, sha1, game_names, system_id
-        )
-        })
-}
-
+/// How many ROMs of `size` and `sha1`, of the system `system_id` when given,
+/// have a file.
 pub async fn count_roms_with_romfile_by_size_and_sha1(
     connection: &mut SqliteConnection,
     size: u64,
     sha1: &str,
-) -> i64 {
-    let size = i64::try_from(size).unwrap();
-    let sha1 = sha1.to_lowercase();
-    sqlx::query!(
-        "
-        SELECT COUNT(id) AS 'count!'
-        FROM roms
-        WHERE romfile_id IS NOT NULL
-        AND size = ?
-        AND sha1 = ?
-        ORDER BY name
-        ",
-        size,
-        sha1,
-    )
-    .fetch_one(connection)
-    .await
-    .unwrap_or_else(|_| {
-        panic!(
-            "Error while finding roms with size {} and SHA1 {}",
-            size, sha1
-        )
-    })
-    .count
-}
-
-pub async fn count_roms_with_romfile_by_size_and_sha1_and_system_id(
-    connection: &mut SqliteConnection,
-    size: u64,
-    sha1: &str,
-    system_id: i64,
+    system_id: Option<i64>,
 ) -> i64 {
     let size = i64::try_from(size).unwrap();
     let sha1 = sha1.to_lowercase();
@@ -2529,10 +2106,9 @@ pub async fn count_roms_with_romfile_by_size_and_sha1_and_system_id(
         FROM roms AS r
         JOIN games AS g ON r.game_id = g.id
         WHERE r.romfile_id IS NOT NULL
-        AND r.size = ?
-        AND r.sha1 = ?
-        AND g.system_id = ?
-        ORDER BY r.name
+        AND r.size = ?1
+        AND r.sha1 = ?2
+        AND (?3 IS NULL OR g.system_id = ?3)
         ",
         size,
         sha1,
@@ -2542,8 +2118,8 @@ pub async fn count_roms_with_romfile_by_size_and_sha1_and_system_id(
     .await
     .unwrap_or_else(|_| {
         panic!(
-            "Error while finding roms with size {} and SHA1 {} and system id {}",
-            size, sha1, system_id
+            "Error while finding roms with size {} and SHA1 {}",
+            size, sha1
         )
     })
     .count
@@ -2576,26 +2152,41 @@ pub async fn find_roms_with_romfile_by_size_and_crc_and_system_id(
     .expect("Error while finding roms with romfile")
 }
 
+/// The ROMs of `size` and `crc` no file is linked to, those of the system
+/// `system_id`, of games named one of `game_names` and named `name`, when given.
 pub async fn find_roms_without_romfile_by_size_and_crc(
     connection: &mut SqliteConnection,
     size: u64,
     crc: &str,
+    system_id: Option<i64>,
+    game_names: &[&str],
+    name: Option<&str>,
 ) -> Vec<Rom> {
     let size = i64::try_from(size).unwrap();
     let crc = crc.to_lowercase();
+    let game_names = (!game_names.is_empty()).then(|| serde_json::to_string(game_names).unwrap());
+    // the + keeps SQLite off those columns' indexes: with stale statistics it reads every
+    // ROM without a parent rather than those of this size and hash
     sqlx::query_as!(
         Rom,
         "
-        SELECT *
-        FROM roms
-        WHERE romfile_id IS NULL
-        AND size = ?
-        AND crc = ?
-        AND parent_id IS NULL
-        ORDER BY name
+        SELECT r.*
+        FROM roms AS r
+        JOIN games AS g ON r.game_id = g.id
+        WHERE +r.romfile_id IS NULL
+        AND r.size = ?1
+        AND r.crc = ?2
+        AND +r.parent_id IS NULL
+        AND (?3 IS NULL OR g.system_id = ?3)
+        AND (?4 IS NULL OR g.name IN (SELECT value FROM json_each(?4)))
+        AND (?5 IS NULL OR r.name = ?5)
+        ORDER BY r.name
         ",
         size,
         crc,
+        system_id,
+        game_names,
+        name,
     )
     .fetch_all(connection)
     .await
@@ -2607,239 +2198,13 @@ pub async fn find_roms_without_romfile_by_size_and_crc(
     })
 }
 
-pub async fn find_roms_without_romfile_by_size_and_crc_and_system_id(
-    connection: &mut SqliteConnection,
-    size: u64,
-    crc: &str,
-    system_id: i64,
-) -> Vec<Rom> {
-    let size = i64::try_from(size).unwrap();
-    let crc = crc.to_lowercase();
-    sqlx::query_as!(
-        Rom,
-        "
-        SELECT r.*
-        FROM roms AS r
-        JOIN games AS g ON r.game_id = g.id
-        WHERE r.romfile_id IS NULL
-        AND r.size = ?
-        AND r.crc = ?
-        AND r.parent_id IS NULL
-        AND g.system_id = ?
-        ORDER BY r.name
-        ",
-        size,
-        crc,
-        system_id,
-    )
-    .fetch_all(connection)
-    .await
-    .unwrap_or_else(|_| {
-        panic!(
-            "Error while finding roms with size {} and CRC {} and system id {}",
-            size, crc, system_id
-        )
-    })
-}
-
-pub async fn find_roms_without_romfile_by_size_and_crc_and_game_names(
-    connection: &mut SqliteConnection,
-    size: u64,
-    crc: &str,
-    game_names: &[&str],
-) -> Vec<Rom> {
-    let size = i64::try_from(size).unwrap();
-    let crc = crc.to_lowercase();
-    let sql = format!(
-        "
-        SELECT r.*
-        FROM roms AS r
-        JOIN games AS g ON r.game_id = g.id
-        WHERE r.romfile_id IS NULL
-        AND r.size = {}
-        AND r.crc = '{}'
-        AND r.parent_id IS NULL
-        AND g.name IN ({})
-        ORDER BY r.name
-        ",
-        size,
-        crc,
-        game_names
-            .iter()
-            .map(|game_name| format!("'{}'", game_name.replace('\'', "''")))
-            .join(","),
-    );
-    sqlx::query_as::<_, Rom>(AssertSqlSafe(sql.as_str()))
-        .fetch_all(connection)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "Error while finding roms with size {} and CRC {} and game names {:?}",
-                size, crc, game_names
-            )
-        })
-}
-
-pub async fn find_roms_without_romfile_by_size_and_crc_and_game_names_and_system_id(
-    connection: &mut SqliteConnection,
-    size: u64,
-    crc: &str,
-    game_names: &[&str],
-    system_id: i64,
-) -> Vec<Rom> {
-    let size = i64::try_from(size).unwrap();
-    let crc = crc.to_lowercase();
-    let sql = format!(
-        "
-        SELECT r.*
-        FROM roms AS r
-        JOIN games AS g ON r.game_id = g.id
-        WHERE r.romfile_id IS NULL
-        AND r.size = {}
-        AND r.crc = '{}'
-        AND r.parent_id IS NULL
-        AND g.name IN ({})
-        AND g.system_id = {}
-        ORDER BY r.name
-        ",
-        size,
-        crc,
-        game_names
-            .iter()
-            .map(|game_name| format!("'{}'", game_name.replace('\'', "''")))
-            .join(","),
-        system_id,
-    );
-    sqlx::query_as::<_, Rom>(AssertSqlSafe(sql.as_str()))
-        .fetch_all(connection)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-            "Error while finding roms with size {} and CRC {} and game names {:?} and system id {}",
-            size, crc, game_names, system_id
-        )
-        })
-}
-
-pub async fn find_roms_without_romfile_by_name_and_size_and_crc_and_game_names(
-    connection: &mut SqliteConnection,
-    name: &str,
-    size: u64,
-    crc: &str,
-    game_names: &[&str],
-) -> Vec<Rom> {
-    let size = i64::try_from(size).unwrap();
-    let crc = crc.to_lowercase();
-    let sql = format!(
-        "
-        SELECT r.*
-        FROM roms AS r
-        JOIN games AS g ON r.game_id = g.id
-        WHERE r.romfile_id IS NULL
-        AND r.name = '{}'
-        AND r.size = {}
-        AND r.crc = '{}'
-        AND r.parent_id IS NULL
-        AND g.name IN ({})
-        ORDER BY r.name
-        ",
-        name.replace('\'', "''"),
-        size,
-        crc,
-        game_names
-            .iter()
-            .map(|game_name| format!("'{}'", game_name.replace('\'', "''")))
-            .join(","),
-    );
-    sqlx::query_as::<_, Rom>(AssertSqlSafe(sql.as_str()))
-        .fetch_all(connection)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "Error while finding roms with name {} and size {} and CRC {} and game names {:?}",
-                name, size, crc, game_names
-            )
-        })
-}
-
-pub async fn find_roms_without_romfile_by_name_and_size_and_crc_and_game_names_and_system_id(
-    connection: &mut SqliteConnection,
-    name: &str,
-    size: u64,
-    crc: &str,
-    game_names: &[&str],
-    system_id: i64,
-) -> Vec<Rom> {
-    let size = i64::try_from(size).unwrap();
-    let crc = crc.to_lowercase();
-    let sql = format!(
-        "
-        SELECT r.*
-        FROM roms AS r
-        JOIN games AS g ON r.game_id = g.id
-        WHERE r.romfile_id IS NULL
-        AND r.name = '{}'
-        AND r.size = {}
-        AND r.crc = '{}'
-        AND r.parent_id IS NULL
-        AND g.name IN ({})
-        AND g.system_id = {}
-        ORDER BY r.name
-        ",
-        name.replace('\'', "''"),
-        size,
-        crc,
-        game_names
-            .iter()
-            .map(|game_name| format!("'{}'", game_name.replace('\'', "''")))
-            .join(","),
-        system_id,
-    );
-    sqlx::query_as::<_, Rom>(AssertSqlSafe(sql.as_str()))
-        .fetch_all(connection)
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-            "Error while finding roms with name {} and size {} and CRC {} and game names {:?} and system id {}",
-            name, size, crc, game_names, system_id
-        )
-        })
-}
-
+/// How many ROMs of `size` and `crc`, of the system `system_id` when given,
+/// have a file.
 pub async fn count_roms_with_romfile_by_size_and_crc(
     connection: &mut SqliteConnection,
     size: u64,
     crc: &str,
-) -> i64 {
-    let size = i64::try_from(size).unwrap();
-    let crc = crc.to_lowercase();
-    sqlx::query!(
-        "
-        SELECT COUNT(id) AS 'count!'
-        FROM roms
-        WHERE romfile_id IS NOT NULL
-        AND size = ?
-        AND crc = ?
-        ",
-        size,
-        crc,
-    )
-    .fetch_one(connection)
-    .await
-    .unwrap_or_else(|_| {
-        panic!(
-            "Error while finding roms with size {} and CRC {}",
-            size, crc
-        )
-    })
-    .count
-}
-
-pub async fn count_roms_with_romfile_by_size_and_crc_and_system_id(
-    connection: &mut SqliteConnection,
-    size: u64,
-    crc: &str,
-    system_id: i64,
+    system_id: Option<i64>,
 ) -> i64 {
     let size = i64::try_from(size).unwrap();
     let crc = crc.to_lowercase();
@@ -2849,9 +2214,9 @@ pub async fn count_roms_with_romfile_by_size_and_crc_and_system_id(
         FROM roms AS r
         JOIN games AS g ON r.game_id = g.id
         WHERE r.romfile_id IS NOT NULL
-        AND r.size = ?
-        AND r.crc = ?
-        AND g.system_id = ?
+        AND r.size = ?1
+        AND r.crc = ?2
+        AND (?3 IS NULL OR g.system_id = ?3)
         ",
         size,
         crc,
@@ -2861,8 +2226,8 @@ pub async fn count_roms_with_romfile_by_size_and_crc_and_system_id(
     .await
     .unwrap_or_else(|_| {
         panic!(
-            "Error while finding roms with size {} and CRC {} and system id {}",
-            size, crc, system_id
+            "Error while finding roms with size {} and CRC {}",
+            size, crc
         )
     })
     .count

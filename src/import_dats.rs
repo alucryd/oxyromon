@@ -1388,8 +1388,13 @@ async fn find_roms_by_size_and_hash(
                 connection, rom.size, sha1, system_id,
             )
             .await,
-            find_roms_without_romfile_by_size_and_sha1_and_system_id(
-                connection, size, sha1, system_id,
+            find_roms_without_romfile_by_size_and_sha1(
+                connection,
+                size,
+                sha1,
+                Some(system_id),
+                &[],
+                None,
             )
             .await,
         )
@@ -1399,8 +1404,13 @@ async fn find_roms_by_size_and_hash(
                 connection, rom.size, md5, system_id,
             )
             .await,
-            find_roms_without_romfile_by_size_and_md5_and_system_id(
-                connection, size, md5, system_id,
+            find_roms_without_romfile_by_size_and_md5(
+                connection,
+                size,
+                md5,
+                Some(system_id),
+                &[],
+                None,
             )
             .await,
         )
@@ -1410,8 +1420,13 @@ async fn find_roms_by_size_and_hash(
                 connection, rom.size, crc, system_id,
             )
             .await,
-            find_roms_without_romfile_by_size_and_crc_and_system_id(
-                connection, size, crc, system_id,
+            find_roms_without_romfile_by_size_and_crc(
+                connection,
+                size,
+                crc,
+                Some(system_id),
+                &[],
+                None,
             )
             .await,
         )

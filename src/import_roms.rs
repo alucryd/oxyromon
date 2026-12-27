@@ -1387,10 +1387,10 @@ async fn keep_unlisted_ticket(
     let (sha1, size) = ticket
         .get_hash_and_size(connection, progress_bar, 1, 1, &HashAlgorithm::Sha1)
         .await?;
-    if !find_roms_without_romfile_by_size_and_sha1(connection, size, &sha1)
+    if !find_roms_without_romfile_by_size_and_sha1(connection, size, &sha1, None, &[], None)
         .await
         .is_empty()
-        || count_roms_with_romfile_by_size_and_sha1(connection, size, &sha1).await > 0
+        || count_roms_with_romfile_by_size_and_sha1(connection, size, &sha1, None).await > 0
         // the imported ticket of this title, altered since
         || is_used_file(connection, progress_bar, &ticket, Some(&sha1)).await?
     {
@@ -1951,15 +1951,10 @@ async fn find_disks_without_romfile(
     system: &Option<&System>,
     chd_sha1: &str,
 ) -> Vec<Rom> {
-    let mut roms = match system {
-        Some(system) => {
-            find_roms_without_romfile_by_size_and_sha1_and_system_id(
-                connection, 0, chd_sha1, system.id,
-            )
-            .await
-        }
-        None => find_roms_without_romfile_by_size_and_sha1(connection, 0, chd_sha1).await,
-    };
+    let system_id = system.map(|system| system.id);
+    let mut roms =
+        find_roms_without_romfile_by_size_and_sha1(connection, 0, chd_sha1, system_id, &[], None)
+            .await;
     roms.retain(|rom| rom.disk);
     roms
 }
@@ -3924,217 +3919,62 @@ async fn match_rom_by_size_and_hash(
     hash_algorithm: &HashAlgorithm,
     unattended_mode: UnattendedMode,
 ) -> Result<MatchResult> {
-    let mut roms: Vec<Rom> = vec![];
+    let system_id = system.map(|system| system.id);
     // a ROM another file of the same CHD, ORE or archive took is not a candidate: their
     // files are recorded together once all are matched, so a CD's identical tracks would
     // all take the first
     let unclaimed = |rom: &Rom| !claimed.contains(&rom.id);
 
-    // first try matching with game and rom names
-    if !game_names.is_empty()
-        && let Some(rom_name) = rom_name
-    {
-        match hash_algorithm {
+    // first try matching with game and rom names, then with game names only, finally
+    // without any
+    let mut attempts: Vec<(&[&str], Option<&str>)> = vec![];
+    if !game_names.is_empty() {
+        if rom_name.is_some() {
+            attempts.push((game_names, rom_name));
+        }
+        attempts.push((game_names, None));
+    }
+    attempts.push((&[], None));
+    let mut roms: Vec<Rom> = vec![];
+    for (game_names, name) in attempts {
+        roms = match hash_algorithm {
             HashAlgorithm::Crc => {
-                if let Some(system) = system {
-                    find_roms_without_romfile_by_name_and_size_and_crc_and_game_names_and_system_id(
-                        connection, rom_name, size, hash, game_names, system.id,
-                    )
-                    .await
-                    .into_iter()
-                    .for_each(|rom| roms.push(rom))
-                } else {
-                    find_roms_without_romfile_by_name_and_size_and_crc_and_game_names(
-                        connection, rom_name, size, hash, game_names,
-                    )
-                    .await
-                    .into_iter()
-                    .for_each(|rom| roms.push(rom))
-                }
-            }
-            HashAlgorithm::Md5 => {
-                if let Some(system) = system {
-                    find_roms_without_romfile_by_name_and_size_and_md5_and_game_names_and_system_id(
-                        connection, rom_name, size, hash, game_names, system.id,
-                    )
-                    .await
-                    .into_iter()
-                    .for_each(|rom| roms.push(rom))
-                } else {
-                    find_roms_without_romfile_by_name_and_size_and_md5_and_game_names(
-                        connection, rom_name, size, hash, game_names,
-                    )
-                    .await
-                    .into_iter()
-                    .for_each(|rom| roms.push(rom))
-                }
-            }
-            HashAlgorithm::Sha1 => {
-                if let Some(system) = system {
-                    find_roms_without_romfile_by_name_and_size_and_sha1_and_game_names_and_system_id(
-                    connection,
-                    rom_name,
-                    size,
-                    hash,
-                    game_names,
-                    system.id,
+                find_roms_without_romfile_by_size_and_crc(
+                    connection, size, hash, system_id, game_names, name,
                 )
                 .await
-                .into_iter()
-                .for_each(|rom| roms.push(rom))
-                } else {
-                    find_roms_without_romfile_by_name_and_size_and_sha1_and_game_names(
-                        connection, rom_name, size, hash, game_names,
-                    )
-                    .await
-                    .into_iter()
-                    .for_each(|rom| roms.push(rom))
-                }
-            }
-        };
-    }
-    roms.retain(unclaimed);
-
-    // then with game name only
-    if roms.is_empty() && !game_names.is_empty() {
-        match hash_algorithm {
-            HashAlgorithm::Crc => {
-                if let Some(system) = system {
-                    find_roms_without_romfile_by_size_and_crc_and_game_names_and_system_id(
-                        connection, size, hash, game_names, system.id,
-                    )
-                    .await
-                    .into_iter()
-                    .for_each(|rom| roms.push(rom))
-                } else {
-                    find_roms_without_romfile_by_size_and_crc_and_game_names(
-                        connection, size, hash, game_names,
-                    )
-                    .await
-                    .into_iter()
-                    .for_each(|rom| roms.push(rom))
-                }
             }
             HashAlgorithm::Md5 => {
-                if let Some(system) = system {
-                    find_roms_without_romfile_by_size_and_md5_and_game_names_and_system_id(
-                        connection, size, hash, game_names, system.id,
-                    )
-                    .await
-                    .into_iter()
-                    .for_each(|rom| roms.push(rom))
-                } else {
-                    find_roms_without_romfile_by_size_and_md5_and_game_names(
-                        connection, size, hash, game_names,
-                    )
-                    .await
-                    .into_iter()
-                    .for_each(|rom| roms.push(rom))
-                }
+                find_roms_without_romfile_by_size_and_md5(
+                    connection, size, hash, system_id, game_names, name,
+                )
+                .await
             }
             HashAlgorithm::Sha1 => {
-                if let Some(system) = system {
-                    find_roms_without_romfile_by_size_and_sha1_and_game_names_and_system_id(
-                        connection, size, hash, game_names, system.id,
-                    )
-                    .await
-                    .into_iter()
-                    .for_each(|rom| roms.push(rom))
-                } else {
-                    find_roms_without_romfile_by_size_and_sha1_and_game_names(
-                        connection, size, hash, game_names,
-                    )
-                    .await
-                    .into_iter()
-                    .for_each(|rom| roms.push(rom))
-                }
+                find_roms_without_romfile_by_size_and_sha1(
+                    connection, size, hash, system_id, game_names, name,
+                )
+                .await
             }
         };
+        roms.retain(unclaimed);
+        if !roms.is_empty() {
+            break;
+        }
     }
-    roms.retain(unclaimed);
-
-    // finally without any
-    if roms.is_empty() {
-        match hash_algorithm {
-            HashAlgorithm::Crc => {
-                if let Some(system) = system {
-                    find_roms_without_romfile_by_size_and_crc_and_system_id(
-                        connection, size, hash, system.id,
-                    )
-                    .await
-                    .into_iter()
-                    .for_each(|rom| roms.push(rom))
-                } else {
-                    find_roms_without_romfile_by_size_and_crc(connection, size, hash)
-                        .await
-                        .into_iter()
-                        .for_each(|rom| roms.push(rom))
-                }
-            }
-            HashAlgorithm::Md5 => {
-                if let Some(system) = system {
-                    find_roms_without_romfile_by_size_and_md5_and_system_id(
-                        connection, size, hash, system.id,
-                    )
-                    .await
-                    .into_iter()
-                    .for_each(|rom| roms.push(rom))
-                } else {
-                    find_roms_without_romfile_by_size_and_md5(connection, size, hash)
-                        .await
-                        .into_iter()
-                        .for_each(|rom| roms.push(rom))
-                }
-            }
-            HashAlgorithm::Sha1 => {
-                if let Some(system) = system {
-                    find_roms_without_romfile_by_size_and_sha1_and_system_id(
-                        connection, size, hash, system.id,
-                    )
-                    .await
-                    .into_iter()
-                    .for_each(|rom| roms.push(rom))
-                } else {
-                    find_roms_without_romfile_by_size_and_sha1(connection, size, hash)
-                        .await
-                        .into_iter()
-                        .for_each(|rom| roms.push(rom))
-                }
-            }
-        };
-    }
-    roms.retain(unclaimed);
 
     // abort if no match
     if roms.is_empty() {
         let rom_count = match hash_algorithm {
-            HashAlgorithm::Crc => match system {
-                Some(system) => {
-                    count_roms_with_romfile_by_size_and_crc_and_system_id(
-                        connection, size, hash, system.id,
-                    )
-                    .await
-                }
-                None => count_roms_with_romfile_by_size_and_crc(connection, size, hash).await,
-            },
-            HashAlgorithm::Md5 => match system {
-                Some(system) => {
-                    count_roms_with_romfile_by_size_and_md5_and_system_id(
-                        connection, size, hash, system.id,
-                    )
-                    .await
-                }
-                None => count_roms_with_romfile_by_size_and_md5(connection, size, hash).await,
-            },
-            HashAlgorithm::Sha1 => match system {
-                Some(system) => {
-                    count_roms_with_romfile_by_size_and_sha1_and_system_id(
-                        connection, size, hash, system.id,
-                    )
-                    .await
-                }
-                None => count_roms_with_romfile_by_size_and_sha1(connection, size, hash).await,
-            },
+            HashAlgorithm::Crc => {
+                count_roms_with_romfile_by_size_and_crc(connection, size, hash, system_id).await
+            }
+            HashAlgorithm::Md5 => {
+                count_roms_with_romfile_by_size_and_md5(connection, size, hash, system_id).await
+            }
+            HashAlgorithm::Sha1 => {
+                count_roms_with_romfile_by_size_and_sha1(connection, size, hash, system_id).await
+            }
         };
         if rom_count > 0 {
             print_skip(progress_bar, "Already imported");
