@@ -19,6 +19,7 @@ Dreamcast GDI sets are not exported to `CHD`, `CSO`, `ZSO`, `RVZ`, `WBFS` or `IS
 A game held in several CHDs is not exported.
 A game with other loose ROMs beside its CHD, such as an `.sbi` file, exports to `CHD` as the CHD alone, and is skipped with a warning to `ORIGINAL`, `GDI`, `ISO`, `7Z` and `ZIP`.
 A CD CHD whose DAT lists no CUE sheet is skipped with a warning to `GDI`, `ISO`, `7Z` and `ZIP`.
+A CD CHD that holds more or fewer tracks than the ROMs linked to it, as when the DAT lists a disc of several tracks as one `.bin`, is skipped with a warning to `ORIGINAL`, `7Z` and `ZIP`.
 
 ## Selecting games
 
