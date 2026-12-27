@@ -676,92 +676,18 @@ async fn create_or_update_games(
         .par_iter()
         .partition(|game_xml| game_xml.cloneof.is_none() && game_xml.romof.is_none());
     for game_xml in &parent_games_xml {
-        let game = find_game_by_name_and_bios_and_system_id(
+        create_or_update_game(
             connection,
-            &game_xml.name,
-            game_xml.isbios,
+            progress_bar,
+            game_xml,
             system_id,
+            arcade,
+            custom,
+            &mut orphan_romfile_ids,
+            deleted_roms,
         )
-        .await;
-        if custom && game.as_ref().is_some_and(|game| !game.custom) {
-            print_warning(
-                progress_bar,
-                &format!(
-                    "Game \"{}\" is already an official game, it cannot be added as a custom game",
-                    game_xml.name
-                ),
-            );
-            progress_bar.inc(1);
-            continue;
-        }
-        let mut regions = String::new();
-        if !arcade {
-            match get_regions_from_game_name(&game_xml.name) {
-                Ok(s) => regions.push_str(&s),
-                Err(err) if !custom => {
-                    print_warning(progress_bar, &format!("{:#}", err));
-                    progress_bar.inc(1);
-                    continue;
-                }
-                // A supplement names its games as its owner pleases: regions are a bonus there,
-                // not a gate.
-                Err(_) => {}
-            }
-        }
-        let game_id = match game {
-            Some(game) => {
-                update_game_from_xml(
-                    connection, game.id, game_xml, &regions, system_id, None, None, custom,
-                )
-                .await;
-                game.id
-            }
-            None => {
-                create_game_from_xml(
-                    connection, game_xml, &regions, system_id, None, None, custom,
-                )
-                .await
-            }
-        };
-        if !game_xml.roms.is_empty() {
-            orphan_romfile_ids.append(
-                &mut create_or_update_roms(
-                    connection,
-                    progress_bar,
-                    &game_xml.roms,
-                    game_xml.isbios,
-                    false,
-                    game_id,
-                )
-                .await?,
-            );
-        }
-        if !game_xml.disks.is_empty() {
-            orphan_romfile_ids.append(
-                &mut create_or_update_roms(
-                    connection,
-                    progress_bar,
-                    &game_xml.disks,
-                    game_xml.isbios,
-                    true,
-                    game_id,
-                )
-                .await?,
-            );
-        }
-        let old_roms = delete_old_roms(
-            connection,
-            &[
-                game_xml.roms.iter().collect::<Vec<&RomXml>>(),
-                game_xml.disks.iter().collect::<Vec<&RomXml>>(),
-            ]
-            .concat(),
-            game_id,
-        )
-        .await;
-        orphan_romfile_ids.extend(old_roms.iter().filter_map(|rom| rom.romfile_id));
-        deleted_roms.extend(old_roms);
-        progress_bar.inc(1)
+        .await?;
+        progress_bar.inc(1);
     }
     // A supplement clones from games the system already has as often as from its own: a parent
     // it doesn't list still resolves, it is simply not one this import creates.
@@ -823,129 +749,146 @@ async fn create_or_update_games(
             break;
         }
         for game_xml in &parent_games_xml {
-            let game = find_game_by_name_and_bios_and_system_id(
+            create_or_update_game(
                 connection,
-                &game_xml.name,
-                game_xml.isbios,
+                progress_bar,
+                game_xml,
                 system_id,
+                arcade,
+                custom,
+                &mut orphan_romfile_ids,
+                deleted_roms,
             )
-            .await;
-            if custom && game.as_ref().is_some_and(|game| !game.custom) {
-                print_warning(
-                    progress_bar,
-                    &format!(
-                        "Game \"{}\" is already an official game, it cannot be added as a custom game",
-                        game_xml.name
-                    ),
-                );
-                progress_bar.inc(1);
-                continue;
-            }
-            // sometimes romof refers to games that aren't bioses
-            let parent_game = match game_xml.cloneof.as_ref() {
-                Some(name) => {
-                    find_game_by_name_and_bios_and_system_id(connection, name, false, system_id)
-                        .await
-                }
-                None => match game_xml.romof.as_ref() {
-                    Some(name) => {
-                        find_game_by_name_and_bios_and_system_id(connection, name, false, system_id)
-                            .await
-                    }
-                    None => None,
-                },
-            };
-            let bios_game: Option<Game> = match game_xml.romof.as_ref() {
-                Some(name) => {
-                    find_game_by_name_and_bios_and_system_id(connection, name, true, system_id)
-                        .await
-                }
-                None => None,
-            };
-            let mut regions = String::new();
-            if !arcade {
-                match get_regions_from_game_name(&game_xml.name) {
-                    Ok(s) => regions.push_str(&s),
-                    Err(err) if !custom => {
-                        print_warning(progress_bar, &format!("{:#}", err));
-                        progress_bar.inc(1);
-                        continue;
-                    }
-                    // A supplement names its games as its owner pleases: regions are a bonus
-                    // there, not a gate.
-                    Err(_) => {}
-                }
-            }
-            let game_id = match game {
-                Some(game) => {
-                    update_game_from_xml(
-                        connection,
-                        game.id,
-                        game_xml,
-                        &regions,
-                        system_id,
-                        parent_game.map(|game| game.id),
-                        bios_game.map(|game| game.id),
-                        custom,
-                    )
-                    .await;
-                    game.id
-                }
-                None => {
-                    create_game_from_xml(
-                        connection,
-                        game_xml,
-                        &regions,
-                        system_id,
-                        parent_game.map(|game| game.id),
-                        bios_game.map(|game| game.id),
-                        custom,
-                    )
-                    .await
-                }
-            };
-            if !game_xml.roms.is_empty() {
-                orphan_romfile_ids.append(
-                    &mut create_or_update_roms(
-                        connection,
-                        progress_bar,
-                        &game_xml.roms,
-                        game_xml.isbios,
-                        false,
-                        game_id,
-                    )
-                    .await?,
-                );
-            }
-            if !game_xml.disks.is_empty() {
-                orphan_romfile_ids.append(
-                    &mut create_or_update_roms(
-                        connection,
-                        progress_bar,
-                        &game_xml.disks,
-                        game_xml.isbios,
-                        true,
-                        game_id,
-                    )
-                    .await?,
-                );
-            }
-            let old_roms = delete_old_roms(
-                connection,
-                &[
-                    game_xml.roms.iter().collect::<Vec<&RomXml>>(),
-                    game_xml.disks.iter().collect::<Vec<&RomXml>>(),
-                ]
-                .concat(),
-                game_id,
-            )
-            .await;
-            orphan_romfile_ids.extend(old_roms.iter().filter_map(|rom| rom.romfile_id));
-            deleted_roms.extend(old_roms);
-            progress_bar.inc(1)
+            .await?;
+            progress_bar.inc(1);
         }
     }
     Ok(orphan_romfile_ids)
+}
+
+/// Create or update a game, whose parent and BIOS, when it names some, are
+/// imported already. Skipped with a warning when its name does not allow it.
+#[allow(clippy::too_many_arguments)]
+async fn create_or_update_game(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    game_xml: &GameXml,
+    system_id: i64,
+    arcade: bool,
+    custom: bool,
+    orphan_romfile_ids: &mut Vec<i64>,
+    deleted_roms: &mut Vec<Rom>,
+) -> Result<()> {
+    let game = find_game_by_name_and_bios_and_system_id(
+        connection,
+        &game_xml.name,
+        game_xml.isbios,
+        system_id,
+    )
+    .await;
+    if custom && game.as_ref().is_some_and(|game| !game.custom) {
+        print_warning(
+            progress_bar,
+            &format!(
+                "Game \"{}\" is already an official game, it cannot be added as a custom game",
+                game_xml.name
+            ),
+        );
+        return Ok(());
+    }
+    // sometimes romof refers to games that aren't bioses
+    let parent_game = match game_xml.cloneof.as_ref().or(game_xml.romof.as_ref()) {
+        Some(name) => {
+            find_game_by_name_and_bios_and_system_id(connection, name, false, system_id).await
+        }
+        None => None,
+    };
+    let bios_game: Option<Game> = match game_xml.romof.as_ref() {
+        Some(name) => {
+            find_game_by_name_and_bios_and_system_id(connection, name, true, system_id).await
+        }
+        None => None,
+    };
+    let mut regions = String::new();
+    if !arcade {
+        match get_regions_from_game_name(&game_xml.name) {
+            Ok(s) => regions.push_str(&s),
+            Err(err) if !custom => {
+                print_warning(progress_bar, &format!("{:#}", err));
+                return Ok(());
+            }
+            // A supplement names its games as its owner pleases: regions are a bonus
+            // there, not a gate.
+            Err(_) => {}
+        }
+    }
+    let game_id = match game {
+        Some(game) => {
+            update_game_from_xml(
+                connection,
+                game.id,
+                game_xml,
+                &regions,
+                system_id,
+                parent_game.map(|game| game.id),
+                bios_game.map(|game| game.id),
+                custom,
+            )
+            .await;
+            game.id
+        }
+        None => {
+            create_game_from_xml(
+                connection,
+                game_xml,
+                &regions,
+                system_id,
+                parent_game.map(|game| game.id),
+                bios_game.map(|game| game.id),
+                custom,
+            )
+            .await
+        }
+    };
+    if !game_xml.roms.is_empty() {
+        orphan_romfile_ids.append(
+            &mut create_or_update_roms(
+                connection,
+                progress_bar,
+                &game_xml.roms,
+                game_xml.isbios,
+                false,
+                game_id,
+            )
+            .await?,
+        );
+    }
+    if !game_xml.disks.is_empty() {
+        orphan_romfile_ids.append(
+            &mut create_or_update_roms(
+                connection,
+                progress_bar,
+                &game_xml.disks,
+                game_xml.isbios,
+                true,
+                game_id,
+            )
+            .await?,
+        );
+    }
+    let old_roms = delete_old_roms(
+        connection,
+        &[
+            game_xml.roms.iter().collect::<Vec<&RomXml>>(),
+            game_xml.disks.iter().collect::<Vec<&RomXml>>(),
+        ]
+        .concat(),
+        game_id,
+    )
+    .await;
+    orphan_romfile_ids.extend(old_roms.iter().filter_map(|rom| rom.romfile_id));
+    deleted_roms.extend(old_roms);
+    Ok(())
 }
 
 /// Whether a ROM is in its original format, which conversions start from: a
