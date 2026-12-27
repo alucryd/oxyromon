@@ -879,6 +879,143 @@ async fn strip_and_pack_rom(
     Ok(true)
 }
 
+/// How [`to_archive`] packs a file: where to, and patched with what.
+struct Packing<'a> {
+    destination_directory: &'a PathBuf,
+    archive_type: &'a archive::ArchiveType,
+    compression: &'a ArchiveCompression,
+    solid: bool,
+    patching: Option<&'a Patching<'a>>,
+    managed_paths: &'a HashSet<PathBuf>,
+}
+
+impl Packing<'_> {
+    /// Add `file`, under `directory`, to the archive of the game `game_name`.
+    async fn pack(
+        &self,
+        progress_bar: &ProgressBar,
+        file: &CommonRomfile,
+        directory: &Path,
+        game_name: &str,
+    ) -> Result<()> {
+        file.to_archive(
+            progress_bar,
+            &directory,
+            self.destination_directory,
+            game_name,
+            self.archive_type,
+            self.compression,
+            self.solid,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Same, for the file of `rom`, patched first: it is left out when a patch
+    /// fails, which is reported.
+    async fn patch_and_pack(
+        &self,
+        progress_bar: &ProgressBar,
+        file: &CommonRomfile,
+        rom: &Rom,
+        directory: &Path,
+        game_name: &str,
+    ) -> Result<()> {
+        if patch_file(
+            progress_bar,
+            &file.path,
+            rom,
+            self.patching,
+            self.managed_paths,
+        )
+        .await?
+        {
+            self.pack(progress_bar, file, directory, game_name).await?;
+        }
+        Ok(())
+    }
+}
+
+/// Export the game of `roms`, held in a CHD, as an archive of what it was made
+/// from.
+async fn chd_to_archive(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    arcade: bool,
+    games_by_id: &HashMap<i64, Game>,
+    romfiles_by_id: &HashMap<i64, Romfile>,
+    roms: &[Rom],
+    packing: &Packing<'_>,
+) -> Result<()> {
+    // an arcade game's disk is exported alone, whatever the archive beside it holds
+    let roms = roms.iter().filter(|rom| {
+        let path = Path::new(&romfiles_by_id[&rom.romfile_id.unwrap()].path);
+        !arcade
+            || !ARCHIVE_EXTENSIONS
+                .iter()
+                .any(|extension| has_extension(path, extension))
+    });
+    let Some(ChdGameRoms {
+        chd_romfile: romfile,
+        cue_rom,
+        chd_roms: bin_roms,
+        ..
+    }) = or_skip_game(
+        progress_bar,
+        partition_chd_game_roms(roms, romfiles_by_id).and_then(ChdGameRoms::without_extra_roms),
+    )
+    else {
+        return Ok(());
+    };
+    let tmp_directory = create_tmp_directory(connection).await?;
+    let game = games_by_id.get(&bin_roms.first().unwrap().game_id).unwrap();
+    let chd_romfile = romfile_as_chd(connection, romfile).await?;
+    let directory = tmp_directory.path();
+    let disc = match chd_romfile.chd_type {
+        ChdType::Cd => {
+            let Some(cue_rom) = cue_rom_or_skip(progress_bar, cue_rom, romfile) else {
+                return Ok(());
+            };
+            let cue_romfile = romfiles_by_id
+                .get(&cue_rom.romfile_id.unwrap())
+                .unwrap()
+                .as_common(connection)
+                .await?;
+            let cue_bin_romfile = chd_romfile
+                .to_cue_bin(progress_bar, &directory, Some(cue_romfile), &bin_roms, true)
+                .await?;
+            if !patch_files(
+                progress_bar,
+                &cue_bin_romfile.bin_romfiles,
+                &bin_roms,
+                packing.patching,
+                packing.managed_paths,
+            )
+            .await?
+            {
+                return Ok(());
+            }
+            let cue_romfile = &cue_bin_romfile.cue_romfile;
+            let cue_directory = cue_romfile.path.parent().unwrap();
+            packing
+                .pack(progress_bar, cue_romfile, cue_directory, &game.name)
+                .await?;
+            for bin_romfile in &cue_bin_romfile.bin_romfiles {
+                packing
+                    .pack(progress_bar, bin_romfile, directory, &game.name)
+                    .await?;
+            }
+            return Ok(());
+        }
+        ChdType::Dvd => chd_romfile.to_iso(progress_bar, &directory).await?.romfile,
+        ChdType::Hd => chd_romfile.to_rdsk(progress_bar, &directory).await?.romfile,
+        ChdType::Ld => chd_romfile.to_riff(progress_bar, &directory).await?.romfile,
+    };
+    packing
+        .patch_and_pack(progress_bar, &disc, bin_roms[0], directory, &game.name)
+        .await
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn to_archive(
     connection: &mut SqliteConnection,
@@ -941,317 +1078,67 @@ async fn to_archive(
         &[SEVENZIP_EXTENSION, ZIP_EXTENSION],
     );
 
+    let packing = Packing {
+        destination_directory,
+        archive_type: &archive_type,
+        compression,
+        solid,
+        patching,
+        managed_paths: &managed_paths,
+    };
+
     // export CHDs
     for roms in chds.values() {
-        // an arcade game's disk is exported alone, whatever the archive beside it holds
-        let roms = roms.iter().filter(|rom| {
-            let path = Path::new(&romfiles_by_id[&rom.romfile_id.unwrap()].path);
-            !system.arcade
-                || !ARCHIVE_EXTENSIONS
-                    .iter()
-                    .any(|extension| has_extension(path, extension))
-        });
-        let Some(ChdGameRoms {
-            chd_romfile: romfile,
-            cue_rom,
-            chd_roms: bin_roms,
-            ..
-        }) = or_skip_game(
+        chd_to_archive(
+            connection,
             progress_bar,
-            partition_chd_game_roms(roms, &romfiles_by_id)
-                .and_then(ChdGameRoms::without_extra_roms),
+            system.arcade,
+            &games_by_id,
+            &romfiles_by_id,
+            roms,
+            &packing,
         )
-        else {
-            continue;
-        };
-        let tmp_directory = create_tmp_directory(connection).await?;
-        let game = games_by_id.get(&bin_roms.first().unwrap().game_id).unwrap();
-        let chd_romfile = romfile_as_chd(connection, romfile).await?;
-        match chd_romfile.chd_type {
-            ChdType::Cd => {
-                let Some(cue_rom) = cue_rom_or_skip(progress_bar, cue_rom, romfile) else {
-                    continue;
-                };
-                let cue_romfile = romfiles_by_id
-                    .get(&cue_rom.romfile_id.unwrap())
-                    .unwrap()
-                    .as_common(connection)
-                    .await?;
-                let cue_bin_romfile = chd_romfile
-                    .to_cue_bin(
-                        progress_bar,
-                        &tmp_directory.path(),
-                        Some(cue_romfile),
-                        &bin_roms,
-                        true,
-                    )
-                    .await?;
-                if !patch_files(
-                    progress_bar,
-                    &cue_bin_romfile.bin_romfiles,
-                    &bin_roms,
-                    patching,
-                    &managed_paths,
-                )
-                .await?
-                {
-                    continue;
-                }
-                cue_bin_romfile
-                    .cue_romfile
-                    .to_archive(
-                        progress_bar,
-                        &cue_bin_romfile.cue_romfile.path.parent().unwrap(),
-                        destination_directory,
-                        &game.name,
-                        &archive_type,
-                        compression,
-                        solid,
-                    )
-                    .await?;
-                for bin_romfile in cue_bin_romfile.bin_romfiles {
-                    bin_romfile
-                        .to_archive(
-                            progress_bar,
-                            &tmp_directory.path(),
-                            destination_directory,
-                            &game.name,
-                            &archive_type,
-                            compression,
-                            solid,
-                        )
-                        .await?;
-                }
-            }
-            ChdType::Dvd => {
-                let romfile = chd_romfile
-                    .to_iso(progress_bar, &tmp_directory.path())
-                    .await?
-                    .romfile;
-                if !patch_file(
-                    progress_bar,
-                    &romfile.path,
-                    bin_roms[0],
-                    patching,
-                    &managed_paths,
-                )
-                .await?
-                {
-                    continue;
-                }
-                romfile
-                    .to_archive(
-                        progress_bar,
-                        &tmp_directory.path(),
-                        destination_directory,
-                        &game.name,
-                        &archive_type,
-                        compression,
-                        solid,
-                    )
-                    .await?;
-            }
-            ChdType::Hd => {
-                let romfile = chd_romfile
-                    .to_rdsk(progress_bar, &tmp_directory.path())
-                    .await?
-                    .romfile;
-                if !patch_file(
-                    progress_bar,
-                    &romfile.path,
-                    bin_roms[0],
-                    patching,
-                    &managed_paths,
-                )
-                .await?
-                {
-                    continue;
-                }
-                romfile
-                    .to_archive(
-                        progress_bar,
-                        &tmp_directory.path(),
-                        destination_directory,
-                        &game.name,
-                        &archive_type,
-                        compression,
-                        solid,
-                    )
-                    .await?;
-            }
-            ChdType::Ld => {
-                let romfile = chd_romfile
-                    .to_riff(progress_bar, &tmp_directory.path())
-                    .await?
-                    .romfile;
-                if !patch_file(
-                    progress_bar,
-                    &romfile.path,
-                    bin_roms[0],
-                    patching,
-                    &managed_paths,
-                )
-                .await?
-                {
-                    continue;
-                }
-                romfile
-                    .to_archive(
-                        progress_bar,
-                        &tmp_directory.path(),
-                        destination_directory,
-                        &game.name,
-                        &archive_type,
-                        compression,
-                        solid,
-                    )
-                    .await?;
-            }
-        }
+        .await?;
     }
 
-    // export CSOs
-    for roms in csos.values() {
-        let tmp_directory = create_tmp_directory(connection).await?;
-        let rom = roms.first().unwrap();
-        let game = games_by_id.get(&rom.game_id).unwrap();
-        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let romfile = romfile
-            .as_common(connection)
-            .await?
-            .as_xso()
-            .await?
-            .to_iso(progress_bar, &tmp_directory.path())
-            .await?
-            .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
-            continue;
+    // export the other discs
+    for (extension, games) in [
+        (CSO_EXTENSION, csos),
+        (NSZ_EXTENSION, nszs),
+        (WUX_EXTENSION, wuxs),
+        (RVZ_EXTENSION, rvzs),
+        (ZSO_EXTENSION, zsos),
+    ] {
+        for roms in games.values() {
+            let tmp_directory = create_tmp_directory(connection).await?;
+            let rom = roms.first().unwrap();
+            let game = games_by_id.get(&rom.game_id).unwrap();
+            let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+            let source = romfile.as_common(connection).await?;
+            let directory = tmp_directory.path();
+            let disc = match extension {
+                NSZ_EXTENSION => {
+                    let nsz = source.as_nsz()?;
+                    nsz.to_nsp(progress_bar, &directory).await?.romfile
+                }
+                WUX_EXTENSION => {
+                    disc_to_wud(progress_bar, source, &directory.join(&rom.name))
+                        .await?
+                        .romfile
+                }
+                RVZ_EXTENSION => {
+                    let rvz = source.as_rvz()?;
+                    rvz.to_iso(progress_bar, &directory).await?.romfile
+                }
+                _ => {
+                    let xso = source.as_xso().await?;
+                    xso.to_iso(progress_bar, &directory).await?.romfile
+                }
+            };
+            packing
+                .patch_and_pack(progress_bar, &disc, rom, directory, &game.name)
+                .await?;
         }
-        romfile
-            .to_archive(
-                progress_bar,
-                &tmp_directory.path(),
-                destination_directory,
-                &game.name,
-                &archive_type,
-                compression,
-                solid,
-            )
-            .await?;
-    }
-
-    // export NSZs
-    for roms in nszs.values() {
-        let tmp_directory = create_tmp_directory(connection).await?;
-        let rom = roms.first().unwrap();
-        let game = games_by_id.get(&rom.game_id).unwrap();
-        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let romfile = romfile
-            .as_common(connection)
-            .await?
-            .as_nsz()?
-            .to_nsp(progress_bar, &tmp_directory.path())
-            .await?
-            .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
-            continue;
-        }
-        romfile
-            .to_archive(
-                progress_bar,
-                &tmp_directory.path(),
-                destination_directory,
-                &game.name,
-                &archive_type,
-                compression,
-                solid,
-            )
-            .await?;
-    }
-
-    // export WUXs and WUAs
-    for roms in wuxs.values() {
-        let tmp_directory = create_tmp_directory(connection).await?;
-        let rom = roms.first().unwrap();
-        let game = games_by_id.get(&rom.game_id).unwrap();
-        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let source = romfile.as_common(connection).await?;
-        let romfile = disc_to_wud(progress_bar, source, &tmp_directory.path().join(&rom.name))
-            .await?
-            .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
-            continue;
-        }
-        romfile
-            .to_archive(
-                progress_bar,
-                &tmp_directory.path(),
-                destination_directory,
-                &game.name,
-                &archive_type,
-                compression,
-                solid,
-            )
-            .await?;
-    }
-
-    // export RVZs
-    for roms in rvzs.values() {
-        let tmp_directory = create_tmp_directory(connection).await?;
-        let rom = roms.first().unwrap();
-        let game = games_by_id.get(&rom.game_id).unwrap();
-        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let romfile = romfile
-            .as_common(connection)
-            .await?
-            .as_rvz()?
-            .to_iso(progress_bar, &tmp_directory.path())
-            .await?
-            .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
-            continue;
-        }
-        romfile
-            .to_archive(
-                progress_bar,
-                &tmp_directory.path(),
-                destination_directory,
-                &game.name,
-                &archive_type,
-                compression,
-                solid,
-            )
-            .await?;
-    }
-
-    // export ZSOs
-    for roms in zsos.values() {
-        let tmp_directory = create_tmp_directory(connection).await?;
-        let rom = roms.first().unwrap();
-        let game = games_by_id.get(&rom.game_id).unwrap();
-        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        let romfile = romfile
-            .as_common(connection)
-            .await?
-            .as_xso()
-            .await?
-            .to_iso(progress_bar, &tmp_directory.path())
-            .await?
-            .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
-            continue;
-        }
-        romfile
-            .to_archive(
-                progress_bar,
-                &tmp_directory.path(),
-                destination_directory,
-                &game.name,
-                &archive_type,
-                compression,
-                solid,
-            )
-            .await?;
     }
 
     // export OREs, as the files they hold
