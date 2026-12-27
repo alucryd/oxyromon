@@ -22,6 +22,7 @@ mod test_gdi_loose_to_wbfs_skips_game;
 mod test_gdi_loose_to_xso_skips_game;
 mod test_gdi_partly_in_chd_to_chd_skips_game;
 mod test_gdi_partly_in_xso_to_iso_skips_game;
+mod test_ld_chd_to_original;
 mod test_merged_collision_to_original_and_zip;
 mod test_merged_collision_zip_to_7z;
 mod test_merged_to_original;

@@ -1,4 +1,4 @@
-use crate::test_support::{DAT, RVZ_DAT, TestEnv, WUD_DAT, test_cases};
+use crate::test_support::{DAT, NSP_DAT, RVZ_DAT, TestEnv, WUD_DAT, test_cases};
 
 /// The dat for the single track CD cells.
 const SINGLE_TRACK_DAT: &str = "Test System (20240229) (Single Track).dat";
@@ -333,6 +333,13 @@ test_cases! {
         format: "WBFS",
         files: &["Test Game (USA).wbfs"],
         ..RVZ
+    },
+    // Switch.
+    nsz_to_nsp: ExportCase {
+        dat: NSP_DAT,
+        roms: &["Test Game (USA).nsz"],
+        format: "ORIGINAL",
+        files: &["Test Game (USA).nsp"],
     },
     // Wii U.
     wud_to_wua: ExportCase {
