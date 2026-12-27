@@ -890,6 +890,38 @@ async fn strip_and_pack_rom(
     Ok(true)
 }
 
+/// The disc or title of `rom` that `source`, a file of `extension`, holds
+/// compressed, written in `directory`: a WUX's or WUA's under the ROM's name,
+/// any other under the file's.
+async fn decompress_disc(
+    progress_bar: &ProgressBar,
+    source: CommonRomfile,
+    extension: &str,
+    rom: &Rom,
+    directory: &Path,
+) -> Result<CommonRomfile> {
+    let disc = match extension {
+        NSZ_EXTENSION => {
+            let nsz = source.as_nsz()?;
+            nsz.to_nsp(progress_bar, &directory).await?.romfile
+        }
+        WUX_EXTENSION => {
+            disc_to_wud(progress_bar, source, &directory.join(&rom.name))
+                .await?
+                .romfile
+        }
+        RVZ_EXTENSION => {
+            let rvz = source.as_rvz()?;
+            rvz.to_iso(progress_bar, &directory).await?.romfile
+        }
+        _ => {
+            let xso = source.as_xso().await?;
+            xso.to_iso(progress_bar, &directory).await?.romfile
+        }
+    };
+    Ok(disc)
+}
+
 /// How [`to_archive`] packs a file: where to, and patched with what.
 struct Packing<'a> {
     destination_directory: &'a PathBuf,
@@ -1127,25 +1159,7 @@ async fn to_archive(
             let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
             let source = romfile.as_common(connection).await?;
             let directory = tmp_directory.path();
-            let disc = match extension {
-                NSZ_EXTENSION => {
-                    let nsz = source.as_nsz()?;
-                    nsz.to_nsp(progress_bar, &directory).await?.romfile
-                }
-                WUX_EXTENSION => {
-                    disc_to_wud(progress_bar, source, &directory.join(&rom.name))
-                        .await?
-                        .romfile
-                }
-                RVZ_EXTENSION => {
-                    let rvz = source.as_rvz()?;
-                    rvz.to_iso(progress_bar, &directory).await?.romfile
-                }
-                _ => {
-                    let xso = source.as_xso().await?;
-                    xso.to_iso(progress_bar, &directory).await?.romfile
-                }
-            };
+            let disc = decompress_disc(progress_bar, source, extension, rom, directory).await?;
             packing
                 .patch_and_pack(progress_bar, &disc, rom, directory, &game.name)
                 .await?;
@@ -3450,200 +3464,75 @@ async fn to_original(
                     .copy(progress_bar, &destination_directory, false)
                     .await?;
             }
-            ChdType::Dvd => {
+            ChdType::Dvd | ChdType::Hd | ChdType::Ld => {
+                let extension = match chd_romfile.chd_type {
+                    ChdType::Hd => RDSK_EXTENSION,
+                    ChdType::Ld => RIFF_EXTENSION,
+                    _ => ISO_EXTENSION,
+                };
                 remember_exported(
                     &mut exported,
                     destination_directory
                         .join(chd_name)
-                        .with_extension(ISO_EXTENSION),
+                        .with_extension(extension),
                     &romfile.path,
                 )?;
-                let romfile = chd_romfile
-                    .to_iso(progress_bar, destination_directory)
-                    .await?
-                    .romfile;
+                let disc = match chd_romfile.chd_type {
+                    ChdType::Hd => {
+                        let rdsk = chd_romfile.to_rdsk(progress_bar, destination_directory);
+                        rdsk.await?.romfile
+                    }
+                    ChdType::Ld => {
+                        let riff = chd_romfile.to_riff(progress_bar, destination_directory);
+                        riff.await?.romfile
+                    }
+                    _ => {
+                        let iso = chd_romfile.to_iso(progress_bar, destination_directory);
+                        iso.await?.romfile
+                    }
+                };
                 if !patch_file(
                     progress_bar,
-                    &romfile.path,
+                    &disc.path,
                     bin_roms[0],
                     patching,
                     &managed_paths,
                 )
                 .await?
                 {
-                    exported.remove(&romfile.path);
-                }
-            }
-            ChdType::Hd => {
-                remember_exported(
-                    &mut exported,
-                    destination_directory
-                        .join(chd_name)
-                        .with_extension(RDSK_EXTENSION),
-                    &romfile.path,
-                )?;
-                let romfile = chd_romfile
-                    .to_rdsk(progress_bar, destination_directory)
-                    .await?
-                    .romfile;
-                if !patch_file(
-                    progress_bar,
-                    &romfile.path,
-                    bin_roms[0],
-                    patching,
-                    &managed_paths,
-                )
-                .await?
-                {
-                    exported.remove(&romfile.path);
-                }
-            }
-            ChdType::Ld => {
-                remember_exported(
-                    &mut exported,
-                    destination_directory
-                        .join(chd_name)
-                        .with_extension(RIFF_EXTENSION),
-                    &romfile.path,
-                )?;
-                let romfile = chd_romfile
-                    .to_riff(progress_bar, destination_directory)
-                    .await?
-                    .romfile;
-                if !patch_file(
-                    progress_bar,
-                    &romfile.path,
-                    bin_roms[0],
-                    patching,
-                    &managed_paths,
-                )
-                .await?
-                {
-                    exported.remove(&romfile.path);
+                    exported.remove(&disc.path);
                 }
             }
         }
     }
 
-    // export CSOs
-    for roms in csos.values() {
-        let rom = roms.first().unwrap();
-        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        // the iso comes out under the library name: an alike name across
-        // games would overwrite
-        remember_exported(
-            &mut exported,
-            destination_directory
-                .join(Path::new(&romfile.path).file_name().unwrap())
-                .with_extension(ISO_EXTENSION),
-            &romfile.path,
-        )?;
-        let romfile = romfile
-            .as_common(connection)
-            .await?
-            .as_xso()
-            .await?
-            .to_iso(progress_bar, destination_directory)
-            .await?
-            .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
-            exported.remove(&romfile.path);
-        }
-    }
-
-    // export NSZs
-    for roms in nszs.values() {
-        let rom = roms.first().unwrap();
-        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        // the nsp comes out under the library name: an alike name across
-        // games would overwrite
-        remember_exported(
-            &mut exported,
-            destination_directory
-                .join(Path::new(&romfile.path).file_name().unwrap())
-                .with_extension(NSP_EXTENSION),
-            &romfile.path,
-        )?;
-        let romfile = romfile
-            .as_common(connection)
-            .await?
-            .as_nsz()?
-            .to_nsp(progress_bar, destination_directory)
-            .await?
-            .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
-            exported.remove(&romfile.path);
-        }
-    }
-
-    // export RVZs
-    for roms in rvzs.values() {
-        let rom = roms.first().unwrap();
-        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        // the iso comes out under the library name: an alike name across
-        // games would overwrite
-        remember_exported(
-            &mut exported,
-            destination_directory
-                .join(Path::new(&romfile.path).file_name().unwrap())
-                .with_extension(ISO_EXTENSION),
-            &romfile.path,
-        )?;
-        let romfile = romfile
-            .as_common(connection)
-            .await?
-            .as_rvz()?
-            .to_iso(progress_bar, destination_directory)
-            .await?
-            .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
-            exported.remove(&romfile.path);
-        }
-    }
-
-    // export WUXs and WUAs, to the WUD named as the DAT names it
-    for roms in wuxs.values() {
-        let rom = roms.first().unwrap();
-        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        // the disc comes out under the ROM's very name: two games of a like
-        // name would overwrite each other
-        remember_exported(
-            &mut exported,
-            destination_directory.join(&rom.name),
-            &romfile.path,
-        )?;
-        let source = romfile.as_common(connection).await?;
-        let romfile = disc_to_wud(progress_bar, source, &destination_directory.join(&rom.name))
-            .await?
-            .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
-            exported.remove(&romfile.path);
-        }
-    }
-
-    // export ZSOs
-    for roms in zsos.values() {
-        let rom = roms.first().unwrap();
-        let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-        // the iso comes out under the library name: an alike name across
-        // games would overwrite
-        remember_exported(
-            &mut exported,
-            destination_directory
-                .join(Path::new(&romfile.path).file_name().unwrap())
-                .with_extension(ISO_EXTENSION),
-            &romfile.path,
-        )?;
-        let romfile = romfile
-            .as_common(connection)
-            .await?
-            .as_xso()
-            .await?
-            .to_iso(progress_bar, destination_directory)
-            .await?
-            .romfile;
-        if !patch_file(progress_bar, &romfile.path, rom, patching, &managed_paths).await? {
-            exported.remove(&romfile.path);
+    // export the other discs
+    for (extension, games) in [
+        (CSO_EXTENSION, csos),
+        (NSZ_EXTENSION, nszs),
+        (RVZ_EXTENSION, rvzs),
+        (WUX_EXTENSION, wuxs),
+        (ZSO_EXTENSION, zsos),
+    ] {
+        for roms in games.values() {
+            let rom = roms.first().unwrap();
+            let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+            // the disc comes out under the library name, or the ROM's for a
+            // WUD: an alike name across games would overwrite
+            let library_name =
+                destination_directory.join(Path::new(&romfile.path).file_name().unwrap());
+            let destination = match extension {
+                WUX_EXTENSION => destination_directory.join(&rom.name),
+                NSZ_EXTENSION => library_name.with_extension(NSP_EXTENSION),
+                _ => library_name.with_extension(ISO_EXTENSION),
+            };
+            remember_exported(&mut exported, destination, &romfile.path)?;
+            let source = romfile.as_common(connection).await?;
+            let disc = decompress_disc(progress_bar, source, extension, rom, destination_directory)
+                .await?;
+            if !patch_file(progress_bar, &disc.path, rom, patching, &managed_paths).await? {
+                exported.remove(&disc.path);
+            }
         }
     }
 
