@@ -657,6 +657,188 @@ fn try_reuse(reusable: &BTreeMap<ReuseId, GroupEntry>, entry: &mut OutputEntry) 
     }
 }
 
+/// Add to `list` the hashes of a block, `block_offset` into its chunk's, that
+/// recomputing would not give back; or every one when `keep_all`, for a chunk
+/// that may be reused next to other chunks than these, which changes the
+/// hashes.
+fn push_exceptions(
+    list: &mut Vec<Exception>,
+    desired: &HashBlock,
+    computed: &HashBlock,
+    block_offset: u16,
+    keep_all: bool,
+) {
+    for (offset, size) in [
+        wii::H0,
+        wii::PADDING_0,
+        wii::H1,
+        wii::PADDING_1,
+        wii::H2,
+        wii::PADDING_2,
+    ] {
+        for l in (0..size).step_by(DIGEST_SIZE) {
+            let at = offset + l.min(size - DIGEST_SIZE);
+            let hash = &desired[at..at + DIGEST_SIZE];
+            if keep_all || hash != &computed[at..at + DIGEST_SIZE] {
+                list.push(Exception {
+                    offset: block_offset + at as u16,
+                    hash: hash.try_into().unwrap(),
+                });
+            }
+        }
+    }
+}
+
+/// Store the exception lists ahead of their entries' data, all in the first
+/// when there is only `one_chunk`.
+fn store_exceptions(
+    entries: &mut [OutputEntry],
+    exception_lists: &[Vec<Exception>],
+    one_chunk: bool,
+) {
+    for (i, list) in exception_lists.iter().enumerate() {
+        let entry = &mut entries[if one_chunk { 0 } else { i }];
+        if entry.reused_group.is_some() {
+            continue;
+        }
+        entry
+            .exception_lists
+            .extend_from_slice(&(list.len() as u16).to_be_bytes());
+        list.iter()
+            .for_each(|exception| exception.write(&mut entry.exception_lists));
+    }
+    for entry in entries {
+        // Decrypted data all the same is only reused without exceptions
+        if let Some(id) = entry.reuse_id
+            && !id.encrypted
+            && entry.exception_lists.iter().any(|&byte| byte != 0)
+        {
+            entry.reuse_id = None;
+        }
+    }
+}
+
+/// Process a job of a Wii partition into `entries`, one a chunk: decrypted, its
+/// hashes left out, packed.
+fn process_partition(
+    context: &Context,
+    job: &Job,
+    index: usize,
+    reusable: &BTreeMap<ReuseId, GroupEntry>,
+    compression: bool,
+    entries: &mut Vec<OutputEntry>,
+) {
+    let partition = &context.partitions[index];
+    let key = partition.key;
+    let data = &job.data;
+    let groups = (data.len() as u64).div_ceil(GROUP_TOTAL_SIZE);
+    let blocks = data.len() as u64 / BLOCK_TOTAL_SIZE;
+    let blocks_per_chunk = if context.chunks_per_wii_group == 1 {
+        context.exception_lists_per_chunk * BLOCKS_PER_GROUP
+    } else {
+        BLOCKS_PER_GROUP / context.chunks_per_wii_group
+    };
+    let chunks = blocks.div_ceil(blocks_per_chunk);
+    let in_per_chunk = blocks_per_chunk * BLOCK_TOTAL_SIZE;
+    let out_per_chunk = blocks_per_chunk * BLOCK_DATA_SIZE;
+
+    for i in 0..chunks {
+        let block_index = i * blocks_per_chunk;
+        let mut entry = OutputEntry::default();
+        // Encrypted data all the same, as scrubbed data is, is stored once
+        let start = (block_index * BLOCK_TOTAL_SIZE) as usize;
+        let end = (start + in_per_chunk as usize).min(data.len());
+        if all_same(&data[start..end]) {
+            entry.reuse_id = Some(ReuseId {
+                key,
+                data_size: (blocks - block_index).min(blocks_per_chunk) * BLOCK_DATA_SIZE,
+                encrypted: true,
+                value: data[0],
+            });
+        }
+        try_reuse(reusable, &mut entry);
+        if entry.reused_group.is_none()
+            && let Some(id) = entry.reuse_id
+            && let Some(earlier) = entries.iter().find(|earlier| earlier.reuse_id == Some(id))
+        {
+            entry.reused_group = earlier.reused_group;
+        }
+        entries.push(entry);
+    }
+
+    if entries.iter().all(|entry| entry.reused_group.is_some()) {
+        return;
+    }
+    let lists = if context.chunks_per_wii_group == 1 {
+        context.exception_lists_per_chunk
+    } else {
+        chunks
+    };
+    let mut exception_lists: Vec<Vec<Exception>> = vec![Vec::new(); lists as usize];
+    let mut decrypted: Vec<BlockData> =
+        vec![[0; BLOCK_DATA_SIZE as usize]; BLOCKS_PER_GROUP as usize];
+
+    for i in 0..groups {
+        let group_offset = i * GROUP_TOTAL_SIZE;
+        let blocks_in_group = BLOCKS_PER_GROUP.min(blocks - i * BLOCKS_PER_GROUP);
+        decrypted.par_iter_mut().enumerate().for_each(|(j, out)| {
+            if (j as u64) < blocks_in_group {
+                let at = (group_offset + j as u64 * BLOCK_TOTAL_SIZE) as usize;
+                wii::decrypt_data(&key, &data[at..at + BLOCK_TOTAL_SIZE as usize], out);
+            } else {
+                out.fill(0);
+            }
+        });
+        let hashes = wii::hash_group(&decrypted);
+
+        for j in 0..blocks_in_group {
+            let chunk_index = (j / blocks_per_chunk) as usize;
+            let block_in_chunk = j % blocks_per_chunk;
+            if entries[chunk_index].reused_group.is_some() {
+                continue;
+            }
+            let list = if context.chunks_per_wii_group == 1 {
+                i as usize
+            } else {
+                chunk_index
+            };
+            let at = (group_offset + j * BLOCK_TOTAL_SIZE) as usize;
+            let desired = wii::decrypt_hashes(&key, &data[at..at + BLOCK_TOTAL_SIZE as usize]);
+            let computed: &HashBlock = &hashes[j as usize];
+            let reusable_here =
+                context.chunks_per_wii_group != 1 && entries[chunk_index].reuse_id.is_some();
+            push_exceptions(
+                &mut exception_lists[list],
+                &desired,
+                computed,
+                (block_in_chunk * BLOCK_HEADER_SIZE) as u16,
+                reusable_here,
+            );
+        }
+
+        // Junk is only stored as a seed where a reused chunk lands
+        // at the same offset into a block
+        let allow_junk_reuse = context.chunks_per_wii_group == 1;
+        let bytes_per_chunk = out_per_chunk.min(GROUP_DATA_SIZE);
+        let total_size = blocks_in_group * BLOCK_DATA_SIZE;
+        let flat: &[u8] = decrypted.as_flattened();
+        rvz_pack(
+            &flat[..total_size as usize],
+            entries,
+            bytes_per_chunk,
+            chunks as usize,
+            total_size,
+            job.data_offset + i * GROUP_DATA_SIZE,
+            groups > 1,
+            allow_junk_reuse,
+            compression,
+            context.file_systems[index].as_deref(),
+        );
+    }
+
+    store_exceptions(entries, &exception_lists, context.chunks_per_wii_group == 1);
+}
+
 /// Process a job into groups ready to write: decrypted, packed, compressed.
 fn process(
     context: &Context,
@@ -693,155 +875,7 @@ fn process(
             );
         }
         DataEntry::Partition(index, _) => {
-            let partition = &context.partitions[index];
-            let key = partition.key;
-            let data = &job.data;
-            let groups = (data.len() as u64).div_ceil(GROUP_TOTAL_SIZE);
-            let blocks = data.len() as u64 / BLOCK_TOTAL_SIZE;
-            let blocks_per_chunk = if context.chunks_per_wii_group == 1 {
-                context.exception_lists_per_chunk * BLOCKS_PER_GROUP
-            } else {
-                BLOCKS_PER_GROUP / context.chunks_per_wii_group
-            };
-            let chunks = blocks.div_ceil(blocks_per_chunk);
-            let in_per_chunk = blocks_per_chunk * BLOCK_TOTAL_SIZE;
-            let out_per_chunk = blocks_per_chunk * BLOCK_DATA_SIZE;
-
-            for i in 0..chunks {
-                let block_index = i * blocks_per_chunk;
-                let mut entry = OutputEntry::default();
-                // Encrypted data all the same, as scrubbed data is, is stored once
-                let start = (block_index * BLOCK_TOTAL_SIZE) as usize;
-                let end = (start + in_per_chunk as usize).min(data.len());
-                if all_same(&data[start..end]) {
-                    entry.reuse_id = Some(ReuseId {
-                        key,
-                        data_size: (blocks - block_index).min(blocks_per_chunk) * BLOCK_DATA_SIZE,
-                        encrypted: true,
-                        value: data[0],
-                    });
-                }
-                try_reuse(reusable, &mut entry);
-                if entry.reused_group.is_none()
-                    && let Some(id) = entry.reuse_id
-                    && let Some(earlier) =
-                        entries.iter().find(|earlier| earlier.reuse_id == Some(id))
-                {
-                    entry.reused_group = earlier.reused_group;
-                }
-                entries.push(entry);
-            }
-
-            if !entries.iter().all(|entry| entry.reused_group.is_some()) {
-                let lists = if context.chunks_per_wii_group == 1 {
-                    context.exception_lists_per_chunk
-                } else {
-                    chunks
-                };
-                let mut exception_lists: Vec<Vec<Exception>> = vec![Vec::new(); lists as usize];
-                let mut decrypted: Vec<BlockData> =
-                    vec![[0; BLOCK_DATA_SIZE as usize]; BLOCKS_PER_GROUP as usize];
-
-                for i in 0..groups {
-                    let group_offset = i * GROUP_TOTAL_SIZE;
-                    let blocks_in_group = BLOCKS_PER_GROUP.min(blocks - i * BLOCKS_PER_GROUP);
-                    decrypted.par_iter_mut().enumerate().for_each(|(j, out)| {
-                        if (j as u64) < blocks_in_group {
-                            let at = (group_offset + j as u64 * BLOCK_TOTAL_SIZE) as usize;
-                            wii::decrypt_data(&key, &data[at..at + BLOCK_TOTAL_SIZE as usize], out);
-                        } else {
-                            out.fill(0);
-                        }
-                    });
-                    let hashes = wii::hash_group(&decrypted);
-
-                    for j in 0..blocks_in_group {
-                        let chunk_index = (j / blocks_per_chunk) as usize;
-                        let block_in_chunk = j % blocks_per_chunk;
-                        if entries[chunk_index].reused_group.is_some() {
-                            continue;
-                        }
-                        let list = if context.chunks_per_wii_group == 1 {
-                            i as usize
-                        } else {
-                            chunk_index
-                        };
-                        let at = (group_offset + j * BLOCK_TOTAL_SIZE) as usize;
-                        let desired =
-                            wii::decrypt_hashes(&key, &data[at..at + BLOCK_TOTAL_SIZE as usize]);
-                        let computed: &HashBlock = &hashes[j as usize];
-                        // Keep a hash that recomputing would not give back,
-                        // or every hash of a chunk that may be reused next to
-                        // other chunks than these, which changes the hashes
-                        let reusable_here = context.chunks_per_wii_group != 1
-                            && entries[chunk_index].reuse_id.is_some();
-                        for (offset, size) in [
-                            wii::H0,
-                            wii::PADDING_0,
-                            wii::H1,
-                            wii::PADDING_1,
-                            wii::H2,
-                            wii::PADDING_2,
-                        ] {
-                            for l in (0..size).step_by(DIGEST_SIZE) {
-                                let at = offset + l.min(size - DIGEST_SIZE);
-                                let hash = &desired[at..at + DIGEST_SIZE];
-                                if reusable_here || hash != &computed[at..at + DIGEST_SIZE] {
-                                    exception_lists[list].push(Exception {
-                                        offset: (block_in_chunk * BLOCK_HEADER_SIZE) as u16
-                                            + at as u16,
-                                        hash: hash.try_into().unwrap(),
-                                    });
-                                }
-                            }
-                        }
-                    }
-
-                    // Junk is only stored as a seed where a reused chunk lands
-                    // at the same offset into a block
-                    let allow_junk_reuse = context.chunks_per_wii_group == 1;
-                    let bytes_per_chunk = out_per_chunk.min(GROUP_DATA_SIZE);
-                    let total_size = blocks_in_group * BLOCK_DATA_SIZE;
-                    let flat: &[u8] = decrypted.as_flattened();
-                    rvz_pack(
-                        &flat[..total_size as usize],
-                        &mut entries,
-                        bytes_per_chunk,
-                        chunks as usize,
-                        total_size,
-                        job.data_offset + i * GROUP_DATA_SIZE,
-                        groups > 1,
-                        allow_junk_reuse,
-                        compression,
-                        context.file_systems[index].as_deref(),
-                    );
-                }
-
-                for (i, list) in exception_lists.iter().enumerate() {
-                    let entry = &mut entries[if context.chunks_per_wii_group == 1 {
-                        0
-                    } else {
-                        i
-                    }];
-                    if entry.reused_group.is_some() {
-                        continue;
-                    }
-                    entry
-                        .exception_lists
-                        .extend_from_slice(&(list.len() as u16).to_be_bytes());
-                    list.iter()
-                        .for_each(|exception| exception.write(&mut entry.exception_lists));
-                }
-                for entry in &mut entries {
-                    // Decrypted data all the same is only reused without exceptions
-                    if let Some(id) = entry.reuse_id
-                        && !id.encrypted
-                        && entry.exception_lists.iter().any(|&byte| byte != 0)
-                    {
-                        entry.reuse_id = None;
-                    }
-                }
-            }
+            process_partition(context, &job, index, reusable, compression, &mut entries);
         }
     }
 
