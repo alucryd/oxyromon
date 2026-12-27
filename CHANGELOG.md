@@ -45,6 +45,7 @@
 
 ## Improvements
 
+- Matching a file by MD5 no longer reads every ROM of the database when SQLite's statistics are out of date
 - `./archify.py` refreshes the local architecture diagram and its interactive diagnosis from the current commit
 - ORE read-ahead bounds the records it scans for the next compression group. Reading thousands of small files in order no longer scans the rest of a dense group for each file (#525)
 - Writing a 3DS card as an ORE reads it once: its RomFS level 2 hashes are checked as it is encoded, about 0.9 GiB less read on a 1 GiB card (#507)
