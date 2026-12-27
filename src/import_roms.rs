@@ -3996,6 +3996,9 @@ fn pick_rom(
     rom_name: Option<&str>,
     unattended_first: bool,
 ) -> Result<Rom, Vec<Rom>> {
+    if roms.is_empty() {
+        return Err(roms);
+    }
     // select the rom if there is only one, or if they are all one game's: the same bytes
     // twice in a game, like a CD's identical tracks, so any is right, the file's namesake first
     let index = if roms.iter().all(|rom| rom.game_id == roms[0].game_id) {

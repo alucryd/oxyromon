@@ -38,6 +38,7 @@ fn a_games_only_match_or_its_namesake() {
     assert_eq!(pick(one_game(), &[], Some("b.bin"), false), Ok(2));
     assert_eq!(pick(one_game(), &[], Some("c.bin"), false), Ok(1));
     assert_eq!(pick(one_game(), &[], None, false), Ok(1));
+    assert_eq!(pick(vec![], &[], Some("a.bin"), true), Err(0));
 }
 
 #[test]
