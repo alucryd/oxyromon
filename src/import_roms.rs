@@ -148,6 +148,37 @@ pub fn subcommand() -> Command {
         )
 }
 
+/// Extract the archive at `path` into `directory`. False when it is anything
+/// else.
+async fn extract_archive(
+    progress_bar: &ProgressBar,
+    path: &PathBuf,
+    directory: &Path,
+) -> Result<bool> {
+    if path.is_dir() {
+        return Ok(false);
+    }
+    let mimetype = get_mimetype(path).await?;
+    if !mimetype.is_some_and(|mimetype| ARCHIVE_EXTENSIONS.contains(&mimetype.extension())) {
+        return Ok(false);
+    }
+    let romfile = CommonRomfile::from_path(path)?;
+    for archive_romfile in romfile.as_archive(progress_bar, None).await? {
+        archive_romfile.to_common(progress_bar, &directory).await?;
+    }
+    Ok(true)
+}
+
+fn print_processing(progress_bar: &ProgressBar, path: &Path) {
+    print_subheader(
+        progress_bar,
+        &format!(
+            "Processing \"{}\"",
+            path.file_name().unwrap().to_string_lossy()
+        ),
+    );
+}
+
 pub async fn main(
     connection: &mut SqliteConnection,
     matches: &ArgMatches,
@@ -207,23 +238,11 @@ pub async fn main(
             Some(create_tmp_directory(connection).await?)
         };
         let mut path = get_canonicalized_path(&path).await?;
-        if !in_place && !path.is_dir() {
-            let mimetype = get_mimetype(&path).await?;
-            if matches.get_flag("EXTRACT")
-                && mimetype.is_some()
-                && ARCHIVE_EXTENSIONS.contains(&mimetype.as_ref().unwrap().extension())
-            {
-                let tmp_dir = tmp_directory.as_ref().unwrap();
-                for archive_romfile in CommonRomfile::from_path(&path)?
-                    .as_archive(progress_bar, None)
-                    .await?
-                {
-                    archive_romfile
-                        .to_common(progress_bar, &tmp_dir.path())
-                        .await?;
-                }
-                path = tmp_dir.path().to_path_buf();
-            }
+        if let Some(tmp_directory) = &tmp_directory
+            && matches.get_flag("EXTRACT")
+            && extract_archive(progress_bar, &path, tmp_directory.path()).await?
+        {
+            path = tmp_directory.path().to_path_buf();
         }
         for system in &systems {
             if let Some(system) = system {
@@ -233,48 +252,35 @@ pub async fn main(
                 Some(system) => find_header_by_system_id(connection, system.id).await,
                 None => None,
             };
-            if path.is_dir() {
-                if !in_place && wux_rs::tmd_path(&path).is_some() {
-                    print_subheader(
-                        progress_bar,
-                        &format!(
-                            "Processing \"{}\"",
-                            path.file_name().unwrap().to_string_lossy()
-                        ),
-                    );
-                    if let Some([system_id, game_id]) = import_nus(
-                        connection,
-                        progress_bar,
-                        &system.as_ref(),
-                        &path,
-                        unattended_mode,
-                    )
-                    .await?
-                    {
-                        system_ids.insert(system_id);
-                        game_ids.insert(game_id);
-                    }
-                } else if !in_place && path.join(PS3_DISC_SFB).is_file() {
-                    print_subheader(
-                        progress_bar,
-                        &format!(
-                            "Processing \"{}\"",
-                            path.file_name().unwrap().to_string_lossy()
-                        ),
-                    );
-                    if let Some(system_id) = import_ps3_folder(
-                        connection,
-                        progress_bar,
-                        system.as_ref(),
-                        &path,
-                        unattended_mode,
-                    )
-                    .await?
-                    {
-                        system_ids.insert(system_id);
-                    }
-                } else {
-                    let (new_system_ids, new_game_ids) = import_folder(
+            let is_folder = path.is_dir();
+            if is_folder && !in_place && wux_rs::tmd_path(&path).is_some() {
+                print_processing(progress_bar, &path);
+                let ids = import_nus(
+                    connection,
+                    progress_bar,
+                    &system.as_ref(),
+                    &path,
+                    unattended_mode,
+                )
+                .await?;
+                if let Some([system_id, game_id]) = ids {
+                    system_ids.insert(system_id);
+                    game_ids.insert(game_id);
+                }
+            } else if is_folder && !in_place && path.join(PS3_DISC_SFB).is_file() {
+                print_processing(progress_bar, &path);
+                let system_id = import_ps3_folder(
+                    connection,
+                    progress_bar,
+                    system.as_ref(),
+                    &path,
+                    unattended_mode,
+                )
+                .await?;
+                system_ids.extend(system_id);
+            } else {
+                let (new_system_ids, new_game_ids) = if is_folder {
+                    import_folder(
                         connection,
                         progress_bar,
                         &system.as_ref(),
@@ -287,26 +293,24 @@ pub async fn main(
                         as_is,
                         in_place_index.as_mut(),
                     )
-                    .await;
-                    system_ids.extend(new_system_ids);
-                    game_ids.extend(new_game_ids);
-                }
-            } else {
-                let (new_system_ids, new_game_ids) = import_rom_with_options(
-                    connection,
-                    progress_bar,
-                    &system.as_ref(),
-                    &header,
-                    &path,
-                    trash,
-                    delete,
-                    force,
-                    unattended_mode,
-                    as_is,
-                    in_place_index.as_mut(),
-                    false,
-                )
-                .await?;
+                    .await
+                } else {
+                    import_rom_with_options(
+                        connection,
+                        progress_bar,
+                        &system.as_ref(),
+                        &header,
+                        &path,
+                        trash,
+                        delete,
+                        force,
+                        unattended_mode,
+                        as_is,
+                        in_place_index.as_mut(),
+                        false,
+                    )
+                    .await?
+                };
                 system_ids.extend(new_system_ids);
                 game_ids.extend(new_game_ids);
             }
