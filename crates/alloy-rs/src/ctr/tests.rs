@@ -318,6 +318,34 @@ fn a_damaged_romfs_is_refused() {
 }
 
 #[test]
+fn a_card_with_damaged_headers_is_refused() {
+    let img = card(&exefs(), &[("text", vec![3; 7])]).img;
+    let ncch = 0x4000;
+    for (at, bytes, message) in [
+        (0x100, &b"NOPE"[..], "NCSD"),
+        (0x124, &[0; 4], "no game partition"),
+        // a second partition where the game's starts
+        (
+            0x128,
+            &[0x20, 0, 0, 0, 1, 0, 0, 0],
+            "a partition before the game's",
+        ),
+        (ncch + 0x100, b"NOPE", "NCCH"),
+        (ncch + 0x1B4, &[0; 4], "whose RomFS is not last"),
+        // the partition one unit long, its RomFS then past it
+        (0x124, &[1, 0, 0, 0], "RomFS outside the game partition"),
+    ] {
+        let mut img = img.clone();
+        img[at..at + bytes.len()].copy_from_slice(bytes);
+        let error = read_card(&mut sources(&[&img], None), 0, img.len() as u64)
+            .err()
+            .unwrap_or_else(|| panic!("{message}: accepted"))
+            .to_string();
+        assert!(error.contains(message), "{message}: {error}");
+    }
+}
+
+#[test]
 fn exefs_edits_rehash_the_files_and_move_the_romfs_and_manual() {
     let dir = tempfile::tempdir().unwrap();
     let code = vec![0x55; 0x1234];
