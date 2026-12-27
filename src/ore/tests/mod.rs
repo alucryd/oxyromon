@@ -10,3 +10,4 @@ mod test_is_encrypted_ctr_card;
 mod test_outdated;
 mod test_store_savings_split;
 mod test_store_settings_base_system;
+mod test_warn_header_mismatch;
