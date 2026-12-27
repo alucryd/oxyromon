@@ -10,6 +10,7 @@ mod test_rename_file_symlink;
 #[cfg(unix)]
 mod test_replace_via_sibling_keeps_permissions;
 mod test_safe_relative_name;
+mod test_swap;
 mod test_system_directory_custom_name;
 mod test_system_directory_group_non_redump;
 mod test_system_directory_group_subsystems;
