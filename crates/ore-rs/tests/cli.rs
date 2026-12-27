@@ -156,3 +156,60 @@ fn info_prints_what_an_ore_records_and_fails_on_anything_else() {
     // a question: no store is made, nor a folder checked as one
     assert!(!store.exists());
 }
+
+#[test]
+fn an_ore_comes_back_as_its_rom_and_a_set_as_its_folder() {
+    let dir = TempDir::new().unwrap();
+    let set = dir.path().join("Set v1.0");
+    std::fs::create_dir(&set).unwrap();
+    let roms = [
+        rom(dir.path(), "1.sfc", 1),
+        rom(&set, "a.bin", 2),
+        rom(&set, "b.bin", 3),
+    ];
+    let (ores, back) = (dir.path().join("ores"), dir.path().join("back"));
+    let run = |output: &Path, inputs: &[&Path]| {
+        let status = Command::new(env!("CARGO_BIN_EXE_orers"))
+            .args(["--platform", "snes", "-o"])
+            .arg(output)
+            .args(inputs)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{inputs:?}");
+    };
+    for output in [&ores, &back] {
+        std::fs::create_dir(output).unwrap();
+    }
+    run(&ores, &[&roms[0], &set]);
+    run(&back, &[&ores.join("1.ore"), &ores.join("Set v1.0.ore")]);
+    for (rom, path) in roms
+        .iter()
+        .zip(["1.sfc", "Set v1.0/a.bin", "Set v1.0/b.bin"])
+    {
+        assert_eq!(
+            std::fs::read(back.join(path)).unwrap(),
+            std::fs::read(rom).unwrap()
+        );
+    }
+}
+
+#[test]
+fn keys_that_cannot_be_read_stop_the_conversion() {
+    let dir = TempDir::new().unwrap();
+    let rom = rom(dir.path(), "1.sfc", 1);
+    for option in ["--keys", "--switch-keys", "--vita-keys", "--3ds-keys"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_orers"))
+            .args(["--platform", "snes", option])
+            .arg(dir.path().join("missing.keys"))
+            .arg(&rom)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{option}");
+        let printed = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
+        assert!(printed.contains("missing.keys: "), "{option}: {printed}");
+        assert!(!rom.with_extension("ore").exists(), "{option}");
+    }
+}
