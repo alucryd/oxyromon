@@ -205,29 +205,7 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
         }
         if path.is_dir() && entry.depth() > 0 && wux_rs::tmd_path(path).is_some() {
             walker.skip_current_dir();
-            // a name that is not valid UTF-8 cannot be written to the DAT:
-            // a lossy stand-in would describe a different title
-            let Some(game_name) = path.file_name().and_then(OsStr::to_str) else {
-                skip_non_utf8(progress_bar, path);
-                continue;
-            };
-            let game_name = game_name.to_string();
-            print_subheader(progress_bar, &format!("Processing \"{}\"", game_name));
-            let mut files: Vec<PathBuf> = std::fs::read_dir(path)?
-                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-                .filter(|path| path.is_file())
-                .collect();
-            files.sort();
-            let mut roms = Vec::with_capacity(files.len());
-            for file in files {
-                let Some(rom_name) = file.file_name().and_then(OsStr::to_str) else {
-                    skip_non_utf8(progress_bar, &file);
-                    continue;
-                };
-                let rom_name = rom_name.to_string();
-                roms.push(rom_xml(progress_bar, &file, rom_name)?);
-            }
-            games_xml.push(game_xml(game_name, roms));
+            games_xml.extend(title_game_xml(progress_bar, path)?);
         } else if path.is_file() {
             // the same for a file's name and the game name taken from it
             let file_name = path.file_name().and_then(OsStr::to_str);
@@ -252,46 +230,8 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
                 false => None,
             };
             if is(NUP_EXTENSION) {
-                let nup_path = path.to_path_buf();
-                let named = match run_blocking(progress_bar, 0, move |_| {
-                    nup_rs::Nup::open(&nup_path).map(|nup| nup.packages().to_vec())
-                })
-                .await
-                {
-                    Ok(packages) => nup::game_name(&packages),
-                    Err(error) => {
-                        print_warning(
-                            progress_bar,
-                            &format!(
-                                "Failed to read \"{}\", it is named after its file: {error:#}",
-                                path.display()
-                            ),
-                        );
-                        None
-                    }
-                };
-                let rom = rom_xml(progress_bar, path, file_name)?;
-                // two dumps of one game and version would share a name
-                let game = match named {
-                    Some((name, ..)) if games_xml.iter().any(|game| game.name == name) => {
-                        print_warning(
-                            progress_bar,
-                            &format!(
-                                "\"{}\" holds a game already listed, it is named after its file",
-                                rom.name
-                            ),
-                        );
-                        game_xml(game_name, vec![rom])
-                    }
-                    Some((name, description, serial, version)) => {
-                        let mut game = game_xml(name, vec![rom]);
-                        game.description = description;
-                        game.serials = vec![serial];
-                        game.version = version;
-                        game
-                    }
-                    None => game_xml(game_name, vec![rom]),
-                };
+                let game =
+                    nup_game_xml(progress_bar, path, game_name, file_name, &games_xml).await?;
                 games_xml.push(game);
                 continue;
             }
@@ -308,26 +248,16 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
                         None
                     }
                 });
-                let title = match keys {
-                    Some(keys) => switch_title(progress_bar, path, keys, is(XCI_EXTENSION)).await,
-                    None => None,
-                };
-                let rom = match is(NSZ_EXTENSION) {
-                    true => {
-                        let tmp_directory = create_tmp_directory(connection).await?;
-                        let nsp = CommonRomfile::from_path(&path)?
-                            .as_nsz()?
-                            .to_nsp(progress_bar, &tmp_directory.path())
-                            .await?;
-                        rom_xml(
-                            progress_bar,
-                            &nsp.romfile.path,
-                            format!("{game_name}.{NSP_EXTENSION}"),
-                        )?
-                    }
-                    false => rom_xml(progress_bar, path, file_name)?,
-                };
-                switch_games.push((game_name, rom, title));
+                let game = switch_game(
+                    connection,
+                    progress_bar,
+                    path,
+                    keys.as_ref(),
+                    game_name,
+                    file_name,
+                )
+                .await?;
+                switch_games.push(game);
                 continue;
             }
             if is(PSV_EXTENSION) || is(VCI_EXTENSION) {
@@ -390,6 +320,119 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
         games_xml,
     )
     .await
+}
+
+/// A NUS title's folder as one game whose ROMs are its files. None when its name
+/// is not valid UTF-8.
+fn title_game_xml(progress_bar: &ProgressBar, path: &Path) -> Result<Option<GameXml>> {
+    // a name that is not valid UTF-8 cannot be written to the DAT:
+    // a lossy stand-in would describe a different title
+    let Some(game_name) = path.file_name().and_then(OsStr::to_str) else {
+        skip_non_utf8(progress_bar, path);
+        return Ok(None);
+    };
+    let game_name = game_name.to_string();
+    print_subheader(progress_bar, &format!("Processing \"{}\"", game_name));
+    let mut files: Vec<PathBuf> = std::fs::read_dir(path)?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_file())
+        .collect();
+    files.sort();
+    let mut roms = Vec::with_capacity(files.len());
+    for file in files {
+        let Some(rom_name) = file.file_name().and_then(OsStr::to_str) else {
+            skip_non_utf8(progress_bar, &file);
+            continue;
+        };
+        let rom_name = rom_name.to_string();
+        roms.push(rom_xml(progress_bar, &file, rom_name)?);
+    }
+    Ok(Some(game_xml(game_name, roms)))
+}
+
+/// A NUP as one game, named after the game it bundles, or after its file when
+/// it cannot be read or `games_xml` lists a game of that name already.
+async fn nup_game_xml(
+    progress_bar: &ProgressBar,
+    path: &Path,
+    game_name: String,
+    file_name: String,
+    games_xml: &[GameXml],
+) -> Result<GameXml> {
+    let nup_path = path.to_path_buf();
+    let named = match run_blocking(progress_bar, 0, move |_| {
+        nup_rs::Nup::open(&nup_path).map(|nup| nup.packages().to_vec())
+    })
+    .await
+    {
+        Ok(packages) => nup::game_name(&packages),
+        Err(error) => {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "Failed to read \"{}\", it is named after its file: {error:#}",
+                    path.display()
+                ),
+            );
+            None
+        }
+    };
+    let rom = rom_xml(progress_bar, path, file_name)?;
+    // two dumps of one game and version would share a name
+    Ok(match named {
+        Some((name, ..)) if games_xml.iter().any(|game| game.name == name) => {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "\"{}\" holds a game already listed, it is named after its file",
+                    rom.name
+                ),
+            );
+            game_xml(game_name, vec![rom])
+        }
+        Some((name, description, serial, version)) => {
+            let mut game = game_xml(name, vec![rom]);
+            game.description = description;
+            game.serials = vec![serial];
+            game.version = version;
+            game
+        }
+        None => game_xml(game_name, vec![rom]),
+    })
+}
+
+/// An NSP, NSZ or XCI, an NSZ listed as its NSP, with the title it holds when
+/// `keys` read it.
+async fn switch_game(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    path: &Path,
+    keys: Option<&Keys>,
+    game_name: String,
+    file_name: String,
+) -> Result<(String, RomXml, Option<Title>)> {
+    let title = match keys {
+        Some(keys) => {
+            switch_title(progress_bar, path, keys, has_extension(path, XCI_EXTENSION)).await
+        }
+        None => None,
+    };
+    let rom = match has_extension(path, NSZ_EXTENSION) {
+        true => {
+            let tmp_directory = create_tmp_directory(connection).await?;
+            let nsp = CommonRomfile::from_path(&path)?
+                .as_nsz()?
+                .to_nsp(progress_bar, &tmp_directory.path())
+                .await?;
+            rom_xml(
+                progress_bar,
+                &nsp.romfile.path,
+                format!("{game_name}.{NSP_EXTENSION}"),
+            )?
+        }
+        false => rom_xml(progress_bar, path, file_name)?,
+    };
+    Ok((game_name, rom, title))
 }
 
 /// Write a DAT of `games` for `system_xml` at `path`.
