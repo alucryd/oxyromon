@@ -1019,6 +1019,9 @@ async fn chd_to_archive(
             let Some(cue_rom) = cue_rom_or_skip(progress_bar, cue_rom, romfile) else {
                 return Ok(());
             };
+            if !has_a_track_per_rom(progress_bar, romfile, chd_romfile.track_count, &bin_roms) {
+                return Ok(());
+            }
             let cue_romfile = romfiles_by_id
                 .get(&cue_rom.romfile_id.unwrap())
                 .unwrap()
@@ -3138,6 +3141,29 @@ fn remember_exported(
     Ok(())
 }
 
+/// Whether a CD's CHD, `romfile`, has a track for each of its ROMs, which is
+/// reported when it has not: the tracks go to the ROMs in order, so some would
+/// get another's name, or none.
+fn has_a_track_per_rom(
+    progress_bar: &ProgressBar,
+    romfile: &Romfile,
+    track_count: usize,
+    bin_roms: &[&Rom],
+) -> bool {
+    let matches = track_count == bin_roms.len();
+    if !matches {
+        print_warning(
+            progress_bar,
+            &format!(
+                "\"{}\" holds {track_count} tracks for {} ROMs, skipping",
+                romfile.path,
+                bin_roms.len()
+            ),
+        );
+    }
+    matches
+}
+
 /// How [`to_original`] writes a file: where to, stripped and patched with
 /// what, and what it wrote already.
 struct OriginalExport<'a> {
@@ -3305,6 +3331,9 @@ async fn chd_to_original(
     let chd_romfile = romfile_as_chd(connection, romfile).await?;
     match chd_romfile.chd_type {
         ChdType::Cd => {
+            if !has_a_track_per_rom(progress_bar, romfile, chd_romfile.track_count, &bin_roms) {
+                return Ok(());
+            }
             let cue_romfile = match cue_rom {
                 Some(cue_rom) => Some(
                     romfiles_by_id
@@ -3315,26 +3344,13 @@ async fn chd_to_original(
                 ),
                 None => None,
             };
-            // split tracks come out under the DAT names they have, the
-            // rest under a numbered template, and the sheet under its
-            // library name, or hidden under the CHD's when the game has
-            // none: alike names across games would overwrite
+            // split tracks come out under the DAT names they have, a single
+            // one under the CHD's, and the sheet under its library name, or
+            // hidden under the CHD's when the game has none: alike names
+            // across games would overwrite
             if chd_romfile.track_count > 1 {
-                let tracks = destination_directory
-                    .join(chd_name)
-                    .with_extension(format!("%t.{}", BIN_EXTENSION))
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned();
-                for index in 0..chd_romfile.track_count {
-                    export.remember(
-                        destination_directory.join(match bin_roms.get(index) {
-                            Some(rom) => rom.name.clone(),
-                            None => tracks.replace("%t", &(index + 1).to_string()),
-                        }),
-                        romfile,
-                    )?;
+                for rom in &bin_roms {
+                    export.remember(destination_directory.join(&rom.name), romfile)?;
                 }
             } else {
                 export.remember(

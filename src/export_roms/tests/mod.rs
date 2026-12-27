@@ -11,6 +11,7 @@ mod test_cd_chd_without_cue_skips_game;
 mod test_cd_chd_without_cue_to_original;
 mod test_cdn_without_ticket_to_cia;
 mod test_chd_beside_other_roms;
+mod test_chd_track_count_mismatch;
 mod test_chd_without_cue_to_iso;
 mod test_cia_ore_to_cia;
 mod test_game_exact;
