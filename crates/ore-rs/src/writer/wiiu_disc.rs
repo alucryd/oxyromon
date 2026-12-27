@@ -292,13 +292,13 @@ fn stream_layers(
     at: u64,
     partition: &PartitionPlan,
     region: &Region,
+    index: u16,
     stream: u64,
     disc_key: &Key,
 ) -> Result<Wiiu> {
-    let (outer_mode, index) = match region.kind {
-        Kind::Raw(index) => (LayerMode::Chain, index),
-        Kind::Blocks(index) => (LayerMode::Blocks, index),
-        Kind::Plain | Kind::Content(_) => unreachable!("a region the disc key does not encrypt"),
+    let outer_mode = match region.kind {
+        Kind::Raw(_) => LayerMode::Chain,
+        _ => LayerMode::Blocks,
     };
     let outer = layer(
         outer_mode,
@@ -413,10 +413,11 @@ pub(super) fn encode(
                             disc.region(at, len, wiiu)?;
                             len
                         }
-                        Kind::Raw(_) | Kind::Blocks(_) => {
+                        Kind::Raw(index) | Kind::Blocks(index) => {
                             let stream = offsets[i].expect("a disc-key region is in the stream");
-                            let wiiu =
-                                stream_layers(image, at, partition, region, stream, &disc_key)?;
+                            let wiiu = stream_layers(
+                                image, at, partition, region, index, stream, &disc_key,
+                            )?;
                             disc.region(at, region.len, wiiu)?;
                             region.len
                         }
@@ -665,4 +666,80 @@ pub(super) fn encode_title(
         input_size: size,
         output_size: encoder.finish(meta, options, logical_hash)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wiiu::crypto::cbc_decrypt;
+    use crate::wiiu::plan::Transform;
+
+    #[test]
+    fn a_long_region_keeps_the_ivs_of_both_its_chains() {
+        const DISC_KEY: Key = [1; 16];
+        const TITLE_KEY: Key = [2; 16];
+        const BLOCK: usize = WIIU_BLOCK as usize;
+        let (at, index, content) = (SECTOR as usize, 3, 0x8000);
+        // the region as it is on the disc: any bytes, no two IVs alike
+        let region: Vec<u8> = (0..3 * BLOCK as u32 / 4)
+            .flat_map(|word| word.wrapping_mul(0x9E37_79B1).to_le_bytes())
+            .collect();
+        let mut stream = region.clone();
+        let mut iv = wiiu_disc::block_iv(index, 0);
+        cbc_decrypt(&DISC_KEY, &mut iv, &mut stream);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("disc.wud");
+        std::fs::write(&path, [vec![0; at], region.clone()].concat()).unwrap();
+        // a content chained under its title key, past the region's start
+        let ticket = (0, 0);
+        let partition = PartitionPlan {
+            name: "UP".into(),
+            start: 0,
+            end: 0,
+            header_sectors: 0,
+            game: false,
+            regions: Vec::new(),
+            transforms: vec![Transform {
+                offset: content as u64,
+                len: (stream.len() - content) as u64,
+                hashed: false,
+                index: 4,
+                ticket,
+                common: [0; 20],
+            }],
+            keys: HashMap::from([(ticket, TITLE_KEY)]),
+            tickets: HashMap::new(),
+        };
+
+        let wiiu = stream_layers(
+            &Image::open(&path).unwrap(),
+            at as u64,
+            &partition,
+            &Region {
+                start: 1,
+                len: region.len() as u64,
+                kind: Kind::Raw(index),
+            },
+            index,
+            0,
+            &DISC_KEY,
+        )
+        .unwrap();
+
+        // each block's IV is the 16 bytes before it, as its own key sees them
+        let ivs =
+            |bytes: &[u8]| [&bytes[BLOCK - 16..BLOCK], &bytes[2 * BLOCK - 16..][..16]].concat();
+        let outer = wiiu.outer.unwrap();
+        assert_eq!((outer.key, outer.index), (DISC_KEY.to_vec(), index));
+        assert_eq!(outer.ivs, ivs(&region));
+        let [piece] = &wiiu.pieces[..] else {
+            panic!("one content, {} pieces", wiiu.pieces.len());
+        };
+        assert_eq!(piece.offset, content as u64);
+        assert_eq!(
+            (&piece.layer.key[..], piece.layer.index),
+            (&TITLE_KEY[..], 4)
+        );
+        assert_eq!(piece.layer.ivs, ivs(&stream[content..]));
+    }
 }
