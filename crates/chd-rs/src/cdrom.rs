@@ -1585,6 +1585,52 @@ impl<'a> CdSource<'a> {
         self.pos = pos + dest.len() as u64;
         Ok(())
     }
+
+    /// Read frame `frame` of track `t` into `dest`, zeros that are left for a
+    /// frame its file doesn't hold.
+    fn read_track_frame(&mut self, t: usize, frame: u64, dest: &mut [u8]) -> Result<()> {
+        let track = self.toc.tracks[t];
+        let bytesperframe = u64::from(track.datasize.wrapping_add(track.subsize));
+        let src_track_start = u64::from(self.info[t].offset);
+        let src_track_end =
+            src_track_start.wrapping_add(bytesperframe * u64::from(track.frames as u32));
+        let mut split_track_start =
+            src_track_end.wrapping_sub(u64::from(track.splitframes as u32) * bytesperframe);
+        let pad_track_start =
+            split_track_start.wrapping_sub(u64::from(track.padframes as u32) * bytesperframe);
+        // no split unless a split-bin read is needed
+        if track.splitframes == 0 {
+            split_track_start = u64::MAX;
+        }
+        let src_frame_start = src_track_start.wrapping_add(frame * bytesperframe);
+        if src_frame_start >= src_track_end {
+            return Ok(());
+        }
+        // a split-bin read moves on to the next track's file
+        if src_frame_start >= split_track_start {
+            let next = self.info.get(t + 1).map(|input| input.fname.clone());
+            if let Some(next) = next
+                && self.lastfile.as_deref() != Some(next.as_str())
+            {
+                self.open(&next)?;
+            }
+        }
+        // the padding is not in the file
+        if src_frame_start < pad_track_start || src_frame_start >= split_track_start {
+            let pos = if src_frame_start >= split_track_start {
+                src_frame_start - split_track_start
+            } else {
+                src_frame_start
+            };
+            self.read_frame(pos, &mut dest[..bytesperframe as usize])?;
+        }
+        if self.info[t].swap {
+            for pair in dest[..2352].as_chunks_mut::<2>().0 {
+                pair.swap(0, 1);
+            }
+        }
+        Ok(())
+    }
 }
 
 impl crate::writer::Source for CdSource<'_> {
@@ -1601,58 +1647,16 @@ impl crate::writer::Source for CdSource<'_> {
             let endoffs = startoffs
                 + u64::from((track.frames as u32).wrapping_add(track.extraframes as u32))
                     * frame_size;
-            if offset >= startoffs && offset < endoffs {
-                if !self.is_open(&self.info[t].fname) {
-                    let fname = self.info[t].fname.clone();
-                    self.open(&fname)?;
-                }
-                let bytesperframe = u64::from(track.datasize.wrapping_add(track.subsize));
-                let src_track_start = u64::from(self.info[t].offset);
-                let src_track_end =
-                    src_track_start.wrapping_add(bytesperframe * u64::from(track.frames as u32));
-                let mut split_track_start =
-                    src_track_end.wrapping_sub(u64::from(track.splitframes as u32) * bytesperframe);
-                let pad_track_start = split_track_start
-                    .wrapping_sub(u64::from(track.padframes as u32) * bytesperframe);
-                // no split unless a split-bin read is needed
-                if track.splitframes == 0 {
-                    split_track_start = u64::MAX;
-                }
-                while remaining != 0 && offset < endoffs {
-                    let src_frame_start = src_track_start
-                        .wrapping_add((offset - startoffs) / frame_size * bytesperframe);
-                    // a split-bin read moves on to the next track's file
-                    if src_frame_start >= split_track_start && src_frame_start < src_track_end {
-                        let next = self.info.get(t + 1).map(|input| input.fname.clone());
-                        if let Some(next) = next
-                            && self.lastfile.as_deref() != Some(next.as_str())
-                        {
-                            self.open(&next)?;
-                        }
-                    }
-                    if src_frame_start < src_track_end {
-                        let frame = &mut dest[d..d + bytesperframe as usize];
-                        if src_frame_start >= pad_track_start && src_frame_start < split_track_start
-                        {
-                            frame.fill(0);
-                        } else {
-                            let pos = if src_frame_start >= split_track_start {
-                                src_frame_start - split_track_start
-                            } else {
-                                src_frame_start
-                            };
-                            self.read_frame(pos, frame)?;
-                        }
-                        if self.info[t].swap {
-                            for pair in dest[d..d + 2352].as_chunks_mut::<2>().0 {
-                                pair.swap(0, 1);
-                            }
-                        }
-                    }
-                    offset += frame_size;
-                    d += frame_size as usize;
-                    remaining -= frame_size;
-                }
+            if offset >= startoffs && offset < endoffs && !self.is_open(&self.info[t].fname) {
+                let fname = self.info[t].fname.clone();
+                self.open(&fname)?;
+            }
+            while remaining != 0 && offset >= startoffs && offset < endoffs {
+                let frame = (offset - startoffs) / frame_size;
+                self.read_track_frame(t, frame, &mut dest[d..d + frame_size as usize])?;
+                offset += frame_size;
+                d += frame_size as usize;
+                remaining -= frame_size;
             }
             startoffs = endoffs;
         }
@@ -1975,6 +1979,79 @@ mod tests {
                 (10, 0, 0),
                 (20, 0, 10 * 2048),
                 (5, 0, 10 * 2048 + 20 * 2448)
+            ]
+        );
+    }
+
+    #[test]
+    fn frames_of_a_padded_track_split_over_two_files() {
+        let dir = tempfile::tempdir().unwrap();
+        // each frame repeats its number and that plus 100
+        let frames = |numbers: &[u8]| -> Vec<u8> {
+            let frame = |n: &u8| [*n, *n + 100].repeat(2352 / 2);
+            numbers.iter().flat_map(frame).collect()
+        };
+        let input = |name: &str, numbers: &[u8], offset, swap| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, frames(numbers)).unwrap();
+            TrackInput {
+                fname: path.to_string_lossy().into_owned(),
+                offset,
+                swap,
+                ..Default::default()
+            }
+        };
+        // three frames of the first file, two of padding, one of the second
+        // file, whose own track follows it, then two up to a multiple of four
+        let info = [
+            input("1.bin", &[1, 2, 3], 0, true),
+            input("2.bin", &[4, 5, 6], 2352, false),
+        ];
+        let track = |frames, padframes, splitframes, extraframes| TrackInfo {
+            trktype: TRACK_AUDIO,
+            datasize: 2352,
+            frames,
+            padframes,
+            splitframes,
+            extraframes,
+            ..Default::default()
+        };
+        let toc = Toc {
+            numtrks: 2,
+            numsessions: 1,
+            flags: 0,
+            tracks: vec![track(6, 2, 1, 2), track(2, 0, 0, 0)],
+        };
+        let frame_size = FRAME_SIZE as usize;
+        let mut read = vec![0xFF; 10 * frame_size];
+        let mut source = CdSource::new(&toc, &info, 6 * 2352, read.len() as u64);
+        // a read ends inside the split track, and the next goes on past it
+        let (start, end) = read.split_at_mut(4 * frame_size);
+        crate::writer::Source::read(&mut source, 0, start).unwrap();
+        crate::writer::Source::read(&mut source, start.len() as u64, end).unwrap();
+        let first_bytes: Vec<[u8; 2]> = read
+            .chunks_exact(frame_size)
+            .map(|frame| {
+                let pair = [frame[0], frame[1]];
+                assert_eq!(frame[..2352], pair.repeat(2352 / 2));
+                assert_eq!(frame[2352..], [0; 96]);
+                pair
+            })
+            .collect();
+        let zeros = [0, 0];
+        assert_eq!(
+            first_bytes,
+            [
+                [101, 1],
+                [102, 2],
+                [103, 3],
+                zeros,
+                zeros,
+                [104, 4],
+                zeros,
+                zeros,
+                [5, 105],
+                [6, 106]
             ]
         );
     }
