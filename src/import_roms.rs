@@ -1420,6 +1420,68 @@ async fn keep_unlisted_ticket(
     store_ticket(connection, progress_bar, &ticket_path, tmd.title_id).await
 }
 
+/// The ROM of the game `parent_id` that the file at `path` of a JB folder is,
+/// told from its hash, then its name.
+async fn find_jb_rom(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    path: &Path,
+    size: u64,
+    md5: &str,
+    parent_id: i64,
+    unattended_mode: UnattendedMode,
+) -> Result<Option<Rom>> {
+    let mut roms =
+        find_roms_without_romfile_by_size_and_md5_and_parent_id(connection, size, md5, parent_id)
+            .await;
+
+    // abort if no match
+    if roms.is_empty() {
+        if count_roms_with_romfile_by_size_and_md5_and_parent_id(connection, size, md5, parent_id)
+            .await
+            > 0
+        {
+            print_skip(progress_bar, "Already imported");
+        } else {
+            print_warning(progress_bar, "No match");
+        }
+        return Ok(None);
+    }
+
+    // select the only rom, or the first that matches the file name;
+    // the name is only a hint: a lossy form matches nothing extra,
+    // the hash matched already
+    let index = match roms.len() {
+        1 => Some(0),
+        _ => roms
+            .iter()
+            .position(|rom| path.to_string_lossy().ends_with(&rom.name)),
+    };
+    if let Some(index) = index {
+        let rom = roms.swap_remove(index);
+        print_success(progress_bar, &format!("Matches \"{}\"", rom.name));
+        return Ok(Some(rom));
+    }
+
+    // Either unattended mode takes the closest name rather than
+    // asking: nobody is there to answer, and inside a jukebox
+    // folder the file name is the only thing to go on.
+    if unattended_mode != UnattendedMode::None {
+        // order roms by similarity to the file name, the closest first;
+        // the lossy form is a hint only, the hash matched already
+        let file_name = path.file_name().unwrap().to_string_lossy().to_lowercase();
+        roms.sort_by(|a, b| {
+            let a_similarity = jaro_winkler(&file_name, &a.name.to_lowercase());
+            let b_similarity = jaro_winkler(&file_name, &b.name.to_lowercase());
+            b_similarity.partial_cmp(&a_similarity).unwrap()
+        });
+        return Ok(Some(roms.swap_remove(0)));
+    }
+
+    let chosen = prompt_for_rom(&roms, None)?.map(|rom| rom.id);
+    Ok(roms.into_iter().find(|rom| Some(rom.id) == chosen))
+}
+
 async fn import_jbfolder<P: AsRef<Path>>(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -1454,178 +1516,101 @@ async fn import_jbfolder<P: AsRef<Path>>(
         unattended_mode,
     )
     .await?;
-    match sfb_match_result.state {
-        MatchState::Valid => {
-            let system_directory = get_system_directory(&mut transaction, system).await?;
+    if sfb_match_result.state != MatchState::Valid {
+        print_warning(progress_bar, "No match");
+        // TODO: implement sensible trashing or deleting
+        commit_transaction(transaction).await;
+        return Ok(system.id);
+    }
 
-            let game = sfb_match_result.game.unwrap();
-            let sfb_rom = sfb_match_result.rom.unwrap();
+    let system_directory = get_system_directory(&mut transaction, system).await?;
 
-            let walker = WalkDir::new(path.as_ref()).into_iter();
-            for entry in walker.filter_map(|e| e.ok()) {
-                if entry.path().is_file() {
-                    print_action(
-                        progress_bar,
-                        &format!("Processing \"{}\"", entry.path().display()),
-                    );
-                    // force MD5 as IRD files only provide those
-                    let original_romfile = CommonRomfile::from_path(&entry.path())?;
-                    let (md5, size) = original_romfile
-                        .get_hash_and_size(
-                            &mut transaction,
-                            progress_bar,
-                            1,
-                            1,
-                            &HashAlgorithm::Md5,
-                        )
-                        .await?;
+    let game = sfb_match_result.game.unwrap();
+    let sfb_rom = sfb_match_result.rom.unwrap();
 
-                    let rom: Option<&Rom>;
-                    let mut roms = find_roms_without_romfile_by_size_and_md5_and_parent_id(
+    let walker = WalkDir::new(path.as_ref()).into_iter();
+    for entry in walker.filter_map(|e| e.ok()) {
+        if entry.path().is_file() {
+            print_action(
+                progress_bar,
+                &format!("Processing \"{}\"", entry.path().display()),
+            );
+            // force MD5 as IRD files only provide those
+            let original_romfile = CommonRomfile::from_path(&entry.path())?;
+            let (md5, size) = original_romfile
+                .get_hash_and_size(&mut transaction, progress_bar, 1, 1, &HashAlgorithm::Md5)
+                .await?;
+
+            let rom = find_jb_rom(
+                &mut transaction,
+                progress_bar,
+                entry.path(),
+                size,
+                &md5,
+                sfb_rom.parent_id.unwrap(),
+                unattended_mode,
+            )
+            .await?;
+            if let Some(rom) = &rom {
+                // the system update, kept once for every JB folder listing it
+                if rom.name == ird_rs::UPDATE_PATH {
+                    ps3::place_update(
                         &mut transaction,
+                        progress_bar,
+                        system,
+                        entry.path(),
                         size,
                         &md5,
-                        sfb_rom.parent_id.unwrap(),
+                        false,
                     )
-                    .await;
+                    .await?;
+                    continue;
+                }
 
-                    // abort if no match
-                    if roms.is_empty() {
-                        if count_roms_with_romfile_by_size_and_md5_and_parent_id(
-                            &mut transaction,
-                            size,
-                            &md5,
-                            sfb_rom.parent_id.unwrap(),
-                        )
-                        .await
-                            > 0
-                        {
-                            print_skip(progress_bar, "Already imported");
-                        } else {
-                            print_warning(progress_bar, "No match");
-                        }
-                        continue;
+                // put JB files in subdirectories
+                let new_path = system_directory.join(&game.name).join(&rom.name);
+
+                if is_place_taken(&mut transaction, progress_bar, &original_romfile, &new_path)
+                    .await?
+                {
+                    continue;
+                }
+                if must_stay(
+                    &mut transaction,
+                    progress_bar,
+                    &original_romfile,
+                    &[rom],
+                    &new_path,
+                    false,
+                )
+                .await
+                {
+                    continue;
+                }
+
+                // move file if needed
+                rename_file(progress_bar, &entry.path(), &new_path, false).await?;
+
+                // persist in database
+                create_or_update_romfile(
+                    &mut transaction,
+                    progress_bar,
+                    &new_path,
+                    &[rom],
+                    Some(system.id),
+                )
+                .await?;
+
+                // remove directories if empty
+                let mut directory = entry.path().parent().unwrap();
+                while directory.read_dir().unwrap().next().is_none() {
+                    remove_directory(progress_bar, &directory, false).await?;
+                    if directory == entry.path() {
+                        break;
                     }
-
-                    // select the first rom if there is only one
-                    if roms.len() == 1 {
-                        rom = roms.first();
-                        print_success(
-                            progress_bar,
-                            &format!("Matches \"{}\"", rom.as_ref().unwrap().name),
-                        );
-                    // select the first rom that matches the file name if there multiple matches;
-                    // the name is only a hint: a lossy form matches nothing extra,
-                    // the hash matched already
-                    } else if let Some(rom_index) = roms
-                        .iter()
-                        .position(|rom| entry.path().to_string_lossy().ends_with(&rom.name))
-                    {
-                        rom = roms.get(rom_index);
-                        print_success(
-                            progress_bar,
-                            &format!("Matches \"{}\"", rom.as_ref().unwrap().name),
-                        );
-                    // Either unattended mode takes the closest name rather than
-                    // asking: nobody is there to answer, and inside a jukebox
-                    // folder the file name is the only thing to go on.
-                    } else if unattended_mode != UnattendedMode::None {
-                        // order roms by similarity to the file name, the closest first;
-                        // the lossy form is a hint only, the hash matched already
-                        let file_name = entry
-                            .path()
-                            .file_name()
-                            .unwrap()
-                            .to_string_lossy()
-                            .to_lowercase();
-                        roms.sort_by(|a, b| {
-                            let a_similarity = jaro_winkler(&file_name, &a.name.to_lowercase());
-                            let b_similarity = jaro_winkler(&file_name, &b.name.to_lowercase());
-                            b_similarity.partial_cmp(&a_similarity).unwrap()
-                        });
-                        rom = roms.first();
-                    } else {
-                        rom = prompt_for_rom(&roms, None)?;
-                    }
-
-                    if let Some(rom) = rom {
-                        // abort if rom already has a file
-                        if let Some(romfile_id) = rom.romfile_id {
-                            let romfile = find_romfile_by_id(&mut transaction, romfile_id).await;
-                            print_skip(progress_bar, &format!("Duplicate of \"{}\"", romfile.path));
-                            continue;
-                        }
-
-                        // the system update, kept once for every JB folder listing it
-                        if rom.name == ird_rs::UPDATE_PATH {
-                            ps3::place_update(
-                                &mut transaction,
-                                progress_bar,
-                                system,
-                                entry.path(),
-                                size,
-                                &md5,
-                                false,
-                            )
-                            .await?;
-                            continue;
-                        }
-
-                        // put JB files in subdirectories
-                        let new_path = system_directory.join(&game.name).join(&rom.name);
-
-                        if is_place_taken(
-                            &mut transaction,
-                            progress_bar,
-                            &original_romfile,
-                            &new_path,
-                        )
-                        .await?
-                        {
-                            continue;
-                        }
-                        if must_stay(
-                            &mut transaction,
-                            progress_bar,
-                            &original_romfile,
-                            &[rom],
-                            &new_path,
-                            false,
-                        )
-                        .await
-                        {
-                            continue;
-                        }
-
-                        // move file if needed
-                        rename_file(progress_bar, &entry.path(), &new_path, false).await?;
-
-                        // persist in database
-                        create_or_update_romfile(
-                            &mut transaction,
-                            progress_bar,
-                            &new_path,
-                            &[rom],
-                            Some(system.id),
-                        )
-                        .await?;
-
-                        // remove directories if empty
-                        let mut directory = entry.path().parent().unwrap();
-                        while directory.read_dir().unwrap().next().is_none() {
-                            remove_directory(progress_bar, &directory, false).await?;
-                            if directory == entry.path() {
-                                break;
-                            }
-                            directory = directory.parent().unwrap();
-                        }
-                    }
+                    directory = directory.parent().unwrap();
                 }
             }
-        }
-        _ => {
-            print_warning(progress_bar, "No match");
-            // TODO: implement sensible trashing or deleting
         }
     }
 
