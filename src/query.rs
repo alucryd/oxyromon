@@ -806,30 +806,24 @@ impl QueryRoot {
 
         if let Ok(name) = NoIntroName::try_parse(&game_name) {
             for token in name.iter() {
-                if let NoIntroToken::Title(parsed_title) = token {
-                    title = parsed_title.to_string();
-                } else if let NoIntroToken::Region {
-                    region_strings: _,
-                    regions: parsed_regions,
-                } = token
-                {
-                    regions.append(
-                        &mut Region::to_normalized_region_string(parsed_regions)
+                match token {
+                    NoIntroToken::Title(parsed_title) => title = parsed_title.to_string(),
+                    NoIntroToken::Region {
+                        regions: parsed_regions,
+                        ..
+                    } => regions.extend(
+                        Region::to_normalized_region_string(parsed_regions)
                             .split('-')
-                            .map(|region| region.to_string())
-                            .collect_vec(),
-                    );
-                } else if let NoIntroToken::Languages(parsed_languages) = token {
-                    languages.append(
-                        &mut parsed_languages
-                            .iter()
-                            .map(|l| l.code.to_string())
-                            .collect_vec(),
-                    );
-                } else if let NoIntroToken::Release { status, number: _ } = token {
-                    release = Some(status.to_string());
-                } else if let NoIntroToken::Flag { flag_type: _, flag } = token {
-                    flags.append(&mut flag.split(", ").map(|flag| flag.to_string()).collect_vec());
+                            .map(str::to_string),
+                    ),
+                    NoIntroToken::Languages(parsed_languages) => {
+                        languages.extend(parsed_languages.iter().map(|l| l.code.to_string()))
+                    }
+                    NoIntroToken::Release { status, .. } => release = Some(status.to_string()),
+                    NoIntroToken::Flag { flag, .. } => {
+                        flags.extend(flag.split(", ").map(str::to_string))
+                    }
+                    _ => {}
                 }
             }
         }
