@@ -536,6 +536,26 @@ impl Chd {
         Ok(entries)
     }
 
+    /// The hunk another stands for in the end, `target` being the one its map
+    /// names, which may stand for another in turn. In a loop rather than by
+    /// recursion, a damaged map naming hunks endlessly.
+    fn follow_self_hunks(&self, hunknum: u32, mut target: u64) -> Result<u32> {
+        for _ in 0..self.hunk_count {
+            if target >= u64::from(self.hunk_count) {
+                return Err(Error::Corrupt(format!("invalid hunk {target}")));
+            }
+            let entry = &self.rawmap[target as usize * self.map_entry_bytes..];
+            target = match self.version {
+                5 if entry[0] == TYPE_SELF => u48be(&entry[4..]),
+                3 | 4 if entry[15] & 0x0f == RAW_TYPE_SELF_HUNK => u64be(entry),
+                _ => return Ok(target as u32),
+            };
+        }
+        Err(Error::Corrupt(format!(
+            "hunk {hunknum} refers to others in a loop"
+        )))
+    }
+
     /// Reads one whole hunk of a CHD older than version 5, as its map says it
     /// is stored.
     fn read_legacy_hunk(&mut self, hunknum: u32, dest: &mut [u8]) -> Result<()> {
@@ -565,13 +585,18 @@ impl Chd {
                     }
                 }
             }
-            RAW_TYPE_SELF_HUNK => return self.read_hunk(block_offs as u32, dest),
+            RAW_TYPE_SELF_HUNK => {
+                let target = self.follow_self_hunks(hunknum, block_offs)?;
+                return self.read_hunk(target, dest);
+            }
             RAW_TYPE_PARENT_HUNK => {
                 if self.parent_missing {
                     return Err(Error::Unsupported("CHD requires its parent file".into()));
                 }
                 if let Some(parent) = self.parent.as_mut() {
-                    return parent.read_hunk(block_offs as u32, dest);
+                    let target = u32::try_from(block_offs)
+                        .map_err(|_| Error::Corrupt(format!("invalid hunk {block_offs}")))?;
+                    return parent.read_hunk(target, dest);
                 }
                 return Err(Error::Unsupported("CHD requires its parent file".into()));
             }
@@ -627,7 +652,10 @@ impl Chd {
             TYPE_NONE => {
                 read_at(&mut self.file, block_offs, dest)?;
             }
-            TYPE_SELF => return self.read_hunk(block_offs as u32, dest),
+            TYPE_SELF => {
+                let target = self.follow_self_hunks(hunknum, block_offs)?;
+                return self.read_hunk(target, dest);
+            }
             TYPE_PARENT => {
                 if self.parent_missing {
                     return Err(Error::Unsupported("CHD requires its parent file".into()));
@@ -1191,5 +1219,52 @@ mod tests {
             let error = chd.read_hunk(0, &mut hunk).unwrap_err().to_string();
             assert!(error.contains(message), "{message}: {error}");
         }
+    }
+
+    /// Hunks standing for one another in a loop, or for one that does not
+    /// exist, are refused rather than followed for ever.
+    #[test]
+    fn hunks_referring_to_each_other_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v4.chd");
+        let mut hunk = [0; 512];
+        let to = |target: u64| (RAW_TYPE_SELF_HUNK, target, vec![], 0);
+        for (hunks, message) in [
+            (vec![to(0)], "in a loop"),
+            (vec![to(1), to(0)], "in a loop"),
+            (vec![to(7)], "invalid hunk"),
+            (vec![to(1 << 32)], "invalid hunk"),
+        ] {
+            let data = vec![0; 512 * hunks.len()];
+            std::fs::write(&path, v4_chd(&hunks, &data, None)).unwrap();
+            let mut chd = Chd::open(&path).unwrap();
+            let error = chd.read_hunk(0, &mut hunk).unwrap_err().to_string();
+            assert!(error.contains(message), "{message}: {error}");
+        }
+
+        // a parent's hunk past what a hunk number holds is not its first
+        let parent_path = dir.path().join("parent.chd");
+        let stored = (RAW_TYPE_UNCOMPRESSED | RAW_FLAG_NO_CRC, 0, vec![0; 512], 0);
+        std::fs::write(&parent_path, v4_chd(&[stored], &[0; 512], None)).unwrap();
+        let parent_sha1 = Chd::open(&parent_path).unwrap().info().sha1;
+        let past = [(RAW_TYPE_PARENT_HUNK, 1 << 32, vec![], 0)];
+        std::fs::write(&path, v4_chd(&past, &[0; 512], parent_sha1)).unwrap();
+        let mut clone = Chd::open_with_parent(&path, &parent_path).unwrap();
+        let error = clone.read_hunk(0, &mut hunk).unwrap_err().to_string();
+        assert!(error.contains("invalid hunk"), "{error}");
+
+        // version 5
+        let image = dir.path().join("disc.iso");
+        std::fs::write(&image, vec![1; 8192]).unwrap();
+        let path = dir.path().join("v5.chd");
+        let codecs = [crate::codec::CODEC_ZLIB, 0, 0, 0];
+        crate::create(&image, &path, 2048, 4096, codecs, None, &[], &mut |_| {}).unwrap();
+        let mut chd = Chd::open(&path).unwrap();
+        let mut hunk = [0; 4096];
+        chd.read_hunk(1, &mut hunk).unwrap();
+        assert_eq!(chd.rawmap[12], TYPE_SELF);
+        put_u48be(&mut chd.rawmap[12 + 4..], 1);
+        let error = chd.read_hunk(1, &mut hunk).unwrap_err().to_string();
+        assert!(error.contains("in a loop"), "{error}");
     }
 }
