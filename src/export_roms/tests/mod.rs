@@ -53,6 +53,7 @@ mod test_patch_failed_track_leaves_no_disc;
 mod test_patch_file_refuses_library_file;
 mod test_patch_then_strip_header;
 mod test_patch_unsupported_format_bails;
+mod test_patch_wrong_source_in_ore_or_archive;
 mod test_patch_wrong_source_skips_game;
 mod test_patch_xdelta_to_sevenzip;
 mod test_pick_format;
