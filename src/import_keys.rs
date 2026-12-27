@@ -73,123 +73,137 @@ pub async fn main(
     import_keys(progress_bar, &paths, &get_data_directory()?)
 }
 
-/// Merge the keys in `paths` into the key files in `data_directory`: the Wii U
-/// and Wii keys keeping each key once, in the order first seen, the Switch and
-/// 3DS keys by name, a newer value replacing an older one. Nothing is written
-/// unless every file was read.
-fn import_keys(
-    progress_bar: &ProgressBar,
-    paths: &[&PathBuf],
-    data_directory: &Path,
-) -> Result<()> {
-    let destination = data_directory.join(WIIU_KEYS_FILE);
-    let switch_destination = data_directory.join(SWITCH_KEYS_FILE);
-    let n3ds_destination = data_directory.join(N3DS_KEYS_FILE);
-    let mut keys: IndexSet<wux_rs::Key> = IndexSet::new();
-    if destination.is_file() {
-        keys.extend(
-            wux_rs::load_keys(&destination)
-                .with_context(|| format!("Failed to read \"{}\"", destination.display()))?,
-        );
-    }
-    let mut switch_keys: IndexMap<String, String> = IndexMap::new();
-    if switch_destination.is_file() {
-        switch_keys.extend(read_named_keys(&switch_destination)?);
-    }
-    let mut n3ds_keys: IndexMap<String, String> = IndexMap::new();
-    if n3ds_destination.is_file() {
-        n3ds_keys.extend(
-            read_named_keys(&n3ds_destination)?
+/// The keys of each file in the data directory.
+#[derive(Clone, Default)]
+struct KeyRing {
+    /// The Wii U's and the Wii's, each once, in the order first seen
+    wiiu: IndexSet<wux_rs::Key>,
+    ps3: IndexSet<[u8; 16]>,
+    // by name, a newer value replacing an older one
+    switch: IndexMap<String, String>,
+    n3ds: IndexMap<String, String>,
+    title_keys: IndexMap<String, String>,
+    vita: IndexMap<String, String>,
+}
+
+impl KeyRing {
+    /// Load the keys imported already.
+    fn load(data_directory: &Path) -> Result<Self> {
+        let named = |file_name: &str| {
+            let path = data_directory.join(file_name);
+            if path.is_file() {
+                read_named_keys(&path)
+            } else {
+                Ok(vec![])
+            }
+        };
+        let mut keys = Self::default();
+        let wiiu_path = data_directory.join(WIIU_KEYS_FILE);
+        if wiiu_path.is_file() {
+            keys.wiiu.extend(
+                wux_rs::load_keys(&wiiu_path)
+                    .with_context(|| format!("Failed to read \"{}\"", wiiu_path.display()))?,
+            );
+        }
+        let ps3_path = data_directory.join(PS3_KEYS_FILE);
+        if ps3_path.is_file() {
+            keys.ps3.extend(load_ps3_keys(&ps3_path)?);
+        }
+        keys.switch.extend(named(SWITCH_KEYS_FILE)?);
+        keys.n3ds.extend(
+            named(N3DS_KEYS_FILE)?
                 .into_iter()
                 .map(|(name, value)| (canonical_3ds_name(name), value)),
         );
+        keys.title_keys.extend(named(N3DS_TITLE_KEYS_FILE)?);
+        keys.vita.extend(named(VITA_KEYS_FILE)?);
+        Ok(keys)
     }
-    let before = keys.len();
-    let switch_before = switch_keys.clone();
-    let n3ds_before = n3ds_keys.clone();
-    let ps3_destination = data_directory.join(PS3_KEYS_FILE);
-    let mut ps3_keys: IndexSet<[u8; 16]> = IndexSet::new();
-    if ps3_destination.is_file() {
-        ps3_keys.extend(load_ps3_keys(&ps3_destination)?);
-    }
-    let ps3_before = ps3_keys.len();
-    let vita_destination = data_directory.join(VITA_KEYS_FILE);
-    let mut vita_keys: IndexMap<String, String> = IndexMap::new();
-    if vita_destination.is_file() {
-        vita_keys.extend(read_named_keys(&vita_destination)?);
-    }
-    let vita_before = vita_keys.clone();
-    let title_keys_destination = data_directory.join(N3DS_TITLE_KEYS_FILE);
-    let mut title_keys: IndexMap<String, String> = IndexMap::new();
-    if title_keys_destination.is_file() {
-        title_keys.extend(read_named_keys(&title_keys_destination)?);
-    }
-    let title_keys_before = title_keys.clone();
-    for path in paths {
-        print_action(progress_bar, &format!("Reading \"{}\"", path.display()));
+
+    /// Add the keys of a file to import, told apart by what it holds.
+    fn read(&mut self, progress_bar: &ProgressBar, path: &Path) -> Result<()> {
         // a .dkey is one bare hex key, as a line of Cemu's keys.txt: only its
         // extension tells it apart
         if has_extension(path, "dkey") {
             let text = std::fs::read_to_string(path)
                 .with_context(|| format!("Failed to read \"{}\"", path.display()))?;
-            match parse_key(text.trim()) {
-                Some(key) => ps3_keys.insert(key),
-                None => bail!(
+            let key = parse_key(text.trim()).with_context(|| {
+                format!(
                     "Failed to read \"{}\": a .dkey holds one 32-digit hex key",
                     path.display()
-                ),
-            };
-            continue;
+                )
+            })?;
+            self.ps3.insert(key);
+            return Ok(());
         }
         // a 3DS's title keys, seeds and certificates, binary
         let bytes = std::fs::read(path)
             .with_context(|| format!("Failed to read \"{}\"", path.display()))?;
         if let Some(seeds) = seed_db(&bytes) {
             for (title_id, seed) in seeds {
-                n3ds_keys.insert(
+                self.n3ds.insert(
                     format!("seed_{title_id:016X}"),
                     to_hex(&seed).to_uppercase(),
                 );
             }
-            continue;
+            return Ok(());
         }
         if let Some(entries) = enc_title_keys(&bytes) {
-            // GodMode9 writes decrypted ones in the same layout
-            if path
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().to_lowercase().starts_with("dec"))
-            {
-                bail!(
-                    "Failed to read \"{}\": decrypted title keys, import GodMode9's encTitleKeys.bin instead",
-                    path.display()
-                );
-            }
-            let skipped = entries.iter().filter(|entry| entry.is_none()).count();
-            if skipped > 0 {
-                print_warning(
-                    progress_bar,
-                    &format!(
-                        "Skipped {skipped} title keys of an unknown common key in \"{}\"",
-                        path.display()
-                    ),
-                );
-            }
-            for (title_id, common_key_index, title_key) in entries.into_iter().flatten() {
-                title_keys.insert(
-                    format!("{title_id:016X}"),
-                    format!(
-                        "{common_key_index:02X}{}",
-                        to_hex(&title_key).to_uppercase()
-                    ),
-                );
-            }
-            continue;
+            return self.add_title_keys(progress_bar, path, entries);
         }
         if let Some(cert) = find_xs_cert(&bytes) {
-            title_keys.insert(XS_CERT_NAME.to_string(), to_hex(cert).to_uppercase());
-            continue;
+            self.title_keys
+                .insert(XS_CERT_NAME.to_string(), to_hex(cert).to_uppercase());
+            return Ok(());
         }
         let found = read_named_keys(path)?;
+        if found.is_empty() {
+            self.wiiu.extend(read_common_keys(progress_bar, path)?);
+            return Ok(());
+        }
+        self.add_named_keys(path, found)
+    }
+
+    fn add_title_keys(
+        &mut self,
+        progress_bar: &ProgressBar,
+        path: &Path,
+        entries: Vec<Option<TitleKey>>,
+    ) -> Result<()> {
+        // GodMode9 writes decrypted ones in the same layout
+        if path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().to_lowercase().starts_with("dec"))
+        {
+            bail!(
+                "Failed to read \"{}\": decrypted title keys, import GodMode9's encTitleKeys.bin instead",
+                path.display()
+            );
+        }
+        let skipped = entries.iter().filter(|entry| entry.is_none()).count();
+        if skipped > 0 {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "Skipped {skipped} title keys of an unknown common key in \"{}\"",
+                    path.display()
+                ),
+            );
+        }
+        for (title_id, common_key_index, title_key) in entries.into_iter().flatten() {
+            self.title_keys.insert(
+                format!("{title_id:016X}"),
+                format!(
+                    "{common_key_index:02X}{}",
+                    to_hex(&title_key).to_uppercase()
+                ),
+            );
+        }
+        Ok(())
+    }
+
+    /// Add `name = HEX` lines to the keys of the console their names are of.
+    fn add_named_keys(&mut self, path: &Path, found: Vec<(String, String)>) -> Result<()> {
         // oxyromon's own names for the PS Vita's keys
         if found.iter().any(|(name, _)| name.starts_with("vita_")) {
             if let Some((name, _)) = found.iter().find(|(name, value)| {
@@ -202,11 +216,9 @@ fn import_keys(
                     vita_key_size(name).unwrap()
                 );
             }
-            vita_keys.extend(found);
-            continue;
-        }
+            self.vita.extend(found);
         // Azahar's names, which no prod.keys has
-        if found.iter().any(|(name, _)| is_3ds_name(name)) {
+        } else if found.iter().any(|(name, _)| is_3ds_name(name)) {
             if let Some((name, _)) = found
                 .iter()
                 .find(|(name, value)| is_3ds_aes_key(name) && value.len() != 32)
@@ -217,149 +229,151 @@ fn import_keys(
                     name
                 );
             }
-            n3ds_keys.extend(
+            self.n3ds.extend(
                 found
                     .into_iter()
                     .map(|(name, value)| (canonical_3ds_name(name), value)),
             );
-            continue;
+        } else {
+            self.switch.extend(found);
         }
-        if !found.is_empty() {
-            switch_keys.extend(found);
-            continue;
+        Ok(())
+    }
+}
+
+/// What `import-keys` takes, for a file it does not recognise.
+const EXPECTED_FILES: &str = "expected Cemu's keys.txt, a Wii U's or a Wii's otp.bin, BootMii's keys.bin, or the Switch's prod.keys or title.keys, or Azahar's aes_keys.txt, or a 3DS's encTitleKeys.bin, certs.db or seeddb.bin, or PS Vita keys";
+
+/// The Wii U and Wii keys of a file. Both crates read text alike; from binary
+/// dumps, wux-rs takes the Wii U and vWii common keys, rvz-rs the Wii's, from a
+/// BootMii keys.bin too.
+fn read_common_keys(progress_bar: &ProgressBar, path: &Path) -> Result<Vec<wux_rs::Key>> {
+    let found: Vec<wux_rs::Key> = match (wux_rs::load_keys(path), rvz_rs::load_keys(path)) {
+        (Err(_), Err(error @ rvz_rs::Error::Io(_))) => {
+            return Err(error).with_context(|| format!("Failed to read \"{}\"", path.display()));
         }
-        // Both read text alike; from binary dumps, wux-rs takes the Wii U and
-        // vWii common keys, rvz-rs the Wii's, from a BootMii keys.bin too
-        let found: Vec<wux_rs::Key> = match (wux_rs::load_keys(path), rvz_rs::load_keys(path)) {
-            (Err(_), Err(error @ rvz_rs::Error::Io(_))) => {
-                return Err(error)
-                    .with_context(|| format!("Failed to read \"{}\"", path.display()));
-            }
-            (Err(_), Err(_)) => bail!(
-                "Failed to read \"{}\": expected Cemu's keys.txt, a Wii U's or a Wii's otp.bin, BootMii's keys.bin, or the Switch's prod.keys or title.keys, or Azahar's aes_keys.txt, or a 3DS's encTitleKeys.bin, certs.db or seeddb.bin, or PS Vita keys",
-                path.display()
-            ),
-            (wiiu, wii) => wiiu
-                .unwrap_or_default()
-                .into_iter()
-                .chain(wii.unwrap_or_default())
-                .collect(),
-        };
-        if found.is_empty() {
-            print_warning(
-                progress_bar,
-                &format!(
-                    "No keys found in \"{}\": expected Cemu's keys.txt, a Wii U's or a Wii's otp.bin, BootMii's keys.bin, or the Switch's prod.keys or title.keys, or Azahar's aes_keys.txt, or a 3DS's encTitleKeys.bin, certs.db or seeddb.bin, or PS Vita keys",
-                    path.display()
-                ),
-            );
-        }
-        keys.extend(found);
+        (Err(_), Err(_)) => bail!("Failed to read \"{}\": {EXPECTED_FILES}", path.display()),
+        (wiiu, wii) => wiiu
+            .unwrap_or_default()
+            .into_iter()
+            .chain(wii.unwrap_or_default())
+            .collect(),
+    };
+    if found.is_empty() {
+        print_warning(
+            progress_bar,
+            &format!("No keys found in \"{}\": {EXPECTED_FILES}", path.display()),
+        );
+    }
+    Ok(found)
+}
+
+/// How many of the `after` keys are new or have a new value.
+fn count_changed(before: &IndexMap<String, String>, after: &IndexMap<String, String>) -> usize {
+    after
+        .iter()
+        .filter(|(name, value)| before.get(*name) != Some(*value))
+        .count()
+}
+
+/// Write a key file and report it.
+fn save_keys(
+    progress_bar: &ProgressBar,
+    destination: &Path,
+    lines: impl Iterator<Item = String>,
+    kind: &str,
+    added: usize,
+    total: usize,
+) -> Result<()> {
+    write_lines(lines, destination)
+        .with_context(|| format!("Failed to write \"{}\"", destination.display()))?;
+    print_success(
+        progress_bar,
+        &format!("Imported {added} new {kind} keys, {total} in all"),
+    );
+    Ok(())
+}
+
+/// Merge the keys in `paths` into the key files in `data_directory`. Nothing is
+/// written unless every file was read.
+fn import_keys(
+    progress_bar: &ProgressBar,
+    paths: &[&PathBuf],
+    data_directory: &Path,
+) -> Result<()> {
+    let mut keys = KeyRing::load(data_directory)?;
+    let before = keys.clone();
+    for path in paths {
+        print_action(progress_bar, &format!("Reading \"{}\"", path.display()));
+        keys.read(progress_bar, path)?;
     }
 
-    let switch_added = switch_keys
-        .iter()
-        .filter(|(name, value)| switch_before.get(*name) != Some(*value))
-        .count();
-    let switch_lines: Vec<String> = switch_keys
-        .iter()
-        .map(|(name, value)| format!("{} = {}", name, value))
-        .collect();
+    let wiiu_added = keys.wiiu.len() - before.wiiu.len();
+    let ps3_added = keys.ps3.len() - before.ps3.len();
+    let switch_added = count_changed(&before.switch, &keys.switch);
+    let n3ds_added = count_changed(&before.n3ds, &keys.n3ds);
+    let title_keys_added = count_changed(&before.title_keys, &keys.title_keys);
+    let vita_added = count_changed(&before.vita, &keys.vita);
+
+    let line = |(name, value): (&String, &String)| format!("{name} = {value}");
     // A tampered or incomplete prod.keys would only fail the next compression:
     // check it as nsz-rs will read it. title.keys alone has nothing to check.
-    if switch_added > 0 && switch_keys.keys().any(|name| !is_rights_id(name)) {
-        nsz_rs::keys::Keys::from_str(&switch_lines.join("\n"), true)
+    if switch_added > 0 && keys.switch.keys().any(|name| !is_rights_id(name)) {
+        let lines: Vec<String> = keys.switch.iter().map(line).collect();
+        nsz_rs::keys::Keys::from_str(&lines.join("\n"), true)
             .context("Failed to import the Switch keys")?;
     }
 
-    let n3ds_added = n3ds_keys
-        .iter()
-        .filter(|(name, value)| n3ds_before.get(*name) != Some(*value))
-        .count();
-
-    let vita_added = vita_keys
-        .iter()
-        .filter(|(name, value)| vita_before.get(*name) != Some(*value))
-        .count();
-
-    let title_keys_added = title_keys
-        .iter()
-        .filter(|(name, value)| title_keys_before.get(*name) != Some(*value))
-        .count();
-
-    let added = keys.len() - before;
-    let ps3_added = ps3_keys.len() - ps3_before;
-    if added == 0
-        && switch_added == 0
-        && n3ds_added == 0
-        && title_keys_added == 0
-        && ps3_added == 0
-        && vita_added == 0
-    {
+    if wiiu_added + switch_added + n3ds_added + title_keys_added + ps3_added + vita_added == 0 {
         print_skip(progress_bar, "No new keys");
         return Ok(());
     }
-    if added > 0 {
-        write_lines(keys.iter().map(|key| to_hex(key)), &destination)
-            .with_context(|| format!("Failed to write \"{}\"", destination.display()))?;
-        print_success(
+    if wiiu_added > 0 {
+        save_keys(
             progress_bar,
-            &format!(
-                "Imported {} new Wii U and Wii keys, {} in all",
-                added,
-                keys.len()
-            ),
-        );
+            &data_directory.join(WIIU_KEYS_FILE),
+            keys.wiiu.iter().map(|key| to_hex(key)),
+            "Wii U and Wii",
+            wiiu_added,
+            keys.wiiu.len(),
+        )?;
     }
     if switch_added > 0 {
-        write_lines(switch_lines.into_iter(), &switch_destination)
-            .with_context(|| format!("Failed to write \"{}\"", switch_destination.display()))?;
-        print_success(
+        save_keys(
             progress_bar,
-            &format!(
-                "Imported {} new Switch keys, {} in all",
-                switch_added,
-                switch_keys.len()
-            ),
-        );
+            &data_directory.join(SWITCH_KEYS_FILE),
+            keys.switch.iter().map(line),
+            "Switch",
+            switch_added,
+            keys.switch.len(),
+        )?;
     }
     if n3ds_added > 0 {
-        write_lines(
-            n3ds_keys
-                .iter()
-                .map(|(name, value)| format!("{}={}", name, value)),
-            &n3ds_destination,
-        )
-        .with_context(|| format!("Failed to write \"{}\"", n3ds_destination.display()))?;
-        print_success(
+        save_keys(
             progress_bar,
-            &format!(
-                "Imported {} new 3DS keys, {} in all",
-                n3ds_added,
-                n3ds_keys.len()
-            ),
-        );
+            &data_directory.join(N3DS_KEYS_FILE),
+            keys.n3ds
+                .iter()
+                .map(|(name, value)| format!("{name}={value}")),
+            "3DS",
+            n3ds_added,
+            keys.n3ds.len(),
+        )?;
     }
     if title_keys_added > 0 {
-        write_lines(
-            title_keys
-                .iter()
-                .map(|(name, value)| format!("{} = {}", name, value)),
-            &title_keys_destination,
-        )
-        .with_context(|| format!("Failed to write \"{}\"", title_keys_destination.display()))?;
+        // the certificate is a line of the file, not a title key
         let count = |keys: &IndexMap<String, String>| {
             keys.keys().filter(|name| *name != XS_CERT_NAME).count()
         };
-        print_success(
+        save_keys(
             progress_bar,
-            &format!(
-                "Imported {} new 3DS title keys, {} in all",
-                count(&title_keys) - count(&title_keys_before),
-                count(&title_keys)
-            ),
-        );
-        if !title_keys.contains_key(XS_CERT_NAME) {
+            &data_directory.join(N3DS_TITLE_KEYS_FILE),
+            keys.title_keys.iter().map(line),
+            "3DS title",
+            count(&keys.title_keys) - count(&before.title_keys),
+            count(&keys.title_keys),
+        )?;
+        if !keys.title_keys.contains_key(XS_CERT_NAME) {
             print_warning(
                 progress_bar,
                 "CIAs need the XS certificate too: import your console's certs.db",
@@ -367,37 +381,28 @@ fn import_keys(
         }
     }
     if ps3_added > 0 {
-        write_lines(ps3_keys.iter().map(|key| to_hex(key)), &ps3_destination)
-            .with_context(|| format!("Failed to write \"{}\"", ps3_destination.display()))?;
-        print_success(
+        save_keys(
             progress_bar,
-            &format!(
-                "Imported {} new PS3 disc keys, {} in all",
-                ps3_added,
-                ps3_keys.len()
-            ),
-        );
+            &data_directory.join(PS3_KEYS_FILE),
+            keys.ps3.iter().map(|key| to_hex(key)),
+            "PS3 disc",
+            ps3_added,
+            keys.ps3.len(),
+        )?;
     }
     if vita_added > 0 {
-        write_lines(
-            vita_keys
-                .iter()
-                .map(|(name, value)| format!("{} = {}", name, value)),
-            &vita_destination,
-        )
-        .with_context(|| format!("Failed to write \"{}\"", vita_destination.display()))?;
-        print_success(
+        save_keys(
             progress_bar,
-            &format!(
-                "Imported {} new PS Vita keys, {} in all",
-                vita_added,
-                vita_keys.len()
-            ),
-        );
+            &data_directory.join(VITA_KEYS_FILE),
+            keys.vita.iter().map(line),
+            "PS Vita",
+            vita_added,
+            keys.vita.len(),
+        )?;
         let missing: Vec<&str> = VITA_KEYS
             .iter()
             .map(|(name, _)| *name)
-            .filter(|name| !vita_keys.contains_key(*name))
+            .filter(|name| !keys.vita.contains_key(*name))
             .collect();
         if !missing.is_empty() {
             print_warning(
