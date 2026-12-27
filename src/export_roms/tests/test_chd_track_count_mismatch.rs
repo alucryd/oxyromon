@@ -20,9 +20,10 @@ async fn test() {
     env.import_games_dat("Sega - Dreamcast", "1", &[("Game", &roms)])
         .await;
     env.import_roms(&[&staging]).await;
+    let loose = export_iso(&mut env, "loose").await;
     env.run(&["convert-roms", "-f", "CHD", "-a"]).await.unwrap();
 
-    for format in ["ORIGINAL", "ZIP"] {
+    for format in ["ORIGINAL", "ZIP", "GDI"] {
         let (progress_bar, term) = RecordingTerm::progress_bar();
         env.progress_bar = progress_bar;
         let destination = env.tmp_directory.join(format);
@@ -46,4 +47,26 @@ async fn test() {
         assert!(output.contains("holds 2 tracks for 1 ROMs"), "{output}");
         assert_eq!(std::fs::read_dir(&destination).unwrap().count(), 0);
     }
+
+    // an ISO holds the first track alone, whatever the disc is kept in
+    assert_eq!(loose.len(), 75 * 2048);
+    assert!(export_iso(&mut env, "chd").await == loose);
+}
+
+/// The game's ISO, exported to a new directory.
+async fn export_iso(env: &mut TestEnv, directory: &str) -> Vec<u8> {
+    let destination = env.tmp_directory.join(directory);
+    std::fs::create_dir(&destination).unwrap();
+    env.run(&[
+        "export-roms",
+        "-s",
+        "Sega - Dreamcast",
+        "-f",
+        "ISO",
+        "-d",
+        destination.to_str().unwrap(),
+    ])
+    .await
+    .unwrap();
+    std::fs::read(destination.join("Game.iso")).unwrap()
 }

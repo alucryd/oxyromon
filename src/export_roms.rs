@@ -2007,6 +2007,9 @@ async fn to_gdi(
                 print_warning(progress_bar, "No CUE file found");
                 continue;
             }
+            if !has_a_track_per_rom(progress_bar, romfile, chd_romfile.track_count, &bin_roms) {
+                continue;
+            }
             let cue_romfile = cue_romfile
                 .unwrap()
                 .copy(progress_bar, &tmp_directory.path(), false)
