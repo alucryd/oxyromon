@@ -55,6 +55,7 @@ mod test_patch_then_strip_header;
 mod test_patch_unsupported_format_bails;
 mod test_patch_wrong_source_skips_game;
 mod test_patch_xdelta_to_sevenzip;
+mod test_pick_format;
 mod test_resolve_ore_extracted_path_mismatch_bails;
 mod test_resolve_ore_extracted_path_single_file_fallback;
 mod test_sevenzip_multiple_tracks_cue_bin_to_chd;

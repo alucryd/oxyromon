@@ -126,6 +126,28 @@ pub fn subcommand() -> Command {
         )
 }
 
+/// The format asked for, or chosen from those that ROMs can be written to with
+/// these options.
+fn pick_format(matches: &ArgMatches, strip_header: bool, patch: bool) -> Result<&str> {
+    let formats = if strip_header || patch {
+        STRIP_HEADER_FORMATS
+    } else {
+        ALL_FORMATS
+    };
+    let Some(format) = matches.get_one::<String>("FORMAT") else {
+        return Ok(formats[select(formats, "Please select a format", None, None)?]);
+    };
+    if !formats.contains(&format.as_str()) {
+        let option = if strip_header {
+            "--strip-header"
+        } else {
+            "--patch"
+        };
+        bail!("{option} is only supported for ORIGINAL, ZIP and 7Z formats");
+    }
+    Ok(format)
+}
+
 pub async fn main(
     connection: &mut SqliteConnection,
     matches: &ArgMatches,
@@ -137,40 +159,16 @@ pub async fn main(
     };
     let strip_header = matches.get_flag("STRIP_HEADER");
     let patch = matches.get_flag("PATCH");
-    let format = match matches.get_one::<String>("FORMAT") {
-        Some(format) => format.as_str().to_owned(),
-        None => {
-            let formats = if strip_header || patch {
-                STRIP_HEADER_FORMATS
-            } else {
-                ALL_FORMATS
-            };
-            formats
-                .get(select(formats, "Please select a format", None, None)?)
-                .map(|&s| s.to_owned())
-                .unwrap()
-        }
-    };
-
-    if strip_header && !STRIP_HEADER_FORMATS.contains(&format.as_str()) {
-        bail!("--strip-header is only supported for ORIGINAL, ZIP and 7Z formats");
-    }
-    if patch && !STRIP_HEADER_FORMATS.contains(&format.as_str()) {
-        bail!("--patch is only supported for ORIGINAL, ZIP and 7Z formats");
-    }
+    let format = pick_format(matches, strip_header, patch)?;
 
     let destination_directory =
         get_canonicalized_path(matches.get_one::<String>("DIRECTORY").unwrap()).await?;
     create_directory(progress_bar, &destination_directory, true).await?;
 
-    if !ALL_FORMATS.contains(&format.as_str()) {
-        bail!("Not supported");
-    }
-
     for system in systems {
         print_header(progress_bar, &format!("Processing \"{}\"", system.name));
 
-        if let Some(reason) = unsupported_reason(&system, &format) {
+        if let Some(reason) = unsupported_reason(&system, format) {
             print_warning(progress_bar, &reason);
             continue;
         }
@@ -234,7 +232,7 @@ pub async fn main(
             progress_bar,
             &destination_directory,
             &system,
-            &format,
+            format,
             games_by_id,
             roms_by_game_id,
             romfiles_by_id,
