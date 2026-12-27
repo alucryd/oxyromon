@@ -196,57 +196,14 @@ impl Nup {
         let mut file = File::open(path)?;
         let size = file.metadata()?.len();
 
-        let mut superblock = vec![0; SUPERBLOCK.min(size) as usize];
-        file.read_exact(&mut superblock)?;
-        if superblock.len() < 4 || superblock[..3] != MAGIC[..3] {
-            return Err(Error::BadMagic {
-                expected: "NUP".into(),
-                found: String::from_utf8_lossy(&superblock[..superblock.len().min(3)]).into(),
-            });
-        }
-        if superblock[3] != MAGIC[3] {
-            return Err(Error::Unsupported(format!(
-                "NUP major version {}",
-                superblock[3]
-            )));
-        }
-        if superblock.len() < SUPERBLOCK as usize {
-            return corrupt("truncated superblock");
-        }
-        let header_size = u16_at(&superblock, 0x04) as u64;
-        let toc_offset = u64_at(&superblock, 0x08);
-        let toc_size = u64_at(&superblock, 0x10);
-        let toc_sha256 = &superblock[0x18..0x38];
-        let blob_offset = u64_at(&superblock, 0x38);
-        let file_size = u64_at(&superblock, 0x40);
-        let package_count = u32_at(&superblock, 0x48);
-        let flags = u32_at(&superblock, 0x4C);
-        if header_size < SUPERBLOCK {
-            return corrupt(format!("header size {header_size:#x}"));
-        }
-        if flags != 0 {
-            return Err(Error::Unsupported(format!("container flags {flags:#x}")));
-        }
-        if !zeros(&superblock[0x60..0x80]) {
-            return corrupt("reserved superblock bytes are set");
-        }
-        if file_size != size {
-            return corrupt(format!("{file_size} bytes recorded, {size} found"));
-        }
-        let toc_end = toc_offset.checked_add(toc_size);
-        if toc_offset != header_size
-            || toc_size < TOC_HEADER
-            || toc_end.is_none_or(|end| end > blob_offset)
-            || !blob_offset.is_multiple_of(ALIGN)
-            || blob_offset > file_size
-        {
-            return corrupt(
-                "the table of contents and the blob region overlap or lie outside the file",
-            );
-        }
-        if package_count == 0 {
-            return corrupt("no package");
-        }
+        let Superblock {
+            toc_offset,
+            toc_size,
+            toc_sha256,
+            blob_offset,
+            file_size,
+            package_count,
+        } = Superblock::read(&mut file, size)?;
 
         if toc_size > MAX_TOC {
             return Err(Error::Unsupported(format!(
@@ -287,7 +244,6 @@ impl Nup {
             return corrupt("the children array isn't a whole number of slots");
         }
         let pool = &toc[pool_offset as usize..(pool_offset + pool_size) as usize];
-        let node_count = dir_count + file_count;
 
         let mut at = TOC_HEADER as usize;
         let mut packages = Vec::with_capacity(package_count as usize);
@@ -295,47 +251,10 @@ impl Nup {
         for index in 0..package_count {
             let record = &toc[at..at + PACKAGE as usize];
             at += PACKAGE as usize;
-            let kind = Kind::from_byte(record[0x18])?;
-            let flags = record[0x19];
-            if flags & !STANDALONE_UPDATE != 0 {
-                return Err(Error::Unsupported(format!(
-                    "package {index} flags {flags:#x}"
-                )));
-            }
-            if !zeros(&record[0x1A..0x20]) || !zeros(&record[0x2C..0x40]) {
-                return corrupt(format!("reserved bytes of package {index} are set"));
-            }
-            let root = u32_at(record, 0x08);
-            let dirs_in_range = [root, u32_at(record, 0x0C), u32_at(record, 0x10)]
-                .iter()
-                .enumerate()
-                .all(|(i, &dir)| (dir as u64) < dir_count || (i > 0 && dir == NO_DIR));
-            if !dirs_in_range {
-                return corrupt(format!("package {index} names a missing directory"));
-            }
-            let meta_offset = u64_at(record, 0x20);
-            let meta_size = u32_at(record, 0x28) as u64;
-            if meta_size > 0
-                && (meta_offset < toc_offset + toc_size
-                    || meta_offset
-                        .checked_add(meta_size)
-                        .is_none_or(|end| end > file_size))
-            {
-                return corrupt(format!(
-                    "the meta block of package {index} lies outside the file"
-                ));
-            }
-            metas.push((meta_offset, meta_size));
-            packages.push(Package {
-                title_id: u64_at(record, 0x00),
-                version: u32_at(record, 0x14),
-                kind,
-                standalone_update: flags & STANDALONE_UPDATE != 0,
-                meta: Meta::default(),
-                files: 0,
-                stored_size: 0,
-                root,
-            });
+            let (package, meta) =
+                read_package(record, index, dir_count, toc_offset + toc_size, file_size)?;
+            packages.push(package);
+            metas.push(meta);
         }
 
         let mut dirs = Vec::with_capacity(dir_count as usize);
@@ -353,49 +272,7 @@ impl Nup {
         for _ in 0..file_count {
             let record = &toc[at..at + FILE as usize];
             at += FILE as usize;
-            let name = pooled(pool, u32_at(record, 0x00), u32_at(record, 0x04))?;
-            let entry = Entry {
-                size: u64_at(record, 0x08),
-                offset: u64_at(record, 0x10),
-                stored: u64_at(record, 0x18),
-                sha256: record[0x20..0x40].try_into().unwrap(),
-                zstd: match record[0x40] {
-                    0 => false,
-                    1 => true,
-                    codec => {
-                        return Err(Error::Unsupported(format!(
-                            "codec {codec} of \"{}\"",
-                            label(pool, &name)
-                        )));
-                    }
-                },
-                name,
-            };
-            if record[0x41] != 0 {
-                return Err(Error::Unsupported(format!(
-                    "codec flags of \"{}\"",
-                    label(pool, &entry.name)
-                )));
-            }
-            let consistent = if entry.size == 0 {
-                entry.offset == 0 && entry.stored == 0 && !entry.zstd
-            } else {
-                entry.stored > 0
-                    && (entry.zstd || entry.stored == entry.size)
-                    && entry.offset >= blob_offset
-                    && entry.offset.is_multiple_of(ALIGN)
-                    && entry
-                        .offset
-                        .checked_add(entry.stored)
-                        .is_some_and(|end| end <= file_size)
-            };
-            if !consistent {
-                return corrupt(format!(
-                    "the extent of \"{}\" is out of place",
-                    label(pool, &entry.name)
-                ));
-            }
-            files.push(entry);
+            files.push(read_file(record, pool, blob_offset, file_size)?);
         }
 
         let children: Vec<u32> = toc[records_end as usize..pool_offset as usize]
@@ -404,26 +281,7 @@ impl Nup {
             .iter()
             .map(|&slot| u32::from_le_bytes(slot))
             .collect();
-        if children.iter().any(|&node| node as u64 >= node_count) {
-            return corrupt("a directory lists a missing node");
-        }
-        let mut slots = 0usize;
-        for dir in &dirs {
-            if dir
-                .first
-                .checked_add(dir.count)
-                .is_none_or(|end| end > children.len())
-            {
-                return corrupt(format!(
-                    "the children of \"{}\" lie outside the array",
-                    label(pool, &dir.name)
-                ));
-            }
-            slots += dir.count;
-        }
-        if slots != children.len() {
-            return corrupt("the directories don't use every child slot");
-        }
+        check_children(&dirs, &children, dir_count + file_count, pool)?;
 
         if files
             .iter()
@@ -435,42 +293,8 @@ impl Nup {
             ));
         }
 
-        // Extents are distinct or shared whole (dedup) by files of one codec,
-        // and meta blocks sit apart from them
-        let mut extents: Vec<(u64, u64, bool)> = files
-            .iter()
-            .filter(|entry| entry.size > 0)
-            .map(|entry| (entry.offset, entry.offset + entry.stored, entry.zstd))
-            .collect();
-        extents.sort_unstable();
-        extents.dedup();
-        if extents.windows(2).any(|pair| pair[0].1 > pair[1].0) {
-            return corrupt("two extents overlap");
-        }
-        for &(offset, size) in metas.iter().filter(|(_, size)| *size > 0) {
-            let at = extents.partition_point(|&(_, end, _)| end <= offset);
-            if extents
-                .get(at)
-                .is_some_and(|&(start, _, _)| start < offset + size)
-            {
-                return corrupt("a meta block overlaps an extent");
-            }
-        }
-
-        let bases = packages
-            .iter()
-            .filter(|package| package.kind == Kind::Base)
-            .count();
-        if bases > 1 {
-            return corrupt("more than one base package");
-        }
-        let has_base = bases == 1;
-        if packages
-            .iter()
-            .any(|package| package.kind == Kind::Update && !has_base && !package.standalone_update)
-        {
-            return corrupt("an update has no base and isn't flagged standalone");
-        }
+        check_extents(&files, &metas)?;
+        check_bases(&packages)?;
 
         let mut nup = Nup {
             file,
@@ -741,6 +565,249 @@ impl Nup {
         }
         Ok(())
     }
+}
+
+/// What the superblock says of the rest of the container.
+struct Superblock {
+    toc_offset: u64,
+    toc_size: u64,
+    toc_sha256: [u8; 32],
+    blob_offset: u64,
+    file_size: u64,
+    package_count: u32,
+}
+
+impl Superblock {
+    /// Read it from the start of `file` and check it against the file's `size`.
+    fn read(file: &mut File, size: u64) -> Result<Superblock> {
+        let mut superblock = vec![0; SUPERBLOCK.min(size) as usize];
+        file.read_exact(&mut superblock)?;
+        if superblock.len() < 4 || superblock[..3] != MAGIC[..3] {
+            return Err(Error::BadMagic {
+                expected: "NUP".into(),
+                found: String::from_utf8_lossy(&superblock[..superblock.len().min(3)]).into(),
+            });
+        }
+        if superblock[3] != MAGIC[3] {
+            return Err(Error::Unsupported(format!(
+                "NUP major version {}",
+                superblock[3]
+            )));
+        }
+        if superblock.len() < SUPERBLOCK as usize {
+            return corrupt("truncated superblock");
+        }
+        let header_size = u16_at(&superblock, 0x04) as u64;
+        let toc_offset = u64_at(&superblock, 0x08);
+        let toc_size = u64_at(&superblock, 0x10);
+        let toc_sha256 = superblock[0x18..0x38].try_into().unwrap();
+        let blob_offset = u64_at(&superblock, 0x38);
+        let file_size = u64_at(&superblock, 0x40);
+        let package_count = u32_at(&superblock, 0x48);
+        let flags = u32_at(&superblock, 0x4C);
+        if header_size < SUPERBLOCK {
+            return corrupt(format!("header size {header_size:#x}"));
+        }
+        if flags != 0 {
+            return Err(Error::Unsupported(format!("container flags {flags:#x}")));
+        }
+        if !zeros(&superblock[0x60..0x80]) {
+            return corrupt("reserved superblock bytes are set");
+        }
+        if file_size != size {
+            return corrupt(format!("{file_size} bytes recorded, {size} found"));
+        }
+        let toc_end = toc_offset.checked_add(toc_size);
+        if toc_offset != header_size
+            || toc_size < TOC_HEADER
+            || toc_end.is_none_or(|end| end > blob_offset)
+            || !blob_offset.is_multiple_of(ALIGN)
+            || blob_offset > file_size
+        {
+            return corrupt(
+                "the table of contents and the blob region overlap or lie outside the file",
+            );
+        }
+        if package_count == 0 {
+            return corrupt("no package");
+        }
+        Ok(Superblock {
+            toc_offset,
+            toc_size,
+            toc_sha256,
+            blob_offset,
+            file_size,
+            package_count,
+        })
+    }
+}
+
+/// A package's record, with the offset and size of its meta block, which lies
+/// between the table of contents and the end of the file.
+fn read_package(
+    record: &[u8],
+    index: u32,
+    dir_count: u64,
+    toc_end: u64,
+    file_size: u64,
+) -> Result<(Package, (u64, u64))> {
+    let kind = Kind::from_byte(record[0x18])?;
+    let flags = record[0x19];
+    if flags & !STANDALONE_UPDATE != 0 {
+        return Err(Error::Unsupported(format!(
+            "package {index} flags {flags:#x}"
+        )));
+    }
+    if !zeros(&record[0x1A..0x20]) || !zeros(&record[0x2C..0x40]) {
+        return corrupt(format!("reserved bytes of package {index} are set"));
+    }
+    let root = u32_at(record, 0x08);
+    let dirs_in_range = [root, u32_at(record, 0x0C), u32_at(record, 0x10)]
+        .iter()
+        .enumerate()
+        .all(|(i, &dir)| (dir as u64) < dir_count || (i > 0 && dir == NO_DIR));
+    if !dirs_in_range {
+        return corrupt(format!("package {index} names a missing directory"));
+    }
+    let meta_offset = u64_at(record, 0x20);
+    let meta_size = u32_at(record, 0x28) as u64;
+    if meta_size > 0
+        && (meta_offset < toc_end
+            || meta_offset
+                .checked_add(meta_size)
+                .is_none_or(|end| end > file_size))
+    {
+        return corrupt(format!(
+            "the meta block of package {index} lies outside the file"
+        ));
+    }
+    let package = Package {
+        title_id: u64_at(record, 0x00),
+        version: u32_at(record, 0x14),
+        kind,
+        standalone_update: flags & STANDALONE_UPDATE != 0,
+        meta: Meta::default(),
+        files: 0,
+        stored_size: 0,
+        root,
+    };
+    Ok((package, (meta_offset, meta_size)))
+}
+
+/// A file's record, its extent checked against the blob region.
+fn read_file(record: &[u8], pool: &[u8], blob_offset: u64, file_size: u64) -> Result<Entry> {
+    let name = pooled(pool, u32_at(record, 0x00), u32_at(record, 0x04))?;
+    let entry = Entry {
+        size: u64_at(record, 0x08),
+        offset: u64_at(record, 0x10),
+        stored: u64_at(record, 0x18),
+        sha256: record[0x20..0x40].try_into().unwrap(),
+        zstd: match record[0x40] {
+            0 => false,
+            1 => true,
+            codec => {
+                return Err(Error::Unsupported(format!(
+                    "codec {codec} of \"{}\"",
+                    label(pool, &name)
+                )));
+            }
+        },
+        name,
+    };
+    if record[0x41] != 0 {
+        return Err(Error::Unsupported(format!(
+            "codec flags of \"{}\"",
+            label(pool, &entry.name)
+        )));
+    }
+    let consistent = if entry.size == 0 {
+        entry.offset == 0 && entry.stored == 0 && !entry.zstd
+    } else {
+        entry.stored > 0
+            && (entry.zstd || entry.stored == entry.size)
+            && entry.offset >= blob_offset
+            && entry.offset.is_multiple_of(ALIGN)
+            && entry
+                .offset
+                .checked_add(entry.stored)
+                .is_some_and(|end| end <= file_size)
+    };
+    if !consistent {
+        return corrupt(format!(
+            "the extent of \"{}\" is out of place",
+            label(pool, &entry.name)
+        ));
+    }
+    Ok(entry)
+}
+
+/// Every child is one of the `node_count` nodes, and every slot a directory's.
+fn check_children(dirs: &[Dir], children: &[u32], node_count: u64, pool: &[u8]) -> Result<()> {
+    if children.iter().any(|&node| node as u64 >= node_count) {
+        return corrupt("a directory lists a missing node");
+    }
+    let mut slots = 0usize;
+    for dir in dirs {
+        if dir
+            .first
+            .checked_add(dir.count)
+            .is_none_or(|end| end > children.len())
+        {
+            return corrupt(format!(
+                "the children of \"{}\" lie outside the array",
+                label(pool, &dir.name)
+            ));
+        }
+        slots += dir.count;
+    }
+    if slots != children.len() {
+        return corrupt("the directories don't use every child slot");
+    }
+    Ok(())
+}
+
+/// Extents are distinct or shared whole (dedup) by files of one codec, and
+/// meta blocks sit apart from them.
+fn check_extents(files: &[Entry], metas: &[(u64, u64)]) -> Result<()> {
+    let mut extents: Vec<(u64, u64, bool)> = files
+        .iter()
+        .filter(|entry| entry.size > 0)
+        .map(|entry| (entry.offset, entry.offset + entry.stored, entry.zstd))
+        .collect();
+    extents.sort_unstable();
+    extents.dedup();
+    if extents.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+        return corrupt("two extents overlap");
+    }
+    for &(offset, size) in metas.iter().filter(|(_, size)| *size > 0) {
+        let at = extents.partition_point(|&(_, end, _)| end <= offset);
+        if extents
+            .get(at)
+            .is_some_and(|&(start, _, _)| start < offset + size)
+        {
+            return corrupt("a meta block overlaps an extent");
+        }
+    }
+    Ok(())
+}
+
+/// At most one base, and an update without one is flagged standalone.
+fn check_bases(packages: &[Package]) -> Result<()> {
+    let bases = packages
+        .iter()
+        .filter(|package| package.kind == Kind::Base)
+        .count();
+    if bases > 1 {
+        return corrupt("more than one base package");
+    }
+    let has_base = bases == 1;
+    if packages
+        .iter()
+        .any(|package| package.kind == Kind::Update && !has_base && !package.standalone_update)
+    {
+        return corrupt("an update has no base and isn't flagged standalone");
+    }
+    Ok(())
 }
 
 /// A localized titles record: language tags and their titles.
