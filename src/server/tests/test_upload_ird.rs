@@ -30,7 +30,8 @@ async fn test_upload_ird_reports_a_failed_import() {
             .send()
             .await
             .unwrap();
-        let (body, ct) = multipart(&[ird, ("system", None, b" 1 ")]);
+        // the invalid ID sent last does not replace the valid one
+        let (body, ct) = multipart(&[ird, ("system", None, b" 1 "), ("system", None, b"one")]);
         assert_eq!(post(&client, 8047, "/irds", body, ct).await, 202);
 
         // then

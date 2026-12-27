@@ -28,7 +28,6 @@ use rust_embed::RustEmbed;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::sqlite::SqlitePool;
-use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
 use std::path::PathBuf;
@@ -273,11 +272,14 @@ pub async fn main(pool: SqlitePool, matches: &ArgMatches) -> Result<()> {
 /// twice before exposing this beyond it.
 async fn upload_rom(State(state): State<AppState>, multipart: Multipart) -> Response<Body> {
     let names = ["url", "system", "unattended"];
-    let mut form = match read_upload_form("upload_rom", &state, multipart, &names).await {
+    let form = match read_upload_form("upload_rom", &state, multipart, &names).await {
         Ok(form) => form,
         Err(response) => return response,
     };
-    let source = match (form.file, form.fields.remove("url")) {
+    let url = form.text("url");
+    let system = form.text("system");
+    let unattended = form.text("unattended");
+    let source = match (form.file, url) {
         (Some((filename, directory)), _) => RomSource::Upload {
             filename,
             directory,
@@ -285,8 +287,6 @@ async fn upload_rom(State(state): State<AppState>, multipart: Multipart) -> Resp
         (_, Some(url)) => RomSource::Url(url),
         _ => return bad_request("No file or url provided".to_string()),
     };
-    let system = form.fields.remove("system");
-    let unattended = form.fields.remove("unattended");
 
     let label = source.label();
     let title = format!("\"{label}\"");
@@ -466,20 +466,31 @@ async fn upload_directory(state: &AppState) -> std::result::Result<PathBuf, Resp
 struct UploadForm {
     /// The `file` field: its name, and the temporary directory it was written to.
     file: Option<(String, tempfile::TempDir)>,
-    /// The text fields the route reads, trimmed, without the empty ones.
-    fields: HashMap<&'static str, String>,
+    /// The text fields the route reads, in order, trimmed, without the empty ones.
+    fields: Vec<(&'static str, String)>,
 }
 
 impl UploadForm {
+    /// The values of a field, last first: a field sent again replaces the first.
+    fn values(&self, name: &str) -> impl Iterator<Item = &String> {
+        self.fields
+            .iter()
+            .rev()
+            .filter(move |(field, _)| *field == name)
+            .map(|(_, text)| text)
+    }
+
+    fn text(&self, name: &str) -> Option<String> {
+        self.values(name).next().cloned()
+    }
+
+    /// The last value that is an ID: an invalid one does not replace it.
     fn id(&self, handler: &str, name: &str) -> Option<i64> {
-        let text = self.fields.get(name)?;
-        match text.parse() {
-            Ok(id) => Some(id),
-            Err(_) => {
-                log::warn!("{handler}: invalid {name} field: {text}");
-                None
-            }
-        }
+        self.values(name).find_map(|text| {
+            text.parse()
+                .inspect_err(|_| log::warn!("{handler}: invalid {name} field: {text}"))
+                .ok()
+        })
     }
 }
 
@@ -493,7 +504,7 @@ async fn read_upload_form(
     let tmp_directory = upload_directory(state).await?;
     let mut form = UploadForm {
         file: None,
-        fields: HashMap::new(),
+        fields: vec![],
     };
 
     loop {
@@ -522,7 +533,7 @@ async fn read_upload_form(
         } else if let Some(name) = names.iter().find(|name| **name == field_name) {
             match field.text().await {
                 Ok(text) if !text.trim().is_empty() => {
-                    form.fields.insert(name, text.trim().to_owned());
+                    form.fields.push((name, text.trim().to_owned()));
                 }
                 Ok(_) => {}
                 Err(e) => log::warn!("{handler}: failed to read {name} field: {e}"),
