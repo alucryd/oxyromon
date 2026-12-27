@@ -801,27 +801,6 @@ async fn export_stripped_original(
     .await
 }
 
-async fn finalize_staged_archive(
-    progress_bar: &ProgressBar,
-    archive_stage: TempDir,
-    destination_directory: &Path,
-    game_name: &str,
-    archive_type: &archive::ArchiveType,
-) -> Result<()> {
-    let archive_name = format!("{}.{}", game_name, archive_extension(archive_type));
-    rename_file(
-        progress_bar,
-        &archive_stage.path().join(&archive_name),
-        &destination_directory.join(&archive_name),
-        true,
-    )
-    .await?;
-    archive_stage
-        .close()
-        .context("Failed to remove temporary export staging directory")?;
-    Ok(())
-}
-
 pub(crate) fn resolve_ore_extracted_path(
     extracted_files: &[CommonRomfile],
     tmp_directory: &Path,
@@ -840,54 +819,6 @@ pub(crate) fn resolve_ore_extracted_path(
         rom.name,
         tmp_directory.display()
     );
-}
-
-struct StripArchiveContext<'a> {
-    staged_directory: &'a Path,
-    archive_stage_directory: &'a Path,
-    game_name: &'a str,
-    header_spec: Option<(&'a Header, &'a [Rule])>,
-    patching: Option<&'a Patching<'a>>,
-    archive_type: &'a archive::ArchiveType,
-    compression: &'a ArchiveCompression,
-    solid: bool,
-}
-
-/// False when a patch failed, which is reported.
-async fn strip_and_pack_rom(
-    progress_bar: &ProgressBar,
-    source_path: &Path,
-    staged_relative_name: &Path,
-    rom: &Rom,
-    ctx: &StripArchiveContext<'_>,
-) -> Result<bool> {
-    let staged_path = ctx.staged_directory.join(staged_relative_name);
-    if !write_rom(
-        progress_bar,
-        source_path,
-        &staged_path,
-        rom,
-        ctx.header_spec,
-        ctx.patching,
-    )
-    .await?
-    {
-        return Ok(false);
-    }
-    let stripped = CommonRomfile::from_path(&staged_path)?;
-    stripped
-        .to_archive(
-            progress_bar,
-            &ctx.staged_directory,
-            &ctx.archive_stage_directory,
-            ctx.game_name,
-            ctx.archive_type,
-            ctx.compression,
-            ctx.solid,
-        )
-        .await?;
-    stripped.delete(progress_bar, true).await?;
-    Ok(true)
 }
 
 /// The disc or title of `rom` that `source`, a file of `extension`, holds
@@ -928,6 +859,7 @@ struct Packing<'a> {
     archive_type: &'a archive::ArchiveType,
     compression: &'a ArchiveCompression,
     solid: bool,
+    header_spec: Option<(&'a Header, &'a [Rule])>,
     patching: Option<&'a Patching<'a>>,
     managed_paths: &'a HashSet<PathBuf>,
 }
@@ -977,6 +909,165 @@ impl Packing<'_> {
         }
         Ok(())
     }
+}
+
+/// A game's archive packed in a directory of its own, each ROM stripped and
+/// patched first, and put in its destination only once it has them all.
+struct StagedArchive<'a> {
+    roms_directory: TempDir,
+    archive_directory: TempDir,
+    game_name: &'a str,
+    packing: &'a Packing<'a>,
+}
+
+impl<'a> StagedArchive<'a> {
+    async fn new(
+        connection: &mut SqliteConnection,
+        game_name: &'a str,
+        packing: &'a Packing<'a>,
+    ) -> Result<Self> {
+        let staged = Self {
+            roms_directory: create_tmp_directory(connection).await?,
+            archive_directory: create_tmp_directory(connection).await?,
+            game_name,
+            packing,
+        };
+        let destination = packing.destination_directory.join(staged.file_name());
+        ensure_not_managed_library_path(&destination, packing.managed_paths).await?;
+        Ok(staged)
+    }
+
+    fn file_name(&self) -> String {
+        let extension = archive_extension(self.packing.archive_type);
+        format!("{}.{extension}", self.game_name)
+    }
+
+    /// Add the file of `rom` at `source_path` as `name`. False when a patch
+    /// failed, which is reported.
+    async fn add(
+        &self,
+        progress_bar: &ProgressBar,
+        source_path: &Path,
+        name: &Path,
+        rom: &Rom,
+    ) -> Result<bool> {
+        let staged_path = self.roms_directory.path().join(name);
+        let Packing {
+            header_spec,
+            patching,
+            ..
+        } = *self.packing;
+        if !write_rom(
+            progress_bar,
+            source_path,
+            &staged_path,
+            rom,
+            header_spec,
+            patching,
+        )
+        .await?
+        {
+            return Ok(false);
+        }
+        let stripped = CommonRomfile::from_path(&staged_path)?;
+        stripped
+            .to_archive(
+                progress_bar,
+                &self.roms_directory.path(),
+                &self.archive_directory.path(),
+                self.game_name,
+                self.packing.archive_type,
+                self.packing.compression,
+                self.packing.solid,
+            )
+            .await?;
+        stripped.delete(progress_bar, true).await?;
+        Ok(true)
+    }
+
+    /// Put the archive in its destination.
+    async fn finish(self, progress_bar: &ProgressBar) -> Result<()> {
+        let file_name = self.file_name();
+        rename_file(
+            progress_bar,
+            &self.archive_directory.path().join(&file_name),
+            &self.packing.destination_directory.join(&file_name),
+            true,
+        )
+        .await?;
+        self.archive_directory
+            .close()
+            .context("Failed to remove temporary export staging directory")
+    }
+}
+
+/// Export `game`, whose ROMs `ores` hold, as an archive of them stripped and
+/// patched.
+async fn ores_to_staged_archive(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    game: &Game,
+    ores: Vec<Vec<Rom>>,
+    romfiles_by_id: &HashMap<i64, Romfile>,
+    packing: &Packing<'_>,
+) -> Result<()> {
+    let staged = StagedArchive::new(connection, &game.name, packing).await?;
+    for roms in ores {
+        let first_rom = roms.first().context("Missing ROM in ORE group")?;
+        let ore = romfile_of(first_rom, romfiles_by_id)?
+            .as_common(connection)
+            .await?
+            .as_ore()?;
+        let tmp_directory = create_tmp_directory(connection).await?;
+        let directory = tmp_directory.path();
+        let extracted_files = ore_to_files(progress_bar, &ore, &roms, directory).await?;
+        for rom in &roms {
+            let path = resolve_ore_extracted_path(&extracted_files, directory, rom, roms.len())?;
+            if !staged
+                .add(progress_bar, &path, Path::new(&rom.name), rom)
+                .await?
+            {
+                return Ok(());
+            }
+        }
+    }
+    staged.finish(progress_bar).await
+}
+
+/// Export `game`, whose `roms` are files of their own, as an archive of them
+/// stripped and patched.
+async fn files_to_staged_archive(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    game: &Game,
+    roms: &[Rom],
+    romfiles_by_id: &HashMap<i64, Romfile>,
+    packing: &Packing<'_>,
+) -> Result<()> {
+    let staged = StagedArchive::new(connection, &game.name, packing).await?;
+    for rom in roms {
+        let romfile = romfile_of(rom, romfiles_by_id)?;
+        let source_path = romfile.as_common(connection).await?.path;
+        let file_name = source_path
+            .file_name()
+            .with_context(|| format!("Romfile \"{}\" has no file name", source_path.display()))?;
+        if !staged
+            .add(progress_bar, &source_path, Path::new(file_name), rom)
+            .await?
+        {
+            return Ok(());
+        }
+    }
+    staged.finish(progress_bar).await
+}
+
+fn romfile_of<'a>(rom: &Rom, romfiles_by_id: &'a HashMap<i64, Romfile>) -> Result<&'a Romfile> {
+    let romfile_id = rom
+        .romfile_id
+        .with_context(|| format!("Missing romfile id for \"{}\"", rom.name))?;
+    romfiles_by_id
+        .get(&romfile_id)
+        .with_context(|| format!("Missing romfile with id {romfile_id}"))
 }
 
 /// Export the game of `roms`, held in a CHD, as an archive of what it was made
@@ -1059,6 +1150,137 @@ async fn chd_to_archive(
         .await
 }
 
+/// Export the games of `archives`, their ROMs by game, each as an archive of
+/// its own. An archive of the type asked for is copied whole, unless its ROMs
+/// are `staged` to be stripped or patched.
+async fn archives_to_archive(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    archives: IndexMap<i64, Vec<Rom>>,
+    games_by_id: &HashMap<i64, Game>,
+    romfiles_by_id: &HashMap<i64, Romfile>,
+    staged: bool,
+    packing: &Packing<'_>,
+) -> Result<()> {
+    let mut copied_romfile_ids: HashSet<i64> = HashSet::new();
+    let mut entries_by_romfile_id: HashMap<i64, Vec<(String, u64, String)>> = HashMap::new();
+    let mut hash_needs_by_romfile_id: HashMap<i64, (bool, bool)> = HashMap::new();
+    for roms in archives.values() {
+        for rom in roms {
+            let entry = hash_needs_by_romfile_id
+                .entry(rom.romfile_id.unwrap())
+                .or_insert((false, false));
+            entry.0 |= rom.md5.is_some();
+            entry.1 |= rom.sha1.is_some();
+        }
+    }
+    let mut hash_caches_by_romfile_id: HashMap<i64, ArchiveHashCache> = HashMap::new();
+    'games: for (game_id, roms) in archives {
+        if roms.is_empty() {
+            continue;
+        }
+        // before the first ROM is written, or the game would be exported in part
+        for rom in &roms {
+            let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+            let path = romfile.as_common(connection).await?.path;
+            // copied whole below
+            if !staged && archive_type_of(&path)? == *packing.archive_type {
+                continue;
+            }
+            let entries = match entries_by_romfile_id.entry(romfile.id) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(parse_archive_entries(&path).await?)
+                }
+            };
+            if or_skip_game(progress_bar, rom_entry(entries, rom, &path)).is_none() {
+                continue 'games;
+            }
+        }
+        let tmp_directory = create_tmp_directory(connection).await?;
+        let game = games_by_id
+            .get(&game_id)
+            .with_context(|| format!("Missing game with id {}", game_id))?;
+        let staged = match staged {
+            true => Some(StagedArchive::new(connection, &game.name, packing).await?),
+            false => None,
+        };
+        let mut patched = true;
+        for rom in &roms {
+            let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+            let common_romfile = romfile.as_common(connection).await?;
+            let source_archive_type = archive_type_of(&common_romfile.path)?;
+            // skip archives that are the same type unless rewriting their ROMs
+            if staged.is_none() && source_archive_type == *packing.archive_type {
+                if copied_romfile_ids.insert(romfile.id) {
+                    copy_file(
+                        progress_bar,
+                        &common_romfile.path,
+                        &packing
+                            .destination_directory
+                            .join(common_romfile.path.file_name().unwrap()),
+                        false,
+                    )
+                    .await?;
+                }
+                continue;
+            }
+            let entries = &entries_by_romfile_id[&romfile.id];
+            let (need_md5, need_sha1) = hash_needs_by_romfile_id
+                .get(&romfile.id)
+                .copied()
+                .unwrap_or((false, false));
+            let hash_cache = hash_caches_by_romfile_id
+                .entry(romfile.id)
+                .or_insert_with(|| ArchiveHashCache::new(false, need_md5, need_sha1));
+            let (entry_path, size, crc) = resolve_rom_entry_cached(
+                connection,
+                progress_bar,
+                &common_romfile.path,
+                entries,
+                rom,
+                Some(game.name.as_str()),
+                Some(hash_cache),
+            )
+            .await?;
+            let archive_romfile = ArchiveRomfile {
+                romfile: common_romfile,
+                path: entry_path,
+                archive_type: source_archive_type,
+                size,
+                crc,
+            };
+            let extracted = archive_romfile
+                .to_common(progress_bar, &tmp_directory)
+                .await?;
+            if let Some(staged) = &staged {
+                patched = staged
+                    .add(progress_bar, &extracted.path, Path::new(&rom.name), rom)
+                    .await?;
+                extracted.delete(progress_bar, true).await?;
+                if !patched {
+                    break;
+                }
+            } else {
+                let target_path = tmp_directory.path().join(&rom.name);
+                let extracted = if extracted.path != target_path {
+                    extracted.rename(progress_bar, &target_path, true).await?
+                } else {
+                    extracted
+                };
+                packing
+                    .pack(progress_bar, &extracted, tmp_directory.path(), &game.name)
+                    .await?;
+                extracted.delete(progress_bar, true).await?;
+            }
+        }
+        if let Some(staged) = staged.filter(|_| patched) {
+            staged.finish(progress_bar).await?;
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn to_archive(
     connection: &mut SqliteConnection,
@@ -1126,6 +1348,7 @@ async fn to_archive(
         archive_type: &archive_type,
         compression,
         solid,
+        header_spec,
         patching,
         managed_paths: &managed_paths,
     };
@@ -1178,69 +1401,13 @@ async fn to_archive(
             let game = games_by_id
                 .get(&game_id)
                 .with_context(|| format!("Missing game with id {}", game_id))?;
-            let destination_archive = destination_directory.join(format!(
-                "{}.{}",
-                game.name,
-                archive_extension(&archive_type)
-            ));
-            ensure_not_managed_library_path(&destination_archive, &managed_paths).await?;
-            let archive_stage = create_tmp_directory(connection).await?;
-            let mut patched = true;
-            'ores: for roms in ore_roms_list {
-                let first_rom = roms.first().context("Missing ROM in ORE group")?;
-                let romfile_id = first_rom
-                    .romfile_id
-                    .with_context(|| format!("Missing romfile id for \"{}\"", first_rom.name))?;
-                let ore = romfiles_by_id
-                    .get(&romfile_id)
-                    .with_context(|| format!("Missing romfile with id {}", romfile_id))?
-                    .as_common(connection)
-                    .await?
-                    .as_ore()?;
-                let tmp_directory = create_tmp_directory(connection).await?;
-                let staged_roms = create_tmp_directory(connection).await?;
-                let strip_ctx = StripArchiveContext {
-                    staged_directory: staged_roms.path(),
-                    archive_stage_directory: archive_stage.path(),
-                    game_name: &game.name,
-                    header_spec,
-                    patching,
-                    archive_type: &archive_type,
-                    compression,
-                    solid,
-                };
-                let extracted_files =
-                    ore_to_files(progress_bar, &ore, &roms, tmp_directory.path()).await?;
-                for rom in &roms {
-                    let extracted_path = resolve_ore_extracted_path(
-                        &extracted_files,
-                        tmp_directory.path(),
-                        rom,
-                        roms.len(),
-                    )?;
-                    if !strip_and_pack_rom(
-                        progress_bar,
-                        &extracted_path,
-                        Path::new(&rom.name),
-                        rom,
-                        &strip_ctx,
-                    )
-                    .await?
-                    {
-                        patched = false;
-                        break 'ores;
-                    }
-                }
-            }
-            if !patched {
-                continue;
-            }
-            finalize_staged_archive(
+            ores_to_staged_archive(
+                connection,
                 progress_bar,
-                archive_stage,
-                destination_directory,
-                &game.name,
-                &archive_type,
+                game,
+                ore_roms_list,
+                &romfiles_by_id,
+                &packing,
             )
             .await?;
         }
@@ -1256,285 +1423,57 @@ async fn to_archive(
                 .await?
                 .as_ore()?;
             for file in ore_to_files(progress_bar, &ore, roms, tmp_directory.path()).await? {
-                file.to_archive(
-                    progress_bar,
-                    &tmp_directory.path(),
-                    destination_directory,
-                    &game.name,
-                    &archive_type,
-                    compression,
-                    solid,
-                )
-                .await?;
+                packing
+                    .pack(progress_bar, &file, tmp_directory.path(), &game.name)
+                    .await?;
             }
         }
     }
 
-    // export archives
-    let mut copied_romfile_ids: HashSet<i64> = HashSet::new();
-    let mut entries_by_romfile_id: HashMap<i64, Vec<(String, u64, String)>> = HashMap::new();
-    let mut hash_needs_by_romfile_id: HashMap<i64, (bool, bool)> = HashMap::new();
-    for roms in archives.values() {
-        for rom in roms {
-            let entry = hash_needs_by_romfile_id
-                .entry(rom.romfile_id.unwrap())
-                .or_insert((false, false));
-            entry.0 |= rom.md5.is_some();
-            entry.1 |= rom.sha1.is_some();
-        }
-    }
-    let mut hash_caches_by_romfile_id: HashMap<i64, ArchiveHashCache> = HashMap::new();
-    'games: for (game_id, roms) in archives {
-        if roms.is_empty() {
-            continue;
-        }
-        // before the first ROM is written, or the game would be exported in part
-        for rom in &roms {
-            let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-            let path = romfile.as_common(connection).await?.path;
-            // copied whole below
-            if !staged && archive_type_of(&path)? == archive_type {
-                continue;
-            }
-            let entries = match entries_by_romfile_id.entry(romfile.id) {
-                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    entry.insert(parse_archive_entries(&path).await?)
-                }
-            };
-            if or_skip_game(progress_bar, rom_entry(entries, rom, &path)).is_none() {
-                continue 'games;
-            }
-        }
-        let tmp_directory = create_tmp_directory(connection).await?;
-        let game = games_by_id
-            .get(&game_id)
-            .with_context(|| format!("Missing game with id {}", game_id))?;
-        let staged = if staged {
-            let destination_archive = destination_directory.join(format!(
-                "{}.{}",
-                game.name,
-                archive_extension(&archive_type)
-            ));
-            ensure_not_managed_library_path(&destination_archive, &managed_paths).await?;
-            Some((
-                create_tmp_directory(connection).await?,
-                create_tmp_directory(connection).await?,
-            ))
-        } else {
-            None
-        };
-        let strip_ctx = staged
-            .as_ref()
-            .map(|(staged_roms, archive_stage)| StripArchiveContext {
-                staged_directory: staged_roms.path(),
-                archive_stage_directory: archive_stage.path(),
-                game_name: &game.name,
-                header_spec,
-                patching,
-                archive_type: &archive_type,
-                compression,
-                solid,
-            });
-        let mut patched = true;
-        for rom in &roms {
-            let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-            let common_romfile = romfile.as_common(connection).await?;
-            let source_archive_type = archive_type_of(&common_romfile.path)?;
-            // skip archives that are the same type unless rewriting their ROMs
-            if strip_ctx.is_none() && source_archive_type == archive_type {
-                if copied_romfile_ids.insert(romfile.id) {
-                    copy_file(
-                        progress_bar,
-                        &common_romfile.path,
-                        &destination_directory.join(common_romfile.path.file_name().unwrap()),
-                        false,
-                    )
-                    .await?;
-                }
-                continue;
-            }
-            let entries = &entries_by_romfile_id[&romfile.id];
-            let (need_md5, need_sha1) = hash_needs_by_romfile_id
-                .get(&romfile.id)
-                .copied()
-                .unwrap_or((false, false));
-            let hash_cache = hash_caches_by_romfile_id
-                .entry(romfile.id)
-                .or_insert_with(|| ArchiveHashCache::new(false, need_md5, need_sha1));
-            let (entry_path, size, crc) = resolve_rom_entry_cached(
-                connection,
-                progress_bar,
-                &common_romfile.path,
-                entries,
-                rom,
-                Some(game.name.as_str()),
-                Some(hash_cache),
-            )
-            .await?;
-            let archive_romfile = ArchiveRomfile {
-                romfile: common_romfile,
-                path: entry_path,
-                archive_type: source_archive_type,
-                size,
-                crc,
-            };
-            let extracted = archive_romfile
-                .to_common(progress_bar, &tmp_directory)
-                .await?;
-            if let Some(strip_ctx) = strip_ctx.as_ref() {
-                patched = strip_and_pack_rom(
-                    progress_bar,
-                    &extracted.path,
-                    Path::new(&rom.name),
-                    rom,
-                    strip_ctx,
-                )
-                .await?;
-                extracted.delete(progress_bar, true).await?;
-                if !patched {
-                    break;
-                }
-            } else {
-                let target_path = tmp_directory.path().join(&rom.name);
-                let extracted = if extracted.path != target_path {
-                    extracted.rename(progress_bar, &target_path, true).await?
-                } else {
-                    extracted
-                };
-                extracted
-                    .to_archive(
-                        progress_bar,
-                        &tmp_directory.path(),
-                        destination_directory,
-                        &game.name,
-                        &archive_type,
-                        compression,
-                        solid,
-                    )
-                    .await?;
-                extracted.delete(progress_bar, true).await?;
-            }
-        }
-        if let Some((_, archive_stage)) = staged.filter(|_| patched) {
-            finalize_staged_archive(
-                progress_bar,
-                archive_stage,
-                destination_directory,
-                &game.name,
-                &archive_type,
-            )
-            .await?;
-        }
-    }
+    archives_to_archive(
+        connection,
+        progress_bar,
+        archives,
+        &games_by_id,
+        &romfiles_by_id,
+        staged,
+        &packing,
+    )
+    .await?;
 
     // export others
     for (game_id, mut roms) in roms_by_game_id {
+        if roms.is_empty() {
+            continue;
+        }
+        let game = games_by_id
+            .get(&game_id)
+            .with_context(|| format!("Missing game with id {}", game_id))?;
         if staged {
-            if roms.is_empty() {
-                continue;
-            }
-            let game = games_by_id
-                .get(&game_id)
-                .with_context(|| format!("Missing game with id {}", game_id))?;
-            let destination_archive = destination_directory.join(format!(
-                "{}.{}",
-                game.name,
-                archive_extension(&archive_type)
-            ));
-            ensure_not_managed_library_path(&destination_archive, &managed_paths).await?;
-            let staged_roms = create_tmp_directory(connection).await?;
-            let archive_stage = create_tmp_directory(connection).await?;
-            let strip_ctx = StripArchiveContext {
-                staged_directory: staged_roms.path(),
-                archive_stage_directory: archive_stage.path(),
-                game_name: &game.name,
-                header_spec,
-                patching,
-                archive_type: &archive_type,
-                compression,
-                solid,
-            };
-            let mut patched = true;
-            for rom in &roms {
-                let romfile_id = rom
-                    .romfile_id
-                    .with_context(|| format!("Missing romfile id for \"{}\"", rom.name))?;
-                let romfile = romfiles_by_id
-                    .get(&romfile_id)
-                    .with_context(|| format!("Missing romfile with id {}", romfile_id))?;
-                let source_path = romfile.as_common(connection).await?.path;
-                let file_name = source_path.file_name().with_context(|| {
-                    format!("Romfile \"{}\" has no file name", source_path.display())
-                })?;
-                patched = strip_and_pack_rom(
-                    progress_bar,
-                    &source_path,
-                    Path::new(file_name),
-                    rom,
-                    &strip_ctx,
-                )
-                .await?;
-                if !patched {
-                    break;
-                }
-            }
-            if !patched {
-                continue;
-            }
-            finalize_staged_archive(
+            files_to_staged_archive(
+                connection,
                 progress_bar,
-                archive_stage,
-                destination_directory,
-                &game.name,
-                &archive_type,
+                game,
+                &roms,
+                &romfiles_by_id,
+                &packing,
             )
             .await?;
-        } else if roms.len() == 1 && !system.arcade {
-            let rom = roms.first().unwrap();
-            let game = games_by_id.get(&rom.game_id).unwrap();
-            let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-            romfile
-                .as_common(connection)
-                .await?
-                .to_archive(
-                    progress_bar,
-                    &romfile.as_common(connection).await?.path.parent().unwrap(),
-                    destination_directory,
-                    &game.name,
-                    &archive_type,
-                    compression,
-                    solid,
-                )
-                .await?;
-        } else {
-            let game = games_by_id.get(&game_id).unwrap();
+            continue;
+        }
+        if roms.len() > 1 || system.arcade {
             roms.retain(|rom| {
                 let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-                !(romfile.path.ends_with(match archive_type {
-                    archive::ArchiveType::Sevenzip => SEVENZIP_EXTENSION,
-                    archive::ArchiveType::Zip => ZIP_EXTENSION,
-                }))
+                !romfile.path.ends_with(archive_extension(&archive_type))
             });
-            let romfiles = roms
-                .iter()
-                .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
-                .collect::<Vec<&Romfile>>();
-            for romfile in &romfiles {
-                romfile
-                    .as_common(connection)
-                    .await?
-                    .to_archive(
-                        progress_bar,
-                        &romfile.as_common(connection).await?.path.parent().unwrap(),
-                        destination_directory,
-                        &game.name,
-                        &archive_type,
-                        compression,
-                        solid,
-                    )
-                    .await?;
-            }
+        }
+        for rom in &roms {
+            let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+            let file = romfile.as_common(connection).await?;
+            let directory = file.path.parent().unwrap();
+            packing
+                .pack(progress_bar, &file, directory, &game.name)
+                .await?;
         }
     }
     Ok(())
