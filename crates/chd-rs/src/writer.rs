@@ -855,6 +855,67 @@ pub(crate) fn compress_map(
     let hunkcount = u64::from(hunk_count);
     let mapcrc = crc16(rawmap);
 
+    let MapSymbols {
+        rle,
+        mut encoder,
+        max_complen,
+        max_self,
+        max_parent,
+    } = map_symbols(rawmap, hunkcount, uph);
+
+    // pass 2 setup: the widths every entry's payload must fit in, then the
+    // bit budget the whole stream needs
+    let lengthbits = bit_width(u64::from(max_complen));
+    let selfbits = bit_width(u64::from(max_self));
+    let parentbits = bit_width(max_parent);
+    let widest = u64::from(lengthbits + 16)
+        .max(u64::from(selfbits))
+        .max(u64::from(parentbits));
+    let nbits = 8 * 16 + (12 + widest) * hunkcount;
+    let mut compressed = vec![0u8; (nbits / 8 + 1) as usize];
+
+    {
+        let mut bits = BitstreamOut::new(&mut compressed[16..]);
+        encoder.compute_tree_from_histo()?;
+        encoder.export_tree_rle(&mut bits)?;
+        for symbol in &rle {
+            encoder.encode_one(&mut bits, usize::from(*symbol));
+        }
+
+        let widths = (lengthbits, selfbits, parentbits);
+        let firstoffs = write_map_entries(&mut bits, rawmap, hunkcount, &rle, widths);
+
+        // the map's own header closes the stream out
+        let complen = bits.flush();
+        if bits.overflow() {
+            return Err(Error::Compression("map does not fit the CHD".to_string()));
+        }
+        let complen = u32::try_from(complen)
+            .map_err(|_| Error::Compression("map does not fit the CHD".to_string()))?;
+        compressed[..4].copy_from_slice(&complen.to_be_bytes());
+        compressed[4..10].copy_from_slice(&firstoffs.to_be_bytes()[2..]);
+        compressed[10..12].copy_from_slice(&mapcrc.to_be_bytes());
+        compressed[12] = lengthbits as u8;
+        compressed[13] = selfbits as u8;
+        compressed[14] = parentbits as u8;
+        compressed[15] = 0;
+        compressed.truncate(complen as usize + 16);
+    }
+    Ok(compressed)
+}
+
+/// A map's symbol stream, the histogram of its symbols, and the largest values
+/// the payloads left to write hold.
+struct MapSymbols {
+    rle: Vec<u8>,
+    encoder: HuffmanEncoder,
+    max_complen: u32,
+    max_self: u32,
+    max_parent: u64,
+}
+
+/// The first pass of [`compress_map`].
+fn map_symbols(rawmap: &[u8], hunkcount: u64, uph: u64) -> MapSymbols {
     // pass 1: build the symbol stream, promoting entries whose payload the
     // second pass will be able to omit
     let mut encoder = HuffmanEncoder::new(16, 8);
@@ -901,28 +962,8 @@ pub(crate) fn compress_map(
             count += 1;
         }
         if curcomp != lastcomp || hunknum == hunkcount - 1 {
-            while count != 0 {
-                if count < 3 {
-                    rle.push(lastcomp);
-                    encoder.histo_one(usize::from(lastcomp));
-                    count -= 1;
-                } else if count <= 18 {
-                    rle.push(TYPE_RLE_SMALL);
-                    encoder.histo_one(usize::from(TYPE_RLE_SMALL));
-                    rle.push((count - 3) as u8);
-                    encoder.histo_one((count - 3) as usize);
-                    count = 0;
-                } else {
-                    let this = count.min(274);
-                    rle.push(TYPE_RLE_LARGE);
-                    encoder.histo_one(usize::from(TYPE_RLE_LARGE));
-                    rle.push(((this - 19) >> 4) as u8);
-                    encoder.histo_one(usize::from(((this - 19) >> 4) as u8));
-                    rle.push(((this - 19) & 15) as u8);
-                    encoder.histo_one(usize::from(((this - 19) & 15) as u8));
-                    count -= this;
-                }
-            }
+            push_run(&mut rle, &mut encoder, lastcomp, count);
+            count = 0;
             if curcomp != lastcomp {
                 rle.push(curcomp);
                 encoder.histo_one(usize::from(curcomp));
@@ -931,95 +972,102 @@ pub(crate) fn compress_map(
         }
         hunknum += 1;
     }
-
-    // pass 2 setup: the widths every entry's payload must fit in, then the
-    // bit budget the whole stream needs
-    let lengthbits = bit_width(u64::from(max_complen));
-    let selfbits = bit_width(u64::from(max_self));
-    let parentbits = bit_width(max_parent);
-    let widest = u64::from(lengthbits + 16)
-        .max(u64::from(selfbits))
-        .max(u64::from(parentbits));
-    let nbits = 8 * 16 + (12 + widest) * hunkcount;
-    let mut compressed = vec![0u8; (nbits / 8 + 1) as usize];
-
-    {
-        let mut bits = BitstreamOut::new(&mut compressed[16..]);
-        encoder.compute_tree_from_histo()?;
-        encoder.export_tree_rle(&mut bits)?;
-        for symbol in &rle {
-            encoder.encode_one(&mut bits, usize::from(*symbol));
-        }
-
-        // pass 3: walk the raw map again, replaying the symbol stream to
-        // know in hand which form each entry took, and write only the
-        // payload bits the decoder will not reconstruct on its own
-        let mut lastcomp: u8 = 0;
-        let mut count: i64 = 0;
-        let mut cursor = 0usize;
-        let mut firstoffs = 0u64;
-        let mut hunknum = 0u64;
-        while hunknum < hunkcount {
-            let entry = &rawmap[hunknum as usize * ENTRY_SIZE..][..ENTRY_SIZE];
-            if count == 0 {
-                let val = rle[cursor];
-                cursor += 1;
-                match val {
-                    TYPE_RLE_SMALL => {
-                        count = 2 + i64::from(rle[cursor]);
-                        cursor += 1;
-                    }
-                    TYPE_RLE_LARGE => {
-                        count = 18 + (i64::from(rle[cursor]) << 4) + i64::from(rle[cursor + 1]);
-                        cursor += 2;
-                    }
-                    _ => lastcomp = val,
-                }
-            } else {
-                count -= 1;
-            }
-            let length = entry_complen(entry);
-            let offset = entry_offset(entry);
-            let crc = entry_crc(entry);
-            match lastcomp {
-                TYPE_SELF => write_bits(&mut bits, offset, selfbits),
-                TYPE_PARENT => write_bits(&mut bits, offset, parentbits),
-                TYPE_NONE => {
-                    write_bits(&mut bits, u64::from(crc), 16);
-                    if firstoffs == 0 {
-                        firstoffs = offset;
-                    }
-                }
-                TYPE_RLE_SMALL | TYPE_RLE_LARGE | TYPE_SELF_0 | TYPE_SELF_1 | TYPE_PARENT_SELF
-                | TYPE_PARENT_0 | TYPE_PARENT_1 => {}
-                _ => {
-                    write_bits(&mut bits, u64::from(length), lengthbits);
-                    write_bits(&mut bits, u64::from(crc), 16);
-                    if firstoffs == 0 {
-                        firstoffs = offset;
-                    }
-                }
-            }
-            hunknum += 1;
-        }
-
-        // the map's own header closes the stream out
-        let complen = bits.flush();
-        if bits.overflow() {
-            return Err(Error::Compression("map does not fit the CHD".to_string()));
-        }
-        let complen = u32::try_from(complen)
-            .map_err(|_| Error::Compression("map does not fit the CHD".to_string()))?;
-        compressed[..4].copy_from_slice(&complen.to_be_bytes());
-        compressed[4..10].copy_from_slice(&firstoffs.to_be_bytes()[2..]);
-        compressed[10..12].copy_from_slice(&mapcrc.to_be_bytes());
-        compressed[12] = lengthbits as u8;
-        compressed[13] = selfbits as u8;
-        compressed[14] = parentbits as u8;
-        compressed[15] = 0;
-        compressed.truncate(complen as usize + 16);
+    MapSymbols {
+        rle,
+        encoder,
+        max_complen,
+        max_self,
+        max_parent,
     }
-    Ok(compressed)
+}
+
+/// Add `count` repeats of `symbol` to the stream, three or more as RLE codes.
+fn push_run(rle: &mut Vec<u8>, encoder: &mut HuffmanEncoder, symbol: u8, mut count: i64) {
+    while count != 0 {
+        if count < 3 {
+            rle.push(symbol);
+            encoder.histo_one(usize::from(symbol));
+            count -= 1;
+        } else if count <= 18 {
+            rle.push(TYPE_RLE_SMALL);
+            encoder.histo_one(usize::from(TYPE_RLE_SMALL));
+            rle.push((count - 3) as u8);
+            encoder.histo_one((count - 3) as usize);
+            count = 0;
+        } else {
+            let this = count.min(274);
+            rle.push(TYPE_RLE_LARGE);
+            encoder.histo_one(usize::from(TYPE_RLE_LARGE));
+            rle.push(((this - 19) >> 4) as u8);
+            encoder.histo_one(usize::from(((this - 19) >> 4) as u8));
+            rle.push(((this - 19) & 15) as u8);
+            encoder.histo_one(usize::from(((this - 19) & 15) as u8));
+            count -= this;
+        }
+    }
+}
+
+/// The last pass of [`compress_map`], with the widths of a length, a SELF and a
+/// PARENT entry. Returns the offset of the first hunk stored.
+fn write_map_entries(
+    bits: &mut BitstreamOut<'_>,
+    rawmap: &[u8],
+    hunkcount: u64,
+    rle: &[u8],
+    (lengthbits, selfbits, parentbits): (u32, u32, u32),
+) -> u64 {
+    // pass 3: walk the raw map again, replaying the symbol stream to
+    // know in hand which form each entry took, and write only the
+    // payload bits the decoder will not reconstruct on its own
+    let mut lastcomp: u8 = 0;
+    let mut count: i64 = 0;
+    let mut cursor = 0usize;
+    let mut firstoffs = 0u64;
+    let mut hunknum = 0u64;
+    while hunknum < hunkcount {
+        let entry = &rawmap[hunknum as usize * ENTRY_SIZE..][..ENTRY_SIZE];
+        if count == 0 {
+            let val = rle[cursor];
+            cursor += 1;
+            match val {
+                TYPE_RLE_SMALL => {
+                    count = 2 + i64::from(rle[cursor]);
+                    cursor += 1;
+                }
+                TYPE_RLE_LARGE => {
+                    count = 18 + (i64::from(rle[cursor]) << 4) + i64::from(rle[cursor + 1]);
+                    cursor += 2;
+                }
+                _ => lastcomp = val,
+            }
+        } else {
+            count -= 1;
+        }
+        let length = entry_complen(entry);
+        let offset = entry_offset(entry);
+        let crc = entry_crc(entry);
+        match lastcomp {
+            TYPE_SELF => write_bits(bits, offset, selfbits),
+            TYPE_PARENT => write_bits(bits, offset, parentbits),
+            TYPE_NONE => {
+                write_bits(bits, u64::from(crc), 16);
+                if firstoffs == 0 {
+                    firstoffs = offset;
+                }
+            }
+            TYPE_RLE_SMALL | TYPE_RLE_LARGE | TYPE_SELF_0 | TYPE_SELF_1 | TYPE_PARENT_SELF
+            | TYPE_PARENT_0 | TYPE_PARENT_1 => {}
+            _ => {
+                write_bits(bits, u64::from(length), lengthbits);
+                write_bits(bits, u64::from(crc), 16);
+                if firstoffs == 0 {
+                    firstoffs = offset;
+                }
+            }
+        }
+        hunknum += 1;
+    }
+    firstoffs
 }
 
 /// Appends the metadata list — each entry a 16-byte header followed by its
