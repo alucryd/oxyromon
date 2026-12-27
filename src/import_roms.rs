@@ -2467,13 +2467,10 @@ async fn import_chd_with_options(
     unattended_mode: UnattendedMode,
     relocating: bool,
 ) -> Result<Option<[i64; 2]>> {
-    let hash_algorithms = HashAlgorithm::iter().rev().collect::<Vec<HashAlgorithm>>(); // reverse iterator so SHA1 is tried first
     let chd_romfile = romfile.as_chd().await?;
     // a file being relocated has lost its row, and follows its game whatever other row leads to it
     let is_imported_file =
         !relocating && is_imported_chd(connection, progress_bar, &chd_romfile).await?;
-    // a delta away from its parent's CHD can't be extracted to match its image
-    let is_lone_delta = chd_romfile.parent_sha1.is_some() && chd_romfile.parent_romfile.is_none();
     // a disk is matched first, by the SHA-1 in the header, before anything is extracted; a copy
     // of an imported disk may still be another system's game, so its image is matched too
     let disk_duplicate = match try_import_chd_disk(
@@ -2493,265 +2490,330 @@ async fn import_chd_with_options(
     };
     match chd_romfile.chd_type {
         ChdType::Cd => {
-            if is_lone_delta && (disk_duplicate || is_imported_file) {
-                discard_chd(
-                    connection,
-                    progress_bar,
-                    &chd_romfile,
-                    is_imported_file,
-                    trash,
-                    delete,
-                    &[],
-                    ChdDiscard::DiskDuplicate,
-                )
-                .await?;
-                return Ok(None);
-            }
-            let tmp_directory = create_tmp_directory(connection).await?;
-            let cue_bin_romfile = chd_romfile
-                .to_cue_bin(progress_bar, &tmp_directory.path(), None, &[], true)
-                .await?;
-
-            let mut track_matches = match_chd_tracks(
+            import_cd_chd(
                 connection,
                 progress_bar,
                 system,
                 game_ids,
                 &chd_romfile,
-                &cue_bin_romfile.bin_romfiles,
+                is_imported_file,
+                disk_duplicate,
+                trash,
+                delete,
+                unattended_mode,
+                relocating,
+            )
+            .await
+        }
+        ChdType::Dvd | ChdType::Hd | ChdType::Ld => {
+            import_image_chd(
+                connection,
+                progress_bar,
+                system,
+                game_ids,
+                &chd_romfile,
+                is_imported_file,
+                disk_duplicate,
+                trash,
+                delete,
                 unattended_mode,
             )
-            .await?;
-            let mut content_sizes =
-                get_content_sizes(connection, progress_bar, &cue_bin_romfile.bin_romfiles).await?;
-            // dropped before the next extraction: a disc is large
-            drop(tmp_directory);
+            .await
+        }
+    }
+}
 
-            // the CHD of a GDI set can extract to other tracks as CUE/BIN than the set's
-            let tries_gdi = track_matches.saw_unknown_track && chd_romfile.is_gdrom().await?;
-            let mut is_track_missing = false;
-            if tries_gdi {
-                let was_skipped = track_matches.is_skipped;
-                is_track_missing = !track_matches.matched.is_empty();
-                let tmp_directory = create_tmp_directory(connection).await?;
-                let track_romfiles = match chd_romfile
-                    .to_tracks(progress_bar, &tmp_directory.path(), GDI_EXTENSION)
-                    .await
-                {
-                    Ok(track_romfiles) => track_romfiles,
-                    // nothing tells what it holds, so it is no file to trash or delete
-                    Err(error) => {
-                        print_error(progress_bar, &format!("{error:#}"));
-                        print_skip(progress_bar, "Its GDI tracks can't be read, leaving it");
-                        return Ok(None);
-                    }
-                };
-                track_matches = match_chd_tracks(
-                    connection,
-                    progress_bar,
-                    system,
-                    game_ids,
-                    &chd_romfile,
-                    &track_romfiles,
-                    unattended_mode,
-                )
-                .await?;
-                track_matches.is_skipped |= was_skipped;
-                is_track_missing |= !track_matches.matched.is_empty();
-                content_sizes
-                    .extend(get_content_sizes(connection, progress_bar, &track_romfiles).await?);
+/// Import the CHD of a CD, its tracks matched as CUE/BIN, then as a GDI set's.
+/// `disk_duplicate` is whether it is a copy of an imported disk.
+#[allow(clippy::too_many_arguments)]
+async fn import_cd_chd(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &Option<&System>,
+    game_ids: &HashSet<i64>,
+    chd_romfile: &ChdRomfile,
+    is_imported_file: bool,
+    disk_duplicate: bool,
+    trash: bool,
+    delete: bool,
+    unattended_mode: UnattendedMode,
+    relocating: bool,
+) -> Result<Option<[i64; 2]>> {
+    // a delta away from its parent's CHD can't be extracted to match its image
+    let is_lone_delta = chd_romfile.parent_sha1.is_some() && chd_romfile.parent_romfile.is_none();
+    if is_lone_delta && (disk_duplicate || is_imported_file) {
+        discard_chd(
+            connection,
+            progress_bar,
+            chd_romfile,
+            is_imported_file,
+            trash,
+            delete,
+            &[],
+            ChdDiscard::DiskDuplicate,
+        )
+        .await?;
+        return Ok(None);
+    }
+    let tmp_directory = create_tmp_directory(connection).await?;
+    let cue_bin_romfile = chd_romfile
+        .to_cue_bin(progress_bar, &tmp_directory.path(), None, &[], true)
+        .await?;
+
+    let mut track_matches = match_chd_tracks(
+        connection,
+        progress_bar,
+        system,
+        game_ids,
+        chd_romfile,
+        &cue_bin_romfile.bin_romfiles,
+        unattended_mode,
+    )
+    .await?;
+    let mut content_sizes =
+        get_content_sizes(connection, progress_bar, &cue_bin_romfile.bin_romfiles).await?;
+    // dropped before the next extraction: a disc is large
+    drop(tmp_directory);
+
+    // the CHD of a GDI set can extract to other tracks as CUE/BIN than the set's
+    let tries_gdi = track_matches.saw_unknown_track && chd_romfile.is_gdrom().await?;
+    let mut is_track_missing = false;
+    if tries_gdi {
+        let was_skipped = track_matches.is_skipped;
+        is_track_missing = !track_matches.matched.is_empty();
+        let tmp_directory = create_tmp_directory(connection).await?;
+        let track_romfiles = match chd_romfile
+            .to_tracks(progress_bar, &tmp_directory.path(), GDI_EXTENSION)
+            .await
+        {
+            Ok(track_romfiles) => track_romfiles,
+            // nothing tells what it holds, so it is no file to trash or delete
+            Err(error) => {
+                print_error(progress_bar, &format!("{error:#}"));
+                print_skip(progress_bar, "Its GDI tracks can't be read, leaving it");
+                return Ok(None);
             }
+        };
+        track_matches = match_chd_tracks(
+            connection,
+            progress_bar,
+            system,
+            game_ids,
+            chd_romfile,
+            &track_romfiles,
+            unattended_mode,
+        )
+        .await?;
+        track_matches.is_skipped |= was_skipped;
+        is_track_missing |= !track_matches.matched.is_empty();
+        content_sizes.extend(get_content_sizes(connection, progress_bar, &track_romfiles).await?);
+    }
 
-            if let Some((game, system)) = track_matches.single_game()
-                // check-roms reads the CHD of a game without a sheet as CUE/BIN, and would trash it
-                && (!tries_gdi || find_gdi_rom(connection, game.id).await.is_some())
-            {
-                let roms: Vec<&Rom> = track_matches
-                    .matched
-                    .iter()
-                    .map(|(rom, _, _)| rom)
-                    .collect();
-                let system_directory = get_system_directory(connection, system).await?;
-                let new_chd_path =
-                    system_directory.join(format!("{}.{}", game.name, CHD_EXTENSION));
-                // is_imported_file misses a CD whose row has another name and size
-                if must_stay(
-                    connection,
-                    progress_bar,
-                    &chd_romfile.romfile,
-                    &roms,
-                    &new_chd_path,
-                    relocating,
-                )
-                .await
-                {
-                    return Ok(None);
-                }
+    if let Some((game, system)) = track_matches.single_game()
+        // check-roms reads the CHD of a game without a sheet as CUE/BIN, and would trash it
+        && (!tries_gdi || find_gdi_rom(connection, game.id).await.is_some())
+    {
+        let roms: Vec<&Rom> = track_matches
+            .matched
+            .iter()
+            .map(|(rom, _, _)| rom)
+            .collect();
+        let system_directory = get_system_directory(connection, system).await?;
+        let new_chd_path = system_directory.join(format!("{}.{}", game.name, CHD_EXTENSION));
+        // is_imported_file misses a CD whose row has another name and size
+        if must_stay(
+            connection,
+            progress_bar,
+            &chd_romfile.romfile,
+            &roms,
+            &new_chd_path,
+            relocating,
+        )
+        .await
+        {
+            return Ok(None);
+        }
+        let placed = place_chd(
+            connection,
+            progress_bar,
+            chd_romfile,
+            is_imported_file,
+            &new_chd_path,
+            &roms,
+            system,
+            false,
+        )
+        .await?;
+        return Ok(placed.then_some([system.id, game.id]));
+    }
+    if track_matches.is_skipped {
+        return Ok(None);
+    }
+    // whichever way its tracks were cut, a GD-ROM's CHD may hold their only copy, unless
+    // the library has it as a disk
+    if is_track_missing && !disk_duplicate {
+        print_warning(progress_bar, "No match");
+        print_skip(
+            progress_bar,
+            "Some of its tracks match ROMs not imported yet",
+        );
+        return Ok(None);
+    }
+    if track_matches.saw_unknown_track || (tries_gdi && disk_duplicate) {
+        discard_chd(
+            connection,
+            progress_bar,
+            chd_romfile,
+            is_imported_file,
+            trash,
+            delete,
+            &content_sizes,
+            if disk_duplicate {
+                ChdDiscard::DiskDuplicate
+            } else {
+                ChdDiscard::NoMatch(None)
+            },
+        )
+        .await?;
+    }
+    Ok(None)
+}
+
+/// Import the CHD of a DVD, hard disk or LaserDisc, matched by its image.
+/// `disk_duplicate` is whether it is a copy of an imported disk.
+#[allow(clippy::too_many_arguments)]
+async fn import_image_chd(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &Option<&System>,
+    game_ids: &HashSet<i64>,
+    chd_romfile: &ChdRomfile,
+    is_imported_file: bool,
+    disk_duplicate: bool,
+    trash: bool,
+    delete: bool,
+    unattended_mode: UnattendedMode,
+) -> Result<Option<[i64; 2]>> {
+    // a delta away from its parent's CHD can't be extracted to match its image
+    let is_lone_delta = chd_romfile.parent_sha1.is_some() && chd_romfile.parent_romfile.is_none();
+    let content_sizes: &[u64] = match &chd_romfile.size {
+        0 => &[],
+        size => std::slice::from_ref(size),
+    };
+    // a copy of an imported disk is matched by the data SHA-1 in its header alone: the
+    // other hashes would extract the whole image of what is almost always a duplicate
+    let hash_algorithms: Vec<HashAlgorithm> =
+        if !disk_duplicate && !(is_lone_delta && is_imported_file) {
+            // reversed so SHA1 is tried first
+            HashAlgorithm::iter().rev().collect()
+        } else if chd_romfile.sha1.is_empty() || chd_romfile.size == 0 {
+            discard_chd(
+                connection,
+                progress_bar,
+                chd_romfile,
+                is_imported_file,
+                trash,
+                delete,
+                content_sizes,
+                ChdDiscard::DiskDuplicate,
+            )
+            .await?;
+            return Ok(None);
+        } else {
+            vec![HashAlgorithm::Sha1]
+        };
+    let mut invalid_match_results: Vec<MatchResult> = vec![];
+    let game_names: Vec<&str> = chd_romfile
+        .romfile
+        .path
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .into_iter()
+        .collect();
+    let file_name = chd_romfile.romfile.path.file_name().and_then(OsStr::to_str);
+    for hash_algorithm in &hash_algorithms {
+        let (hash, size) = chd_romfile
+            .get_hash_and_size(connection, progress_bar, 1, 1, hash_algorithm)
+            .await?;
+        let match_result = match_rom_by_size_and_hash(
+            connection,
+            progress_bar,
+            size,
+            &hash,
+            system,
+            game_ids,
+            &[],
+            &game_names,
+            file_name,
+            hash_algorithm,
+            unattended_mode,
+        )
+        .await?;
+        match match_result.state {
+            MatchState::Valid => {
+                let (Some(system), Some(game), Some(rom)) =
+                    (match_result.system, match_result.game, match_result.rom)
+                else {
+                    continue;
+                };
+
+                let system_directory = get_system_directory(connection, &system).await?;
+                let new_chd_path = chd_destination_path(&system_directory, &system, &game, &rom);
                 let placed = place_chd(
                     connection,
                     progress_bar,
-                    &chd_romfile,
+                    chd_romfile,
                     is_imported_file,
                     &new_chd_path,
-                    &roms,
-                    system,
+                    &[&rom],
+                    &system,
                     false,
                 )
                 .await?;
                 return Ok(placed.then_some([system.id, game.id]));
             }
-            if track_matches.is_skipped {
-                return Ok(None);
-            }
-            // whichever way its tracks were cut, a GD-ROM's CHD may hold their only copy, unless
-            // the library has it as a disk
-            if is_track_missing && !disk_duplicate {
-                print_warning(progress_bar, "No match");
-                print_skip(
-                    progress_bar,
-                    "Some of its tracks match ROMs not imported yet",
-                );
-                return Ok(None);
-            }
-            if track_matches.saw_unknown_track || (tries_gdi && disk_duplicate) {
+            MatchState::Duplicate => {
                 discard_chd(
                     connection,
                     progress_bar,
-                    &chd_romfile,
-                    is_imported_file,
-                    trash,
-                    delete,
-                    &content_sizes,
-                    if disk_duplicate {
-                        ChdDiscard::DiskDuplicate
-                    } else {
-                        ChdDiscard::NoMatch(None)
-                    },
-                )
-                .await?;
-            }
-            Ok(None)
-        }
-        ChdType::Dvd | ChdType::Hd | ChdType::Ld => {
-            let content_sizes: &[u64] = match &chd_romfile.size {
-                0 => &[],
-                size => std::slice::from_ref(size),
-            };
-            // a copy of an imported disk is matched by the data SHA-1 in its header alone: the
-            // other hashes would extract the whole image of what is almost always a duplicate
-            let hash_algorithms = if !disk_duplicate && !(is_lone_delta && is_imported_file) {
-                hash_algorithms
-            } else if chd_romfile.sha1.is_empty() || chd_romfile.size == 0 {
-                discard_chd(
-                    connection,
-                    progress_bar,
-                    &chd_romfile,
+                    chd_romfile,
                     is_imported_file,
                     trash,
                     delete,
                     content_sizes,
-                    ChdDiscard::DiskDuplicate,
+                    ChdDiscard::Duplicate(&match_result),
                 )
                 .await?;
                 return Ok(None);
-            } else {
-                vec![HashAlgorithm::Sha1]
-            };
-            let mut invalid_match_results: Vec<MatchResult> = vec![];
-            let game_names: Vec<&str> = chd_romfile
-                .romfile
-                .path
-                .file_stem()
-                .and_then(OsStr::to_str)
-                .into_iter()
-                .collect();
-            let file_name = chd_romfile.romfile.path.file_name().and_then(OsStr::to_str);
-            for hash_algorithm in &hash_algorithms {
-                let (hash, size) = chd_romfile
-                    .get_hash_and_size(connection, progress_bar, 1, 1, hash_algorithm)
-                    .await?;
-                let match_result = match_rom_by_size_and_hash(
-                    connection,
-                    progress_bar,
-                    size,
-                    &hash,
-                    system,
-                    game_ids,
-                    &[],
-                    &game_names,
-                    file_name,
-                    hash_algorithm,
-                    unattended_mode,
-                )
-                .await?;
-                match match_result.state {
-                    MatchState::Valid => {
-                        let (Some(system), Some(game), Some(rom)) =
-                            (match_result.system, match_result.game, match_result.rom)
-                        else {
-                            continue;
-                        };
-
-                        let system_directory = get_system_directory(connection, &system).await?;
-                        let new_chd_path =
-                            chd_destination_path(&system_directory, &system, &game, &rom);
-                        let placed = place_chd(
-                            connection,
-                            progress_bar,
-                            &chd_romfile,
-                            is_imported_file,
-                            &new_chd_path,
-                            &[&rom],
-                            &system,
-                            false,
-                        )
-                        .await?;
-                        return Ok(placed.then_some([system.id, game.id]));
-                    }
-                    MatchState::Duplicate => {
-                        discard_chd(
-                            connection,
-                            progress_bar,
-                            &chd_romfile,
-                            is_imported_file,
-                            trash,
-                            delete,
-                            content_sizes,
-                            ChdDiscard::Duplicate(&match_result),
-                        )
-                        .await?;
-                        return Ok(None);
-                    }
-                    MatchState::Invalid => {
-                        invalid_match_results.push(match_result);
-                    }
-                    // the user or the unattended mode already chose to leave the file be
-                    MatchState::Skipped => {
-                        invalid_match_results.clear();
-                        break;
-                    }
-                }
             }
-            if let Some(first_invalid) = invalid_match_results.first() {
-                discard_chd(
-                    connection,
-                    progress_bar,
-                    &chd_romfile,
-                    is_imported_file,
-                    trash,
-                    delete,
-                    content_sizes,
-                    if disk_duplicate {
-                        ChdDiscard::DiskDuplicate
-                    } else {
-                        ChdDiscard::NoMatch(Some(first_invalid))
-                    },
-                )
-                .await?;
+            MatchState::Invalid => {
+                invalid_match_results.push(match_result);
             }
-            Ok(None)
+            // the user or the unattended mode already chose to leave the file be
+            MatchState::Skipped => {
+                invalid_match_results.clear();
+                break;
+            }
         }
     }
+    if let Some(first_invalid) = invalid_match_results.first() {
+        discard_chd(
+            connection,
+            progress_bar,
+            chd_romfile,
+            is_imported_file,
+            trash,
+            delete,
+            content_sizes,
+            if disk_duplicate {
+                ChdDiscard::DiskDuplicate
+            } else {
+                ChdDiscard::NoMatch(Some(first_invalid))
+            },
+        )
+        .await?;
+    }
+    Ok(None)
 }
 
 #[allow(clippy::too_many_arguments)]
