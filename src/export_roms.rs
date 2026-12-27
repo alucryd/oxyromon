@@ -859,7 +859,6 @@ struct Packing<'a> {
     archive_type: &'a archive::ArchiveType,
     compression: &'a ArchiveCompression,
     solid: bool,
-    header_spec: Option<(&'a Header, &'a [Rule])>,
     patching: Option<&'a Patching<'a>>,
     managed_paths: &'a HashSet<PathBuf>,
 }
@@ -917,6 +916,7 @@ struct StagedArchive<'a> {
     roms_directory: TempDir,
     archive_directory: TempDir,
     game_name: &'a str,
+    header_spec: Option<(&'a Header, &'a [Rule])>,
     packing: &'a Packing<'a>,
 }
 
@@ -924,12 +924,14 @@ impl<'a> StagedArchive<'a> {
     async fn new(
         connection: &mut SqliteConnection,
         game_name: &'a str,
+        header_spec: Option<(&'a Header, &'a [Rule])>,
         packing: &'a Packing<'a>,
     ) -> Result<Self> {
         let staged = Self {
             roms_directory: create_tmp_directory(connection).await?,
             archive_directory: create_tmp_directory(connection).await?,
             game_name,
+            header_spec,
             packing,
         };
         let destination = packing.destination_directory.join(staged.file_name());
@@ -952,18 +954,13 @@ impl<'a> StagedArchive<'a> {
         rom: &Rom,
     ) -> Result<bool> {
         let staged_path = self.roms_directory.path().join(name);
-        let Packing {
-            header_spec,
-            patching,
-            ..
-        } = *self.packing;
         if !write_rom(
             progress_bar,
             source_path,
             &staged_path,
             rom,
-            header_spec,
-            patching,
+            self.header_spec,
+            self.packing.patching,
         )
         .await?
         {
@@ -1009,9 +1006,10 @@ async fn ores_to_staged_archive(
     game: &Game,
     ores: Vec<Vec<Rom>>,
     romfiles_by_id: &HashMap<i64, Romfile>,
+    header_spec: Option<(&Header, &[Rule])>,
     packing: &Packing<'_>,
 ) -> Result<()> {
-    let staged = StagedArchive::new(connection, &game.name, packing).await?;
+    let staged = StagedArchive::new(connection, &game.name, header_spec, packing).await?;
     for roms in ores {
         let first_rom = roms.first().context("Missing ROM in ORE group")?;
         let ore = romfile_of(first_rom, romfiles_by_id)?
@@ -1042,9 +1040,10 @@ async fn files_to_staged_archive(
     game: &Game,
     roms: &[Rom],
     romfiles_by_id: &HashMap<i64, Romfile>,
+    header_spec: Option<(&Header, &[Rule])>,
     packing: &Packing<'_>,
 ) -> Result<()> {
-    let staged = StagedArchive::new(connection, &game.name, packing).await?;
+    let staged = StagedArchive::new(connection, &game.name, header_spec, packing).await?;
     for rom in roms {
         let romfile = romfile_of(rom, romfiles_by_id)?;
         let source_path = romfile.as_common(connection).await?.path;
@@ -1152,16 +1151,17 @@ async fn chd_to_archive(
 
 /// Export the games of `archives`, their ROMs by game, each as an archive of
 /// its own. An archive of the type asked for is copied whole, unless its ROMs
-/// are `staged` to be stripped or patched.
+/// are to be stripped or patched.
 async fn archives_to_archive(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     archives: IndexMap<i64, Vec<Rom>>,
     games_by_id: &HashMap<i64, Game>,
     romfiles_by_id: &HashMap<i64, Romfile>,
-    staged: bool,
+    header_spec: Option<(&Header, &[Rule])>,
     packing: &Packing<'_>,
 ) -> Result<()> {
+    let staged = header_spec.is_some() || packing.patching.is_some();
     let mut copied_romfile_ids: HashSet<i64> = HashSet::new();
     let mut entries_by_romfile_id: HashMap<i64, Vec<(String, u64, String)>> = HashMap::new();
     let mut hash_needs_by_romfile_id: HashMap<i64, (bool, bool)> = HashMap::new();
@@ -1202,7 +1202,7 @@ async fn archives_to_archive(
             .get(&game_id)
             .with_context(|| format!("Missing game with id {}", game_id))?;
         let staged = match staged {
-            true => Some(StagedArchive::new(connection, &game.name, packing).await?),
+            true => Some(StagedArchive::new(connection, &game.name, header_spec, packing).await?),
             false => None,
         };
         let mut patched = true;
@@ -1348,7 +1348,6 @@ async fn to_archive(
         archive_type: &archive_type,
         compression,
         solid,
-        header_spec,
         patching,
         managed_paths: &managed_paths,
     };
@@ -1407,6 +1406,7 @@ async fn to_archive(
                 game,
                 ore_roms_list,
                 &romfiles_by_id,
+                header_spec,
                 &packing,
             )
             .await?;
@@ -1436,7 +1436,7 @@ async fn to_archive(
         archives,
         &games_by_id,
         &romfiles_by_id,
-        staged,
+        header_spec,
         &packing,
     )
     .await?;
@@ -1456,6 +1456,7 @@ async fn to_archive(
                 game,
                 &roms,
                 &romfiles_by_id,
+                header_spec,
                 &packing,
             )
             .await?;
