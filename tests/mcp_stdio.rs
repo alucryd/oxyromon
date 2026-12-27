@@ -554,3 +554,33 @@ fn get_ore_details_tells_a_converted_game() {
     assert_eq!(details["outdated"], json!([]), "{details}");
     client.close();
 }
+
+#[test]
+fn a_format_an_arcade_system_cannot_use_is_refused() {
+    let mut client = Client::spawn(&[]);
+    let dat = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/Test System (20200721) (MAME).dat"
+    );
+    let result = client.call("import_dats", json!({"paths": [dat], "arcade": true}));
+    assert_ne!(result["isError"].as_bool(), Some(true), "{}", text(&result));
+
+    let mut prefer = |system_id: i64, format: &str| {
+        client.call(
+            "set_setting",
+            json!({"key": "PREFER_FORMAT", "value": format, "system_id": system_id}),
+        )
+    };
+    let result = prefer(1, "ZIP");
+    assert_ne!(result["isError"].as_bool(), Some(true), "{}", text(&result));
+    let result = prefer(1, "CHD");
+    assert_eq!(result["isError"].as_bool(), Some(true));
+    assert!(
+        text(&result).contains("arcade systems only support"),
+        "{}",
+        text(&result)
+    );
+    // a system there is none of
+    assert_eq!(prefer(2, "ZIP")["isError"].as_bool(), Some(true));
+    client.close();
+}

@@ -524,63 +524,21 @@ impl OxyromonMcp {
             return Ok(result);
         }
 
-        // Mirror the config subcommand's validation, but as tool errors the
-        // caller can act on instead of warnings in a log line.
-        match &params.value {
-            None => {
-                if !NULLABLES.contains(&key.as_str()) {
-                    return Ok(tool_error(format!(
-                        "\"{key}\" cannot be unset; list of unsettable keys: {NULLABLES:?}"
-                    )));
-                }
-            }
-            Some(value) => {
-                if PATHS.contains(&key.as_str()) {
-                    // config::set_setting canonicalizes and creates the directory
-                } else if BOOLEANS.contains(&key.as_str()) {
-                    if !matches!(value.as_str(), "true" | "false") {
-                        return Ok(tool_error(format!("\"{key}\" takes \"true\" or \"false\"")));
-                    }
-                } else if let Some(options) = choice_options(&key) {
-                    if !options.contains(&value.as_str()) {
-                        return Ok(tool_error(format!(
-                            "\"{value}\" is not a valid choice for \"{key}\"; valid: {options:?}"
-                        )));
-                    }
-                    if key == "PREFER_FORMAT"
-                        && let Some(system_id) = system_id
-                    {
-                        let connection = &mut self.pool.acquire().await.map_err(internal)?;
-                        if let Some(system) = find_system_by_id_opt(connection, system_id).await
-                            && !convert_roms::format_supported_for_system(&system, value)
-                        {
-                            return Ok(tool_error(format!(
-                                "arcade systems only support {:?}",
-                                convert_roms::ARCADE_FORMATS
-                            )));
-                        }
-                    }
-                } else if let Some(range) = integer_range(&key) {
-                    match value.parse::<usize>() {
-                        Ok(parsed) if range[0] <= parsed && parsed <= range[1] => (),
-                        Ok(parsed) => {
-                            return Ok(tool_error(format!(
-                                "{parsed} is outside the valid range {:?} for \"{key}\"",
-                                range
-                            )));
-                        }
-                        Err(_) => {
-                            return Ok(tool_error(format!(
-                                "\"{key}\" takes an integer in {:?}, got \"{value}\"",
-                                range
-                            )));
-                        }
-                    }
-                } else if !config::is_list(&key) {
-                    return Ok(tool_error(format!(
-                        "unknown setting \"{key}\"; get_settings lists the keys in use"
-                    )));
-                }
+        if let Err(message) = check_setting(&key, params.value.as_deref()) {
+            return Ok(tool_error(message));
+        }
+        if key == "PREFER_FORMAT"
+            && let Some(value) = &params.value
+            && let Some(system_id) = system_id
+        {
+            let connection = &mut self.pool.acquire().await.map_err(internal)?;
+            if let Some(system) = find_system_by_id_opt(connection, system_id).await
+                && !convert_roms::format_supported_for_system(&system, value)
+            {
+                return Ok(tool_error(format!(
+                    "arcade systems only support {:?}",
+                    convert_roms::ARCADE_FORMATS
+                )));
             }
         }
         let closure_key = key.clone();
@@ -872,4 +830,49 @@ impl OxyromonMcp {
             .await;
         Ok(ok_text(format!("purged the IRDs of \"{}\"", system.name)))
     }
+}
+
+/// Mirror the config subcommand's validation, but as errors the caller can act
+/// on instead of warnings in a log line. No value unsets the setting.
+pub(super) fn check_setting(key: &str, value: Option<&str>) -> Result<(), String> {
+    let Some(value) = value else {
+        if !NULLABLES.contains(&key) {
+            return Err(format!(
+                "\"{key}\" cannot be unset; list of unsettable keys: {NULLABLES:?}"
+            ));
+        }
+        return Ok(());
+    };
+    if PATHS.contains(&key) {
+        // config::set_setting canonicalizes and creates the directory
+    } else if BOOLEANS.contains(&key) {
+        if !matches!(value, "true" | "false") {
+            return Err(format!("\"{key}\" takes \"true\" or \"false\""));
+        }
+    } else if let Some(options) = choice_options(key) {
+        if !options.contains(&value) {
+            return Err(format!(
+                "\"{value}\" is not a valid choice for \"{key}\"; valid: {options:?}"
+            ));
+        }
+    } else if let Some(range) = integer_range(key) {
+        match value.parse::<usize>() {
+            Ok(parsed) if range[0] <= parsed && parsed <= range[1] => (),
+            Ok(parsed) => {
+                return Err(format!(
+                    "{parsed} is outside the valid range {range:?} for \"{key}\""
+                ));
+            }
+            Err(_) => {
+                return Err(format!(
+                    "\"{key}\" takes an integer in {range:?}, got \"{value}\""
+                ));
+            }
+        }
+    } else if !config::is_list(key) {
+        return Err(format!(
+            "unknown setting \"{key}\"; get_settings lists the keys in use"
+        ));
+    }
+    Ok(())
 }
