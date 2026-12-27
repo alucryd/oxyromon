@@ -174,26 +174,32 @@ async fn test_partly_archived() {
     assert_skipped(&mut env, &system_directory, &[], warning).await;
 }
 
-/// An import converts a game before its sheet, or the other tracks of an ISO one, are
-/// there.
+/// An import converts a game before its sheet, the other tracks of an ISO one, or
+/// `IP.BIN` are there.
 #[tokio::test]
 async fn test_incomplete_set() {
-    // given
-    let sets = [("Game A", gdi_files("Game A", ISO_EXTENSION, 1))];
-    let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
-    convert_all(&mut env, &["ZIP"]).await;
-    let system = env.system().await;
-    for rom in env.roms_with_romfiles(&system).await {
-        if rom.name != "Game A 1.iso" {
-            update_rom_romfile(&mut env.connection, rom.id, None).await;
+    for is_missing in [
+        |name: &str| name == "Game A IP.BIN",
+        |name: &str| name != "Game A 1.iso",
+    ] {
+        // given
+        let sets = [("Game A", gdi_files("Game A", ISO_EXTENSION, 1))];
+        let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
+        convert_all(&mut env, &["ZIP"]).await;
+        let system = env.system().await;
+        for rom in env.roms_with_romfiles(&system).await {
+            if is_missing(&rom.name) {
+                update_rom_romfile(&mut env.connection, rom.id, None).await;
+            }
         }
+        let before = snapshot(&system_directory);
+
+        // when
+        let output = convert_incomplete(&mut env, "CHD").await;
+
+        // then
+        let warning = "\"Game A\" is not whole in one archive, skipping";
+        assert!(output.contains(warning), "{output}");
+        assert_eq!(snapshot(&system_directory), before);
     }
-    let before = snapshot(&system_directory);
-
-    // when
-    let output = convert_incomplete(&mut env, "CHD").await;
-
-    // then
-    assert!(output.contains("No GDI sheet found, skipping"), "{output}");
-    assert_eq!(snapshot(&system_directory), before);
 }

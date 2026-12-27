@@ -2337,7 +2337,9 @@ async fn gdi_archive_to_chd(
         return Ok(());
     }
     let romfile = &romfiles_by_id[&roms.first().unwrap().romfile_id.unwrap()];
-    if roms.iter().any(|rom| rom.romfile_id != Some(romfile.id)) {
+    // a ROM of the DAT with no file yet may be in the archive all the same
+    let missing_roms = find_roms_without_romfile_by_game_ids(connection, &[game.id]).await;
+    if !missing_roms.is_empty() || roms.iter().any(|rom| rom.romfile_id != Some(romfile.id)) {
         print_warning(
             progress_bar,
             &format!("\"{}\" is not whole in one archive, skipping", game.name),
