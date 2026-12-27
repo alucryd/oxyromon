@@ -213,3 +213,32 @@ fn keys_that_cannot_be_read_stop_the_conversion() {
         assert!(!rom.with_extension("ore").exists(), "{option}");
     }
 }
+
+#[test]
+fn a_3ds_title_is_stored_decrypted_with_its_keys_file() {
+    let dir = TempDir::new().unwrap();
+    let title = dir.path().join("Title");
+    std::fs::create_dir(&title).unwrap();
+    test_support::ctr_title::title(&title);
+    let keys = dir.path().join("aes_keys.txt");
+    std::fs::write(&keys, test_support::ctr_title::KEYS).unwrap();
+    let size = |name: &str, options: &[&Path]| {
+        let output = dir.path().join(name);
+        std::fs::create_dir(&output).unwrap();
+        let status = Command::new(env!("CARGO_BIN_EXE_orers"))
+            .args(options)
+            .arg("-o")
+            .arg(&output)
+            .arg(&title)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{name}");
+        std::fs::metadata(output.join("Title.ore")).unwrap().len()
+    };
+    // Its contents only compress once decrypted
+    let kept = size("kept", &[]);
+    let decrypted = size("decrypted", &[Path::new("--3ds-keys"), &keys]);
+    assert!(decrypted * 3 < kept, "{decrypted} decrypted, {kept} kept");
+}
