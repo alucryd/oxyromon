@@ -11,6 +11,7 @@ mod test_jbfolder_missing_update;
 #[cfg(unix)]
 mod test_jbfolder_of_another_system;
 mod test_jbfolder_onto_another_file;
+mod test_jbfolder_same_content;
 mod test_jbfolder_to_iso;
 mod test_jbfolder_to_ore;
 mod test_jbfolder_wrong_file;
