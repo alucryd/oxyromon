@@ -61,6 +61,7 @@ mod test_store_index_rewritten_mid_request;
 mod test_tmp_directory;
 mod test_upload_alloy;
 mod test_upload_dat;
+mod test_upload_ird;
 mod test_uploads;
 mod test_url_filename;
 mod test_watcher;

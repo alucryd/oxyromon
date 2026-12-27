@@ -197,118 +197,20 @@ async fn check_system(
                 Err(unverifiable) => {
                     skipped += 1;
                     let file_name = romfile_path.file_name().unwrap().to_string_lossy();
-                    print_warning(
-                        progress_bar,
-                        &match unverifiable {
-                            UnverifiableChd::Missing => {
-                                format!("The file of \"{}\" is missing, skipping it", file_name)
-                            }
-                            UnverifiableChd::Unreadable(error) => format!(
-                                "The file of \"{}\" cannot be read ({}), skipping it",
-                                file_name, error
-                            ),
-                            UnverifiableChd::ParentMissing => format!(
-                                "The parent CHD of \"{}\" is not in the collection, skipping it",
-                                file_name
-                            ),
-                            UnverifiableChd::ParentUnverified => format!(
-                                "\"{}\" cannot be verified as its parent CHD is missing, cannot be read or failed its check, skipping it",
-                                file_name
-                            ),
-                        },
-                    );
+                    print_warning(progress_bar, &unverifiable.warning(&file_name));
                     continue;
                 }
             }
-        } else if CSO_EXTENSION == romfile_extension {
-            romfile
-                .as_common(&mut transaction)
-                .await?
-                .as_xso()
-                .await?
-                .check(&mut transaction, progress_bar, &header, &romfile_roms)
-                .await
-        } else if NSZ_EXTENSION == romfile_extension {
-            romfile
-                .as_common(&mut transaction)
-                .await?
-                .as_nsz()?
-                .check(&mut transaction, progress_bar, &header, &romfile_roms)
-                .await
-        } else if romfile_extension.eq_ignore_ascii_case(NUP_EXTENSION) {
-            // the container as it is, then each file against its SHA-256
-            romfile
-                .as_common(&mut transaction)
-                .await?
-                .as_nup()?
-                .check(&mut transaction, progress_bar, &header, &romfile_roms)
-                .await
-        } else if ORE_EXTENSION == romfile_extension {
-            romfile
-                .as_common(&mut transaction)
-                .await?
-                .as_ore()?
-                .check(&mut transaction, progress_bar, &header, &romfile_roms)
-                .await
-        } else if RVZ_EXTENSION == romfile_extension {
-            romfile
-                .as_common(&mut transaction)
-                .await?
-                .as_rvz()?
-                .check(&mut transaction, progress_bar, &header, &romfile_roms)
-                .await
-        } else if WUA_EXTENSION == romfile_extension {
-            // a lossless WUA rebuilds its disc; any other is checked as it is
-            let common = romfile.as_common(&mut transaction).await?;
-            match common.clone().as_wua() {
-                Ok(wua_romfile) => {
-                    wua_romfile
-                        .check(&mut transaction, progress_bar, &header, &romfile_roms)
-                        .await
-                }
-                Err(_) => {
-                    common
-                        .check(&mut transaction, progress_bar, &header, &romfile_roms)
-                        .await
-                }
-            }
-        } else if PSV_EXTENSION == romfile_extension || VCI_EXTENSION == romfile_extension {
-            // a card's image behind a PSV or VCI header; a BlackFin dump is
-            // checked as it is
-            let common = romfile.as_common(&mut transaction).await?;
-            match common.clone().as_psv() {
-                Ok(psv_romfile) => {
-                    psv_romfile
-                        .check(&mut transaction, progress_bar, &header, &romfile_roms)
-                        .await
-                }
-                Err(_) => {
-                    common
-                        .check(&mut transaction, progress_bar, &header, &romfile_roms)
-                        .await
-                }
-            }
-        } else if WUX_EXTENSION == romfile_extension {
-            romfile
-                .as_common(&mut transaction)
-                .await?
-                .as_wux()?
-                .check(&mut transaction, progress_bar, &header, &romfile_roms)
-                .await
-        } else if ZSO_EXTENSION == romfile_extension {
-            romfile
-                .as_common(&mut transaction)
-                .await?
-                .as_xso()
-                .await?
-                .check(&mut transaction, progress_bar, &header, &romfile_roms)
-                .await
         } else {
-            romfile
-                .as_common(&mut transaction)
-                .await?
-                .check(&mut transaction, progress_bar, &header, &romfile_roms)
-                .await
+            check_file(
+                &mut transaction,
+                progress_bar,
+                &header,
+                romfile,
+                romfile_extension,
+                &romfile_roms,
+            )
+            .await?
         };
 
         if result.is_err() {
@@ -390,6 +292,81 @@ async fn check_system(
     Ok(())
 }
 
+/// Check a file that is neither an archive nor a CHD as its format has it.
+///
+/// The inner result is the check's: a file failing it goes to the trash. The
+/// outer one is an error reaching the check at all, which says nothing about the
+/// file and stops the command.
+async fn check_file(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    header: &Option<Header>,
+    romfile: &Romfile,
+    extension: &str,
+    roms: &[&Rom],
+) -> Result<Result<()>> {
+    let common = romfile.as_common(connection).await?;
+    Ok(match extension {
+        CSO_EXTENSION | ZSO_EXTENSION => {
+            let xso_romfile = common.as_xso().await?;
+            xso_romfile
+                .check(connection, progress_bar, header, roms)
+                .await
+        }
+        NSZ_EXTENSION => {
+            let nsz_romfile = common.as_nsz()?;
+            nsz_romfile
+                .check(connection, progress_bar, header, roms)
+                .await
+        }
+        // the container as it is, then each file against its SHA-256
+        _ if extension.eq_ignore_ascii_case(NUP_EXTENSION) => {
+            let nup_romfile = common.as_nup()?;
+            nup_romfile
+                .check(connection, progress_bar, header, roms)
+                .await
+        }
+        ORE_EXTENSION => {
+            let ore_romfile = common.as_ore()?;
+            ore_romfile
+                .check(connection, progress_bar, header, roms)
+                .await
+        }
+        RVZ_EXTENSION => {
+            let rvz_romfile = common.as_rvz()?;
+            rvz_romfile
+                .check(connection, progress_bar, header, roms)
+                .await
+        }
+        WUX_EXTENSION => {
+            let wux_romfile = common.as_wux()?;
+            wux_romfile
+                .check(connection, progress_bar, header, roms)
+                .await
+        }
+        // a lossless WUA rebuilds its disc; any other is checked as it is
+        WUA_EXTENSION => match common.clone().as_wua() {
+            Ok(wua_romfile) => {
+                wua_romfile
+                    .check(connection, progress_bar, header, roms)
+                    .await
+            }
+            Err(_) => common.check(connection, progress_bar, header, roms).await,
+        },
+        // a card's image behind a PSV or VCI header; a BlackFin dump is
+        // checked as it is
+        PSV_EXTENSION | VCI_EXTENSION => match common.clone().as_psv() {
+            Ok(psv_romfile) => {
+                psv_romfile
+                    .check(connection, progress_bar, header, roms)
+                    .await
+            }
+            Err(_) => common.check(connection, progress_bar, header, roms).await,
+        },
+        _ => common.check(connection, progress_bar, header, roms).await,
+    })
+}
+
 /// Why a CHD is skipped, neither failed nor moved: nothing read shows it to be corrupt.
 enum UnverifiableChd {
     /// Its file is not there: `purge-roms -m` forgets it
@@ -400,6 +377,23 @@ enum UnverifiableChd {
     ParentMissing,
     /// A delta whose parent's CHD is missing, cannot be read or failed its own check
     ParentUnverified,
+}
+
+impl UnverifiableChd {
+    fn warning(&self, file_name: &str) -> String {
+        match self {
+            Self::Missing => format!("The file of \"{file_name}\" is missing, skipping it"),
+            Self::Unreadable(error) => {
+                format!("The file of \"{file_name}\" cannot be read ({error}), skipping it")
+            }
+            Self::ParentMissing => {
+                format!("The parent CHD of \"{file_name}\" is not in the collection, skipping it")
+            }
+            Self::ParentUnverified => format!(
+                "\"{file_name}\" cannot be verified as its parent CHD is missing, cannot be read or failed its check, skipping it"
+            ),
+        }
+    }
 }
 
 /// Checks a CHD, a delta through its parent's, against the images and disks
