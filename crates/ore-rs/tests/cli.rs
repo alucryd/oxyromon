@@ -166,6 +166,7 @@ fn an_ore_comes_back_as_its_rom_and_a_set_as_its_folder() {
         rom(dir.path(), "1.sfc", 1),
         rom(&set, "a.bin", 2),
         rom(&set, "b.bin", 3),
+        rom(dir.path(), "disc", 4),
     ];
     let (ores, back) = (dir.path().join("ores"), dir.path().join("back"));
     let run = |output: &Path, inputs: &[&Path]| {
@@ -182,11 +183,13 @@ fn an_ore_comes_back_as_its_rom_and_a_set_as_its_folder() {
     for output in [&ores, &back] {
         std::fs::create_dir(output).unwrap();
     }
-    run(&ores, &[&roms[0], &set]);
-    run(&back, &[&ores.join("1.ore"), &ores.join("Set v1.0.ore")]);
+    run(&ores, &[&roms[0], &set, &roms[3]]);
+    let made = ["1.ore", "Set v1.0.ore", "disc.ore"].map(|name| ores.join(name));
+    run(&back, &[&made[0], &made[1], &made[2]]);
+    // a ROM without an extension comes back as an ISO
     for (rom, path) in roms
         .iter()
-        .zip(["1.sfc", "Set v1.0/a.bin", "Set v1.0/b.bin"])
+        .zip(["1.sfc", "Set v1.0/a.bin", "Set v1.0/b.bin", "disc.iso"])
     {
         assert_eq!(
             std::fs::read(back.join(path)).unwrap(),
