@@ -163,45 +163,15 @@ pub async fn main(
         get_canonicalized_path(matches.get_one::<String>("DIRECTORY").unwrap()).await?;
     create_directory(progress_bar, &destination_directory, true).await?;
 
-    if !matches!(
-        format.as_str(),
-        "7Z" | "CHD"
-            | "CIA"
-            | "CSO"
-            | "GDI"
-            | "ISO"
-            | "NONPDRM"
-            | "NSZ"
-            | "NUS"
-            | "ORE"
-            | "ORIGINAL"
-            | "PSV"
-            | "RVZ"
-            | "WBFS"
-            | "WUA"
-            | "WUX"
-            | "ZIP"
-            | "ZSO"
-    ) {
+    if !ALL_FORMATS.contains(&format.as_str()) {
         bail!("Not supported");
     }
 
     for system in systems {
         print_header(progress_bar, &format!("Processing \"{}\"", system.name));
 
-        if format == "GDI" && !system.name.contains("Dreamcast") {
-            print_warning(
-                progress_bar,
-                "GDI format is only supported for Dreamcast systems",
-            );
-            continue;
-        }
-
-        if system.arcade && !ARCADE_FORMATS.contains(&format.as_str()) {
-            print_warning(
-                progress_bar,
-                &format!("Only {:?} are supported for arcade systems", ARCADE_FORMATS),
-            );
+        if let Some(reason) = unsupported_reason(&system, &format) {
+            print_warning(progress_bar, &reason);
             continue;
         }
 
@@ -259,260 +229,301 @@ pub async fn main(
             }),
         };
 
-        match format.as_str() {
-            "ORIGINAL" => {
-                to_original(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    &system,
-                    games_by_id,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                    header_spec,
-                    patching.as_ref(),
-                )
-                .await?
-            }
-            "7Z" => {
-                let compression = archive::get_archive_compression(
-                    connection,
-                    &archive::ArchiveType::Sevenzip,
-                    Some(system.id),
-                )
-                .await;
-                let solid =
-                    get_bool(connection, "SEVENZIP_SOLID_COMPRESSION", Some(system.id)).await;
-                to_archive(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    &system,
-                    games_by_id,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                    archive::ArchiveType::Sevenzip,
-                    &compression,
-                    solid,
-                    header_spec,
-                    patching.as_ref(),
-                )
-                .await?
-            }
-            "ZIP" => {
-                let compression = archive::get_archive_compression(
-                    connection,
-                    &archive::ArchiveType::Zip,
-                    Some(system.id),
-                )
-                .await;
-                to_archive(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    &system,
-                    games_by_id,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                    archive::ArchiveType::Zip,
-                    &compression,
-                    false,
-                    header_spec,
-                    patching.as_ref(),
-                )
-                .await?
-            }
-            "ISO" => {
-                to_iso(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                )
-                .await?
-            }
-            "CHD" => {
-                let cd_compression_algorithms =
-                    get_list(connection, "CHD_CD_COMPRESSION_ALGORITHMS", Some(system.id)).await;
-                let cd_hunk_size =
-                    get_integer(connection, "CHD_CD_HUNK_SIZE", Some(system.id)).await;
-                let dvd_compression_algorithms = get_list(
-                    connection,
-                    "CHD_DVD_COMPRESSION_ALGORITHMS",
-                    Some(system.id),
-                )
-                .await;
-                let dvd_hunk_size =
-                    get_integer(connection, "CHD_DVD_HUNK_SIZE", Some(system.id)).await;
-                to_chd(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    games_by_id,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                    &cd_compression_algorithms,
-                    &cd_hunk_size,
-                    &dvd_compression_algorithms,
-                    &dvd_hunk_size,
-                )
-                .await?
-            }
-            "CSO" => {
-                to_xso(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                    XsoType::Cso,
-                )
-                .await?
-            }
-            "GDI" => {
-                to_gdi(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                )
-                .await?
-            }
-            "NSZ" => {
-                to_nsz(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                )
-                .await?
-            }
-            "ORE" => {
-                to_ore(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                )
-                .await?
-            }
-            "NONPDRM" => {
-                to_nonpdrm(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                )
-                .await?
-            }
-            "PSV" => {
-                to_psv(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                )
-                .await?
-            }
-            "RVZ" => {
-                let compression_algorithm = RvzCompressionAlgorithm::from_str(
-                    &get_string(connection, "RVZ_COMPRESSION_ALGORITHM", Some(system.id))
-                        .await
-                        .unwrap(),
-                )
-                .unwrap();
-                let compression_level =
-                    get_integer(connection, "RVZ_COMPRESSION_LEVEL", Some(system.id))
-                        .await
-                        .unwrap();
-                let block_size = get_integer(connection, "RVZ_BLOCK_SIZE", Some(system.id))
-                    .await
-                    .unwrap();
-                to_rvz(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                    &compression_algorithm,
-                    compression_level,
-                    block_size,
-                )
-                .await?
-            }
-            "WBFS" => {
-                to_wbfs(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                )
-                .await?
-            }
-            "NUS" => {
-                to_nus(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                )
-                .await?
-            }
-            "CIA" => {
-                to_cia(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                )
-                .await?
-            }
-            "WUA" => {
-                to_wua(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                )
-                .await?
-            }
-            "WUX" => {
-                to_wux(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                )
-                .await?
-            }
-            "ZSO" => {
-                to_xso(
-                    connection,
-                    progress_bar,
-                    &destination_directory,
-                    roms_by_game_id,
-                    romfiles_by_id,
-                    XsoType::Zso,
-                )
-                .await?
-            }
-            _ => bail!("Not supported"),
-        }
+        export_games(
+            connection,
+            progress_bar,
+            &destination_directory,
+            &system,
+            &format,
+            games_by_id,
+            roms_by_game_id,
+            romfiles_by_id,
+            header_spec,
+            patching.as_ref(),
+        )
+        .await?;
 
         print_separator(progress_bar);
     }
 
+    Ok(())
+}
+
+/// Why `system` can't be exported to `format`, if it can't.
+fn unsupported_reason(system: &System, format: &str) -> Option<String> {
+    if format == "GDI" && !system.name.contains("Dreamcast") {
+        return Some("GDI format is only supported for Dreamcast systems".to_owned());
+    }
+    if system.arcade && !ARCADE_FORMATS.contains(&format) {
+        return Some(format!(
+            "Only {:?} are supported for arcade systems",
+            ARCADE_FORMATS
+        ));
+    }
+    None
+}
+
+/// Export the games of `system` to `format`, with its settings.
+#[allow(clippy::too_many_arguments)]
+async fn export_games(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    destination_directory: &PathBuf,
+    system: &System,
+    format: &str,
+    games_by_id: HashMap<i64, Game>,
+    roms_by_game_id: IndexMap<i64, Vec<Rom>>,
+    romfiles_by_id: HashMap<i64, Romfile>,
+    header_spec: Option<(&Header, &[Rule])>,
+    patching: Option<&Patching<'_>>,
+) -> Result<()> {
+    match format {
+        "ORIGINAL" => {
+            to_original(
+                connection,
+                progress_bar,
+                destination_directory,
+                system,
+                games_by_id,
+                roms_by_game_id,
+                romfiles_by_id,
+                header_spec,
+                patching,
+            )
+            .await?
+        }
+        "7Z" => {
+            let compression = archive::get_archive_compression(
+                connection,
+                &archive::ArchiveType::Sevenzip,
+                Some(system.id),
+            )
+            .await;
+            let solid = get_bool(connection, "SEVENZIP_SOLID_COMPRESSION", Some(system.id)).await;
+            to_archive(
+                connection,
+                progress_bar,
+                destination_directory,
+                system,
+                games_by_id,
+                roms_by_game_id,
+                romfiles_by_id,
+                archive::ArchiveType::Sevenzip,
+                &compression,
+                solid,
+                header_spec,
+                patching,
+            )
+            .await?
+        }
+        "ZIP" => {
+            let compression = archive::get_archive_compression(
+                connection,
+                &archive::ArchiveType::Zip,
+                Some(system.id),
+            )
+            .await;
+            to_archive(
+                connection,
+                progress_bar,
+                destination_directory,
+                system,
+                games_by_id,
+                roms_by_game_id,
+                romfiles_by_id,
+                archive::ArchiveType::Zip,
+                &compression,
+                false,
+                header_spec,
+                patching,
+            )
+            .await?
+        }
+        "ISO" => {
+            to_iso(
+                connection,
+                progress_bar,
+                destination_directory,
+                roms_by_game_id,
+                romfiles_by_id,
+            )
+            .await?
+        }
+        "CHD" => {
+            let cd_compression_algorithms =
+                get_list(connection, "CHD_CD_COMPRESSION_ALGORITHMS", Some(system.id)).await;
+            let cd_hunk_size = get_integer(connection, "CHD_CD_HUNK_SIZE", Some(system.id)).await;
+            let dvd_compression_algorithms = get_list(
+                connection,
+                "CHD_DVD_COMPRESSION_ALGORITHMS",
+                Some(system.id),
+            )
+            .await;
+            let dvd_hunk_size = get_integer(connection, "CHD_DVD_HUNK_SIZE", Some(system.id)).await;
+            to_chd(
+                connection,
+                progress_bar,
+                destination_directory,
+                games_by_id,
+                roms_by_game_id,
+                romfiles_by_id,
+                &cd_compression_algorithms,
+                &cd_hunk_size,
+                &dvd_compression_algorithms,
+                &dvd_hunk_size,
+            )
+            .await?
+        }
+        "CSO" => {
+            to_xso(
+                connection,
+                progress_bar,
+                destination_directory,
+                roms_by_game_id,
+                romfiles_by_id,
+                XsoType::Cso,
+            )
+            .await?
+        }
+        "GDI" => {
+            to_gdi(
+                connection,
+                progress_bar,
+                destination_directory,
+                roms_by_game_id,
+                romfiles_by_id,
+            )
+            .await?
+        }
+        "NSZ" => {
+            to_nsz(
+                connection,
+                progress_bar,
+                destination_directory,
+                roms_by_game_id,
+                romfiles_by_id,
+            )
+            .await?
+        }
+        "ORE" => {
+            to_ore(
+                connection,
+                progress_bar,
+                destination_directory,
+                roms_by_game_id,
+                romfiles_by_id,
+            )
+            .await?
+        }
+        "NONPDRM" => {
+            to_nonpdrm(
+                connection,
+                progress_bar,
+                destination_directory,
+                roms_by_game_id,
+                romfiles_by_id,
+            )
+            .await?
+        }
+        "PSV" => {
+            to_psv(
+                connection,
+                progress_bar,
+                destination_directory,
+                roms_by_game_id,
+                romfiles_by_id,
+            )
+            .await?
+        }
+        "RVZ" => {
+            let compression_algorithm = RvzCompressionAlgorithm::from_str(
+                &get_string(connection, "RVZ_COMPRESSION_ALGORITHM", Some(system.id))
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            let compression_level =
+                get_integer(connection, "RVZ_COMPRESSION_LEVEL", Some(system.id))
+                    .await
+                    .unwrap();
+            let block_size = get_integer(connection, "RVZ_BLOCK_SIZE", Some(system.id))
+                .await
+                .unwrap();
+            to_rvz(
+                connection,
+                progress_bar,
+                destination_directory,
+                roms_by_game_id,
+                romfiles_by_id,
+                &compression_algorithm,
+                compression_level,
+                block_size,
+            )
+            .await?
+        }
+        "WBFS" => {
+            to_wbfs(
+                connection,
+                progress_bar,
+                destination_directory,
+                roms_by_game_id,
+                romfiles_by_id,
+            )
+            .await?
+        }
+        "NUS" => {
+            to_nus(
+                connection,
+                progress_bar,
+                destination_directory,
+                roms_by_game_id,
+                romfiles_by_id,
+            )
+            .await?
+        }
+        "CIA" => {
+            to_cia(
+                connection,
+                progress_bar,
+                destination_directory,
+                roms_by_game_id,
+                romfiles_by_id,
+            )
+            .await?
+        }
+        "WUA" => {
+            to_wua(
+                connection,
+                progress_bar,
+                destination_directory,
+                roms_by_game_id,
+                romfiles_by_id,
+            )
+            .await?
+        }
+        "WUX" => {
+            to_wux(
+                connection,
+                progress_bar,
+                destination_directory,
+                roms_by_game_id,
+                romfiles_by_id,
+            )
+            .await?
+        }
+        "ZSO" => {
+            to_xso(
+                connection,
+                progress_bar,
+                destination_directory,
+                roms_by_game_id,
+                romfiles_by_id,
+                XsoType::Zso,
+            )
+            .await?
+        }
+        _ => bail!("Not supported"),
+    }
     Ok(())
 }
 
