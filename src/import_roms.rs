@@ -1552,13 +1552,6 @@ async fn import_jbfolder<P: AsRef<Path>>(
             )
             .await?;
             if let Some(rom) = &rom {
-                // abort if rom already has a file
-                if let Some(romfile_id) = rom.romfile_id {
-                    let romfile = find_romfile_by_id(&mut transaction, romfile_id).await;
-                    print_skip(progress_bar, &format!("Duplicate of \"{}\"", romfile.path));
-                    continue;
-                }
-
                 // the system update, kept once for every JB folder listing it
                 if rom.name == ird_rs::UPDATE_PATH {
                     ps3::place_update(

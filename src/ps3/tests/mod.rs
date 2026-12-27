@@ -14,6 +14,7 @@ mod test_jbfolder_onto_another_file;
 mod test_jbfolder_same_content;
 mod test_jbfolder_to_iso;
 mod test_jbfolder_to_ore;
+mod test_jbfolder_unknown;
 mod test_jbfolder_wrong_file;
 mod test_psn_missing_license_to_ore;
 mod test_psn_partly_in_trash_to_ore;

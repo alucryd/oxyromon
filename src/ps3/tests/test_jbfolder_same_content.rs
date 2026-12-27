@@ -30,6 +30,10 @@ async fn test() {
     std::fs::write(jb.join("DATA1.BIN"), disc.file(EBOOT)).unwrap();
     std::fs::write(jb.join("NOTES.TXT"), "notes").unwrap();
     std::fs::copy(jb.join("PS3_GAME/PARAM.SFO"), jb.join("COPY.SFO")).unwrap();
+    // and its update, which most go without
+    let update = jb.join(ps3::UPDATE_PATH);
+    std::fs::create_dir_all(update.parent().unwrap()).unwrap();
+    std::fs::write(&update, disc.file(ps3::UPDATE_PATH)).unwrap();
 
     // when
     let (progress_bar, term) = RecordingTerm::progress_bar();
@@ -51,6 +55,7 @@ async fn test() {
     assert!(romfiles["DATA.BIN"].ends_with("DATA.BIN"));
     assert!(!romfiles.contains_key("OTHER.BIN"));
     assert!(romfiles.contains_key("PS3_GAME/PARAM.SFO"));
+    assert!(std::fs::read(&romfiles[ps3::UPDATE_PATH]).unwrap() == disc.file(ps3::UPDATE_PATH));
     // and the unknown file is left where it was
     assert!(jb.join("NOTES.TXT").is_file());
     let output = term.contents();
