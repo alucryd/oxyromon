@@ -190,6 +190,18 @@ fn read_at(file: &mut File, offset: u64, dest: &mut [u8]) -> Result<()> {
     Ok(())
 }
 
+/// Reads `length` bytes, a length the file declares: checked against its size
+/// before any memory is taken for them.
+fn read_declared(file: &mut File, offset: u64, length: u64) -> Result<Vec<u8>> {
+    let size = file.metadata()?.len();
+    if offset.checked_add(length).is_none_or(|end| end > size) {
+        return Err(Error::Corrupt("map runs past the end of the file".into()));
+    }
+    let mut data = vec![0u8; length as usize];
+    read_at(file, offset, &mut data)?;
+    Ok(data)
+}
+
 fn put_u16be(data: &mut [u8], value: u16) {
     data[0] = (value >> 8) as u8;
     data[1] = value as u8;
@@ -335,10 +347,10 @@ impl Chd {
 
         // read the map
         let entry_bytes = chd.map_entry_bytes;
-        let rawmap_len =
-            chd.hunk_count
-                .checked_mul(entry_bytes as u32)
-                .ok_or_else(|| Error::Corrupt("too many hunks".into()))? as usize;
+        let rawmap_len = chd
+            .hunk_count
+            .checked_mul(entry_bytes as u32)
+            .ok_or_else(|| Error::Corrupt("too many hunks".into()))?;
         chd.rawmap = if chd.version == 5 && chd.compressed() {
             decompress_v5_map(
                 &mut chd.file,
@@ -348,9 +360,7 @@ impl Chd {
                 chd.unit_bytes,
             )?
         } else {
-            let mut rawmap = vec![0u8; rawmap_len];
-            read_at(&mut chd.file, parsed.map_offset, &mut rawmap)?;
-            rawmap
+            read_declared(&mut chd.file, parsed.map_offset, u64::from(rawmap_len))?
         };
 
         Ok(chd)
@@ -456,7 +466,8 @@ impl Chd {
                     meta_offset: u64be(&header[48..]),
                     hunk_bytes,
                     unit_bytes,
-                    hunk_count: logical_bytes.div_ceil(u64::from(hunk_bytes)) as u32,
+                    hunk_count: u32::try_from(logical_bytes.div_ceil(u64::from(hunk_bytes)))
+                        .map_err(|_| Error::Corrupt("too many hunks".into()))?,
                     unit_count: logical_bytes.div_ceil(u64::from(unit_bytes)),
                     map_entry_bytes: if compressed { 12 } else { 4 },
                     sha1: read_sha1_at(&header[84..]),
@@ -949,14 +960,12 @@ fn decompress_v5_map(
     hunk_bytes: u32,
     unit_bytes: u32,
 ) -> Result<Vec<u8>> {
-    let mut rawmap = vec![0u8; hunk_count as usize * 12];
     if map_offset == 0 {
-        rawmap.iter_mut().for_each(|byte| *byte = 0xff);
-        return Ok(rawmap);
+        return Err(Error::Corrupt("the map was never written".into()));
     }
     let mut header = [0u8; 16];
     read_at(file, map_offset, &mut header)?;
-    let map_bytes = u32be(&header[0..]) as usize;
+    let map_bytes = u32be(&header[0..]);
     let first_offs = u48be(&header[4..]);
     let map_crc = u16be(&header[10..]);
     let length_bits = u32::from(header[12]);
@@ -968,8 +977,12 @@ fn decompress_v5_map(
     {
         return Err(Error::Corrupt("map fields too wide".into()));
     }
-    let mut source = vec![0u8; map_bytes];
-    read_at(file, map_offset + 16, &mut source)?;
+    let source = read_declared(file, map_offset + 16, u64::from(map_bytes))?;
+    // at best, three codes of a bit each stand for a run of 274 hunks
+    if u64::from(hunk_count) * 3 > u64::from(map_bytes) * 8 * 274 {
+        return Err(Error::Corrupt("map too short for its hunks".into()));
+    }
+    let mut rawmap = vec![0u8; hunk_count as usize * 12];
     let mut bitbuf = BitstreamIn::new(&source);
     let mut decoder = HuffmanDecoder::new(16, 8);
     decoder.import_tree_rle(&mut bitbuf)?;
@@ -1326,6 +1339,58 @@ mod tests {
             file.write_all(&[&[0; 16][..], &header].concat()).unwrap();
             let error = decompress_v5_map(&mut file, 16, 1, 4096, 2048).unwrap_err();
             assert!(error.to_string().contains("too wide"), "{error}");
+        }
+    }
+
+    /// Sizes a header declares and its file cannot hold are refused before any
+    /// memory is taken for them.
+    #[test]
+    fn declared_map_sizes_are_checked() {
+        let map = |map_bytes: u32, hunk_count: u32| {
+            let mut file = tempfile::tempfile().unwrap();
+            file.write_all(&[0; 16]).unwrap();
+            file.write_all(&map_bytes.to_be_bytes()).unwrap();
+            file.write_all(&[0; 12 + 32]).unwrap();
+            decompress_v5_map(&mut file, 16, hunk_count, 4096, 2048)
+                .unwrap_err()
+                .to_string()
+        };
+        let past_end = "past the end of the file";
+        assert!(map(33, 1).contains(past_end));
+        assert!(map(u32::MAX, 1).contains(past_end));
+        let too_short = "too short for its hunks";
+        // 256 bits hold 85 runs of 274 hunks and a third
+        assert!(!map(32, 23381).contains(too_short));
+        assert!(map(32, 23382).contains(too_short));
+        assert!(map(32, u32::MAX / 12).contains(too_short));
+
+        let mut file = tempfile::tempfile().unwrap();
+        let error = decompress_v5_map(&mut file, 0, 1, 4096, 2048).unwrap_err();
+        assert!(error.to_string().contains("never written"), "{error}");
+    }
+
+    /// The same for a map stored as it is, and for more hunks than 32 bits
+    /// count, which were cut to their lowest 32.
+    #[test]
+    fn declared_hunk_counts_are_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("disk.chd");
+        let hunk_bytes = 4096u64;
+        for (hunks, expected) in [
+            (1 << 28, "past the end of the file"),
+            ((1 << 32) + 1, "too many hunks"),
+        ] {
+            let mut header = [0u8; V5_HEADER_SIZE as usize];
+            header[..8].copy_from_slice(MAGIC);
+            header[8..12].copy_from_slice(&V5_HEADER_SIZE.to_be_bytes());
+            header[12..16].copy_from_slice(&5u32.to_be_bytes());
+            header[32..40].copy_from_slice(&(hunks * hunk_bytes).to_be_bytes());
+            header[40..48].copy_from_slice(&u64::from(V5_HEADER_SIZE).to_be_bytes());
+            header[56..60].copy_from_slice(&(hunk_bytes as u32).to_be_bytes());
+            header[60..64].copy_from_slice(&512u32.to_be_bytes());
+            std::fs::write(&path, header).unwrap();
+            let error = Chd::open(&path).err().unwrap().to_string();
+            assert!(error.contains(expected), "{hunks}: {error}");
         }
     }
 }
