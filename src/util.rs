@@ -6,7 +6,7 @@ use super::model::*;
 use super::progress::*;
 use super::wux::update_nus_games_completion;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use indicatif::ProgressBar;
 use num_traits::FromPrimitive;
 use rayon::prelude::*;
@@ -225,8 +225,12 @@ impl Swap {
         Ok(())
     }
 
-    /// Puts a file staged on the same file system at `path`, which is free.
+    /// Puts a file staged on the same file system at `path`, where there must
+    /// be nothing, not even a broken link.
     pub fn place(&mut self, staged: TempPath, path: &Path) -> Result<()> {
+        if path.symlink_metadata().is_ok() {
+            bail!("\"{}\" already exists", path.display());
+        }
         self.rename(&staged, path)?;
         self.files.push(staged);
         Ok(())

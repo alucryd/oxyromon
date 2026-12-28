@@ -51,6 +51,16 @@ fn a_file_that_cannot_be_placed() {
     assert_holds(&directory, "old", "old");
 }
 
+#[test]
+fn a_file_is_never_overwritten() {
+    let (directory, staged) = directory();
+    let mut swap = Swap::default();
+    let error = swap.place(staged, &directory.path().join("old"));
+    assert!(error.unwrap_err().to_string().contains("already exists"));
+    drop(swap);
+    assert_holds(&directory, "old", "old");
+}
+
 /// The file set aside is left under its private name, not lost.
 #[test]
 fn a_file_that_cannot_be_put_back() {

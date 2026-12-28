@@ -349,9 +349,7 @@ async fn do_import_patch<P: AsRef<Path>>(
         let system_id = old.as_ref().map_or(Some(system.id), |old| old.system_id);
         let stored = CommonRomfile::from_path(&romfile_path)?.with_system(system_id);
         let path = stored.get_relative_path(&mut transaction).await?;
-        let path = path
-            .to_str()
-            .with_context(|| format!("\"{}\" is not valid UTF-8", path.display()))?;
+        let path = utf8_db_path(progress_bar, path)?;
         let romfile_id = if let Some(patch) = existing {
             update_romfile(&mut transaction, patch.romfile_id, path, size, system_id)
                 .await
@@ -379,16 +377,18 @@ async fn do_import_patch<P: AsRef<Path>>(
         // last before the commit: undone, as the rows are, if either fails
         let mut swap = Swap::default();
         let copied = staged.is_some();
+        if let Some(old) = &old
+            && (copied || old.path != romfile_path)
+        {
+            swap.set_aside(&old.path)?;
+        }
         if let Some(staged) = staged {
-            if let Some(old) = &old {
-                swap.set_aside(&old.path)?;
-            }
             swap.place(staged, &romfile_path)?;
         }
         commit_transaction(transaction).await;
         swap.keep();
         if copied
-            && patch_path.as_ref().exists()
+            && patch_path.as_ref().symlink_metadata().is_ok()
             && let Err(error) = remove_file(progress_bar, patch_path, true).await
         {
             // the patch is imported all the same, its deltas still to be rebuilt
