@@ -2,8 +2,8 @@ name: ORE cores
 
 # Rebuild the feat/ore branch of each libretro core that reads ORE through
 # libsmelt against this commit's libsmelt, run its ORE test where it has
-# one, and keep the core as an artifact: on a push that changes libsmelt or
-# ore-rs, which it is built on, and by hand.
+# one, and keep the core as an artifact, for Linux and for Windows: on a push
+# that changes libsmelt or ore-rs, which it is built on, and by hand.
 on:
   push:
     branches: [develop, master]
@@ -11,6 +11,7 @@ on:
       - "crates/smelt-rs/**"
       - "crates/ore-rs/**"
       - ".github/workflows/ore_cores.yml"
+      - "ore_cores_windows.sh"
   workflow_dispatch:
     inputs:
       ref:
@@ -858,3 +859,258 @@ jobs:
         with:
           name: vita3k_libretro-ore-linux-x86_64
           path: core/build/linux-ninja-clang/lib/Release/vita3k_libretro.so
+
+  # Windows, cross-built with MinGW as libretro's buildbot builds these cores,
+  # by a script that runs locally too. It checks that the reader is in the DLL
+  # and that it needs none of the compiler's own DLLs
+  windows:
+    name: Windows (${{ matrix.core }})
+    if: ${{ !contains(fromJSON('["cemu", "ppsspp", "rpcs3", "vita3k"]'), inputs.core) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        core: ${{ fromJSON((!inputs.core || inputs.core == 'all') && '["beetle-psx", "parallel-ps2", "pcee2", "dolphin", "mesen", "mesen-s", "sameboy", "mgba", "melonds-ds", "azahar", "parallel-n64", "beetle-vb", "pokemini", "genesis-plus-gx", "picodrive", "beetle-saturn", "flycast"]' || format('["{0}"]', inputs.core)) }}
+    # Azahar does not compile with 26.04's MinGW-w64, Dolphin and ParaLLEl PS2
+    # want one newer than 24.04's
+    runs-on: ${{ matrix.core == 'azahar' && 'ubuntu-24.04' || 'ubuntu-26.04' }}
+    timeout-minutes: 150
+    env:
+      # Where a core's fork is not named after it
+      REPOS: >-
+        {"beetle-psx": "beetle-psx-libretro", "pcee2": "pcee2-libretro", "mesen": "Mesen",
+        "mesen-s": "Mesen-S", "sameboy": "SameBoy", "beetle-vb": "beetle-vb-libretro",
+        "pokemini": "PokeMini", "genesis-plus-gx": "Genesis-Plus-GX",
+        "beetle-saturn": "beetle-saturn-libretro"}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/${{ fromJSON(env.REPOS)[matrix.core] || matrix.core }}
+          ref: ${{ env.CORE_REF }}
+          path: cores/${{ fromJSON(env.REPOS)[matrix.core] || matrix.core }}
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential mingw-w64 cmake ninja-build nasm \
+            pkg-config python3 bsdextrautils
+      - name: Cache PCEE2's dependencies
+        if: ${{ matrix.core == 'pcee2' }}
+        uses: actions/cache@v6
+        with:
+          path: cores/pcee2-libretro/deps-windows
+          key: pcee2-windows-libretro-static-deps ${{ hashFiles('cores/pcee2-libretro/pcee2-libretro/scripts/build-deps-linux.sh', 'cores/pcee2-libretro/pcee2-libretro/scripts/deps.versions') }}
+      - name: Build core
+        env:
+          CORES_DIR: ${{ github.workspace }}/cores
+          OUT: ${{ github.workspace }}/out
+        run: oxyromon/ore_cores_windows.sh ${{ matrix.core }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.core }}-ore-windows-x86_64
+          path: out/*.dll
+          if-no-files-found: error
+
+  ppsspp-windows:
+    name: Windows (ppsspp)
+    # As PPSSPP's own Windows libretro build runs: make, from MSYS2, and MSVC
+    runs-on: windows-latest
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'ppsspp' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/ppsspp
+          ref: ${{ env.CORE_REF }}
+          path: core
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          path-type: inherit
+          install: make
+      # With the core's static C runtime
+      - name: Build libsmelt
+        shell: bash
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - name: Build core
+        shell: msys2 {0}
+        run: |
+          VS_PATH=$(sh core/libretro/VSWhere.sh -latest -property installationPath)
+          test -n "$VS_PATH"
+          make -C core/libretro -j4 platform=windows_msvc2019_desktop_x64 \
+            VsInstallRoot="$(cygpath -u "$VS_PATH")" \
+            HAVE_ORE=1 SMELT_DIR="$(cygpath -m "$SMELT_DIR")"
+      - name: Check the ORE reader is linked
+        shell: bash
+        run: grep -qa 'smelt panicked' core/libretro/ppsspp_libretro.dll
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ppsspp-ore-windows-x86_64
+          path: core/libretro/ppsspp_libretro.dll
+          if-no-files-found: error
+
+  cemu-windows:
+    name: Windows (cemu)
+    # As cemu-libretro's own windows-x64 build runs
+    runs-on: windows-2022
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'cemu' }}
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/cemu-libretro
+          ref: ${{ env.CORE_REF }}
+          path: core
+          submodules: recursive
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - uses: jwlawson/actions-setup-cmake@v2
+        with:
+          cmake-version: "3.29.0"
+      - name: Bootstrap vcpkg
+        shell: pwsh
+        run: ./core/dependencies/vcpkg/bootstrap-vcpkg.bat
+      # With the core's static C runtime
+      - name: Build libsmelt
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - name: Build core
+        env:
+          VCPKG_ROOT: ${{ github.workspace }}/core/dependencies/vcpkg
+        run: |
+          cmake -S core -B core/build \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo -DENABLE_LIBRETRO=ON \
+            -DENABLE_WXWIDGETS=OFF -DENABLE_DISCORD_RPC=OFF -DENABLE_CUBEB=OFF \
+            -DVCPKG_INSTALL_OPTIONS="--clean-after-build" \
+            -DORE=ON -DSMELT_DIR="$(cygpath -m "$SMELT_DIR")"
+          cmake --build core/build --target cemu_libretro --config RelWithDebInfo
+      - name: Check the ORE reader is linked
+        run: grep -qa 'smelt panicked' core/bin/cemu_libretro.dll
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cemu-ore-windows-x86_64
+          path: core/bin/cemu_libretro.dll
+          if-no-files-found: error
+
+  rpcs3-windows:
+    name: Windows (rpcs3)
+    runs-on: ubuntu-24.04
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'rpcs3' }}
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/rpcs3-libretro
+          ref: ${{ env.CORE_REF }}
+          path: core
+          fetch-depth: 0
+      # As the buildbot cross-builds the core, with its release of llvm-mingw;
+      # the script fetches the submodules and builds LLVM
+      - name: Build libsmelt and core
+        run: |
+          docker run --rm \
+            -v "$PWD/core:/rpcs3" -v "$PWD/oxyromon:/oxyromon" -w /rpcs3 \
+            -e CMAKE_EXTRA_ARGS="-DORE=ON -DSMELT_DIR=/oxyromon/crates/smelt-rs" \
+            mstorsjo/llvm-mingw:20260826 sh -exc '
+              curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --target x86_64-pc-windows-gnullvm
+              . "$HOME/.cargo/env"
+              cargo build --release --target x86_64-pc-windows-gnullvm --manifest-path /oxyromon/crates/smelt-rs/Cargo.toml
+              .ci/build-windows-cross-libretro.sh'
+      - name: Check the ORE reader is linked
+        run: grep -qa 'smelt panicked' core/build/bin/rpcs3_libretro.dll
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rpcs3-ore-windows-x86_64
+          path: core/build/bin/rpcs3_libretro.dll
+          if-no-files-found: error
+
+  vita3k-windows:
+    name: Windows (vita3k)
+    # As vita3k-libretro's own Windows build runs: MSVC, libraries from vcpkg
+    runs-on: windows-latest
+    if: ${{ !inputs.core || inputs.core == 'all' || inputs.core == 'vita3k' }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: oxyromon
+      - uses: actions/checkout@v7
+        with:
+          repository: alucryd/vita3k-libretro
+          ref: ${{ env.CORE_REF }}
+          path: core
+          submodules: recursive
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oxyromon/crates/smelt-rs
+      - uses: actions/cache@v6
+        with:
+          path: vcpkg-cache
+          key: vita3k-vcpkg-x64-windows-static-md-${{ hashFiles('core/vcpkg.json') }}
+      # Before MSVC's environment is set: in it rustc takes the first link.exe
+      # on the path, which in bash is Git's, not the linker
+      - name: Build libsmelt
+        run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - uses: ilammy/msvc-dev-cmd@v1
+      # vcpkg held to two jobs, which starved the runner otherwise, and
+      # OpenSSL's build given a native Perl, as the core's own workflow does
+      - name: Build core
+        working-directory: core
+        env:
+          VCPKG_MAX_CONCURRENCY: 2
+        run: |
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+          cmake --preset windows-ninja -DBUILD_LIBRETRO=ON \
+            -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake \
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static-md \
+            -DPERL_EXECUTABLE=C:/Strawberry/perl/bin/perl.exe \
+            -DORE=ON -DSMELT_DIR="$(cygpath -m "$SMELT_DIR")"
+          cmake --build build/windows-ninja --config Release --target vita3k_libretro
+      - name: Collect core
+        run: |
+          mkdir out
+          find core/build/windows-ninja -path '*Release*' -name vita3k_libretro.dll -exec cp {} out/ \;
+          grep -qa 'smelt panicked' out/vita3k_libretro.dll
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vita3k-ore-windows-x86_64
+          path: out/vita3k_libretro.dll
+          if-no-files-found: error
