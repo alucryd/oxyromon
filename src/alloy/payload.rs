@@ -406,16 +406,16 @@ impl Import {
         // The recipe may have been given under another path than a kept one's.
         let kept: BTreeSet<PathBuf> = kept
             .iter()
-            .filter_map(|directory| directory.canonicalize().ok())
+            .map(|directory| directory.canonicalize().unwrap_or(directory.clone()))
             .collect();
         for directory in self.source_directories.into_iter().rev() {
-            if directory
-                .canonicalize()
-                .is_ok_and(|directory| kept.contains(&directory))
-            {
-                continue;
-            }
-            if let Err(error) = tokio::fs::remove_dir(&directory).await
+            let removed = match directory.canonicalize() {
+                Ok(path) if kept.contains(&path) => continue,
+                Ok(_) => tokio::fs::remove_dir(&directory).await,
+                // it may be a kept one
+                Err(error) => Err(error),
+            };
+            if let Err(error) = removed
                 && !matches!(
                     error.kind(),
                     std::io::ErrorKind::NotFound
