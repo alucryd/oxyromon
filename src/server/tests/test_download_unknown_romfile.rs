@@ -10,7 +10,7 @@ async fn test() {
     // when
     let state = AppState {
         pool: env.pool.clone(),
-        sse_tx: broadcast::channel(1).0,
+        sse_tx: broadcast::channel(1).0.into(),
         cancel: CancellationToken::new(),
     };
     let response = download_romfile(Path(1), State(state)).await;

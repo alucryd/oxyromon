@@ -36,6 +36,7 @@ fn test() {
         "src/mcp/write.rs",
         "src/mcp/actions.rs",
         "src/server/watcher.rs",
+        "src/server/jobs.rs",
     ];
     let announce = Regex::new(r"sse_send\(|spawn_cli_action\(|\.run_action\(").unwrap();
     for entry in walkdir::WalkDir::new(root.join("src")) {
@@ -93,6 +94,13 @@ fn test() {
                 );
             }
         }
+    }
+
+    for event in ["active_jobs", "job_finished"] {
+        assert!(
+            listeners.contains(&format!("\"{event}\"")),
+            "missing {event} listener"
+        );
     }
 
     // The watcher's events stand alone, with no started or error to go with them.

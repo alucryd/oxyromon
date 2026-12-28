@@ -89,11 +89,18 @@ impl OxyromonMcp {
         if params.arcade.unwrap_or(false) {
             argv.push("--arcade".to_string());
         }
+        let label = match params.paths.as_slice() {
+            [path] => format!(
+                "Importing DAT {}",
+                path.rsplit(['/', '\\']).next().unwrap_or_default()
+            ),
+            paths => format!("Importing {} DAT files", paths.len()),
+        };
         argv.extend(params.paths);
 
         let outcome = self
             .run_action(
-                "Importing DAT files".to_string(),
+                label,
                 Some("import_dat"),
                 ctx.peer.clone(),
                 ctx.meta.get_progress_token(),
@@ -176,10 +183,13 @@ impl OxyromonMcp {
         if params.systems.is_empty() {
             return Ok(tool_error("no systems given"));
         }
-        let count = params.systems.len();
+        let label = match params.systems.as_slice() {
+            [system] => format!("Downloading DAT for {system}"),
+            systems => format!("Downloading {} system DAT files", systems.len()),
+        };
         let outcome = self
             .run_action(
-                format!("Downloading {count} system DAT files"),
+                label,
                 Some("download_dats"),
                 ctx.peer.clone(),
                 ctx.meta.get_progress_token(),

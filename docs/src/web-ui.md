@@ -22,6 +22,18 @@ The UI loads nothing from the internet, so it works offline.
 
 The page keeps itself up to date: a change shows a few seconds after it is made, whether from the web UI, MCP or the command line, and a long job such as an import refreshes it at least every 30 seconds.
 
+## Background jobs
+
+During an import, sort or conversion, the notification bell shows how many jobs are running or queued.
+Open it to see the file or system involved and each job’s number.
+Two imports of the same file have different numbers.
+You can keep browsing, clear the notification history or open another window without stopping the work.
+
+Every window gets the server’s current job list when it connects or reconnects.
+The history in each window only includes messages it received while connected.
+For a ZIP containing several DATs, look for the final summary to see how many were imported, skipped or failed.
+An update-only upload that skipped every DAT still gets a summary.
+
 ## GraphQL API
 
 The web UI is a client of the GraphQL API the server serves at `/graphql`, which your own scripts can use too:
@@ -35,6 +47,12 @@ curl http://127.0.0.1:8000/graphql \
 Its schema can be introspected with any GraphQL client.
 It follows the web UI's needs, so it can change from one release to the next.
 Mutations such as `sortRoms` start a job and answer at once: `/events` streams what becomes of it, as server-sent events.
+
+For scripts, `active_jobs` is a complete JSON array on connection and whenever the active list changes.
+Replace your previous list with it. An entry has a numeric `id`, a `kind` such as `import_dat`, a display `label` and a boolean `running` (false while queued).
+The ID is valid for this server process. Each job emits one `job_finished` event with the same `id`, `kind` and `label`, a `status` of `completed`, `skipped` or `failed`, and a `message`.
+The original action events carry `job_id`. An event with `job_result: true` describes the same outcome as `job_finished`.
+An `import_dat_complete` event can describe just one DAT in a ZIP.
 
 The server also serves the [MCP server](mcp.md) at `/mcp`.
 

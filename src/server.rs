@@ -45,6 +45,8 @@ use tower_http::cors::{Any, CorsLayer};
 #[cfg(not(debug_assertions))]
 use tower_http as _;
 
+mod jobs;
+pub use jobs::Jobs;
 mod watcher;
 
 #[derive(RustEmbed)]
@@ -91,7 +93,7 @@ pub fn sse_send(tx: &broadcast::Sender<SseMessage>, event: &str, data: Value) {
 #[derive(Clone)]
 pub struct AppState {
     pub pool: SqlitePool,
-    pub sse_tx: broadcast::Sender<SseMessage>,
+    pub sse_tx: Jobs,
     pub cancel: CancellationToken,
 }
 
@@ -168,7 +170,7 @@ async fn shutdown_signal(pool: SqlitePool, cancel: CancellationToken) {
 /// the pool and the SSE channel.
 fn build_schema(
     pool: SqlitePool,
-    sse_tx: broadcast::Sender<SseMessage>,
+    sse_tx: impl Into<Jobs>,
     store_index_loader: StoreIndexLoader,
 ) -> Schema<QueryRoot, Mutation, EmptySubscription> {
     Schema::build(QueryRoot, Mutation, EmptySubscription)
@@ -186,7 +188,7 @@ fn build_schema(
         ))
         .data(DataLoader::new(store_index_loader, tokio::task::spawn))
         .data(pool)
-        .data(sse_tx)
+        .data(sse_tx.into())
         .finish()
 }
 
@@ -203,6 +205,7 @@ pub async fn main(pool: SqlitePool, matches: &ArgMatches) -> Result<()> {
         watcher::WatchTimings::default(),
     ));
 
+    let sse_tx = Jobs::from(sse_tx);
     let state = AppState {
         pool: pool.clone(),
         sse_tx: sse_tx.clone(),
@@ -548,26 +551,24 @@ fn queue_import(
     title: String,
     import: impl Future<Output = Result<()>> + Send + 'static,
 ) -> Response<Body> {
-    let sse_tx = state.sse_tx.clone();
+    let task = state.sse_tx.queue(job, format!("Importing {title}"));
 
     tokio::spawn(async move {
-        sse_send(
-            &sse_tx,
+        task.send(
             &format!("{job}_started"),
             json!({ "name": name, "message": format!("Importing {title}") }),
         );
 
         let _write_guard = WRITE_LOCK.lock().await;
+        task.running();
         match import.await {
-            Ok(()) => sse_send(
-                &sse_tx,
+            Ok(()) => task.finish(
                 &format!("{job}_complete"),
                 json!({ "name": name, "success": true, "message": format!("Imported {title}") }),
             ),
             Err(e) => {
                 log::error!("{job}: import failed: {e:#}");
-                sse_send(
-                    &sse_tx,
+                task.finish(
                     &format!("{job}_error"),
                     json!({
                         "name": name,
@@ -850,14 +851,15 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
         into
     );
 
-    let sse_tx = state.sse_tx.clone();
+    let task = state
+        .sse_tx
+        .queue("import_dat", format!("Importing '{filename}'"));
     let pool = state.pool.clone();
 
     tokio::spawn(async move {
         let progress_bar = ProgressBar::hidden();
 
-        sse_send(
-            &sse_tx,
+        task.send(
             "import_dat_started",
             json!({
                 "filename": filename,
@@ -866,12 +868,12 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
         );
 
         let _write_guard = WRITE_LOCK.lock().await;
+        task.running();
 
         let mut connection = match pool.acquire().await {
             Ok(connection) => connection,
             Err(e) => {
-                sse_send(
-                    &sse_tx,
+                task.finish(
                     "import_dat_error",
                     json!({
                         "filename": filename,
@@ -886,8 +888,7 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
         let tmp_dir = match create_tmp_directory(&mut connection).await {
             Ok(d) => d,
             Err(e) => {
-                sse_send(
-                    &sse_tx,
+                task.finish(
                     "import_dat_error",
                     json!({
                         "filename": filename,
@@ -901,8 +902,7 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
 
         let upload_path = tmp_dir.path().join(&filename);
         if let Err(e) = tokio::fs::write(&upload_path, &data).await {
-            sse_send(
-                &sse_tx,
+            task.finish(
                 "import_dat_error",
                 json!({
                     "filename": filename,
@@ -923,11 +923,14 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
         )
         .await;
 
+        let total = results.len();
+        let mut imported = 0;
+        let mut failed = 0;
         for result in results {
             match result {
                 Ok(ImportDatResult::Imported(summary)) => {
-                    sse_send(
-                        &sse_tx,
+                    imported += 1;
+                    task.send(
                         "import_dat_complete",
                         json!({
                             "system_name": summary.system_name,
@@ -938,8 +941,7 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
                     );
                 }
                 Ok(ImportDatResult::UpToDate(system_name)) => {
-                    sse_send(
-                        &sse_tx,
+                    task.send(
                         "import_dat_complete",
                         json!({
                             "skipped": true,
@@ -949,8 +951,8 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
                 }
                 Ok(ImportDatResult::Skipped) => {}
                 Err(e) => {
-                    sse_send(
-                        &sse_tx,
+                    failed += 1;
+                    task.send(
                         "import_dat_error",
                         json!({
                             "filename": filename,
@@ -961,6 +963,7 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
                 }
             }
         }
+        task.dat_summary(&filename, imported, total - imported - failed, failed);
     });
 
     Response::builder()
@@ -978,9 +981,9 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
 /// ```javascript
 /// const eventSource = new EventSource('/events');
 ///
-/// eventSource.addEventListener('progress', (event) => {
-///     const data = JSON.parse(event.data);
-///     console.log('Progress:', data);
+/// eventSource.addEventListener('active_jobs', (event) => {
+///     const jobs = JSON.parse(event.data);
+///     console.log('Active jobs', jobs);
 /// });
 ///
 /// eventSource.addEventListener('error', (event) => {
@@ -990,12 +993,18 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
 async fn sse_handler(
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let mut rx = state.sse_tx.subscribe();
+    let mut rx = state.sse_tx.events.subscribe();
+    let mut active = state.sse_tx.active.subscribe();
     let cancel = state.cancel.clone();
 
     let stream = async_stream::stream! {
+        yield Ok(jobs::snapshot(&mut active));
         loop {
             select! {
+                changed = active.changed() => {
+                    if changed.is_err() { break; }
+                    yield Ok(jobs::snapshot(&mut active));
+                }
                 msg = rx.recv() => {
                     match msg {
                         Ok(msg) => {

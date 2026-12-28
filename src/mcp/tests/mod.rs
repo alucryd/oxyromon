@@ -3,5 +3,7 @@
 pub use super::*;
 
 mod test_check_setting;
+#[cfg(feature = "server")]
+mod test_download_report;
 mod test_system_store;
 mod test_write_lock;

@@ -397,6 +397,15 @@
     display: inline-flex;
   }
 
+  .active-count {
+    margin-inline-start: var(--wa-space-xs);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .active-job {
+    background: var(--wa-color-brand-fill-quiet);
+  }
+
   .notifications-count {
     position: absolute;
     /* Anchored to the middle of the button, which is where it centres the icon
@@ -435,6 +444,7 @@
   }
 
   .notification {
+    overflow-wrap: anywhere;
     display: flex;
     align-items: start;
     gap: var(--wa-space-2xs);

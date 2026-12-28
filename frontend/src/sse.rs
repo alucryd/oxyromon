@@ -18,15 +18,17 @@ fn message_field(data: &Value) -> String {
     data["message"].as_str().unwrap_or_default().to_string()
 }
 
-/// Register an SSE listener that pushes a notification of a fixed kind.
-fn on_event(source: &EventSource, name: &'static str, state: AppState, kind: NotificationKind) {
+fn listen<T: serde::de::DeserializeOwned>(
+    source: &EventSource,
+    name: &'static str,
+    handle: impl Fn(T) + 'static,
+) {
     let handler = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
-        let data: Value = event
-            .data()
-            .as_string()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or(Value::Null);
-        push_notification(state.notifier, message_field(&data), kind);
+        if let Some(data) = event.data().as_string()
+            && let Ok(value) = serde_json::from_str(&data)
+        {
+            handle(value);
+        }
     });
     source
         .add_event_listener_with_callback(name, handler.as_ref().unchecked_ref())
@@ -34,35 +36,56 @@ fn on_event(source: &EventSource, name: &'static str, state: AppState, kind: Not
     handler.forget();
 }
 
-/// Register a "completed" listener that notifies and refreshes what is on
-/// screen, which the action has just changed; a skipped DAT changed nothing.
-fn on_complete(source: &EventSource, name: &'static str, state: AppState) {
-    let handler = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
-        let data: Value = event
-            .data()
-            .as_string()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or(Value::Null);
-        let skipped = data["skipped"].as_bool().unwrap_or(false);
-        let kind = if skipped {
-            NotificationKind::Warning
-        } else {
-            NotificationKind::Success
+// A job may span many files. Only the server knows when it leaves the queue
+// or finishes. Never estimate the active count from notification history.
+fn on_jobs(source: &EventSource, state: AppState) {
+    listen(source, "active_jobs", move |jobs| {
+        state.active_jobs.set(jobs)
+    });
+    listen(source, "job_finished", move |data: Value| {
+        let kind = match data["status"].as_str() {
+            Some("completed") => NotificationKind::Success,
+            Some("skipped") => NotificationKind::Warning,
+            _ => NotificationKind::Error,
         };
-        push_notification(state.notifier, message_field(&data), kind);
+        let id = data["id"].as_u64().unwrap_or_default();
+        push_notification(
+            state.notifier,
+            format!("#{id} · {}", message_field(&data)),
+            kind,
+        );
+    });
+}
+
+/// Per-file messages and start events still belong in the bell. A result
+/// marked job_result is already reported by job_finished.
+fn on_event(source: &EventSource, name: &'static str, state: AppState, kind: NotificationKind) {
+    listen(source, name, move |data: Value| {
+        if data["job_result"] != true {
+            push_notification(state.notifier, message_field(&data), kind);
+        }
+    });
+}
+
+fn on_complete(source: &EventSource, name: &'static str, state: AppState) {
+    listen(source, name, move |data: Value| {
+        let skipped = data["skipped"] == true;
+        if data["job_result"] != true {
+            let kind = if skipped {
+                NotificationKind::Warning
+            } else {
+                NotificationKind::Success
+            };
+            push_notification(state.notifier, message_field(&data), kind);
+        }
         if !skipped {
-            // A purged system cannot stay selected: there is nothing left of it
-            // to fetch.
+            // A purged system cannot stay selected.
             if data["system_id"].as_i64() == Some(state.system_id.get_untracked()) {
                 state.system_id.set(-1);
             }
             state.refresh();
         }
     });
-    source
-        .add_event_listener_with_callback(name, handler.as_ref().unchecked_ref())
-        .ok();
-    handler.forget();
 }
 
 /// Register the listener for `changed`, which the server sends once the
@@ -233,10 +256,11 @@ pub fn connect_sse(state: AppState) {
     on_complete(&source, "generate_playlists_complete", state);
 
     on_changed(&source, state);
+    on_jobs(&source, state);
 
     // An EventSource reconnects on its own but does not replay what it missed,
     // so a finished event sent while it was down never arrives. Each opening,
-    // the first included, starts from nothing running rather than leaving a
+    // the first included, clears local action flags rather than leaving a
     // menu behind a spinner for good. Each one after the first also fetches
     // what is on screen again, which whatever finished meanwhile may have
     // changed; the first comes with the page's own load, which has just

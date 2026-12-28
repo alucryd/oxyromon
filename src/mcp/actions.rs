@@ -14,9 +14,6 @@ use std::time::Duration;
 use tokio::sync::MutexGuard;
 use tokio_util::sync::CancellationToken;
 
-#[cfg(feature = "server")]
-use crate::server::sse_send;
-
 /// Success result carrying a JSON payload both as `structuredContent` and as
 /// text, so any client can read it.
 pub(crate) fn ok_json<T: serde::Serialize>(value: &T) -> CallToolResult {
@@ -50,6 +47,44 @@ pub(crate) fn read_only_denial(tool: &str) -> CallToolResult {
     ))
 }
 
+// A batch can return structured data to MCP even when every download
+// failed. Preserve that response while reporting the actual outcome to SSE.
+pub(crate) trait ActionReport {
+    #[cfg(feature = "server")]
+    fn report(&self, label: &str) -> serde_json::Value;
+}
+
+impl ActionReport for () {
+    #[cfg(feature = "server")]
+    fn report(&self, label: &str) -> serde_json::Value {
+        serde_json::json!({"success": true, "message": format!("{label}: done")})
+    }
+}
+
+impl ActionReport for super::output::DownloadDatsOut {
+    #[cfg(feature = "server")]
+    fn report(&self, label: &str) -> serde_json::Value {
+        let failures = self
+            .failed
+            .iter()
+            .map(|f| format!("{}: {}", f.system, f.error))
+            .collect::<Vec<_>>();
+        let mut message = format!(
+            "{label}: {} imported, {} up to date",
+            self.imported.len(),
+            self.up_to_date.len()
+        );
+        if !failures.is_empty() {
+            message.push_str(&format!(", failed: {}", failures.join(", ")));
+        }
+        serde_json::json!({
+            "success": failures.is_empty(),
+            "skipped": self.imported.is_empty() && failures.is_empty(),
+            "message": message,
+        })
+    }
+}
+
 /// Wait for `WRITE_LOCK`, giving up if the client cancels or the server stops.
 pub(crate) async fn lock_writes(
     client: &CancellationToken,
@@ -80,22 +115,49 @@ impl OxyromonMcp {
         ) -> futures::future::BoxFuture<'a, Result<T>>,
     ) -> Result<T, String>
     where
-        T: Send + 'static,
+        T: ActionReport + Send + 'static,
     {
         // the prefix only feeds the SSE bridge, which exists in server builds
         #[cfg(not(feature = "server"))]
         let _ = sse_prefix;
 
+        #[cfg(feature = "server")]
+        let task = self
+            .sse_tx
+            .as_ref()
+            .zip(sse_prefix)
+            .map(|(jobs, prefix)| (jobs.queue(prefix, label.clone()), prefix));
+
         // SQLite serializes writers anyway; do it politely instead of hitting
         // SQLITE_BUSY halfway through an import. The wait can last as long as
         // a web action, so it can be cancelled like the work itself.
-        let _guard = lock_writes(&ct, &self.cancel).await?;
-
-        let mut connection = self
-            .pool
-            .acquire()
-            .await
-            .map_err(|e| format!("failed to acquire a database connection: {e}"))?;
+        let ready = async {
+            let guard = lock_writes(&ct, &self.cancel).await?;
+            #[cfg(feature = "server")]
+            if let Some((job, _)) = &task {
+                job.running();
+            }
+            let connection = self
+                .pool
+                .acquire()
+                .await
+                .map_err(|e| format!("failed to acquire a database connection: {e}"))?;
+            Ok::<_, String>((guard, connection))
+        }
+        .await;
+        let (_guard, mut connection) = match ready {
+            Ok(ready) => ready,
+            Err(error) => {
+                #[cfg(feature = "server")]
+                if let Some((job, prefix)) = task {
+                    job.finish(
+                        &format!("{prefix}_error"),
+                        serde_json::json!({"success": false, "message": format!("{label}: {error}")}),
+                    );
+                }
+                return Err(error);
+            }
+        };
 
         // No TTY in MCP mode: the bar exists so the poller below has something
         // to read, and so the log bridge keeps the styled output on stderr.
@@ -103,11 +165,8 @@ impl OxyromonMcp {
         start_action(&progress_bar, Some(&label));
 
         #[cfg(feature = "server")]
-        if let Some(sse_tx) = &self.sse_tx
-            && let Some(prefix) = sse_prefix
-        {
-            sse_send(
-                sse_tx,
+        if let Some((job, prefix)) = &task {
+            job.send(
                 &format!("{prefix}_started"),
                 serde_json::json!({ "message": label }),
             );
@@ -153,35 +212,23 @@ impl OxyromonMcp {
         progress_bar.finish_and_clear();
 
         match &result {
-            Ok(_) => {
-                log::info!("{label}: done");
-                #[cfg(feature = "server")]
-                if let Some(sse_tx) = &self.sse_tx
-                    && let Some(prefix) = sse_prefix
-                {
-                    sse_send(
-                        sse_tx,
-                        &format!("{prefix}_complete"),
-                        serde_json::json!({ "success": true, "message": format!("{label}: done") }),
-                    );
+            Ok(_) => log::info!("{label}: done"),
+            Err(e) => log::error!("{label}: {e:#}"),
+        }
+        #[cfg(feature = "server")]
+        if let Some((job, prefix)) = task {
+            let report = match &result {
+                Ok(out) => out.report(&label),
+                Err(e) => {
+                    serde_json::json!({"success": false, "message": format!("{label}: {e:#}")})
                 }
-            }
-            Err(e) => {
-                log::error!("{label}: {e:#}");
-                #[cfg(feature = "server")]
-                if let Some(sse_tx) = &self.sse_tx
-                    && let Some(prefix) = sse_prefix
-                {
-                    sse_send(
-                        sse_tx,
-                        &format!("{prefix}_error"),
-                        serde_json::json!({
-                            "success": false,
-                            "message": format!("{label}: {e:#}"),
-                        }),
-                    );
-                }
-            }
+            };
+            let outcome = if report["success"] == true {
+                "complete"
+            } else {
+                "error"
+            };
+            job.finish(&format!("{prefix}_{outcome}"), report);
         }
 
         result.map_err(|e| format!("{e:#}"))

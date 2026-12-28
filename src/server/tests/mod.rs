@@ -44,11 +44,13 @@ pub async fn post(
         .as_u16()
 }
 
+mod test_dat_job;
 mod test_download_per_system_rom_directory;
 mod test_download_unknown_romfile;
 mod test_event_listeners;
 mod test_import_rom_source;
 mod test_info_fields;
+mod test_job_snapshots;
 mod test_library_stats;
 mod test_library_stats_shared_store;
 mod test_mutations;

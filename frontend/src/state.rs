@@ -16,7 +16,7 @@ use std::ops::ControlFlow;
 use leptos::task::spawn_local;
 
 use crate::api::{fetch_library_stats, fetch_roms, fetch_systems, stream_games};
-use crate::model::{Game, LibraryStats, Rom, Romfile, System};
+use crate::model::{ActiveJob, Game, LibraryStats, Rom, Romfile, System};
 use crate::notify::Notifier;
 
 // Setting keys (mirror store.js).
@@ -159,6 +159,7 @@ pub struct AppState {
 
     // Notifications + transient toast.
     pub notifier: Notifier,
+    pub active_jobs: RwSignal<Vec<ActiveJob>>,
 
     // === Async data ===
     //
@@ -415,6 +416,7 @@ impl AppState {
             about_modal_open: RwSignal::new(false),
 
             notifier,
+            active_jobs: RwSignal::new(Vec::new()),
 
             systems_resource,
             games,
