@@ -41,6 +41,9 @@ EOF
 chmod +x "$TOOLS/$P.static-cmake"
 PATH="$TOOLS:$PATH"
 
+# pkg-config finds the target's libraries, not the Linux ones installed here
+export PKG_CONFIG_LIBDIR="/usr/$P/lib/pkgconfig"
+
 # -static: no libgcc, libstdc++ or libwinpthread DLL beside the core
 cat > "$TOOLS/toolchain.cmake" <<EOF
 set(CMAKE_SYSTEM_NAME Windows)

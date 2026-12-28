@@ -1085,9 +1085,11 @@ jobs:
         with:
           path: vcpkg-cache
           key: vita3k-vcpkg-x64-windows-static-md-${{ hashFiles('core/vcpkg.json') }}
-      - uses: ilammy/msvc-dev-cmd@v1
+      # Before MSVC's environment is set: in it rustc takes the first link.exe
+      # on the path, which in bash is Git's, not the linker
       - name: Build libsmelt
         run: cargo build --release --manifest-path "$SMELT_DIR/Cargo.toml"
+      - uses: ilammy/msvc-dev-cmd@v1
       # vcpkg held to two jobs, which starved the runner otherwise, and
       # OpenSSL's build given a native Perl, as the core's own workflow does
       - name: Build core
