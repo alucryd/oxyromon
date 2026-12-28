@@ -9,12 +9,68 @@ use leptos::task::spawn_local;
 use web_sys::FormData;
 
 use crate::api::{fetch_roms, report_error, stream_games};
-use crate::model::{Game, Rom};
 use crate::state::AppState;
 use crate::ui::{Dropzone, Modal, control_value};
 
 /// Where the server accepts a patch for import.
 const PATCHES_ENDPOINT: &str = "/patches";
+
+enum Choices {
+    Loading,
+    Failed,
+    Ready(Vec<(i64, String)>),
+}
+
+#[component]
+fn PatchSelect(
+    label: &'static str,
+    choices: RwSignal<Choices>,
+    selection: RwSignal<i64>,
+    retry: Trigger,
+    error: &'static str,
+    empty: &'static str,
+) -> impl IntoView {
+    move || {
+        choices.with(|list| match list {
+            Choices::Loading => view! {
+                <div class="wa-cluster wa-gap-s">
+                    {label} <wa-spinner label="Loading"></wa-spinner>
+                </div>
+            }
+            .into_any(),
+            Choices::Failed => view! {
+                <div class="wa-cluster wa-gap-s" role="alert">
+                    {error}
+                    <wa-button size="small" on:click=move |_| retry.notify()>Retry</wa-button>
+                </div>
+            }
+            .into_any(),
+            Choices::Ready(items) if items.is_empty() => view! { <span>{empty}</span> }.into_any(),
+            Choices::Ready(items) => {
+                let options = items
+                    .iter()
+                    .map(|(id, name)| {
+                        view! { <wa-option value=id.to_string()>{name.clone()}</wa-option> }
+                    })
+                    .collect_view();
+                view! {
+                    <wa-select
+                        label=label
+                        prop:value=move || selection.get().to_string()
+                        on:change=move |ev| {
+                            if let Ok(id) = control_value(&ev).parse::<i64>() {
+                                selection.set(id);
+                            }
+                        }
+                    >
+                        {options}
+                    </wa-select>
+                }
+                .into_any()
+            }
+        })
+    }
+}
 
 #[component]
 pub fn ImportPatchModal() -> impl IntoView {
@@ -24,52 +80,79 @@ pub fn ImportPatchModal() -> impl IntoView {
 
     let game_id = RwSignal::new(-1);
     let rom_id = RwSignal::new(-1);
-    let games = RwSignal::new(Vec::<Game>::new());
-    let roms = RwSignal::new(Vec::<Rom>::new());
+    let games = RwSignal::new(Choices::Loading);
+    let roms = RwSignal::new(Choices::Loading);
+    let retry_games = Trigger::new();
+    let retry_roms = Trigger::new();
     let selected = RwSignal::new(Option::<web_sys::File>::None);
     let uploading = RwSignal::new(false);
     let input_ref = NodeRef::<html::Input>::new();
 
-    // Opening the dialog loads the system's games and resets the selection.
+    // Keep the chosen patch across retries, but never across dialog sessions.
     Effect::new(move |_| {
-        if !open.get() {
-            return;
+        if open.get() {
+            selected.set(None);
+            if let Some(input) = input_ref.get_untracked() {
+                input.set_value("");
+            }
         }
-        let sid = system_id.get_untracked();
+    });
+
+    // A close, retry or change of target invalidates any outstanding request.
+    // Only offer the games once the entire stream has succeeded.
+    let games_generation = StoredValue::new(0u64);
+    Effect::new(move |_| {
+        retry_games.track();
+        games_generation.update_value(|n| *n = n.wrapping_add(1));
+        let generation = games_generation.get_value();
         game_id.set(-1);
-        rom_id.set(-1);
-        games.set(Vec::new());
-        roms.set(Vec::new());
-        selected.set(None);
-        if let Some(input) = input_ref.get_untracked() {
-            input.set_value("");
-        }
-        if sid < 0 {
+        games.set(Choices::Loading);
+        let sid = system_id.get();
+        if !open.get() || sid < 0 {
             return;
         }
-        let notifier = state.notifier;
-        let games_signal = games;
         spawn_local(async move {
-            stream_games(notifier, sid, move |chunk| {
-                games_signal.update(|g| g.extend(chunk));
+            let mut items = Vec::new();
+            let success = stream_games(state.notifier, sid, |chunk| {
+                if games_generation.get_value() != generation {
+                    return ControlFlow::Break(());
+                }
+                items.extend(chunk.into_iter().map(|game| (game.id, game.name)));
                 ControlFlow::Continue(())
             })
             .await;
+            if games_generation.get_value() == generation {
+                games.set(if success {
+                    Choices::Ready(items)
+                } else {
+                    Choices::Failed
+                });
+            }
         });
     });
 
-    // Selecting a game loads its ROMs.
+    let roms_generation = StoredValue::new(0u64);
     Effect::new(move |_| {
-        let gid = game_id.get();
-        let sid = system_id.get_untracked();
+        retry_roms.track();
+        roms_generation.update_value(|n| *n = n.wrapping_add(1));
+        let generation = roms_generation.get_value();
         rom_id.set(-1);
-        if gid < 0 || sid < 0 {
-            roms.set(Vec::new());
+        roms.set(Choices::Loading);
+        let gid = game_id.get();
+        let sid = system_id.get();
+        if !open.get() || gid < 0 || sid < 0 {
             return;
         }
-        let notifier = state.notifier;
         spawn_local(async move {
-            roms.set(fetch_roms(notifier, gid, sid).await.unwrap_or_default());
+            let result = fetch_roms(state.notifier, gid, sid).await;
+            if roms_generation.get_value() == generation {
+                roms.set(match result {
+                    Some(rows) => {
+                        Choices::Ready(rows.into_iter().map(|rom| (rom.id, rom.name)).collect())
+                    }
+                    None => Choices::Failed,
+                });
+            }
         });
     });
 
@@ -116,49 +199,16 @@ pub fn ImportPatchModal() -> impl IntoView {
     view! {
         <Modal open=open title=Signal::derive(|| "Import a patch".to_string()) size="sm">
             <div class="wa-stack wa-gap-m">
-                <wa-select
-                    label="Game"
-                    prop:value=move || game_id.get().to_string()
-                    on:change=move |ev| {
-                        if let Ok(id) = control_value(&ev).parse::<i64>() {
-                            game_id.set(id);
-                        }
-                    }
-                >
-                    {games
-                        .get()
-                        .into_iter()
-                        .map(|game| {
-                            let value = game.id.to_string();
-                            let name = game.name.clone();
-                            view! {
-                                <wa-option value=value>{name}</wa-option>
-                            }
-                        })
-                        .collect_view()}
-                </wa-select>
-
-                <wa-select
-                    label="ROM"
-                    prop:value=move || rom_id.get().to_string()
-                    on:change=move |ev| {
-                        if let Ok(id) = control_value(&ev).parse::<i64>() {
-                            rom_id.set(id);
-                        }
-                    }
-                >
-                    {roms
-                        .get()
-                        .into_iter()
-                        .map(|rom| {
-                            let value = rom.id.to_string();
-                            let name = rom.name.clone();
-                            view! {
-                                <wa-option value=value>{name}</wa-option>
-                            }
-                        })
-                        .collect_view()}
-                </wa-select>
+                <PatchSelect
+                    label="Game" choices=games selection=game_id retry=retry_games
+                    error="Could not load all games." empty="This system has no games."
+                />
+                <Show when=move || game_id.get() != -1>
+                    <PatchSelect
+                        label="ROM" choices=roms selection=rom_id retry=retry_roms
+                        error="Could not load ROMs." empty="This game has no ROMs."
+                    />
+                </Show>
 
                 <Dropzone
                     icon="puzzle-piece"

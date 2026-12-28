@@ -21,6 +21,11 @@ The orange highlight marks your selection. A solid circle means complete, a half
 On wide screens, the toolbar shows the latest notification while you browse.
 Open the bell to read the full message and previous results from this session.
 
+## Import a patch
+
+Open the system's menu and choose **Import patch**. Select the game and ROM, add the patch file, then choose **Import**.
+If the game or ROM list fails to load, choose **Retry**. The dialog keeps your patch file while it reloads the list.
+
 ## Library totals
 
 Select **Library** to collapse or expand the totals.
