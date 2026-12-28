@@ -1,22 +1,21 @@
 use super::*;
 use std::sync::{Arc, Mutex};
 
-/// A library of one GDI set, loose or, to convert it to `ORIGINAL`, in a CHD, and
-/// its directory.
-async fn set_to_convert(format: &str) -> (TestEnv, PathBuf) {
+/// A library of one GDI set, in the format `from`, and its directory.
+async fn set_to_convert(from: &str) -> (TestEnv, PathBuf) {
     let sets = [("Game", gdi_files("", BIN_EXTENSION, 1))];
     let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
-    if format == "ORIGINAL" {
-        convert_all(&mut env, &["CHD"]).await;
+    if from != "ORIGINAL" {
+        convert_all(&mut env, &[from]).await;
     }
     (env, system_directory)
 }
 
-/// Another run converts the set to `format` once this one has made its files and
-/// before it moves them: the other run's files and rows stay.
-async fn assert_converted_once(format: &'static str) {
+/// Another run converts the set `from` a format to `format` once this one has made its
+/// files and before it moves them: the other run's files and rows stay.
+async fn assert_converted_once(from: &str, format: &'static str) {
     // given
-    let (mut env, system_directory) = set_to_convert(format).await;
+    let (mut env, system_directory) = set_to_convert(from).await;
     let mut other = other_connection(&mut env).await;
     let (progress_bar, term) = RecordingTerm::progress_bar();
     env.progress_bar = progress_bar;
@@ -47,12 +46,12 @@ async fn assert_converted_once(format: &'static str) {
     assert_all_complete(&mut env).await;
 }
 
-/// Something puts a file at `name`, a place this run needs to convert the set to
-/// `format`, before this run moves its files. It is not replaced, nor deleted,
-/// whether this run goes on or, `is_locked`, never gets the write lock.
-async fn assert_place_kept(format: &str, name: &str, is_locked: bool) {
+/// Something puts a file at `name`, a place this run needs to convert the set `from`
+/// a format to `format`, before this run moves its files. It is not replaced, nor
+/// deleted, whether this run goes on or, `is_locked`, never gets the write lock.
+async fn assert_place_kept(from: &str, format: &str, name: &str, is_locked: bool) {
     // given
-    let (mut env, system_directory) = set_to_convert(format).await;
+    let (mut env, system_directory) = set_to_convert(from).await;
     let path = system_directory.join(name);
     let rows = env.rows().await;
     let mut expected = contents(&system_directory);
@@ -93,30 +92,50 @@ async fn assert_place_kept(format: &str, name: &str, is_locked: bool) {
 
 #[tokio::test]
 async fn test_other_run_committed_to_chd() {
-    assert_converted_once("CHD").await;
+    assert_converted_once("ORIGINAL", "CHD").await;
 }
 
 #[tokio::test]
 async fn test_other_run_committed_to_original() {
-    assert_converted_once("ORIGINAL").await;
+    assert_converted_once("CHD", "ORIGINAL").await;
 }
 
 #[tokio::test]
 async fn test_other_run_not_committed_to_chd() {
-    assert_place_kept("CHD", "Game.chd", true).await;
+    assert_place_kept("ORIGINAL", "CHD", "Game.chd", true).await;
 }
 
 #[tokio::test]
 async fn test_other_run_not_committed_to_original() {
-    assert_place_kept("ORIGINAL", "track03.bin", true).await;
+    assert_place_kept("CHD", "ORIGINAL", "track03.bin", true).await;
 }
 
 #[tokio::test]
 async fn test_place_taken_to_chd() {
-    assert_place_kept("CHD", "Game.chd", false).await;
+    assert_place_kept("ORIGINAL", "CHD", "Game.chd", false).await;
 }
 
 #[tokio::test]
 async fn test_place_taken_to_original() {
-    assert_place_kept("ORIGINAL", "track03.bin", false).await;
+    assert_place_kept("CHD", "ORIGINAL", "track03.bin", false).await;
+}
+
+#[tokio::test]
+async fn test_other_run_committed_from_archive() {
+    for format in ["ZIP", "7Z"] {
+        assert_converted_once(format, "CHD").await;
+    }
+}
+
+#[tokio::test]
+async fn test_other_run_not_committed_from_archive() {
+    assert_place_kept("ZIP", "CHD", "IP.BIN", true).await;
+}
+
+/// The files placed before the one whose place is taken go too.
+#[tokio::test]
+async fn test_place_taken_from_archive() {
+    for name in ["Game.chd", "disc.gdi", "IP.BIN"] {
+        assert_place_kept("ZIP", "CHD", name, false).await;
+    }
 }

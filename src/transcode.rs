@@ -409,15 +409,31 @@ pub async fn assemble_cue_bin(
     cue_romfile.as_cue_bin(bin_romfiles)
 }
 
-/// A loose GDI set, with the ROMs of its files.
+/// The files of `roms`, each after its ROM.
+pub async fn romfiles_as_common<'a>(
+    connection: &mut SqliteConnection,
+    romfiles_by_id: &HashMap<i64, Romfile>,
+    roms: &[&'a Rom],
+) -> Result<Vec<(&'a Rom, CommonRomfile)>> {
+    let mut files = Vec::with_capacity(roms.len());
+    for &rom in roms {
+        let romfile = &romfiles_by_id[&rom.romfile_id.unwrap()];
+        files.push((rom, romfile.as_common(connection).await?));
+    }
+    Ok(files)
+}
+
+/// A GDI set whose files are loose, with their ROMs.
 pub struct AssembledGdi<'a> {
     pub gdi: GdiRomfile,
     pub gdi_rom: &'a Rom,
     /// Those of its tracks, in the same order.
     pub track_roms: Vec<&'a Rom>,
+    /// The files its sheet does not list, such as `IP.BIN`.
+    pub companions: Vec<(&'a Rom, CommonRomfile)>,
 }
 
-/// Assembles a GDI set from the loose files of a game, `roms`. Fails unless its one
+/// Assembles a GDI set from the loose `files` of a game. Fails unless its one
 /// sheet is good and has every track it lists beside it: chd-rs reads them there,
 /// and takes one it does not find for an empty one. Fails too when a track starts
 /// before the end of the previous one's file: chd-rs would leave sectors out.
@@ -425,24 +441,20 @@ pub async fn assemble_gdi<'a>(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     header: &Option<Header>,
-    romfiles_by_id: &HashMap<i64, Romfile>,
-    roms: &'a [Rom],
+    files: Vec<(&'a Rom, CommonRomfile)>,
 ) -> Result<AssembledGdi<'a>> {
-    let (gdi_roms, other_roms): (Vec<&Rom>, Vec<&Rom>) = roms
-        .iter()
-        .partition(|rom| has_extension(Path::new(&rom.name), GDI_EXTENSION));
-    let gdi_rom = *gdi_roms.first().context("No GDI sheet found")?;
-    let gdi_romfile = romfiles_by_id[&gdi_rom.romfile_id.unwrap()]
-        .as_common(connection)
-        .await?;
-    let gdi_path = gdi_romfile.path.clone();
-    if let Some(other) = gdi_roms.get(1) {
+    let (mut sheets, mut companions): (Vec<_>, Vec<_>) = files
+        .into_iter()
+        .partition(|(rom, _)| has_extension(Path::new(&rom.name), GDI_EXTENSION));
+    if let [(_, first), (other, _), ..] = sheets.as_slice() {
         bail!(
             "Multiple GDI sheets found, \"{}\" and \"{}\"",
-            gdi_path.display(),
+            first.path.display(),
             other.name
         );
     }
+    let (gdi_rom, gdi_romfile) = sheets.pop().context("No GDI sheet found")?;
+    let gdi_path = gdi_romfile.path.clone();
     gdi_romfile
         .check(connection, progress_bar, header, &[gdi_rom])
         .await
@@ -450,6 +462,7 @@ pub async fn assemble_gdi<'a>(
     let sheet = tokio::fs::read_to_string(&gdi_path)
         .await
         .with_context(|| format!("Failed to read \"{}\"", gdi_path.display()))?;
+    let other_roms: Vec<&Rom> = companions.iter().map(|(rom, _)| *rom).collect();
     let (listed_roms, _) = find_gdi_track_roms(&other_roms, &sheet).with_context(|| {
         format!(
             "\"{}\" cannot be read or lists a track its game lacks",
@@ -461,9 +474,11 @@ pub async fn assemble_gdi<'a>(
     let mut track_roms = Vec::with_capacity(listed_roms.len());
     let mut previous: Option<(GdiTrack, u64)> = None;
     for (track, track_rom) in listed_roms {
-        let track_romfile = romfiles_by_id[&track_rom.romfile_id.unwrap()]
-            .as_common(connection)
-            .await?;
+        let index = companions
+            .iter()
+            .position(|(rom, _)| rom.id == track_rom.id)
+            .unwrap();
+        let (track_rom, track_romfile) = companions.remove(index);
         let listed_path = gdi_path.with_file_name(&track.name);
         if !listed_path.is_file() || !paths_refer_to_same_file(&listed_path, &track_romfile.path) {
             bail!(
@@ -497,6 +512,7 @@ pub async fn assemble_gdi<'a>(
         },
         gdi_rom,
         track_roms,
+        companions,
     })
 }
 
@@ -511,7 +527,14 @@ pub struct ChdGameRoms<'a> {
     pub extra_roms: Vec<&'a Rom>,
 }
 
-impl ChdGameRoms<'_> {
+impl<'a> ChdGameRoms<'a> {
+    /// The sheet of a GDI set, whose CHD has its tracks. A CUE sheet goes first.
+    pub fn gdi_rom(&self) -> Option<&'a Rom> {
+        self.extra_roms.iter().copied().find(|rom| {
+            self.cue_rom.is_none() && has_extension(Path::new(&rom.name), GDI_EXTENSION)
+        })
+    }
+
     /// Fails when the game has ROMs beside its CHD and CUE sheet, for the formats
     /// that hold a whole game: those ROMs would be left out.
     pub fn without_extra_roms(self) -> Result<Self> {

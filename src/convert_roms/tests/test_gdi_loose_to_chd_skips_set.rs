@@ -110,7 +110,7 @@ async fn test_cue_sheet() {
         assert_skipped(
             files,
             |_| {},
-            "\"Game A\" is a GDI set, not converted to CHD",
+            "\"Game A\" has a CUE sheet beside its GDI one, not converted to CHD",
         )
         .await;
     }
@@ -152,7 +152,9 @@ async fn test_missing_cue_sheet() {
     // then
     let output = term.contents();
     assert!(
-        output.contains("\"Game A\" is a GDI set, not converted to CHD, skipping"),
+        output.contains(
+            "\"Game A\" has a CUE sheet beside its GDI one, not converted to CHD, skipping"
+        ),
         "{output}"
     );
     assert_eq!(contents(&system_directory), before);

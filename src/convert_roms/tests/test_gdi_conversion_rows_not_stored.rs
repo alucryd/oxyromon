@@ -48,16 +48,32 @@ async fn test_locked() {
     assert_eq!(contents(&system_directory), before);
 }
 
+#[tokio::test]
+async fn test_locked_from_archive() {
+    for format in ["ZIP", "7Z"] {
+        let sets = [("Game", gdi_files("", ISO_EXTENSION, 1))];
+        let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
+        let before = contents(&system_directory);
+        convert_all(&mut env, &[format]).await;
+
+        assert_converted_once_unlocked(&mut env, &system_directory, "CHD").await;
+        assert!(system_directory.join("Game.chd").is_file());
+
+        convert_all(&mut env, &["ORIGINAL"]).await;
+        assert_eq!(contents(&system_directory), before);
+    }
+}
+
 /// Another run, a `sort-roms` that has begun to give the set a folder, moves `name`
-/// once this one has made the files of `format` and before it stores them: the new
-/// files go, as the set would be split or lose a file, and the set converts once the
-/// other run is done.
-async fn assert_moved_meanwhile(format: &str, name: &str, warning: &str) {
+/// once this one has made the files of `format`, `from` another, and before it stores
+/// them: the new files go, as the set would be split or lose a file, and the set
+/// converts once the other run is done.
+async fn assert_moved_meanwhile(from: &str, format: &str, name: &str, warning: &str) {
     // given
     let sets = [("Game", gdi_files("", BIN_EXTENSION, 1))];
     let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
-    if format == "ORIGINAL" {
-        convert_all(&mut env, &["CHD"]).await;
+    if from != "ORIGINAL" {
+        convert_all(&mut env, &[from]).await;
     }
     let system = env.system().await;
     env.set_string("GAME_SUBFOLDERS", "always", system.id).await;
@@ -102,28 +118,87 @@ async fn assert_moved_meanwhile(format: &str, name: &str, warning: &str) {
 
     // then
     assert_all_complete(&mut env).await;
-    let converted = contents(&system_directory.join("Game"));
-    assert_eq!(converted, contents(&system_directory));
-    let is_in_chd = converted.contains_key(&system_directory.join("Game/Game.chd"));
-    assert_eq!(is_in_chd, format == "CHD");
+    let converted = contents(&system_directory);
+    let names: Vec<&str> = match format {
+        "CHD" => vec!["Game.chd", "IP.BIN", "disc.gdi"],
+        _ => vec![
+            "IP.BIN",
+            "disc.gdi",
+            "track01.bin",
+            "track02.raw",
+            "track03.bin",
+        ],
+    };
+    let paths = names
+        .iter()
+        .map(|name| system_directory.join("Game").join(name));
+    assert!(converted.into_keys().eq(paths));
 }
 
 #[tokio::test]
 async fn test_track_moved_meanwhile() {
     let warning = "GDI track converted or moved meanwhile, skipping";
-    assert_moved_meanwhile("CHD", "track03.bin", warning).await;
+    assert_moved_meanwhile("ORIGINAL", "CHD", "track03.bin", warning).await;
 }
 
 #[tokio::test]
 async fn test_sheet_moved_meanwhile_to_chd() {
     let warning = "GDI sheet converted or moved meanwhile, skipping";
-    assert_moved_meanwhile("CHD", "disc.gdi", warning).await;
+    assert_moved_meanwhile("ORIGINAL", "CHD", "disc.gdi", warning).await;
 }
 
 #[tokio::test]
 async fn test_sheet_moved_meanwhile_to_original() {
     let warning = "GDI sheet converted or moved meanwhile, skipping";
-    assert_moved_meanwhile("ORIGINAL", "disc.gdi", warning).await;
+    assert_moved_meanwhile("CHD", "ORIGINAL", "disc.gdi", warning).await;
+}
+
+#[tokio::test]
+async fn test_archive_moved_meanwhile() {
+    let warning = "Archive converted or moved meanwhile, skipping";
+    assert_moved_meanwhile("ZIP", "CHD", "Game.zip", warning).await;
+}
+
+/// Another run has moved the archive, but not stored its new path yet.
+#[tokio::test]
+async fn test_archive_moved_before_its_row() {
+    // given
+    let sets = [("Game", gdi_files("", BIN_EXTENSION, 1))];
+    let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
+    convert_all(&mut env, &["ZIP"]).await;
+    let rows = env.rows().await;
+    let (progress_bar, term) = RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+    let path = system_directory.join("Game.zip");
+    let moved_path = system_directory.join("Moved.zip");
+    let paths = (path.clone(), moved_path.clone());
+    term.on_text("Moving to", move || {
+        std::fs::rename(paths.0, paths.1).unwrap()
+    });
+
+    // when
+    env.run(&["convert-roms", "-a", "-f", "CHD"]).await.unwrap();
+
+    // then
+    let output = term.contents();
+    assert!(
+        output.contains("Game.zip\" is no longer there, skipping"),
+        "{output}"
+    );
+    assert!(
+        contents(&system_directory)
+            .into_keys()
+            .eq([moved_path.clone()])
+    );
+    assert_eq!(env.rows().await, rows);
+
+    // when
+    std::fs::rename(moved_path, path).unwrap();
+    convert_all(&mut env, &["CHD"]).await;
+
+    // then
+    assert!(system_directory.join("Game.chd").is_file());
+    assert_all_complete(&mut env).await;
 }
 
 /// Converts a set to `format` while its rows can be written but not committed.
@@ -181,6 +256,22 @@ async fn test_not_committed() {
     assert_eq!(contents(&system_directory), before);
 }
 
+#[tokio::test]
+async fn test_not_committed_from_archive() {
+    for format in ["ZIP", "7Z"] {
+        let sets = [("Game", gdi_files("", BIN_EXTENSION, 1))];
+        let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
+        let before = contents(&system_directory);
+        convert_all(&mut env, &[format]).await;
+
+        assert_not_committed(&mut env, &system_directory, "CHD").await;
+        assert!(system_directory.join("Game.chd").is_file());
+
+        convert_all(&mut env, &["ORIGINAL"]).await;
+        assert_eq!(contents(&system_directory), before);
+    }
+}
+
 /// The second of the tracks cannot be put in its place: the first one does not stay
 /// in its own.
 #[tokio::test]
@@ -208,6 +299,37 @@ async fn test_track_not_placed() {
     // then
     let error = format!("{:#}", error.unwrap_err());
     assert!(error.contains("track02.raw"), "{error}");
+    assert_eq!(contents(&system_directory), before);
+    assert_eq!(env.rows().await, rows);
+}
+
+/// Nor can the sheet out of an archive: the CHD does not stay.
+#[tokio::test]
+async fn test_sheet_not_placed() {
+    // given
+    let files = gdi_files("", BIN_EXTENSION, 1);
+    let sheet = files[0].1.clone();
+    let (mut env, system_directory) = loose_gdi_sets("never", &[("Game", files)]).await;
+    convert_all(&mut env, &["ZIP"]).await;
+    let before = contents(&system_directory);
+    let rows = env.rows().await;
+    let (progress_bar, term) = RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+    let directory = system_directory.clone();
+    let place = system_directory.join("IP.BIN");
+    let last = format!("Moving to \"{}\"", place.display());
+    term.on_text(&last, move || {
+        let files = contents(&directory);
+        let (staged_path, _) = files.iter().find(|(_, data)| **data == sheet).unwrap();
+        std::fs::remove_file(staged_path).unwrap();
+    });
+
+    // when
+    let error = env.run(&["convert-roms", "-a", "-f", "CHD"]).await;
+
+    // then
+    let error = format!("{:#}", error.unwrap_err());
+    assert!(error.contains("disc.gdi"), "{error}");
     assert_eq!(contents(&system_directory), before);
     assert_eq!(env.rows().await, rows);
 }
