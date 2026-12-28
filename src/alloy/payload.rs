@@ -224,6 +224,9 @@ pub struct Import {
     // Key both by destination to distinguish replacements from stale files.
     moves: BTreeMap<PathBuf, PathBuf>,
     previous: BTreeMap<PathBuf, i64>,
+    /// Where the previous recipe is: its files are set aside there, the new
+    /// folder being on another file system maybe.
+    previous_directory: PathBuf,
     source_directories: BTreeSet<PathBuf>,
     /// The copies that take the place of their destination last before the
     /// import is committed. A file imported from its own destination has none.
@@ -279,6 +282,8 @@ impl Import {
         if let Some((patch, old)) = existing
             && (is_alloy || is_recipe(&old.path))
         {
+            let directory = old.path.parent().context("A patch has a directory")?;
+            self.previous_directory = directory.to_owned();
             for child in find_romfiles_by_parent_id(connection, patch.romfile_id).await {
                 if child.romfile_type != RomfileType::Patch as i64 {
                     continue;
@@ -345,11 +350,10 @@ impl Import {
     /// long as `swap` is not kept.
     pub fn swap(&mut self, swap: &mut Swap) -> Result<()> {
         let staged = std::mem::take(&mut self.staged);
-        let directory = self.root.parent().context("Missing payload parent")?;
         for path in self.previous.keys() {
             // a file imported from its own destination stays there
             if !self.moves.contains_key(path) || staged.contains_key(path) {
-                swap.set_aside(path, directory)?;
+                swap.set_aside(path, &self.previous_directory)?;
             }
         }
         for (target, staged) in staged {

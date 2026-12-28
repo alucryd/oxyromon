@@ -10,6 +10,8 @@ mod test_alloy_payload;
 mod test_alloy_payload_check;
 mod test_alloy_payload_invalid;
 mod test_alloy_payload_numbered;
+#[cfg(target_os = "linux")]
+mod test_alloy_payload_other_file_system;
 mod test_alloy_payload_replace;
 mod test_alloy_payload_replace_failed;
 mod test_alloy_payload_replaced_meanwhile;

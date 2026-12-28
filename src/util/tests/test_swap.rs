@@ -32,7 +32,7 @@ fn kept_or_put_back() {
             swap.place(staged, &directory.path().join(name)).unwrap();
             assert_eq!(read(directory.path().join(name)).unwrap(), b"new");
             if keep {
-                swap.keep();
+                swap.keep(&ProgressBar::hidden());
                 assert_holds(&directory, name, "new");
             } else {
                 drop(swap);
@@ -96,6 +96,11 @@ fn a_folder_and_a_file_of_one_name() {
     std::fs::remove_file(root.join("old")).unwrap();
     std::fs::create_dir(root.join("old")).unwrap();
     std::fs::create_dir(root.join("old/empty")).unwrap();
+    let mut permissions = std::fs::metadata(root.join("old/empty"))
+        .unwrap()
+        .permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(root.join("old/empty"), permissions.clone()).unwrap();
     write(root.join("old/file"), "old").unwrap();
     let staged = create_part_file(root).unwrap().into_temp_path();
     let mut swap = Swap::default();
@@ -107,5 +112,6 @@ fn a_folder_and_a_file_of_one_name() {
     drop(swap);
     assert_eq!(dir_entry_names(root), ["old".to_owned()].into());
     assert_eq!(read(root.join("old/file")).unwrap(), b"old");
-    assert!(root.join("old/empty").is_dir());
+    let restored = std::fs::metadata(root.join("old/empty")).unwrap();
+    assert_eq!(restored.permissions(), permissions);
 }

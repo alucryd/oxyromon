@@ -57,7 +57,7 @@ async fn test() {
         .unwrap();
     let mut swap = Swap::default();
     import.swap(&mut swap).unwrap();
-    swap.keep();
+    swap.keep(&ProgressBar::hidden());
 
     let replaced = env.rom_directory.join(&files[0].path);
     let files = find_romfiles_by_parent_id(&mut env.connection, patch.romfile_id).await;

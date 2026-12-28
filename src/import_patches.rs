@@ -401,7 +401,7 @@ async fn do_import_patch<P: AsRef<Path>>(
             swap.place(staged, &romfile_path)?;
         }
         commit_transaction(transaction).await;
-        swap.keep();
+        swap.keep(progress_bar);
         // from here on the patch is imported, its deltas still to be rebuilt:
         // what cannot be deleted is left with a warning
         if let Err(error) = payload.clean(connection, progress_bar).await {

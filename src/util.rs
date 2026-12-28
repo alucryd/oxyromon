@@ -208,7 +208,7 @@ pub struct Swap {
 
 enum SwapStep {
     CreatedDirectory(PathBuf),
-    RemovedDirectory(PathBuf),
+    RemovedDirectory(PathBuf, std::fs::Permissions),
     /// Where a file was, and where it is now.
     Renamed(PathBuf, PathBuf),
 }
@@ -231,10 +231,11 @@ impl Swap {
 
     /// Removes an empty directory.
     pub fn remove_directory(&mut self, path: &Path) -> Result<()> {
+        let permissions = path.metadata()?.permissions();
         std::fs::remove_dir(path)
             .with_context(|| format!("Failed to delete \"{}\"", path.display()))?;
         self.steps
-            .push(SwapStep::RemovedDirectory(path.to_path_buf()));
+            .push(SwapStep::RemovedDirectory(path.to_path_buf(), permissions));
         Ok(())
     }
 
@@ -273,9 +274,22 @@ impl Swap {
         Ok(())
     }
 
-    /// Once the transaction is committed: deletes the files replaced.
-    pub fn keep(mut self) {
+    /// Once the transaction is committed: deletes the files replaced, or
+    /// leaves those it cannot delete with a warning.
+    pub fn keep(mut self, progress_bar: &ProgressBar) {
         self.steps.clear();
+        for file in self.files.drain(..) {
+            let path = file.to_path_buf();
+            // the private name of a file put in its place is gone
+            if let Err(error) = file.close()
+                && error.kind() != ErrorKind::NotFound
+            {
+                print_warning(
+                    progress_bar,
+                    &format!("Failed to delete \"{}\": {error}", path.display()),
+                );
+            }
+        }
     }
 }
 
@@ -288,8 +302,10 @@ impl Drop for Swap {
                     let _ = std::fs::remove_dir(directory);
                     continue;
                 }
-                SwapStep::RemovedDirectory(directory) => {
-                    if let Err(error) = std::fs::create_dir(&directory) {
+                SwapStep::RemovedDirectory(directory, permissions) => {
+                    if let Err(error) = std::fs::create_dir(&directory)
+                        .and_then(|()| std::fs::set_permissions(&directory, permissions))
+                    {
                         log::error!("Failed to recreate \"{}\": {error}", directory.display());
                     }
                     continue;
