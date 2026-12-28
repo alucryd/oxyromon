@@ -1031,7 +1031,7 @@ impl Check for CommonRomfile {
 /// The path as text for the database. A name that is not valid UTF-8 cannot
 /// be stored: a lossy stand-in would name a different file, so the file is
 /// skipped instead.
-fn utf8_db_path<'a>(progress_bar: &ProgressBar, path: &'a Path) -> Result<&'a str> {
+pub fn utf8_db_path<'a>(progress_bar: &ProgressBar, path: &'a Path) -> Result<&'a str> {
     match path.to_str() {
         Some(path) => Ok(path),
         None => {

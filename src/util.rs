@@ -6,7 +6,7 @@ use super::model::*;
 use super::progress::*;
 use super::wux::update_nus_games_completion;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use indicatif::ProgressBar;
 use num_traits::FromPrimitive;
 use rayon::prelude::*;
@@ -17,7 +17,7 @@ use std::collections::HashSet;
 use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
-use tempfile::TempDir;
+use tempfile::{TempDir, TempPath};
 use tokio::fs;
 use tokio::fs::File;
 
@@ -193,6 +193,83 @@ pub fn create_part_file(parent: &Path) -> Result<tempfile::NamedTempFile> {
                 parent.display()
             )
         })
+}
+
+/// Files replaced just before a transaction is committed, each by one rename.
+/// Dropped, by an error or a panic, it puts them all back, unless it is
+/// [kept](Self::keep).
+#[derive(Default)]
+pub struct Swap {
+    /// Where each file was, and where it is now, in order.
+    renamed: Vec<(PathBuf, PathBuf)>,
+    /// The private names, deleted when dropped, by then those of the files that
+    /// lost: replaced ones when kept, new ones when put back.
+    files: Vec<TempPath>,
+}
+
+impl Swap {
+    /// Moves the file at `path`, if any, under a private name beside it.
+    pub fn set_aside(&mut self, path: &Path) -> Result<()> {
+        if path
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+        {
+            return Ok(());
+        }
+        let directory = path
+            .parent()
+            .context("No directory to set a file aside in")?;
+        let aside = create_part_file(directory)?.into_temp_path();
+        self.rename(path, &aside)?;
+        self.files.push(aside);
+        Ok(())
+    }
+
+    /// Puts a file staged on the same file system at `path`, where there must
+    /// be nothing, not even a broken link.
+    pub fn place(&mut self, staged: TempPath, path: &Path) -> Result<()> {
+        if path.symlink_metadata().is_ok() {
+            bail!("\"{}\" already exists", path.display());
+        }
+        self.rename(&staged, path)?;
+        self.files.push(staged);
+        Ok(())
+    }
+
+    fn rename(&mut self, from: &Path, to: &Path) -> Result<()> {
+        std::fs::rename(from, to).with_context(|| {
+            format!(
+                "Failed to move \"{}\" to \"{}\"",
+                from.display(),
+                to.display()
+            )
+        })?;
+        self.renamed.push((from.to_path_buf(), to.to_path_buf()));
+        Ok(())
+    }
+
+    /// Once the transaction is committed: deletes the files replaced.
+    pub fn keep(mut self) {
+        self.renamed.clear();
+    }
+}
+
+impl Drop for Swap {
+    fn drop(&mut self) {
+        for (from, to) in self.renamed.drain(..).rev() {
+            if let Err(error) = std::fs::rename(&to, &from) {
+                log::error!(
+                    "Failed to move \"{}\" back to \"{}\": {error}",
+                    to.display(),
+                    from.display()
+                );
+                // what could not be put back is not deleted either
+                for file in &mut self.files {
+                    file.disable_cleanup(true);
+                }
+            }
+        }
+    }
 }
 
 /// Copies `source` beside `destination` and renames it over it, so the

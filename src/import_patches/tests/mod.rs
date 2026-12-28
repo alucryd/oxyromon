@@ -34,6 +34,8 @@ mod test_delta_retry;
 mod test_ips;
 mod test_non_utf8_patch_name;
 mod test_records_system;
+mod test_replacement_failed;
+mod test_replacement_leftover;
 mod test_xdelta;
 
 pub use crate::alloy::tests::{alloy_env, bundle, payload_recipe, recipe, sha1_hex, write_recipe};
