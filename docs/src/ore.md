@@ -122,8 +122,8 @@ These libretro cores read them, from their `feat/ore` branches:
 | Saturn                                   | Beetle Saturn                          |
 | Dreamcast                                | Flycast                                |
 
-The [ORE cores](https://github.com/alucryd/oxyromon/actions/workflows/ore_cores.yml) workflow builds them for Linux x86_64 against the latest smelt; each run's artifacts hold the cores, and `ore-core-info` their `.info` files with `ore` added, which RetroArch needs to offer a core an ORE.
-Put the `.so` files in RetroArch's cores directory and the `.info` files in its info directory; updating the core info files from RetroArch's online updater overwrites them.
+The [ORE cores](https://github.com/alucryd/oxyromon/actions/workflows/ore_cores.yml) workflow builds them for Linux and Windows x86_64 against the latest smelt; each run's artifacts hold the cores, and `ore-core-info` their `.info` files with `ore` added, which RetroArch needs to offer a core an ORE.
+Put the `.so` files, or on Windows the `.dll` files, in RetroArch's cores directory and the `.info` files in its info directory; updating the core info files from RetroArch's online updater overwrites them.
 
 An emulator that reaches its files only through its own file layer (libretro's VFS on Android, PPSSPP's `FileLoader`, content URIs, HTTP) can read through it too, with smelt's `smelt_open_io`. A thin ORE opens that way too when the emulator also opens its store's files, by name, from the nearest `.ore-store` above it. smelt may call that file layer from its own read-ahead and precache threads, one call at a time; an emulator that must answer on its own thread turns both off. The [smelt README](https://github.com/alucryd/oxyromon/tree/develop/crates/smelt-rs#readme) has the details.
 

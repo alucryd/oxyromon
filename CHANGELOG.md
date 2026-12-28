@@ -31,6 +31,7 @@
 - `ARCADE_CLONE_STUBS` has `sort-roms` write an empty ZIP for each clone of a merged arcade set, beside its parent's, so that RetroArch lists the clones as well: MAME, HBMAME and FBNeo cores load them from their parent's ZIP
 - The web UI follows changes to the collection from anywhere, the command line and MCP over stdio included, a few seconds after they settle and at least every 30 seconds during a long job
 - The ORE cores workflow also builds the libretro cores' `.info` files with `ore` added, which RetroArch needs to offer a core an ORE
+- The ORE cores workflow builds the cores for Windows x86_64 as well; `ore_cores_windows.sh` cross-builds the MinGW ones locally
 - `convert-roms` and `export-roms` accept `--game-exact <NAME>` to select complete games by exact case-sensitive title without SQL `LIKE` wildcard matching (`%` and `_`), repeatable without prompting and mutually exclusive with `--game`
 - `convert-roms` converts loose Dreamcast GDI sets to CHD, their `.gdi` sheet staying loose, and back to their tracks with `ORIGINAL`
 - `export-roms --patch` applies the patches imported with `import-patches` when exporting to `ORIGINAL`, `ZIP` or `7Z`, discs included, in import order under the ROM's own name; a BPS made for the headerless ROM applies with the DAT-declared header off, a ROM whose patch fails is left out, with the rest of its game's archive, rather than exported unpatched, and a patch may write at most four times its ROM's size plus 256 MiB, so a malicious one cannot fill the disk (#451)
