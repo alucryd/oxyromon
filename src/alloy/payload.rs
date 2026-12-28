@@ -387,8 +387,15 @@ impl Import {
         }
         for source in self.copied {
             // one in the previous payload may be gone, or be a new file's place
+            let remains = match source.metadata() {
+                Ok(metadata) => metadata.is_file(),
+                Err(error) => !matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ),
+            };
             if !self.moves.contains_key(&source)
-                && source.is_file()
+                && remains
                 && let Err(error) = remove_file(bar, &source, true).await
             {
                 print_warning(bar, &format!("{error:#}"));
