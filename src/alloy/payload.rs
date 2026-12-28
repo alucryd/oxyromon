@@ -404,13 +404,29 @@ impl Import {
         }
         // Only empty directories beneath the original payload, deepest first.
         // The recipe may have been given under another path than a kept one's.
-        let kept: BTreeSet<PathBuf> = kept
-            .iter()
-            .map(|directory| directory.canonicalize().unwrap_or(directory.clone()))
-            .collect();
+        let mut kept_paths = BTreeSet::new();
+        for directory in kept {
+            match directory.canonicalize() {
+                Ok(path) => {
+                    kept_paths.insert(path);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                // any of the folders may be this one
+                Err(error) => {
+                    print_warning(
+                        bar,
+                        &format!(
+                            "Failed to read \"{}\", leaving the folders of the files imported: {error}",
+                            directory.display()
+                        ),
+                    );
+                    return Ok(());
+                }
+            }
+        }
         for directory in self.source_directories.into_iter().rev() {
             let removed = match directory.canonicalize() {
-                Ok(path) if kept.contains(&path) => continue,
+                Ok(path) if kept_paths.contains(&path) => continue,
                 Ok(_) => tokio::fs::remove_dir(&directory).await,
                 // it may be a kept one
                 Err(error) => Err(error),

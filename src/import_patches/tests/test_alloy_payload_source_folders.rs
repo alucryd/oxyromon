@@ -21,3 +21,22 @@ async fn test() {
         assert_eq!(folder.exists(), is_kept);
     }
 }
+
+/// A system's directory that cannot be read may be one of the folders: they stay.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unreadable_kept_directory() {
+    let (mut env, inputs, output) = alloy_env().await;
+    env.import_games_dat("Other", "1", &[("Game", &[("game.bin", b"game")])])
+        .await;
+    let other = env.rom_directory.join("Other");
+    let _ = std::fs::remove_dir(&other);
+    std::os::unix::fs::symlink("Other", &other).unwrap();
+    let path = write_recipe(&env, &payload_recipe(&inputs, &output));
+    let voice = write_payload(&path);
+    env.run(&["import-patches", path.to_str().unwrap()])
+        .await
+        .unwrap();
+    assert!(!voice.exists());
+    assert!(voice.parent().unwrap().is_dir());
+}
