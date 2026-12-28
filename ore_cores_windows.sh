@@ -95,6 +95,8 @@ cmake_core() {
 cargo build --release --target x86_64-pc-windows-gnu --manifest-path "$SMELT_DIR/Cargo.toml"
 
 for core in "$@"; do
+    # The toolchain file searches it: PCEE2's alone
+    unset DEPS
     case "$core" in
     beetle-psx)
         dir="$CORES_DIR/beetle-psx-libretro"
