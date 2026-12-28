@@ -12,6 +12,7 @@ mod test_alloy_payload_invalid;
 mod test_alloy_payload_numbered;
 mod test_alloy_payload_replace;
 mod test_alloy_payload_replace_failed;
+mod test_alloy_payload_replaced_meanwhile;
 mod test_alloy_payload_reshape;
 mod test_alloy_payload_sort;
 #[cfg(unix)]

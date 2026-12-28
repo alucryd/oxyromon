@@ -256,6 +256,16 @@ struct Options {
     force: bool,
 }
 
+/// The file of a patch already imported.
+async fn find_stored(
+    connection: &mut SqliteConnection,
+    patch: Option<&crate::model::Patch>,
+) -> Result<Option<CommonRomfile>> {
+    let Some(patch) = patch else { return Ok(None) };
+    let romfile = find_romfile_by_id(connection, patch.romfile_id).await;
+    Ok(Some(romfile.as_common(connection).await?))
+}
+
 async fn do_import_patch<P: AsRef<Path>>(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -322,16 +332,7 @@ async fn do_import_patch<P: AsRef<Path>>(
             return Ok(imported);
         }
     } else {
-        let old = if let Some(patch) = existing {
-            Some(
-                find_romfile_by_id(connection, patch.romfile_id)
-                    .await
-                    .as_common(connection)
-                    .await?,
-            )
-        } else {
-            None
-        };
+        let old = find_stored(connection, existing).await?;
         let mut payload = payload::Import::prepare(
             connection,
             recipe.as_deref(),
@@ -343,7 +344,17 @@ async fn do_import_patch<P: AsRef<Path>>(
         payload.stage(progress_bar).await?;
         let staged = stage_patch(progress_bar, patch_path.as_ref(), &romfile_path).await?;
         let mut transaction = begin_immediate_transaction(connection).await;
-        payload.check(&romfile_path, old.as_ref())?;
+        // read again: another import may have replaced the patch meanwhile
+        let old = find_stored(&mut transaction, existing).await?;
+        let is_alloy = recipe.is_some();
+        payload
+            .check(
+                &mut transaction,
+                is_alloy,
+                &romfile_path,
+                existing.zip(old.as_ref()),
+            )
+            .await?;
         let size = match &staged {
             Some(staged) => staged.metadata()?.len(),
             None => romfile_path.metadata()?.len(),

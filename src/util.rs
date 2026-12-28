@@ -208,6 +208,7 @@ pub struct Swap {
 
 enum SwapStep {
     CreatedDirectory(PathBuf),
+    RemovedDirectory(PathBuf),
     /// Where a file was, and where it is now.
     Renamed(PathBuf, PathBuf),
 }
@@ -225,6 +226,15 @@ impl Swap {
         let aside = create_part_file(directory)?.into_temp_path();
         self.rename(path, &aside)?;
         self.files.push(aside);
+        Ok(())
+    }
+
+    /// Removes an empty directory.
+    pub fn remove_directory(&mut self, path: &Path) -> Result<()> {
+        std::fs::remove_dir(path)
+            .with_context(|| format!("Failed to delete \"{}\"", path.display()))?;
+        self.steps
+            .push(SwapStep::RemovedDirectory(path.to_path_buf()));
         Ok(())
     }
 
@@ -278,12 +288,14 @@ impl Drop for Swap {
                     let _ = std::fs::remove_dir(directory);
                     continue;
                 }
+                SwapStep::RemovedDirectory(directory) => {
+                    if let Err(error) = std::fs::create_dir(&directory) {
+                        log::error!("Failed to recreate \"{}\": {error}", directory.display());
+                    }
+                    continue;
+                }
                 SwapStep::Renamed(from, to) => (from, to),
             };
-            // the caller may have deleted the directory, emptied
-            if let Some(directory) = from.parent() {
-                let _ = std::fs::create_dir_all(directory);
-            }
             if let Err(error) = std::fs::rename(&to, &from) {
                 log::error!(
                     "Failed to move \"{}\" back to \"{}\": {error}",

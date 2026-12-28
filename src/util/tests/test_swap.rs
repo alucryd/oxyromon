@@ -95,14 +95,17 @@ fn a_folder_and_a_file_of_one_name() {
 
     std::fs::remove_file(root.join("old")).unwrap();
     std::fs::create_dir(root.join("old")).unwrap();
+    std::fs::create_dir(root.join("old/empty")).unwrap();
     write(root.join("old/file"), "old").unwrap();
     let staged = create_part_file(root).unwrap().into_temp_path();
     let mut swap = Swap::default();
     swap.set_aside(&root.join("old/file"), root).unwrap();
-    std::fs::remove_dir(root.join("old")).unwrap();
+    swap.remove_directory(&root.join("old/empty")).unwrap();
+    swap.remove_directory(&root.join("old")).unwrap();
     swap.place(staged, &root.join("old")).unwrap();
     assert!(root.join("old").is_file());
     drop(swap);
     assert_eq!(dir_entry_names(root), ["old".to_owned()].into());
     assert_eq!(read(root.join("old/file")).unwrap(), b"old");
+    assert!(root.join("old/empty").is_dir());
 }

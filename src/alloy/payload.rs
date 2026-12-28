@@ -244,21 +244,6 @@ impl Import {
             root: folder(destination),
             ..Self::default()
         };
-        if let Some((patch, old)) = existing
-            && (recipe.is_some() || is_recipe(&old.path))
-        {
-            for child in find_romfiles_by_parent_id(connection, patch.romfile_id).await {
-                if child.romfile_type != RomfileType::Patch as i64 {
-                    continue;
-                }
-                let file = child.as_common(connection).await?;
-                if is_recipe(&old.path) {
-                    let root = folder(&old.path);
-                    validate(&root, file.path.strip_prefix(&root)?)?;
-                }
-                plan.previous.insert(file.path, child.id);
-            }
-        }
         if let Some(recipe) = recipe {
             check_references(recipe)?;
             if let Some(source) = &recipe.payload {
@@ -275,14 +260,38 @@ impl Import {
                 }
             }
         }
-        plan.check(destination, existing.map(|(_, old)| old))?;
+        plan.check(connection, recipe.is_some(), destination, existing)
+            .await?;
         Ok(plan)
     }
 
-    /// Refuse to replace a file that is not the import's to replace. Done again
-    /// under the write lock, others having had the time of the copies.
-    pub fn check(&self, destination: &Path, old: Option<&CommonRomfile>) -> Result<()> {
-        if destination.try_exists()? && old.is_none_or(|old| old.path != destination) {
+    /// Find the previous payload, and refuse to replace a file that is not the
+    /// import's to replace. Done again under the write lock, another import
+    /// having had the time of the copies to replace that payload.
+    pub async fn check(
+        &mut self,
+        connection: &mut SqliteConnection,
+        is_alloy: bool,
+        destination: &Path,
+        existing: Option<(&crate::model::Patch, &CommonRomfile)>,
+    ) -> Result<()> {
+        self.previous.clear();
+        if let Some((patch, old)) = existing
+            && (is_alloy || is_recipe(&old.path))
+        {
+            for child in find_romfiles_by_parent_id(connection, patch.romfile_id).await {
+                if child.romfile_type != RomfileType::Patch as i64 {
+                    continue;
+                }
+                let file = child.as_common(connection).await?;
+                if is_recipe(&old.path) {
+                    let root = folder(&old.path);
+                    validate(&root, file.path.strip_prefix(&root)?)?;
+                }
+                self.previous.insert(file.path, child.id);
+            }
+        }
+        if destination.try_exists()? && existing.is_none_or(|(_, old)| old.path != destination) {
             bail!("{} already exists", destination.display());
         }
         for (target, source) in &self.moves {
@@ -351,9 +360,7 @@ impl Import {
                 for entry in walkdir::WalkDir::new(&target).contents_first(true) {
                     let entry = entry?;
                     if entry.file_type().is_dir() {
-                        fs::remove_dir(entry.path()).with_context(|| {
-                            format!("Failed to delete \"{}\"", entry.path().display())
-                        })?;
+                        swap.remove_directory(entry.path())?;
                     }
                 }
             }
