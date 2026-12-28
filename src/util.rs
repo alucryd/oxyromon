@@ -200,36 +200,61 @@ pub fn create_part_file(parent: &Path) -> Result<tempfile::NamedTempFile> {
 /// [kept](Self::keep).
 #[derive(Default)]
 pub struct Swap {
-    /// Where each file was, and where it is now, in order.
-    renamed: Vec<(PathBuf, PathBuf)>,
+    steps: Vec<SwapStep>,
     /// The private names, deleted when dropped, by then those of the files that
     /// lost: replaced ones when kept, new ones when put back.
     files: Vec<TempPath>,
 }
 
+enum SwapStep {
+    CreatedDirectory(PathBuf),
+    RemovedDirectory(PathBuf, std::fs::Permissions),
+    /// Where a file was, and where it is now.
+    Renamed(PathBuf, PathBuf),
+}
+
 impl Swap {
-    /// Moves the file at `path`, if any, under a private name beside it.
-    pub fn set_aside(&mut self, path: &Path) -> Result<()> {
+    /// Moves the file at `path`, if any, under a private name in `directory`,
+    /// on the same file system.
+    pub fn set_aside(&mut self, path: &Path, directory: &Path) -> Result<()> {
         if path
             .symlink_metadata()
             .is_err_and(|error| error.kind() == ErrorKind::NotFound)
         {
             return Ok(());
         }
-        let directory = path
-            .parent()
-            .context("No directory to set a file aside in")?;
         let aside = create_part_file(directory)?.into_temp_path();
         self.rename(path, &aside)?;
         self.files.push(aside);
         Ok(())
     }
 
+    /// Removes an empty directory.
+    pub fn remove_directory(&mut self, path: &Path) -> Result<()> {
+        let permissions = path.metadata()?.permissions();
+        std::fs::remove_dir(path)
+            .with_context(|| format!("Failed to delete \"{}\"", path.display()))?;
+        self.steps
+            .push(SwapStep::RemovedDirectory(path.to_path_buf(), permissions));
+        Ok(())
+    }
+
     /// Puts a file staged on the same file system at `path`, where there must
-    /// be nothing, not even a broken link.
+    /// be nothing, not even a broken link, creating the directories it needs.
     pub fn place(&mut self, staged: TempPath, path: &Path) -> Result<()> {
         if path.symlink_metadata().is_ok() {
             bail!("\"{}\" already exists", path.display());
+        }
+        let missing: Vec<&Path> = path
+            .ancestors()
+            .skip(1)
+            .take_while(|directory| !directory.is_dir())
+            .collect();
+        for directory in missing.into_iter().rev() {
+            std::fs::create_dir(directory)
+                .with_context(|| format!("Failed to create \"{}\"", directory.display()))?;
+            self.steps
+                .push(SwapStep::CreatedDirectory(directory.to_path_buf()));
         }
         self.rename(&staged, path)?;
         self.files.push(staged);
@@ -244,19 +269,49 @@ impl Swap {
                 to.display()
             )
         })?;
-        self.renamed.push((from.to_path_buf(), to.to_path_buf()));
+        self.steps
+            .push(SwapStep::Renamed(from.to_path_buf(), to.to_path_buf()));
         Ok(())
     }
 
-    /// Once the transaction is committed: deletes the files replaced.
-    pub fn keep(mut self) {
-        self.renamed.clear();
+    /// Once the transaction is committed: deletes the files replaced, or
+    /// leaves those it cannot delete with a warning.
+    pub fn keep(mut self, progress_bar: &ProgressBar) {
+        self.steps.clear();
+        for file in self.files.drain(..) {
+            let path = file.to_path_buf();
+            // the private name of a file put in its place is gone
+            if let Err(error) = file.close()
+                && error.kind() != ErrorKind::NotFound
+            {
+                print_warning(
+                    progress_bar,
+                    &format!("Failed to delete \"{}\": {error}", path.display()),
+                );
+            }
+        }
     }
 }
 
 impl Drop for Swap {
     fn drop(&mut self) {
-        for (from, to) in self.renamed.drain(..).rev() {
+        for step in self.steps.drain(..).rev() {
+            let (from, to) = match step {
+                // not empty when something else was put in it meanwhile
+                SwapStep::CreatedDirectory(directory) => {
+                    let _ = std::fs::remove_dir(directory);
+                    continue;
+                }
+                SwapStep::RemovedDirectory(directory, permissions) => {
+                    if let Err(error) = std::fs::create_dir(&directory)
+                        .and_then(|()| std::fs::set_permissions(&directory, permissions))
+                    {
+                        log::error!("Failed to recreate \"{}\": {error}", directory.display());
+                    }
+                    continue;
+                }
+                SwapStep::Renamed(from, to) => (from, to),
+            };
             if let Err(error) = std::fs::rename(&to, &from) {
                 log::error!(
                     "Failed to move \"{}\" back to \"{}\": {error}",
@@ -540,8 +595,10 @@ pub async fn remove_empty_directories(
         }
         match fs::remove_dir(dir).await {
             Ok(()) => {}
-            // already gone, e.g. a game directory deleted by hand before --missing
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            // already gone, e.g. a game directory deleted by hand before --missing,
+            // or a file in its place
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
             // not empty: stop climbing. remove_dir cannot recurse, so a file written
             // concurrently ends the walk instead of being deleted with the directory
             Err(error) if error.kind() == ErrorKind::DirectoryNotEmpty => break,

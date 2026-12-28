@@ -10,9 +10,16 @@ mod test_alloy_payload;
 mod test_alloy_payload_check;
 mod test_alloy_payload_invalid;
 mod test_alloy_payload_numbered;
+#[cfg(target_os = "linux")]
+mod test_alloy_payload_other_file_system;
 mod test_alloy_payload_replace;
+mod test_alloy_payload_replace_failed;
+mod test_alloy_payload_replaced_meanwhile;
 mod test_alloy_payload_reshape;
 mod test_alloy_payload_sort;
+mod test_alloy_payload_source_folders;
+#[cfg(unix)]
+mod test_alloy_payload_undeletable;
 mod test_alloy_payload_zip;
 mod test_alloy_rebuilt;
 mod test_alloy_thin;
