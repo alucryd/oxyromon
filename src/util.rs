@@ -595,8 +595,10 @@ pub async fn remove_empty_directories(
         }
         match fs::remove_dir(dir).await {
             Ok(()) => {}
-            // already gone, e.g. a game directory deleted by hand before --missing
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            // already gone, e.g. a game directory deleted by hand before --missing,
+            // or a file in its place
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
             // not empty: stop climbing. remove_dir cannot recurse, so a file written
             // concurrently ends the walk instead of being deleted with the directory
             Err(error) if error.kind() == ErrorKind::DirectoryNotEmpty => break,

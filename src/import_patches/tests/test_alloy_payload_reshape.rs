@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::RecordingTerm;
 
 /// The paths of the recipe's payload files, as stored.
 async fn stored(env: &mut crate::test_support::TestEnv) -> Vec<PathBuf> {
@@ -33,7 +34,11 @@ async fn test() {
         &env,
         &payload_recipe(&inputs, &output).replace("sound/voice.bin", "sound"),
     );
+    let (progress_bar, term) = RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
     env.run(&args).await.unwrap();
+    let printed = term.contents();
+    assert!(!printed.contains("Failed to delete"), "{printed}");
     assert_eq!(stored(&mut env).await, std::slice::from_ref(&folder));
     assert!(folder.is_file());
 

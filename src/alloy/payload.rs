@@ -330,9 +330,10 @@ impl Import {
         for id in self.previous.values() {
             delete_romfile_by_id(connection, *id).await;
         }
+        let root = CommonRomfile::from_path(&self.root)?.with_system(Some(system));
+        let root = root.get_relative_path(connection).await?;
         for target in self.moves.keys() {
-            let file = CommonRomfile::from_path(target)?.with_system(Some(system));
-            let path = file.get_relative_path(connection).await?;
+            let path = root.join(target.strip_prefix(&self.root)?);
             let path = path.to_str().context("Non-UTF-8 payload path")?;
             let size = match self.staged.get(target) {
                 Some(staged) => staged.metadata()?.len(),
@@ -402,8 +403,31 @@ impl Import {
             }
         }
         // Only empty directories beneath the original payload, deepest first.
+        // The recipe may have been given under another path than a kept one's.
+        let kept: BTreeSet<PathBuf> = kept
+            .iter()
+            .filter_map(|directory| directory.canonicalize().ok())
+            .collect();
         for directory in self.source_directories.into_iter().rev() {
-            let _ = tokio::fs::remove_dir(directory).await;
+            if directory
+                .canonicalize()
+                .is_ok_and(|directory| kept.contains(&directory))
+            {
+                continue;
+            }
+            if let Err(error) = tokio::fs::remove_dir(&directory).await
+                && !matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound
+                        | std::io::ErrorKind::NotADirectory
+                        | std::io::ErrorKind::DirectoryNotEmpty
+                )
+            {
+                print_warning(
+                    bar,
+                    &format!("Failed to delete \"{}\": {error}", directory.display()),
+                );
+            }
         }
         Ok(())
     }
