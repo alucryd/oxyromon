@@ -18,7 +18,7 @@ async fn panic_job_reports_error(
 
     spawn_cli_action(
         pool,
-        sse_tx,
+        sse_tx.into(),
         prefix,
         String::from("started"),
         String::from("done"),

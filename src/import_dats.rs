@@ -1553,7 +1553,7 @@ pub async fn process_dat_upload(
             process_single_dat(connection, progress_bar, file_path, update, arcade, into).await,
         );
     }
-    results.retain(|r| !matches!(r, Ok(ImportDatResult::Skipped)));
+    // The upload summary counts update-only skips, even when every DAT was skipped.
 
     results
 }

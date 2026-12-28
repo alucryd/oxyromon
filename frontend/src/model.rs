@@ -207,6 +207,14 @@ pub struct OreHash {
     pub value: String,
 }
 
+/// One entry in the server’s current job list.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Hash)]
+pub struct ActiveJob {
+    pub id: u64,
+    pub label: String,
+    pub running: bool,
+}
+
 /// Notification shown in the bell dropdown / toast.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notification {

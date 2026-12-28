@@ -15,7 +15,7 @@ use super::purge_games;
 use super::purge_irds;
 use super::purge_roms;
 use super::purge_systems::purge_system;
-use super::server::{SseMessage, sse_send};
+use super::server::Jobs;
 use super::sort_roms;
 use super::validator::*;
 use async_graphql::{Context, Object, Result};
@@ -25,6 +25,7 @@ use serde_json::json;
 use sqlx::SqliteConnection;
 use sqlx::SqlitePool;
 use std::panic::AssertUnwindSafe;
+#[cfg(test)]
 use tokio::sync::broadcast;
 
 /// Spawn a background task that runs a CLI subcommand's `main()` and reports the
@@ -38,7 +39,7 @@ use tokio::sync::broadcast;
 /// all.
 fn spawn_cli_action(
     pool: SqlitePool,
-    sse_tx: broadcast::Sender<SseMessage>,
+    sse_tx: Jobs,
     prefix: &'static str,
     start_message: String,
     complete_message: String,
@@ -47,19 +48,19 @@ fn spawn_cli_action(
     + Send
     + 'static,
 ) {
+    let task = sse_tx.queue(prefix, start_message.clone());
     tokio::spawn(async move {
-        sse_send(
-            &sse_tx,
+        task.send(
             &format!("{prefix}_started"),
             json!({ "message": start_message }),
         );
         let _write_guard = WRITE_LOCK.lock().await;
+        task.running();
         let mut connection = match pool.acquire().await {
             Ok(connection) => connection,
             Err(e) => {
                 let message = format!("{fail_prefix}: {e}");
-                sse_send(
-                    &sse_tx,
+                task.finish(
                     &format!("{prefix}_error"),
                     json!({ "success": false, "message": message }),
                 );
@@ -88,16 +89,14 @@ fn spawn_cli_action(
         match outcome {
             Ok(()) => {
                 log::info!("{complete_message}");
-                sse_send(
-                    &sse_tx,
+                task.finish(
                     &format!("{prefix}_complete"),
                     json!({ "success": true, "message": complete_message }),
                 );
             }
             Err(e) => {
                 let message = format!("{fail_prefix}: {e:#}");
-                sse_send(
-                    &sse_tx,
+                task.finish(
                     &format!("{prefix}_error"),
                     json!({ "success": false, "message": message }),
                 );
@@ -347,17 +346,20 @@ impl Mutation {
     async fn download_dats(&self, ctx: &Context<'_>, systems: Vec<String>) -> Result<bool> {
         log::debug!("mutation::download_dats({:?})", systems);
         let pool = ctx.data_unchecked::<SqlitePool>().clone();
-        let sse_tx = ctx
-            .data_unchecked::<broadcast::Sender<SseMessage>>()
-            .clone();
+        let sse_tx = ctx.data_unchecked::<Jobs>().clone();
 
+        let label = match systems.as_slice() {
+            [system] => format!("Downloading DAT for {system}"),
+            systems => format!("Downloading {} system DAT files", systems.len()),
+        };
+        let task = sse_tx.queue("download_dats", label);
         tokio::spawn(async move {
             let _write_guard = WRITE_LOCK.lock().await;
+            task.running();
             let mut connection = match pool.acquire().await {
                 Ok(connection) => connection,
                 Err(e) => {
-                    sse_send(
-                        &sse_tx,
+                    task.finish(
                         "download_dats_error",
                         json!({
                             "success": false,
@@ -371,8 +373,7 @@ impl Mutation {
             let progress_bar = ProgressBar::hidden();
             let total = systems.len();
 
-            sse_send(
-                &sse_tx,
+            task.send(
                 "download_dats_started",
                 json!({
                     "total": total,
@@ -394,11 +395,11 @@ impl Mutation {
                 .collect();
 
             if failed.is_empty() {
-                sse_send(
-                    &sse_tx,
+                task.finish(
                     "download_dats_complete",
                     json!({
                         "total": total,
+                        "skipped": outcomes.imported.is_empty(),
                         "success": true,
                         "message": format!(
                             "Imported {} DAT file(s), {} already up to date",
@@ -408,8 +409,7 @@ impl Mutation {
                     }),
                 );
             } else {
-                sse_send(
-                    &sse_tx,
+                task.finish(
                     "download_dats_error",
                     json!({
                         "success": false,
@@ -426,9 +426,7 @@ impl Mutation {
     async fn purge_system(&self, ctx: &Context<'_>, system_id: i64) -> Result<bool> {
         log::debug!("mutation::purge_system({})", system_id);
         let pool = ctx.data_unchecked::<SqlitePool>().clone();
-        let sse_tx = ctx
-            .data_unchecked::<broadcast::Sender<SseMessage>>()
-            .clone();
+        let sse_tx = ctx.data_unchecked::<Jobs>().clone();
         let mut connection = acquire_connection(&pool).await?;
 
         let system = match find_system_by_id_opt(&mut connection, system_id).await {
@@ -438,13 +436,14 @@ impl Mutation {
         let system_name = system.name.clone();
 
         // Spawn background task for deletion
+        let task = sse_tx.queue("purge", format!("Deleting system '{system_name}'"));
         tokio::spawn(async move {
             let _write_guard = WRITE_LOCK.lock().await;
+            task.running();
             let mut connection = match pool.acquire().await {
                 Ok(connection) => connection,
                 Err(e) => {
-                    sse_send(
-                        &sse_tx,
+                    task.finish(
                         "purge_error",
                         json!({
                             "system_id": system_id,
@@ -461,8 +460,7 @@ impl Mutation {
             let progress_bar = ProgressBar::hidden();
 
             // Send start notification
-            sse_send(
-                &sse_tx,
+            task.send(
                 "purge_started",
                 json!({
                     "system_id": system_id,
@@ -474,9 +472,7 @@ impl Mutation {
             // Perform the actual deletion
             match purge_system(&mut connection, &progress_bar, &system).await {
                 Ok(_) => {
-                    sse_send(
-                        &sse_tx,
-                        "purge_complete",
+                    task.finish("purge_complete",
                         json!({
                             "system_id": system_id,
                             "system_name": system_name,
@@ -487,8 +483,7 @@ impl Mutation {
                     log::info!("Successfully purged system: {}", system_name);
                 }
                 Err(e) => {
-                    sse_send(
-                        &sse_tx,
+                    task.finish(
                         "purge_error",
                         json!({
                             "system_id": system_id,
@@ -515,9 +510,7 @@ impl Mutation {
     async fn purge_games(&self, ctx: &Context<'_>, game_ids: Vec<i64>) -> Result<bool> {
         log::debug!("mutation::purge_games({:?})", game_ids);
         let pool = ctx.data_unchecked::<SqlitePool>().clone();
-        let sse_tx = ctx
-            .data_unchecked::<broadcast::Sender<SseMessage>>()
-            .clone();
+        let sse_tx = ctx.data_unchecked::<Jobs>().clone();
         let mut connection = acquire_connection(&pool).await?;
 
         if game_ids.is_empty() {
@@ -569,9 +562,7 @@ impl Mutation {
     async fn sort_roms(&self, ctx: &Context<'_>, system_id: Option<i64>) -> Result<bool> {
         log::debug!("mutation::sort_roms({:?})", system_id);
         let pool = ctx.data_unchecked::<SqlitePool>().clone();
-        let sse_tx = ctx
-            .data_unchecked::<broadcast::Sender<SseMessage>>()
-            .clone();
+        let sse_tx = ctx.data_unchecked::<Jobs>().clone();
         let mut connection = acquire_connection(&pool).await?;
 
         let system_name = match system_id {
@@ -627,9 +618,7 @@ impl Mutation {
     async fn check_roms(&self, ctx: &Context<'_>, system_id: Option<i64>) -> Result<bool> {
         log::debug!("mutation::check_roms({:?})", system_id);
         let pool = ctx.data_unchecked::<SqlitePool>().clone();
-        let sse_tx = ctx
-            .data_unchecked::<broadcast::Sender<SseMessage>>()
-            .clone();
+        let sse_tx = ctx.data_unchecked::<Jobs>().clone();
         let mut connection = acquire_connection(&pool).await?;
 
         let system_name = match system_id {
@@ -680,9 +669,7 @@ impl Mutation {
     async fn generate_playlists(&self, ctx: &Context<'_>) -> Result<bool> {
         log::debug!("mutation::generate_playlists()");
         let pool = ctx.data_unchecked::<SqlitePool>().clone();
-        let sse_tx = ctx
-            .data_unchecked::<broadcast::Sender<SseMessage>>()
-            .clone();
+        let sse_tx = ctx.data_unchecked::<Jobs>().clone();
 
         spawn_cli_action(
             pool,
@@ -717,9 +704,7 @@ impl Mutation {
     ) -> Result<bool> {
         log::debug!("mutation::import_metadata({paths:?}, {:?})", force);
         let pool = ctx.data_unchecked::<SqlitePool>().clone();
-        let sse_tx = ctx
-            .data_unchecked::<broadcast::Sender<SseMessage>>()
-            .clone();
+        let sse_tx = ctx.data_unchecked::<Jobs>().clone();
 
         spawn_cli_action(
             pool,
@@ -766,9 +751,7 @@ impl Mutation {
             return Err(async_graphql::Error::new("No ROM files selected to purge"));
         }
         let pool = ctx.data_unchecked::<SqlitePool>().clone();
-        let sse_tx = ctx
-            .data_unchecked::<broadcast::Sender<SseMessage>>()
-            .clone();
+        let sse_tx = ctx.data_unchecked::<Jobs>().clone();
 
         spawn_cli_action(
             pool,
@@ -808,9 +791,7 @@ impl Mutation {
     async fn compact_roms(&self, ctx: &Context<'_>, recompress: bool) -> Result<bool> {
         log::debug!("mutation::compact_roms({})", recompress);
         let pool = ctx.data_unchecked::<SqlitePool>().clone();
-        let sse_tx = ctx
-            .data_unchecked::<broadcast::Sender<SseMessage>>()
-            .clone();
+        let sse_tx = ctx.data_unchecked::<Jobs>().clone();
 
         spawn_cli_action(
             pool,
@@ -852,9 +833,7 @@ impl Mutation {
             no_check
         );
         let pool = ctx.data_unchecked::<SqlitePool>().clone();
-        let sse_tx = ctx
-            .data_unchecked::<broadcast::Sender<SseMessage>>()
-            .clone();
+        let sse_tx = ctx.data_unchecked::<Jobs>().clone();
         let mut connection = acquire_connection(&pool).await?;
 
         let system_name = match find_system_by_id_opt(&mut connection, system_id).await {
@@ -905,9 +884,7 @@ impl Mutation {
     async fn purge_irds(&self, ctx: &Context<'_>, system_id: i64) -> Result<bool> {
         log::debug!("mutation::purge_irds({})", system_id);
         let pool = ctx.data_unchecked::<SqlitePool>().clone();
-        let sse_tx = ctx
-            .data_unchecked::<broadcast::Sender<SseMessage>>()
-            .clone();
+        let sse_tx = ctx.data_unchecked::<Jobs>().clone();
         let mut connection = acquire_connection(&pool).await?;
         let system_name = match find_system_by_id_opt(&mut connection, system_id).await {
             Some(system) => system.name,

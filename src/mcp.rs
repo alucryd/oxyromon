@@ -45,7 +45,7 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 #[cfg(feature = "server")]
-use crate::server::SseMessage;
+use crate::server::Jobs;
 
 /// Held across every long-running write in this process, whichever surface
 /// started it: MCP tools and the web server's background actions run one at a
@@ -76,7 +76,7 @@ pub struct OxyromonMcp {
     /// When mounted on the web server, mutating tools fan their outcome into
     /// the SSE stream so the UI reacts to MCP-triggered actions too.
     #[cfg(feature = "server")]
-    pub(crate) sse_tx: Option<tokio::sync::broadcast::Sender<SseMessage>>,
+    pub(crate) sse_tx: Option<Jobs>,
 }
 
 impl OxyromonMcp {
@@ -165,7 +165,7 @@ pub async fn main(pool: SqlitePool, matches: &ArgMatches) -> Result<()> {
 pub fn mcp_http_service(
     pool: SqlitePool,
     cancel: CancellationToken,
-    sse_tx: tokio::sync::broadcast::Sender<SseMessage>,
+    sse_tx: Jobs,
 ) -> rmcp::transport::streamable_http_server::tower::StreamableHttpService<
     OxyromonMcp,
     rmcp::transport::streamable_http_server::session::local::LocalSessionManager,
@@ -186,7 +186,7 @@ pub fn mcp_http_service(
 
 #[cfg(feature = "server")]
 impl OxyromonMcp {
-    fn with_sse(mut self, sse_tx: tokio::sync::broadcast::Sender<SseMessage>) -> Self {
+    fn with_sse(mut self, sse_tx: Jobs) -> Self {
         self.sse_tx = Some(sse_tx);
         self
     }

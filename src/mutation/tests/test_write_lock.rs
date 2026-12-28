@@ -16,7 +16,7 @@ async fn test() {
     let held = WRITE_LOCK.lock().await;
     spawn_cli_action(
         pool,
-        sse_tx,
+        sse_tx.into(),
         "test",
         String::from("started"),
         String::from("done"),

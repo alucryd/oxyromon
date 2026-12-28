@@ -29,7 +29,7 @@ async fn test() {
     let (sse_tx, mut events) = broadcast::channel(10);
     let state = AppState {
         pool: env.pool.clone(),
-        sse_tx,
+        sse_tx: sse_tx.into(),
         cancel: CancellationToken::new(),
     };
     let upload = Multipart::from_request(request, &state).await.unwrap();
