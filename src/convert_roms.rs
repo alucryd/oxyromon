@@ -2478,22 +2478,26 @@ async fn gdi_to_chd(
     if options.diff {
         let mut roms = vec![gdi_rom];
         roms.extend(&track_roms);
-        let mut old_romfiles = vec![&gdi.gdi_romfile];
+        roms.extend(companions.iter().map(|(rom, _)| rom));
+        let mut new_romfiles = vec![&gdi.gdi_romfile];
+        new_romfiles.extend(companions.iter().map(|(_, file)| file));
+        let mut old_romfiles = new_romfiles.clone();
         old_romfiles.extend(&gdi.track_romfiles);
-        let mut new_romfiles = vec![&chd_romfile.romfile, &gdi.gdi_romfile];
         if let Some((archive, _)) = &archive {
             old_romfiles = vec![archive];
-            roms.extend(companions.iter().map(|(rom, _)| rom));
-            new_romfiles.extend(companions.iter().map(|(_, file)| file));
         }
-        print_diff(
+        new_romfiles.push(&chd_romfile.romfile);
+        let printed = print_diff(
             connection,
             progress_bar,
             &roms,
             &old_romfiles,
             &new_romfiles,
         )
-        .await?;
+        .await;
+        if or_skip_game(progress_bar, printed).is_none() {
+            return Ok(());
+        }
     }
 
     let romfile = |rom: &Rom| &romfiles_by_id[&rom.romfile_id.unwrap()];
