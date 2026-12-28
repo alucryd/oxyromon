@@ -2,3 +2,36 @@
 :root {
     --content-max-width: 1200px;
 }
+
+/* Keep long references wide and running text comfortable to read. */
+main > :is(p, ul, ol, blockquote) {
+    max-width: 78ch;
+    line-height: 1.65;
+}
+
+main > p:has(img) { max-width: none; }
+main img { max-width: 100%; height: auto; }
+main blockquote { border-inline-start: .25rem solid #ff8035; }
+main h2 { margin-top: 1.8em; }
+
+.start-links {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+    gap: 1.2rem;
+    margin: 2em 0;
+}
+
+.start-links a {
+    padding: 1.2em;
+    background: var(--quote-bg);
+    border-radius: .6rem;
+    border-top: .3rem solid #ff8035;
+    color: var(--fg);
+    line-height: 1.5;
+}
+
+.start-links strong {
+    display: block;
+    margin-bottom: .4em;
+    color: var(--links);
+}

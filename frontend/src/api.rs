@@ -125,15 +125,15 @@ struct SystemsData {
 }
 
 /// Fetch every system.
-pub async fn fetch_systems(notifier: Notifier) -> Vec<System> {
+pub async fn fetch_systems(notifier: Notifier) -> Option<Vec<System>> {
     let query = r#"{
         systems { id name description completion merging arcade gamesComplete gamesTotal }
     }"#;
     match graphql::<SystemsData>(query, Value::Null).await {
-        Ok(data) => data.systems,
+        Ok(data) => Some(data.systems),
         Err(e) => {
             report_error(notifier, "Loading systems", &e);
-            Vec::new()
+            None
         }
     }
 }
@@ -156,7 +156,7 @@ async fn fetch_games_chunk(
     system_id: i64,
     offset: i64,
     limit: i64,
-) -> Vec<Game> {
+) -> Option<Vec<Game>> {
     let query = format!(
         "{{ games(systemId: {system_id}, offset: {offset}, limit: {limit}) \
          {{ id name description completion sorting }} }}"
@@ -167,11 +167,11 @@ async fn fetch_games_chunk(
             for game in &mut games {
                 game.name_lower = game.name.to_lowercase();
             }
-            games
+            Some(games)
         }
         Err(e) => {
             report_error(notifier, "Loading games", &e);
-            Vec::new()
+            None
         }
     }
 }
@@ -181,25 +181,27 @@ async fn fetch_games_chunk(
 ///
 /// `receive` returns [`ControlFlow::Break`] to abandon the rest, which is how
 /// the caller drops a stream whose system is no longer selected.
+/// Returns false when a request failed, so a failed load can offer a retry.
 pub async fn stream_games(
     notifier: Notifier,
     system_id: i64,
     mut receive: impl FnMut(Vec<Game>) -> ControlFlow<()>,
-) {
+) -> bool {
     if system_id < 0 {
-        return;
+        return true;
     }
     let mut offset = 0;
     loop {
-        let chunk = fetch_games_chunk(notifier, system_id, offset, GAMES_CHUNK).await;
+        let Some(chunk) = fetch_games_chunk(notifier, system_id, offset, GAMES_CHUNK).await else {
+            return false;
+        };
         let received = chunk.len() as i64;
         if receive(chunk).is_break() {
-            return;
+            return true;
         }
-        // A short chunk means we reached the end (or the request failed, which
-        // has already been reported).
+        // A short chunk means we reached the end.
         if received < GAMES_CHUNK {
-            return;
+            return true;
         }
         offset += received;
     }
@@ -211,19 +213,19 @@ struct RomsData {
 }
 
 /// Fetch the roms of a game, or nothing when no game or system is selected.
-pub async fn fetch_roms(notifier: Notifier, game_id: i64, system_id: i64) -> Vec<Rom> {
+pub async fn fetch_roms(notifier: Notifier, game_id: i64, system_id: i64) -> Option<Vec<Rom>> {
     if game_id < 0 || system_id < 0 {
-        return Vec::new();
+        return Some(Vec::new());
     }
     let query = format!(
         "{{ roms(gameId: {}) {{ id name size crc md5 sha1 romfile {{ id path size }} ignored(systemId: {}) }} }}",
         game_id, system_id
     );
     match graphql::<RomsData>(&query, Value::Null).await {
-        Ok(data) => data.roms,
+        Ok(data) => Some(data.roms),
         Err(e) => {
             report_error(notifier, "Loading ROMs", &e);
-            Vec::new()
+            None
         }
     }
 }

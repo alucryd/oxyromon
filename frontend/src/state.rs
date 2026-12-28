@@ -168,7 +168,10 @@ pub struct AppState {
     // reached only through the memos below. The systems resource reads no
     // signal, so it is kept here to be refetched explicitly when an SSE event
     // says the set of systems changed.
-    pub systems_resource: LocalResource<Vec<System>>,
+    pub systems_resource: LocalResource<Option<Vec<System>>>,
+    pub systems_failed: Memo<bool>,
+    pub games_failed: RwSignal<bool>,
+    pub roms_failed: Memo<bool>,
 
     /// Games of the selected system, growing as chunks arrive. Not a resource:
     /// a resource resolves to one value, and the point here is to be usable
@@ -246,6 +249,7 @@ impl AppState {
         // deselected can tell that it should stop appending.
         let loading_games = RwSignal::new(true);
         let games = RwSignal::new(Vec::<Game>::new());
+        let games_failed = RwSignal::new(false);
         let games_generation = RwSignal::new(0u64);
         //
         // A refresh of the same system keeps the rows on screen and swaps the
@@ -263,7 +267,7 @@ impl AppState {
             }
             spawn_local(async move {
                 let mut fresh = Vec::new();
-                stream_games(notifier, system_id, |chunk| {
+                let success = stream_games(notifier, system_id, |chunk| {
                     if games_generation.get_untracked() != generation {
                         return ControlFlow::Break(());
                     }
@@ -276,7 +280,8 @@ impl AppState {
                 })
                 .await;
                 if games_generation.get_untracked() == generation {
-                    if refreshing {
+                    games_failed.set(!success);
+                    if refreshing && success {
                         games.set(fresh);
                     }
                     loading_games.set(false);
@@ -324,9 +329,13 @@ impl AppState {
 
         // --- Derived ---
 
+        let systems_failed =
+            Memo::new(move |_| systems_resource.map(Option::is_none).unwrap_or(false));
+        let roms_failed = Memo::new(move |_| roms_resource.map(Option::is_none).unwrap_or(false));
         let systems = Memo::new(move |_| {
             systems_resource
-                .map(|systems| systems.to_vec())
+                .map(Clone::clone)
+                .flatten()
                 .unwrap_or_default()
         });
 
@@ -359,7 +368,10 @@ impl AppState {
             if loading_roms.get() {
                 return Vec::new();
             }
-            roms_resource.map(|roms| roms.to_vec()).unwrap_or_default()
+            roms_resource
+                .map(Clone::clone)
+                .flatten()
+                .unwrap_or_default()
         });
 
         let romfiles = Memo::new(move |_| {
@@ -368,8 +380,11 @@ impl AppState {
             }
             roms_resource
                 .map(|roms| {
-                    let mut romfiles: Vec<Romfile> =
-                        roms.iter().filter_map(|rom| rom.romfile.clone()).collect();
+                    let mut romfiles: Vec<Romfile> = roms
+                        .iter()
+                        .flatten()
+                        .filter_map(|rom| rom.romfile.clone())
+                        .collect();
                     romfiles.sort_by(|a, b| a.path.cmp(&b.path));
                     romfiles.dedup_by(|a, b| a.path == b.path);
                     romfiles
@@ -419,6 +434,9 @@ impl AppState {
             active_jobs: RwSignal::new(Vec::new()),
 
             systems_resource,
+            systems_failed,
+            games_failed,
+            roms_failed,
             games,
 
             systems,
@@ -433,6 +451,15 @@ impl AppState {
             loading_roms,
             loading_library,
         }
+    }
+
+    pub fn clear_filters(&self) {
+        self.name_filter.set(String::new());
+        self.one_region_filter.set(false);
+        self.complete_filter.set(true);
+        self.incomplete_filter.set(true);
+        self.wanted_filter.set(true);
+        self.ignored_filter.set(true);
     }
 
     /// Fetch everything on screen again, keeping the selection: for when the
