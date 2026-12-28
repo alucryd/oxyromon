@@ -88,7 +88,7 @@ pub fn ImportRomModal() -> impl IntoView {
             <div class="wa-stack wa-gap-m">
                 <Dropzone
                     icon="upload"
-                    hint="Archives are imported as they are"
+                    hint="Upload a copy to the server’s library. The original stays on your device. Archives stay packed."
                     selected=selected
                     input_ref=input_ref
                 />

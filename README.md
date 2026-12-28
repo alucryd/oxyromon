@@ -1,63 +1,43 @@
-![CI](https://github.com/alucryd/oxyromon/workflows/CI/badge.svg)
-[![codecov](https://codecov.io/gh/alucryd/oxyromon/branch/master/graph/badge.svg)](https://codecov.io/gh/alucryd/oxyromon)
-[![crates.io](https://img.shields.io/crates/v/oxyromon.svg)](https://crates.io/crates/oxyromon)
-[![docs](https://img.shields.io/badge/docs-alucryd.github.io-blue)](https://alucryd.github.io/oxyromon/)
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/alucryd)
+# ![oxyROMon](resources/banner.svg)
 
-<p align="center">
-  <img src="https://github.com/alucryd/oxyromon/raw/master/resources/logo.svg" alt="logo" width="40%">
-</p>
+**Verify your ROMs, organize them by region and export copies for play.**
 
-<h1 align="center">oxyROMon</h1>
+[Install](#installation) · [Quick start](https://alucryd.github.io/oxyromon/quick-start.html) · [Web UI and desktop](https://alucryd.github.io/oxyromon/web-ui.html) · [Supported formats](https://alucryd.github.io/oxyromon/formats.html)
 
-<h2 align="center">Rusty ROM OrgaNizer</h2>
+oxyROMon matches files by size and checksum against a Logiqx DAT, a catalog of known dumps.
+Even a file called `dump_01.gb` can find its way home.
 
-oxyROMon is a cross-platform, opinionated ROM organizer written in Rust.
-It checks ROM files against known-good Logiqx DAT files, imports them into a tidy directory tree, and sorts them by region, in one-game-one-ROM (1G1R) mode, or both.
+```text
+inbox/dump_01.gb  →  Emulation/Nintendo - Game Boy/Signal Lake (USA).gb
+inbox/unknown.gb  →  stays in the inbox
+```
 
-It is designed with archiving in mind, so it only keeps original and lossless formats.
-It can still export to popular lossy formats, leaving your lossless files untouched.
-Console and computer systems use No-Intro or Redump DATs, and arcade systems (work in progress) use MAME or FBNeo DATs.
-
-Every format is handled in-process, so oxyROMon needs no external tool.
-
-oxyROMon comes in three flavors, all driving the same code and the same database:
-
-- **A command-line tool**, the core of the project.
-- **A web UI**, served by `oxyromon server`, also available as a desktop app.
-- **A Model Context Protocol (MCP) server**, so an AI assistant can explore and maintain your library.
-
-<p align="center">
-  <img src="https://github.com/alucryd/oxyromon/raw/master/resources/cli.png" alt="the command-line interface" width="100%">
-</p>
+The example uses a fictional game. **The CLI moves matching files** into your library by default.
+Try it on copies if you want to keep the originals in place.
 
 ## Quick start
 
-A system is created from a Logiqx DAT file:
-
-- Cartridge-based consoles and older computers: [Dat-o-Matic](https://datomatic.no-intro.org/) (No-Intro).
-- Disc-based consoles: [Redump](https://redump.info/), or let `download-dats` fetch them for you.
-- MAME: [Progetto-Snaps](https://www.progettosnaps.net/index.php).
-- FBNeo: harder to find, [libretro](https://git.libretro.com/libretro/FBNeo/-/tree/master/dats) has some.
-
-Then the usual loop is:
+Get a DAT from [No-Intro](https://datomatic.no-intro.org/) for cartridges or [Redump](https://redump.info/) for discs.
+Adjust the paths to your files.
 
 ```sh
-oxyromon config --set ROM_DIRECTORY /path/to/Emulation  # where your library lives
-oxyromon config --add REGIONS_ALL US                    # regions to keep, one at a time
-oxyromon config --add REGIONS_ALL EU
-oxyromon config --add REGIONS_ALL JP
-oxyromon config --add REGIONS_ONE US                    # 1G1R regions, by preference
-oxyromon config --add REGIONS_ONE EU
+oxyromon config --set ROM_DIRECTORY "$HOME/Emulation"
 oxyromon import-dats "Nintendo - Game Boy (20260101-000000).dat"
-oxyromon import-roms ~/Downloads/roms
-oxyromon sort-roms --system "%Game Boy"
+oxyromon import-roms "$HOME/inbox"
 ```
 
-ROM files that match the database are moved into their system's directory, the rest are left alone.
-`sort-roms` then distributes them according to your settings, after showing you every move and asking.
+Choose [region preferences and one game per title (1G1R)](https://alucryd.github.io/oxyromon/sorting.html), then run `oxyromon sort-roms` to review the moves before accepting them.
 
-The [quick start](https://alucryd.github.io/oxyromon/quick-start.html) walks through it, and from there, `convert-roms` switches formats, `check-roms` verifies integrity, and `purge-roms` empties the `Trash` directories and forgets files you deleted by hand.
+## Browse your library
+
+[![The oxyROMon library with Signal Lake selected, its ROM and the ZIP on disk](docs/src/images/library.png)](https://alucryd.github.io/oxyromon/web-ui.html)
+
+The CLI, web UI, desktop app and [MCP server](https://alucryd.github.io/oxyromon/mcp.html) share one database.
+Use `oxyromon server` to open the library at [localhost:8000](http://127.0.0.1:8000) with a server build.
+
+oxyROMon is written in Rust and handles formats in-process.
+Keep originals or lossless conversions in the library and [export](https://alucryd.github.io/oxyromon/commands/export-roms.html) copies for your hardware.
+It also supports computer collections and has experimental support for MAME and FBNeo arcade sets.
 
 ## Installation
 
@@ -76,22 +56,33 @@ The [user documentation](https://alucryd.github.io/oxyromon/) covers configurati
 ## How it compares
 
 <!-- ANCHOR: comparison -->
-|                                  | oxyROMon                                | [igir](https://igir.io)        | [RomM](https://romm.app)    | [RomVault](https://www.romvault.com) | [clrmamepro](https://mamedev.emulab.it/clrmamepro/) |
+|                                  | oxyROMon                                | [Igir](https://igir.io)        | [RomM](https://romm.app)    | [RomVault](https://www.romvault.com) | [clrmamepro](https://mamedev.emulab.it/clrmamepro/) |
 | -------------------------------- | --------------------------------------- | ------------------------------ | --------------------------- | ------------------------------------ | --------------------------------------------------- |
 | Interface                        | CLI, web UI, desktop app, MCP server    | CLI                            | Web app                     | GUI, CLI                             | GUI, CLI                                            |
-| Platforms                        | Linux, macOS, Windows, Docker           | Wherever Node.js runs          | Docker, self-hosted         | Windows, CLI on Linux                | Windows, Linux through Wine                         |
+| Platforms                        | Linux, macOS, Windows, Docker           | Release binaries or Node.js    | Docker, self-hosted         | Windows, CLI on Linux                | Windows, Linux through Wine                         |
 | Checks files against DATs        | ✔                                       | ✔                              |                             | ✔                                    | ✔                                                   |
 | 1G1R and region preferences      | ✔, with Retool's clone lists            | ✔                              |                             | With a filtered DAT                  | With a filtered DAT                                 |
-| Writes                           | ZIP, 7Z, CHD, RVZ, CSO, ZSO, NSZ, WUX, ORE | ZIP, TorrentZip            |                             | ZIP, TorrentZip, 7Z, CHD             | ZIP, 7Z                                             |
+| Creates for library storage      | ZIP, 7Z, CHD, RVZ, CSO, ZSO, NSZ, WUX, ORE | ZIP (TorrentZip or RVZSTD)  |                             | ZIP, TorrentZip, 7Z, CHD             | ZIP, 7Z                                             |
 | Wii U discs and titles, PS3 from IRDs | ✔                                  |                                |                             |                                      |                                                     |
-| Patches                          | Kept for RetroArch's softpatching, or applied on export | Applied, 14 formats            | Applied in the browser      |                                      |                                                     |
-| Metadata, box art, play in browser |                                       |                                | ✔                           |                                      |                                                     |
+| Patches                          | Kept for RetroArch's softpatching, or applied on export | [Applied](https://igir.io/roms/patching/), including IPS, BPS and UPS            | Applied in the browser      |                                      |                                                     |
+| Box art and browser play         |                                       |                                | ✔                           |                                      |                                                     |
 | Users and sign-in                |                                         |                                | ✔, OIDC                     |                                      |                                                     |
-| License                          | GPL-3.0+                                | GPL-3.0                        | AGPL-3.0                    | Free                                 | Freeware, closed source                             |
+| License                          | GPL-3.0+                                | [GPL-3.0+](https://github.com/emmercm/igir/blob/v5.8.1/package.json) | AGPL-3.0                    | Free                                 | Freeware, closed source                             |
 
-Each column is from that project's documentation as of November 2026; corrections are welcome.
+**Already have compressed games?** [Igir reads](https://igir.io/input/reading-archives/) CHD v3–5, CSO, ZSO, DAX, GCZ, RVZ and WIA, among others.
+It [creates ZIPs](https://igir.io/output/writing-archives/) using TorrentZip by default or RVZSTD for Zstandard compression.
+RVZSTD is a ZIP option, distinct from the RVZ disc format.
+[oxyROMon’s format table](https://alucryd.github.io/oxyromon/formats.html) separates import, conversion and export.
+
+[Igir v5.8.1](https://github.com/emmercm/igir/tree/v5.8.1) reviewed in December 2026. Other projects reviewed in November 2026. Blank cells are unconfirmed. Corrections welcome.
 <!-- ANCHOR_END: comparison -->
 
 ## Contributing
 
 [AGENTS.md](AGENTS.md) holds the project's conventions, and [Building from source](https://alucryd.github.io/oxyromon/building.html) how to build every part.
+
+![CI](https://github.com/alucryd/oxyromon/workflows/CI/badge.svg)
+[![codecov](https://codecov.io/gh/alucryd/oxyromon/branch/master/graph/badge.svg)](https://codecov.io/gh/alucryd/oxyromon)
+[![crates.io](https://img.shields.io/crates/v/oxyromon.svg)](https://crates.io/crates/oxyromon)
+[![docs](https://img.shields.io/badge/docs-alucryd.github.io-blue)](https://alucryd.github.io/oxyromon/)
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/alucryd)

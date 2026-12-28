@@ -59,7 +59,7 @@ pub fn App() -> impl IntoView {
     }
 }
 
-/// The one remaining effect.
+/// Keep the current selection in sync with the available systems.
 ///
 /// Fetching is declarative (the resources in [`AppState`] re-run when the
 /// selection they read changes) and so is everything drawn from it (memos).
@@ -67,6 +67,25 @@ pub fn App() -> impl IntoView {
 /// selection the user's own choice invalidates: a game belongs to a system, so
 /// picking a different system cannot leave it selected.
 fn setup_effects(state: AppState) {
+    // The first DAT needs no extra click. Refreshing several systems must
+    // never take the user away from a system they chose.
+    Effect::new(move |_| {
+        if state.systems_failed.get() {
+            return;
+        }
+        state.systems.with(|systems| {
+            let current = state.system_id.get_untracked();
+            if !systems.iter().any(|system| system.id == current) {
+                let next = match systems.as_slice() {
+                    [only] => only.id,
+                    _ => -1,
+                };
+                if current != next {
+                    state.system_id.set(next);
+                }
+            }
+        });
+    });
     Effect::new(move |_| {
         state.system_id.track();
         state.game_id.set(-1);

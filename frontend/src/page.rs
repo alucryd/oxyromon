@@ -13,7 +13,7 @@ use crate::api::purge_irds;
 use crate::api::purge_system;
 use crate::api::sort_roms;
 use crate::components::game_info_modal::GameInfoModal;
-use crate::components::info::InfoRow;
+use crate::components::info::{InfoRow, completion_word, romfile_format};
 use crate::components::rom_info_modal::RomInfoModal;
 use crate::components::settings_modal::SettingsModal;
 use crate::components::system_info_modal::SystemInfoModal;
@@ -21,6 +21,14 @@ use crate::model::{Game, LibraryStats, Rom, Romfile, System};
 use crate::state::{AppState, ROW_HEIGHT};
 use crate::ui::{DeleteDialog, control_number, use_media_query};
 use crate::ui::{ScrollWindow, Spacer};
+
+fn row_title(name: &str, description: &str) -> String {
+    if description.is_empty() || description == name {
+        name.to_owned()
+    } else {
+        format!("{name} — {description}")
+    }
+}
 
 fn system_color(system: &System) -> &'static str {
     match system.completion {
@@ -173,10 +181,10 @@ impl SystemModals {
 }
 
 /// Widths of the two dividers, as a percentage of their container, remembered
-/// across visits. The defaults split the panes roughly 2:3:4, giving the dense
-/// games list more room than the ROM and ROM-file panes, which are often short.
-const OUTER_POSITION: (&str, f64) = ("panes-outer", 22.2);
-const INNER_POSITION: (&str, f64) = ("panes-inner", 42.9);
+/// across visits. The defaults split the panes roughly 3:3.5:3.5 to leave room
+/// for long system names beside their counts.
+const OUTER_POSITION: (&str, f64) = ("panes-outer", 29.0);
+const INNER_POSITION: (&str, f64) = ("panes-inner", 49.0);
 
 fn stored_position((key, default): (&str, f64)) -> f64 {
     web_sys::window()
@@ -212,9 +220,10 @@ pub fn Page() -> impl IntoView {
 
     view! {
         <div class="page">
-            <Panes modals=modals />
-
-            <StatsCard />
+            <Show when=move || state.systems.with(|systems| !systems.is_empty()) fallback=FirstImport>
+                <Panes modals=modals />
+                <StatsCard />
+            </Show>
         </div>
 
         // Outside `.page` on purpose. A wa-dialog host is `display: none` while
@@ -245,6 +254,52 @@ pub fn Page() -> impl IntoView {
     }
 }
 
+#[component]
+fn Retry(label: &'static str) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    view! {
+        <div class="empty-state" role="alert">
+            {label}
+            <wa-button size="small" on:click=move |_| state.refresh()>Retry</wa-button>
+        </div>
+    }
+}
+
+#[component]
+fn FirstImport() -> impl IntoView {
+    let state = expect_context::<AppState>();
+    view! {
+        <div class="welcome empty-state">
+            <Show when=move || !state.loading_systems.get() fallback=|| view! { <wa-spinner label="Loading systems"></wa-spinner> }>
+                <Show when=move || !state.systems_failed.get() fallback=|| view! { <Retry label="Could not load systems." /> }>
+                    <wa-icon name="database"></wa-icon>
+                    <h1>Start your library</h1>
+                    <p>"A DAT lists the games and known file hashes for one system. Import it first, then add your ROMs to see what matches."</p>
+                    <div class="wa-cluster">
+                        <wa-button variant="brand" on:click=move |_| state.import_dat_modal_open.set(true)>
+                            <wa-icon slot="start" name="upload"></wa-icon>
+                            Import a DAT
+                        </wa-button>
+                        <wa-button on:click=move |_| state.download_dat_modal_open.set(true)>
+                            Get DATs from Redump
+                        </wa-button>
+                    </div>
+                </Show>
+            </Show>
+        </div>
+    }
+}
+
+#[component]
+fn ImportRoms() -> impl IntoView {
+    let state = expect_context::<AppState>();
+    view! {
+        <wa-button variant="brand" size="small" on:click=move |_| state.import_rom_modal_open.set(true)>
+            Import ROMs
+        </wa-button>
+    }
+}
+
 /// The three lists.
 ///
 /// Wide enough and they are columns the user can resize; narrower and they
@@ -261,6 +316,11 @@ fn Panes(modals: SystemModals) -> impl IntoView {
             fallback=move || {
                 view! {
                     <div class="panes">
+                        <nav class="pane-links" aria-label="Library panels">
+                            <a href="#systems">Systems</a>
+                            <a href="#games">Games</a>
+                            <a href="#roms">ROMs</a>
+                        </nav>
                         <div class="pane">
                             <SystemsCard modals=modals />
                         </div>
@@ -326,7 +386,7 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
     };
 
     view! {
-        <div class="panel">
+        <div class="panel" id="systems">
             <CardHeader title="Systems" loading=state.loading_systems>
                 <AllSystemsMenu />
             </CardHeader>
@@ -337,11 +397,7 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
                         let id = system.id;
                         let name = system.name.clone();
                         let color = system_color(&system);
-                        let description = if system.description != system.name {
-                            system.description.clone()
-                        } else {
-                            String::new()
-                        };
+                        let description = row_title(&name, &system.description);
                         let selected = move || state.system_id.get() == id;
                         let system_for_delete = system.clone();
                         let name_for_settings = name.clone();
@@ -513,6 +569,7 @@ fn GamesCard() -> impl IntoView {
     let viewport = NodeRef::<html::Div>::new();
 
     let total = move || state.filtered_games.with(Vec::len);
+    let filtered = move || total() != 0 && total() < state.games.with(Vec::len);
     let range = Memo::new(move |_| window.range(total()));
 
     // Only the rows inside the window are cloned out of the resource; the rest
@@ -573,8 +630,34 @@ fn GamesCard() -> impl IntoView {
     });
 
     view! {
-        <div class="panel">
-            <CardHeader title="Games" loading=state.loading_games />
+        <div class="panel" id="games">
+            <CardHeader title="Games" loading=state.loading_games>
+                <Show when=move || state.system_id.get() != -1>
+                    <div class="wa-cluster wa-gap-xs">
+                        <span class="row-count">{move || format!("{} of {}", total(), state.games.with(Vec::len))}</span>
+                        <Show when=filtered>
+                            <wa-button size="small" appearance="plain" on:click=move |_| state.clear_filters()>Reset</wa-button>
+                        </Show>
+                    </div>
+                </Show>
+            </CardHeader>
+            <Show when=move || !state.loading_games.get() && state.games_failed.get()>
+                <Retry label="Could not load all games." />
+            </Show>
+            <Show when=move || !state.loading_games.get() && !state.games_failed.get() && total() == 0>
+                <div class="empty-state">
+                    {move || if state.system_id.get() < 0 {
+                        "Select a system to browse its games."
+                    } else if state.games.with(Vec::is_empty) {
+                        "This system has no games."
+                    } else {
+                        "No games match these filters."
+                    }}
+                    <Show when=move || state.games.with(|games| !games.is_empty())>
+                        <wa-button size="small" on:click=move |_| state.clear_filters()>Clear filters</wa-button>
+                    </Show>
+                </div>
+            </Show>
             <div
                 node_ref=viewport
                 class="panel-body"
@@ -631,7 +714,7 @@ fn GamesCard() -> impl IntoView {
                         let name = game.name.clone();
                         let color = game_color(&game);
                         let weight = if game.sorting == 1 { "row-elected" } else { "" };
-                        let description = game.description.clone().unwrap_or_default();
+                        let description = row_title(&name, game.description.as_deref().unwrap_or_default());
                         let selected = move || state.game_id.get() == id;
                         let has_files = game.completion > 0;
                         view! {
@@ -706,14 +789,48 @@ fn GamesCard() -> impl IntoView {
 #[component]
 fn RomsCard() -> impl IntoView {
     let state = expect_context::<AppState>();
+    let selection = Memo::new(move |_| {
+        let id = state.game_id.get();
+        if id < 0 {
+            return None;
+        }
+        state.games.with(|games| {
+            games.iter().find(|game| game.id == id).map(|game| {
+                let status = if game.sorting == 2 {
+                    "Ignored"
+                } else {
+                    completion_word(game.completion)
+                };
+                (game.name.clone(), status)
+            })
+        })
+    });
     let rows = move || {
         let roms: Vec<(usize, Rom)> = state.roms.get().into_iter().enumerate().collect();
         roms
     };
     view! {
-        <div class="panel">
+        <div class="panel" id="roms">
             <CardHeader title="ROMs" loading=state.loading_roms />
+            <Show when=move || !state.loading_roms.get() && state.roms_failed.get()>
+                <Retry label="Could not load ROMs." />
+            </Show>
             <div class="panel-body">
+                <Show when=move || state.game_id.get() == -1>
+                    <div class="empty-state">"Select a game to see its ROMs."</div>
+                </Show>
+                {move || selection.get().map(|(name, status)| view! {
+                    <div class="selection">
+                        <strong>{name}</strong>
+                        <Show when=move || !state.loading_roms.get() && !state.roms_failed.get()>
+                            <span>{move || state.roms.with(|roms| {
+                                let present = roms.iter().filter(|rom| rom.romfile.is_some()).count();
+                                let unit = if roms.len() == 1 { "ROM" } else { "ROMs" };
+                                format!("{status} · {present} of {} {unit} present", roms.len())
+                            })}</span>
+                        </Show>
+                    </div>
+                })}
                 <For each=rows key=|entry| entry.clone() let:entry>
                     {
                         let (position, rom) = entry;
@@ -721,9 +838,10 @@ fn RomsCard() -> impl IntoView {
                         let color = rom_color(&rom);
                         view! {
                             <div class=move || row_class(position, false)>
-                                <span class=format!("row-label {color}")>
-                                    {name}
+                                <span class=format!("row-label {color}") title=name.clone()>
+                                    {name.clone()}
                                 </span>
+                                {(!rom.ignored && rom.romfile.is_none()).then(|| view! { <span class="row-count">Missing</span> })}
                                 <button
                                     class="plain-button icon-button"
                                     aria-label="ROM information"
@@ -757,20 +875,28 @@ fn RomfilesCard() -> impl IntoView {
         <div class="panel">
             <CardHeader title="ROM Files" loading=state.loading_roms />
             <div class="panel-body">
+                <Show when=move || !state.loading_roms.get() && !state.roms_failed.get() && state.romfiles.with(Vec::is_empty)>
+                    <div class="empty-state">
+                        {move || if state.game_id.get() < 0 { "Stored files and downloads appear here." } else { "No files stored for this game." }}
+                        <ImportRoms />
+                    </div>
+                </Show>
+                <Show when=move || state.romfiles.with(|files| !files.is_empty()) && state.roms.with(|roms| roms.iter().any(|rom| !rom.ignored && rom.romfile.is_none()))>
+                    <div class="wa-cluster" style="padding: var(--wa-space-s) var(--wa-space-m);">
+                        <ImportRoms />
+                    </div>
+                </Show>
                 <For each=rows key=|entry| entry.clone() let:entry>
                     {
                         let (position, romfile) = entry;
                         let id = romfile.id;
-                        // Drop the leading system directory segment for display.
-                        let display: String = romfile
-                            .path
-                            .split('/')
-                            .skip(1)
-                            .collect::<Vec<_>>()
-                            .join("/");
+                        // Keep bare filenames when the server already returned a relative path.
+                        let display = romfile.path.split_once('/').map_or(romfile.path.as_str(), |(_, path)| path);
+                        let format = romfile_format(&romfile.path);
                         view! {
                             <div class=move || row_class(position, false)>
-                                <span class="row-label">{display}</span>
+                                <span class="row-label" title=romfile.path.clone()>{display.to_owned()}</span>
+                                <span class="row-count">{format} " · " <wa-format-bytes prop:value=romfile.size as f64></wa-format-bytes></span>
                                 <a
                                     href=format!("/romfiles/{id}")
                                     download
@@ -832,61 +958,71 @@ fn StatsCard() -> impl IntoView {
 
     view! {
         <div class="panel" style="flex: none;">
-            <div class="panel-header">Library</div>
-            <div class="wa-grid wa-gap-l library-stats">
-                <div class="wa-stack wa-gap-3xs">
-                    <InfoRow label="Systems">{number(|stats| stats.systems)}</InfoRow>
-                    <InfoRow label="Games">{number(|stats| stats.games)}</InfoRow>
-                    <InfoRow label="ROMs">{number(|stats| stats.roms)}</InfoRow>
-                    <InfoRow label="ROM Files">{number(|stats| stats.romfiles)}</InfoRow>
-                    <InfoRow label="Patches">{number(|stats| stats.patches)}</InfoRow>
-                </div>
-                <div class="wa-stack wa-gap-3xs">
-                    // A row of its own, as tall as the others, so the
-                    // three columns line up.
-                    <div class="wa-cluster library-completion">
-                        <wa-progress-bar prop:value=complete label="Complete games"></wa-progress-bar>
-                    </div>
-                    <InfoRow label="Complete">{number(|stats| stats.games_complete)}</InfoRow>
-                    <InfoRow label="Incomplete">{number(|stats| stats.games_incomplete)}</InfoRow>
-                    <InfoRow label="Wanted">
-                        {number(|stats| stats.games - stats.games_complete - stats.games_incomplete)}
-                    </InfoRow>
-                    <InfoRow label="Ignored">{number(|stats| stats.games_ignored)}</InfoRow>
-                </div>
-                <div class="wa-stack wa-gap-3xs">
-                    <InfoRow label="Total">
-                        {weighed(|stats| stats.total_original_size, |stats| stats.total_actual_size)}
-                    </InfoRow>
-                    <InfoRow label="1G1R">
-                        {weighed(
-                            |stats| stats.one_region_original_size,
-                            |stats| stats.one_region_actual_size,
-                        )}
-                    </InfoRow>
-                    // Always a row, a dash until there is a saving to tell,
-                    // so the card does not change height as it loads.
-                    <InfoRow label="Saved">
-                        <Show when=move || !loading.get() && saved().is_some() fallback=|| "—">
-                            <wa-format-number
-                                prop:value=move || saved().unwrap_or_default()
-                                type="percent"
-                                maximum-fraction-digits="1"
-                            ></wa-format-number>
+            <details open>
+                <summary class="panel-header">
+                    <span>Library</span>
+                    <span class="library-summary">
+                        {number(|s| s.games_complete)} " complete · " {bytes(|s| s.total_actual_size)} " on disk"
+                        <Show when=move || !loading.get() && saved().is_some_and(|s| s > 0.0)>
+                            " · " <wa-format-number prop:value=move || saved().unwrap_or_default() type="percent" maximum-fraction-digits="1"></wa-format-number> " saved"
                         </Show>
-                    </InfoRow>
-                    // Each system's store figures are its share, so their sum
-                    // counts a store shared by a group once.
-                    <Show when=move || state.library.with(|stats| stats.store_dedup_saved.is_some())>
-                        <InfoRow label="Dedup Savings">
-                            {bytes(|stats| stats.store_dedup_saved.unwrap_or_default())}
+                    </span>
+                </summary>
+                <div class="wa-grid wa-gap-l library-stats">
+                    <div class="wa-stack wa-gap-3xs">
+                        <InfoRow label="Systems">{number(|stats| stats.systems)}</InfoRow>
+                        <InfoRow label="Games">{number(|stats| stats.games)}</InfoRow>
+                        <InfoRow label="ROMs">{number(|stats| stats.roms)}</InfoRow>
+                        <InfoRow label="ROM Files">{number(|stats| stats.romfiles)}</InfoRow>
+                        <InfoRow label="Patches">{number(|stats| stats.patches)}</InfoRow>
+                    </div>
+                    <div class="wa-stack wa-gap-3xs">
+                        // A row of its own, as tall as the others, so the
+                        // three columns line up.
+                        <div class="wa-cluster library-completion">
+                            <wa-progress-bar prop:value=complete label="Complete games"></wa-progress-bar>
+                        </div>
+                        <InfoRow label="Complete">{number(|stats| stats.games_complete)}</InfoRow>
+                        <InfoRow label="Incomplete">{number(|stats| stats.games_incomplete)}</InfoRow>
+                        <InfoRow label="Wanted">
+                            {number(|stats| stats.games - stats.games_complete - stats.games_incomplete)}
                         </InfoRow>
-                        <InfoRow label="Parity Cost">
-                            {bytes(|stats| stats.store_parity_cost.unwrap_or_default())}
+                        <InfoRow label="Ignored">{number(|stats| stats.games_ignored)}</InfoRow>
+                    </div>
+                    <div class="wa-stack wa-gap-3xs">
+                        <InfoRow label="Total">
+                            {weighed(|stats| stats.total_original_size, |stats| stats.total_actual_size)}
                         </InfoRow>
-                    </Show>
+                        <InfoRow label="1G1R">
+                            {weighed(
+                                |stats| stats.one_region_original_size,
+                                |stats| stats.one_region_actual_size,
+                            )}
+                        </InfoRow>
+                        // Always a row, a dash until there is a saving to tell,
+                        // so the card does not change height as it loads.
+                        <InfoRow label="Saved">
+                            <Show when=move || !loading.get() && saved().is_some() fallback=|| "—">
+                                <wa-format-number
+                                    prop:value=move || saved().unwrap_or_default()
+                                    type="percent"
+                                    maximum-fraction-digits="1"
+                                ></wa-format-number>
+                            </Show>
+                        </InfoRow>
+                        // Each system's store figures are its share, so their sum
+                        // counts a store shared by a group once.
+                        <Show when=move || state.library.with(|stats| stats.store_dedup_saved.is_some())>
+                            <InfoRow label="Dedup Savings">
+                                {bytes(|stats| stats.store_dedup_saved.unwrap_or_default())}
+                            </InfoRow>
+                            <InfoRow label="Parity Cost">
+                                {bytes(|stats| stats.store_parity_cost.unwrap_or_default())}
+                            </InfoRow>
+                        </Show>
+                    </div>
                 </div>
-            </div>
+            </details>
         </div>
     }
 }

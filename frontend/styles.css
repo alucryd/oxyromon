@@ -42,13 +42,7 @@
     display: none;
   }
 
-  /* === Logo theme variants ===
-   * The logo ships in two variants: the white-cross one (icon.svg / logo.svg),
-   * which reads on dark surfaces, and a dark-cross one (-light.svg) for light
-   * mode, where the white cross and the "oxy"/"on" text would vanish on the
-   * white navbar and modal. The theme lives on :root as .wa-dark, so we just
-   * swap which variant is shown. The default theme is dark, hence the light
-   * one is hidden unless :root is not .wa-dark. */
+  /* The wordmark follows the application theme, independent of OS settings. */
   .brand-logo--light {
     display: none;
   }
@@ -77,9 +71,7 @@
     display: flex;
     align-items: center;
     gap: var(--wa-space-2xs);
-    /* One line, always. The page reserves exactly --nav-height for it, so a
-       wrapped navbar would sit on top of the panels; narrow windows scroll it
-       sideways instead. */
+    /* Narrow windows reserve a second line for the game filters below. */
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
@@ -96,7 +88,31 @@
     flex-shrink: 0;
   }
 
+  .brand-home { display: flex; }
+
+  .navbar > .latest-activity {
+    flex: 1;
+    min-width: 0;
+    color: var(--wa-color-text-quiet);
+    font-size: var(--wa-font-size-s);
+  }
+
+  .latest-activity span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .game-filters {
+    display: flex;
+    align-items: center;
+    gap: var(--wa-space-s);
+    margin-inline-end: var(--wa-space-m);
+  }
+
   .page {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: var(--wa-space-m);
@@ -110,7 +126,7 @@
     display: grid;
     flex: 1;
     gap: var(--wa-space-m);
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .pane {
@@ -259,7 +275,7 @@
      so it does not shift as virtualized rows are recycled. Even rows are left
      transparent so the panel's own surface shows through. */
   .list-row.row-odd {
-    background-color: var(--wa-color-surface-lowered);
+    background-color: color-mix(in srgb, var(--wa-color-surface-lowered) 45%, transparent);
   }
 
   /* Hover stays neutral, so it reads as "under the pointer" and never competes
@@ -291,40 +307,114 @@
     outline-offset: -3px;
   }
 
-  /* How complete a system or game is, and whether a rom is present. The same
-     four meanings the filter buttons in the navbar carry. */
-  .status-complete {
-    color: var(--wa-color-success-fill-loud);
+  /* Leave the title neutral. The glyph and its accessible label carry
+     completion independently of the selected row's background. */
+  .row-label[class*="status-"]::before {
+    display: inline-block;
+    width: 1.4em;
+    font-weight: normal;
   }
 
-  .status-incomplete {
-    color: var(--wa-color-warning-fill-loud);
+  .status-complete::before {
+    content: "●" / "Complete ";
+    color: var(--wa-color-success-on-quiet);
   }
 
-  .status-wanted {
-    color: var(--wa-color-danger-fill-loud);
+  .status-incomplete::before {
+    content: "◐" / "Incomplete ";
+    color: var(--wa-color-warning-on-quiet);
+  }
+
+  .status-wanted::before {
+    content: "○" / "Wanted ";
+    color: var(--wa-color-danger-on-quiet);
+  }
+
+  .status-ignored::before {
+    content: "–" / "Ignored ";
   }
 
   .status-ignored {
     color: var(--wa-color-text-quiet);
   }
 
-  /* A non-colour cue for colour-blind users: the glyph carries the state the
-     hue already carries. It is leading (not trailing) so it survives the
-     row's ellipsis, and `ignored` is the muted state and gets none. */
-  .status-complete::before {
-    content: "●";
-    margin-inline-end: var(--wa-space-xs);
+  .empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: var(--wa-space-m);
+    padding: var(--wa-space-xl) var(--wa-space-m);
+    color: var(--wa-color-text-quiet);
   }
 
-  .status-incomplete::before {
-    content: "◐";
-    margin-inline-end: var(--wa-space-xs);
+  .welcome {
+    margin: auto;
+    max-width: 34rem;
+    color: var(--wa-color-text-normal);
   }
 
-  .status-wanted::before {
-    content: "○";
-    margin-inline-end: var(--wa-space-xs);
+  .welcome h1, .welcome p { margin: 0; }
+  .welcome > wa-icon { font-size: 3rem; color: var(--wa-color-brand-fill-loud); }
+  .welcome .wa-cluster { justify-content: center; }
+
+  .selection {
+    display: grid;
+    gap: var(--wa-space-2xs);
+    padding: var(--wa-space-m);
+    overflow-wrap: anywhere;
+    border-bottom: 1px solid var(--wa-color-surface-border);
+  }
+
+  .selection span, .library-summary {
+    color: var(--wa-color-text-quiet);
+    font-size: var(--wa-font-size-s);
+    font-weight: normal;
+  }
+
+  summary.panel-header { cursor: pointer; justify-content: start; gap: var(--wa-space-s); }
+  .panel > details {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    overflow-y: auto;
+  }
+
+  .panel > details > summary.panel-header {
+    margin: 0;
+    padding: var(--wa-space-xs) var(--wa-space-m);
+  }
+
+  @media (min-width: 1100px) {
+    .panel > details { max-height: 36vh; }
+  }
+  .library-summary { margin-inline-start: auto; text-align: end; }
+
+  @media (max-width: 1099px) {
+    .pane { min-width: 0; }
+    .pane .panel { flex: auto; scroll-margin-top: calc(var(--nav-height) + 3.5rem); }
+    .pane .panel-body { flex: auto; max-height: 48vh; }
+    .pane-links {
+      position: sticky;
+      top: var(--nav-height);
+      z-index: 2;
+      background: var(--wa-color-surface-default);
+      display: flex;
+      justify-content: space-around;
+      padding: var(--wa-space-s);
+    }
+    .navbar { flex-wrap: wrap; height: auto; padding-block: var(--wa-space-2xs); }
+    .navbar:has(.game-filters) { height: 6rem; }
+    .app-shell:has(.game-filters) { --nav-height: 6rem; }
+    .game-filters { order: 1; width: 100%; overflow-x: auto; scrollbar-width: thin; }
+    .game-filters > * { flex-shrink: 0; }
+    .game-filters wa-input { order: -1; }
+  }
+
+  @media (max-width: 540px) {
+    .navbar { padding-inline: var(--wa-space-2xs); gap: 0; }
+    .brand-home, .latest-activity span { display: none; }
+    .navbar > wa-button, .notifications wa-button { --wa-form-control-padding-inline: var(--wa-space-xs); }
   }
 
   /* The game elected for the 1G1R set. */

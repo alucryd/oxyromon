@@ -69,7 +69,7 @@ pub fn ImportPatchModal() -> impl IntoView {
         }
         let notifier = state.notifier;
         spawn_local(async move {
-            roms.set(fetch_roms(notifier, gid, sid).await);
+            roms.set(fetch_roms(notifier, gid, sid).await.unwrap_or_default());
         });
     });
 

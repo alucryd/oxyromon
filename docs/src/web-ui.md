@@ -3,10 +3,27 @@
 [`oxyromon server`](commands/server.md) serves the web UI at `http://127.0.0.1:8000` by default, and the [desktop app](installation.md#desktop-app) shows the same UI in its own window.
 From there you can browse systems, games and ROM files, see each system's completion, download a ROM file, edit global and per-system settings, purge a system, import DAT files, uploaded or fetched from Redump, and import ROM files.
 
-<p align="center">
-  <img src="https://github.com/alucryd/oxyromon/raw/master/resources/web.png" alt="the web UI" width="100%">
-</p>
+## Find a game
 
+Start with [a DAT and one ROM](quick-start.md#web-ui-or-desktop). Select a system and use the game filters to narrow the list.
+The Games header shows how many entries match. Choose **Reset** or, when nothing matches, **Clear filters** to see everything again.
+Use the arrow keys to browse games. On a small screen, use the panel links to jump between lists and scroll the filter bar sideways.
+
+![Signal Lake selected in the Game Boy library. One expected ROM is stored in a ZIP.](images/library.png)
+
+**ROMs** lists what the game expects. **ROM Files** shows what is on disk. A single ZIP can hold multiple ROMs.
+Open the information button next to a ROM to check its hashes.
+
+![Glass Harbor is incomplete. Its audio file is missing and the main ROM is present.](images/missing.png)
+
+The orange highlight marks your selection. A solid circle means complete, a half circle incomplete, an open circle wanted and a dash ignored.
+
+On wide screens, the toolbar shows the latest notification while you browse.
+Open the bell to read the full message and previous results from this session.
+
+## Library totals
+
+Select **Library** to collapse or expand the totals.
 The Library card sums up the whole collection in three columns: how many systems, games, ROMs, ROM files and patches it holds; how many games are complete, incomplete, wanted and ignored, with a progress bar; and its sizes, each as the DATs declare it → as it weighs on disk, what conversion saved, and, once an [ORE store](ore.md) exists, its dedup savings and its parity cost.
 A system's own figures are in its info dialog, opened from its row's menu.
 

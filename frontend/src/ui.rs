@@ -102,7 +102,9 @@ impl ScrollWindow {
 
     /// The half-open range of rows to draw out of `total`.
     pub fn range(&self, total: usize) -> (usize, usize) {
-        let first = (self.scroll_top.get() / ROW_HEIGHT).floor() as usize;
+        // Filtering can shrink the list before the scroll reset runs. Clamp
+        // the old position so even an empty slice starts inside the new list.
+        let first = ((self.scroll_top.get() / ROW_HEIGHT).floor() as usize).min(total);
         let start = first.saturating_sub(OVERSCAN);
         // Before the container has been measured, draw a screenful so there is
         // something on the first paint.
@@ -112,7 +114,7 @@ impl ScrollWindow {
             30
         };
         let end = (first + visible + OVERSCAN).min(total);
-        (start, end.max(start))
+        (start, end)
     }
 }
 
@@ -351,3 +353,6 @@ pub fn SizeTile(
         </Tile>
     }
 }
+
+#[cfg(test)]
+mod tests;
