@@ -48,6 +48,7 @@
 ## Improvements
 
 - `import-roms` ends with a summary of what it did, the same in the CLI, the web UI and MCP: the games imported, whether they are complete, and the files added, already present, without a match, needing a choice or failed, with the files inside an archive counted apart. The web UI no longer says "Imported" for an upload that added nothing: it offers **Show game** after a match, **Check DAT and system** without one, and lists each file in the bell. A file nothing matches is reported once, where it was once per checksum (#670)
+- `oxyromon` alone shows where the library is and what to do next, where it printed nothing. `--help` groups the commands by task, `info` starts with what you own against what the DATs list and with each system's name, completion and directory, and a system name that selects nothing gets the close ones listed (#675)
 - The quick start and the README create the library directory first, show what each step prints and end with one verified game. `config --set` names a directory that does not exist, suggests creating it and says that the setting was not changed (#672)
 - `server` prints the address to open in a browser and how to stop it, in logs as well, and warns when it listens beyond loopback, as it has no sign-in (#686)
 - The web UI and desktop app guide the first DAT import, show filtered game counts and missing ROMs, and let you collapse the library totals. Narrow windows have links between panels.

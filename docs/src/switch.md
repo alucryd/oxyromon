@@ -61,7 +61,7 @@ An update then sits beside its game, in the system directory or in `1G1R`.
 ```sh
 oxyromon import-dats "Nintendo - Switch (<version>).dat" "Nintendo - Switch (Updates) (<version>).dat"
 oxyromon import-roms "Nintendo - Switch"
-oxyromon sort-roms -s "Nintendo - Switch%"
+oxyromon sort-roms --system "Nintendo - Switch%"
 ```
 
 `import-roms` moves each file into its system's directory, so run it on a copy if the folder must stay as it is.

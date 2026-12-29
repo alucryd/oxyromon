@@ -198,7 +198,7 @@ pub fn subcommand() -> Command {
             Arg::new("SYSTEM")
                 .short('n')
                 .long("system")
-                .help("Select a system by name (supports % globs)")
+                .help(super::SYSTEM_HELP)
                 .required(false)
                 .num_args(1)
                 .value_name("NAME"),
@@ -279,9 +279,6 @@ pub async fn main(
         Some(system_name) => {
             if is_editing {
                 let systems = prompt_for_systems_like(connection, system_name).await?;
-                if systems.is_empty() {
-                    bail!("No matching system found for \"{}\"", system_name);
-                }
                 systems.into_iter().map(|s| Some(s.id)).collect()
             } else {
                 vec![Some(

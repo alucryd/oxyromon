@@ -20,7 +20,7 @@ async fn test() {
     // then nothing is looked up in the other systems
     assert_eq!(
         result.unwrap_err().to_string(),
-        "No matching system found for \"Unknown System\""
+        "No matching system found for \"Unknown System\". `oxyromon info` lists their names"
     );
     assert!(romfile_path.is_file());
     assert!(find_romfiles(&mut env.connection).await.is_empty());
