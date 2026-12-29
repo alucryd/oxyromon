@@ -35,6 +35,7 @@ pub fn PurgeRomModal() -> impl IntoView {
         for choice in [missing, orphan, trash, foreign] {
             choice.set(false);
         }
+        rom_directory.set(String::new());
         spawn_local(async move {
             match get_raw_settings(None).await {
                 Ok(settings) => rom_directory.set(
@@ -83,9 +84,6 @@ pub fn PurgeRomModal() -> impl IntoView {
                         on:change=move |ev| missing.set(control_checked(&ev))
                     >
                         "Forget files that are gone from disk"
-                        <span slot="hint">
-                            "Also deletes the Wii U update partitions no game uses any more."
-                        </span>
                     </wa-checkbox>
                 </div>
                 <div class="wa-stack wa-gap-s purge-danger">
