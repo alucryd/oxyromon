@@ -8,7 +8,7 @@
 
 ![A game's releases go through the discard rules, then the election. The winner goes to 1G1R. The others go to the system directory when REGIONS_ALL lists one of their regions, and to Trash otherwise, as do discarded releases.](diagrams/sorting.svg)
 
-Discarded games always go to `Trash`.
+Discarded games always go to `Trash`, except a file that a game you keep still needs, such as an archive both are in.
 With `REGIONS_ALL` empty, 1G1R mode discards every release but the winners.
 With both lists empty, every game the discard rules leave stays in the system directory.
 Regions use TOSEC's [two-letter codes](https://www.tosecdev.org/tosec-naming-convention), and `ZZ`, the unknown region, works as a catch-all in `REGIONS_ALL`.

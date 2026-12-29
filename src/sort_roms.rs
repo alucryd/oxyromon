@@ -837,24 +837,24 @@ async fn sort_system(
 
     progress_bar.disable_steady_tick();
     plan_copies(&mut transaction, shared_files, &mut romfile_moves).await?;
+    keep_out_of_trash(&mut transaction, progress_bar, &mut romfile_moves).await?;
 
     if !romfile_moves.is_empty() {
         // sort moves and print a summary
-        romfile_moves.sort_by(|a, b| a.path.cmp(&b.path));
-        // a romfile holding several ROMs is planned once a ROM; two romfiles
-        // can't both go to one path
-        romfile_moves.dedup_by(|a, b| a.romfile.id == b.romfile.id && a.path == b.path);
-        if let Some(pair) = romfile_moves
-            .windows(2)
-            .find(|pair| pair[0].path == pair[1].path)
-        {
-            bail!(
-                "\"{}\" and \"{}\" would both be moved to \"{}\"",
-                pair[0].romfile.path,
-                pair[1].romfile.path,
-                pair[0].path.display()
-            );
-        }
+        romfile_moves.sort_by(|a, b| {
+            a.path
+                .cmp(&b.path)
+                .then_with(|| a.copy.is_some().cmp(&b.copy.is_some()))
+                .then_with(|| a.romfile.id.cmp(&b.romfile.id))
+        });
+        // a romfile holding several ROMs is planned once a ROM
+        romfile_moves.dedup_by(|a, b| {
+            let same = a.romfile.id == b.romfile.id && a.path == b.path;
+            if same {
+                b.rom_ids.append(&mut a.rom_ids);
+            }
+            same
+        });
 
         print_subheader(progress_bar, "Summary:");
         for romfile_move in &romfile_moves {
@@ -894,44 +894,24 @@ async fn sort_system(
 
         // prompt user for confirmation
         if answer_yes || confirm(true)? {
-            for moves in order_moves(romfile_moves) {
-                if stays(connection, progress_bar, &moves).await? {
+            let mut groups = order_moves(romfile_moves);
+            let directories = (system_directory.as_path(), rom_directory.as_path());
+            for index in 0..groups.len() {
+                if link_to_equal_file(connection, progress_bar, directories, &mut groups, index)
+                    .await?
+                    || stays(connection, progress_bar, &groups[index]).await?
+                {
                     continue;
                 }
-                for romfile_move in moves {
-                    if let Some(copy) = &romfile_move.copy {
-                        make_copy(connection, progress_bar, &romfile_move, copy).await?;
-                        continue;
+                for romfile_move in &groups[index] {
+                    match &romfile_move.copy {
+                        Some(kept_at) => {
+                            make_copy(connection, progress_bar, romfile_move, kept_at).await?
+                        }
+                        None => {
+                            make_move(connection, progress_bar, directories, romfile_move).await?
+                        }
                     }
-                    // a short transaction per move, committed the moment the move
-                    // succeeds: a failure further down the list can no longer roll
-                    // back the stored path of a file that has already moved (#471).
-                    // The path resolves outside the transaction, and the record
-                    // takes the write lock as it begins, so no commit from another
-                    // connection can stale the snapshot its write reads: a moved
-                    // file's new path is stored, or the run says so (#478).
-                    let common_romfile = romfile_move.romfile.as_common(connection).await?;
-                    // the directory it leaves, taken before the move: a file still
-                    // in the global ROM directory only resolves there until then
-                    let directory = common_romfile.path.parent().unwrap().to_path_buf();
-                    // last, so that only what another run commits between this
-                    // read and the rename goes unseen
-                    check_not_moved(connection, &romfile_move).await?;
-                    let moved_romfile = common_romfile
-                        .rename(progress_bar, &romfile_move.path, true)
-                        .await?;
-                    let mut transaction = begin_immediate_transaction(connection).await;
-                    moved_romfile
-                        .update(&mut transaction, progress_bar, romfile_move.romfile.id)
-                        .await?;
-                    commit_transaction(transaction).await;
-                    remove_empty_directories(
-                        progress_bar,
-                        directory,
-                        &system_directory,
-                        &rom_directory,
-                    )
-                    .await?;
                 }
             }
         } else {
@@ -951,6 +931,38 @@ async fn sort_system(
     }
 
     Ok(true)
+}
+
+/// Moves a file, and removes the directories this leaves empty, up to the system's
+/// or the global ROM one, `directories`.
+async fn make_move(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    (system_directory, rom_directory): (&Path, &Path),
+    romfile_move: &RomfileMove<'_>,
+) -> Result<()> {
+    // a short transaction per move, committed the moment the move succeeds: a
+    // failure further down the list can no longer roll back the stored path of a
+    // file that has already moved (#471). The path resolves outside the
+    // transaction, and the record takes the write lock as it begins, so no commit
+    // from another connection can stale the snapshot its write reads: a moved
+    // file's new path is stored, or the run says so (#478).
+    let common_romfile = romfile_move.romfile.as_common(connection).await?;
+    // the directory it leaves, taken before the move: a file still in the global
+    // ROM directory only resolves there until then
+    let directory = common_romfile.path.parent().unwrap().to_path_buf();
+    // last, so that only what another run commits between this read and the rename
+    // goes unseen
+    check_not_moved(connection, romfile_move).await?;
+    let moved_romfile = common_romfile
+        .rename(progress_bar, &romfile_move.path, true)
+        .await?;
+    let mut transaction = begin_immediate_transaction(connection).await;
+    moved_romfile
+        .update(&mut transaction, progress_bar, romfile_move.romfile.id)
+        .await?;
+    commit_transaction(transaction).await;
+    remove_empty_directories(progress_bar, directory, system_directory, rom_directory).await
 }
 
 /// Deletes `directory` and its parents while they are empty, up to the system
@@ -1199,15 +1211,12 @@ struct RomfileMove<'a> {
     /// The file it moves with, and where that one goes: a patch's is its ROM's,
     /// any other file's is itself.
     moves_with: (i64, PathBuf),
-    /// Set when the file is copied there rather than moved.
-    copy: Option<SharedCopy>,
-}
-
-/// A copy of a file that games share, for those that want it in one place.
-struct SharedCopy {
+    /// The ROMs it is for: those a copy is made for, or all those the file takes
+    /// along. None for a patch, a playlist or a container.
     rom_ids: Vec<i64>,
-    /// Where the file itself goes, or stays, for the other games.
-    kept_at: PathBuf,
+    /// Set when the file is copied there rather than moved: where the file itself
+    /// goes, or stays, for the other games that share it.
+    copy: Option<PathBuf>,
 }
 
 /// The moves, those of a ROM's file and its patches together, in the order they
@@ -1224,6 +1233,10 @@ fn order_moves(romfile_moves: Vec<RomfileMove<'_>>) -> Vec<Vec<RomfileMove<'_>>>
             groups.push(vec![]);
         }
         groups[index].push(romfile_move);
+    }
+    // a ROM's file goes last: only one that is still to move takes its patches along
+    for moves in &mut groups {
+        moves.sort_by_key(|romfile_move| romfile_move.romfile.id == romfile_move.moves_with.0);
     }
 
     let leaving: HashMap<&Path, usize> = groups
@@ -1267,14 +1280,163 @@ fn order_moves(romfile_moves: Vec<RomfileMove<'_>>) -> Vec<Vec<RomfileMove<'_>>>
         .collect()
 }
 
+/// Links the ROMs of the file that `groups[index]` moves or copies to the one the
+/// database has at its new place, if that one has the same bytes, and moves their
+/// patches there. A file that would have moved stays, for `purge-roms` once no ROM
+/// has it. If the other file is still to move, it stays as well, and its ROMs get a
+/// copy: that is this one when each is in the other's place. Returns whether it did.
+async fn link_to_equal_file(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    directories: (&Path, &Path),
+    groups: &mut [Vec<RomfileMove<'_>>],
+    index: usize,
+) -> Result<bool> {
+    let Some((rom_move, patches)) = groups[index].split_last() else {
+        return Ok(false);
+    };
+    if rom_move.rom_ids.is_empty() || find_common_place(&groups[index]).is_some() {
+        return Ok(false);
+    }
+    let Some((romfile, other)) = find_equal_files(connection, progress_bar, rom_move).await? else {
+        return Ok(false);
+    };
+    // the other file can't stay and give its ROMs a copy: only one that is its ROM is
+    // copied
+    if groups
+        .iter()
+        .filter_map(|moves| moves.last())
+        .map(|other_move| (other_move.romfile, &other_move.rom_ids))
+        .any(|(row, rom_ids)| row.id == other.id && row.path == other.path && rom_ids.is_empty())
+    {
+        return Ok(false);
+    }
+    for patch in patches {
+        if is_taken(connection, progress_bar, patch).await? {
+            return Ok(false);
+        }
+    }
+
+    // before a patch moves, as it would leave the ROM behind
+    if !are_unchanged(connection, [&romfile, &other]).await {
+        return Ok(false);
+    }
+    for patch in patches {
+        make_move(connection, progress_bar, directories, patch).await?;
+    }
+    if !link_roms(connection, &rom_move.rom_ids, &romfile, &other).await? {
+        return Ok(false);
+    }
+    print_info(
+        progress_bar,
+        &format!(
+            "\"{}\" and \"{}\" have the same bytes, using the latter",
+            romfile.path, other.path
+        ),
+    );
+
+    let path = rom_move.path.clone();
+    let other_move = groups
+        .iter_mut()
+        .filter_map(|moves| moves.last_mut())
+        .find(|other_move| other_move.romfile.id == other.id && other_move.copy.is_none());
+    if let Some(other_move) = other_move {
+        other_move.copy = Some(path);
+    }
+    Ok(true)
+}
+
+/// The file that `rom_move` moves or copies, and the one the database has at its new
+/// place, if the two have the same bytes.
+async fn find_equal_files(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    rom_move: &RomfileMove<'_>,
+) -> Result<Option<(Romfile, Romfile)>> {
+    let path = &rom_move.path;
+    let romfile = match &rom_move.copy {
+        Some(kept_at) => Some(find_shared_file(connection, rom_move, kept_at).await?),
+        None => find_romfiles_by_ids(connection, &[rom_move.romfile.id])
+            .await
+            .pop(),
+    };
+    let Some(romfile) = romfile else {
+        return Ok(None);
+    };
+    // another system's too: with two rows for one file, sorting one system takes it from
+    // the other
+    let Some(other) = find_romfile_by_file(connection, romfile.system_id, path)
+        .await?
+        .filter(|other| other.id != romfile.id)
+    else {
+        return Ok(None);
+    };
+    let source = romfile.as_common(connection).await?;
+    let equal = source.path.is_file()
+        && path.is_file()
+        && !paths_refer_to_same_file(&source.path, path)
+        && has_same_bytes(connection, progress_bar, &source, path)
+            .await
+            .unwrap_or(false);
+    Ok(equal.then_some((romfile, other)))
+}
+
+/// Whether the database still has these files as they were read.
+async fn are_unchanged(connection: &mut SqliteConnection, romfiles: [&Romfile; 2]) -> bool {
+    let rows = find_romfiles_by_ids(connection, &romfiles.map(|romfile| romfile.id)).await;
+    romfiles.iter().all(|romfile| rows.contains(romfile))
+}
+
+/// Links the ROMs that `from` has among these to `to`: another run may have given
+/// one another file. Does nothing, and returns false, if it changed the two files.
+async fn link_roms(
+    connection: &mut SqliteConnection,
+    rom_ids: &[i64],
+    from: &Romfile,
+    to: &Romfile,
+) -> Result<bool> {
+    let mut transaction = try_begin_immediate_transaction(connection)
+        .await
+        .context("Failed to begin immediate transaction")?;
+    if !are_unchanged(&mut transaction, [from, to]).await {
+        return Ok(false);
+    }
+    for &rom_id in rom_ids {
+        if find_rom_by_id(&mut transaction, rom_id).await.romfile_id == Some(from.id) {
+            update_rom_romfile(&mut transaction, rom_id, Some(to.id)).await;
+        }
+    }
+    commit_transaction(transaction).await;
+    Ok(true)
+}
+
 /// Whether `moves`, those of a ROM's file and its patches, are not to be made, as
-/// another file has the place of one of them. All stay then: a patch only moves
-/// along with its ROM, and one left behind would never follow.
+/// another file has the place of one of them, or two of them have one place. All stay
+/// then: a patch only moves along with its ROM, and one left behind would never follow.
 async fn stays(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     moves: &[RomfileMove<'_>],
 ) -> Result<bool> {
+    let Some(rom_move) = moves.last() else {
+        return Ok(false);
+    };
+    let path = &rom_move.romfile.path;
+    let leaving = match (&rom_move.copy, moves.len() > 1) {
+        (None, false) => format!("leaving \"{path}\" where it is"),
+        (None, true) => format!("leaving \"{path}\" and its patches where they are"),
+        (Some(_), _) => format!("not copying \"{path}\""),
+    };
+    if let Some(path) = find_common_place(moves) {
+        print_warning(
+            progress_bar,
+            &format!(
+                "Two files would be moved to \"{}\", {leaving}",
+                path.display()
+            ),
+        );
+        return Ok(true);
+    }
     for romfile_move in moves {
         if !is_taken(connection, progress_bar, romfile_move).await? {
             continue;
@@ -1282,19 +1444,6 @@ async fn stays(
         if romfile_move.copy.is_none() {
             check_not_moved(connection, romfile_move).await?;
         }
-        let (id, _) = romfile_move.moves_with;
-        let first = moves
-            .iter()
-            .find(|romfile_move| romfile_move.romfile.id == id)
-            .unwrap_or(romfile_move);
-        let leaving = match (&first.copy, moves.len() > 1) {
-            (None, false) => format!("leaving \"{}\" where it is", first.romfile.path),
-            (None, true) => format!(
-                "leaving \"{}\" and its patches where they are",
-                first.romfile.path
-            ),
-            (Some(_), _) => format!("not copying \"{}\"", first.romfile.path),
-        };
         print_warning(
             progress_bar,
             &format!(
@@ -1304,7 +1453,23 @@ async fn stays(
         );
         return Ok(true);
     }
+    // before a patch moves, as it would leave the ROM behind. Not for an archive: the one
+    // that another of its games took is gone from here, and the patch may be in the trash
+    if rom_move.copy.is_none() && !rom_move.rom_ids.is_empty() {
+        check_not_moved(connection, rom_move).await?;
+    }
     Ok(false)
+}
+
+/// The place that two of `moves` have, if any: patches take the name of the file they
+/// belong to, so those of two ROMs in one archive, or of two games that share a file,
+/// can get the same.
+fn find_common_place<'a>(moves: &'a [RomfileMove<'_>]) -> Option<&'a Path> {
+    moves
+        .iter()
+        .map(|romfile_move| romfile_move.path.as_path())
+        .duplicates()
+        .next()
 }
 
 /// Fails when a file is no longer where it was when the moves were planned: two
@@ -1343,10 +1508,12 @@ async fn is_taken(
         copy,
         ..
     } = romfile_move;
-    let source = match copy {
-        Some(copy) => find_shared_file(connection, romfile_move, copy).await?,
-        None => romfile.as_common(connection).await?,
+    let shared_file = match copy {
+        Some(kept_at) => Some(find_shared_file(connection, romfile_move, kept_at).await?),
+        None => None,
     };
+    let romfile = shared_file.as_ref().unwrap_or(romfile);
+    let source = romfile.as_common(connection).await?;
     // a file moves within its own place, as to another case, but a copy would be itself
     if copy.is_some() && is_own_place(&source.path, path) {
         return Ok(true);
@@ -1355,12 +1522,9 @@ async fn is_taken(
     if source.path.symlink_metadata().is_err() {
         return Ok(false);
     }
-    let destination = CommonRomfile::from_path(path)?.with_system(romfile.system_id);
-    if let Some(path) = destination.get_relative_path(connection).await?.to_str()
-        && find_romfiles_by_path(connection, path)
-            .await
-            .iter()
-            .any(|other| other.id != romfile.id && other.system_id == romfile.system_id)
+    if find_other_romfile_at(connection, romfile, path)
+        .await?
+        .is_some()
     {
         return Ok(true);
     }
@@ -1368,6 +1532,22 @@ async fn is_taken(
     Ok(holds_another_file(connection, progress_bar, &source, path)
         .await
         .unwrap_or(true))
+}
+
+/// The file the database lists at `path`, other than `romfile`, in its system.
+async fn find_other_romfile_at(
+    connection: &mut SqliteConnection,
+    romfile: &Romfile,
+    path: &Path,
+) -> Result<Option<Romfile>> {
+    let destination = CommonRomfile::from_path(&path)?.with_system(romfile.system_id);
+    let Some(path) = destination.get_relative_path(connection).await?.to_str() else {
+        return Ok(None);
+    };
+    Ok(find_romfiles_by_path(connection, path)
+        .await
+        .into_iter()
+        .find(|other| other.id != romfile.id && other.system_id == romfile.system_id))
 }
 
 /// The files that games share.
@@ -1430,6 +1610,10 @@ async fn read_shared_files(
                     shared_files.known.insert(romfile_id, SharedFile::Copied);
                     for rom in others {
                         let game = find_game_by_id(connection, rom.game_id).await;
+                        // another system may list the file with a header this one's leaves out
+                        if game.system_id != system.id {
+                            continue;
+                        }
                         print_warning(
                             progress_bar,
                             &format!(
@@ -1522,23 +1706,71 @@ async fn plan_copies(
             true => source,
             false => places[0],
         };
-        let copy_to = |path: &PathBuf| SharedCopy {
-            rom_ids: rom_ids_by_path[path].clone(),
-            kept_at: kept_at.clone(),
-        };
         if path != kept_at {
-            romfile_move.copy = Some(copy_to(path));
-        } else if rom_ids_by_path.contains_key(source) {
+            romfile_move.copy = Some(kept_at.clone());
+            continue;
+        }
+        if let Some(rom_ids) = rom_ids_by_path.get(source) {
             copies_to_source.push(RomfileMove {
                 romfile,
                 source: source.clone(),
                 path: source.clone(),
                 moves_with: (romfile.id, source.clone()),
-                copy: Some(copy_to(source)),
+                rom_ids: rom_ids.clone(),
+                copy: Some(kept_at.clone()),
             });
         }
+        romfile_move.rom_ids = rom_ids_by_path.values().flatten().copied().collect();
     }
     romfile_moves.extend(copies_to_source);
+    Ok(())
+}
+
+/// Drops the moves to the trash, patches included, of a file that a game that is kept uses:
+/// that one would lose it to `purge-roms --trash`. Copies still go there. The file's games
+/// are looked up, as the planning does not see all of them: not those of another system,
+/// nor a merged clone whose files are in its parent's archive.
+async fn keep_out_of_trash(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    romfile_moves: &mut Vec<RomfileMove<'_>>,
+) -> Result<()> {
+    let mut trashed: BTreeMap<i64, (&Romfile, HashSet<PathBuf>)> = BTreeMap::new();
+    for romfile_move in romfile_moves.iter() {
+        let RomfileMove { romfile, path, .. } = romfile_move;
+        if romfile_move.copy.is_none()
+            && is_in_trash(&get_stored_path(connection, romfile, path).await?)
+        {
+            let (_, places) = trashed
+                .entry(romfile.id)
+                .or_insert((romfile, HashSet::new()));
+            places.insert(path.clone());
+        }
+    }
+    let mut dropped = HashSet::new();
+    for (romfile_id, (romfile, places)) in trashed {
+        // none for a patch or a playlist
+        let roms = find_roms_by_romfile_id(connection, romfile_id).await;
+        let game_ids: Vec<i64> = roms.iter().map(|rom| rom.game_id).unique().collect();
+        let games = find_games_by_ids(connection, &game_ids).await;
+        let Some(kept) = games
+            .iter()
+            .find(|game| game.sorting != Sorting::Ignored as i64)
+        else {
+            continue;
+        };
+        if !is_in_trash(Path::new(&romfile.path)) {
+            print_skip(
+                progress_bar,
+                &format!(
+                    "\"{}\" does not go to Trash: \"{}\" is kept, and uses it too",
+                    romfile.path, kept.name
+                ),
+            );
+        }
+        dropped.extend(places.into_iter().map(|place| (romfile_id, place)));
+    }
+    romfile_moves.retain(|romfile_move| !dropped.contains(&romfile_move.moves_with));
     Ok(())
 }
 
@@ -1601,19 +1833,30 @@ async fn partition_matching<'a>(
     Ok((matching, others))
 }
 
-/// The file that `copy` is made of, where it was when the moves were planned or
-/// where this run has moved it since. Fails when another run changed that.
+/// The file to copy: the one its ROMs have, where it was when the moves were planned
+/// or where the others now have theirs. Fails when another run changed that.
 async fn find_shared_file(
     connection: &mut SqliteConnection,
     romfile_move: &RomfileMove<'_>,
-    copy: &SharedCopy,
-) -> Result<CommonRomfile> {
-    let romfile = romfile_move.romfile;
-    let kept_at = get_stored_path(connection, romfile, &copy.kept_at).await?;
-    let row = find_romfiles_by_ids(connection, &[romfile.id]).await.pop();
+    kept_at: &Path,
+) -> Result<Romfile> {
+    let RomfileMove {
+        romfile, rom_ids, ..
+    } = romfile_move;
+    let kept_at = get_stored_path(connection, romfile, kept_at).await?;
+    let romfile_id = match rom_ids.first() {
+        Some(&rom_id) => find_rom_by_id(connection, rom_id).await.romfile_id,
+        None => None,
+    };
+    let row = find_romfiles_by_ids(connection, romfile_id.as_slice())
+        .await
+        .pop();
     match row {
-        Some(row) if row.path == romfile.path || Path::new(&row.path) == kept_at => {
-            row.as_common(connection).await
+        Some(row)
+            if Path::new(&row.path) == kept_at
+                || row.id == romfile.id && row.path == romfile.path =>
+        {
+            Ok(row)
         }
         _ => bail!(
             "Not copying \"{}\" to \"{}\": another run has moved it",
@@ -1629,10 +1872,11 @@ async fn make_copy(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     romfile_move: &RomfileMove<'_>,
-    copy: &SharedCopy,
+    kept_at: &Path,
 ) -> Result<()> {
-    let RomfileMove { romfile, path, .. } = romfile_move;
-    let source = find_shared_file(connection, romfile_move, copy).await?.path;
+    let path = &romfile_move.path;
+    let romfile = find_shared_file(connection, romfile_move, kept_at).await?;
+    let source = romfile.as_common(connection).await?.path;
     let destination = path.clone();
     tokio::task::spawn_blocking(move || replace_via_sibling(&source, &destination))
         .await
@@ -1648,7 +1892,7 @@ async fn make_copy(
             romfile.system_id,
         )
         .await?;
-    for &rom_id in &copy.rom_ids {
+    for &rom_id in &romfile_move.rom_ids {
         // unless another run gave the ROM a file meanwhile
         if find_rom_by_id(&mut transaction, rom_id).await.romfile_id == Some(romfile.id) {
             update_rom_romfile(&mut transaction, rom_id, Some(copy_id)).await;
@@ -1763,6 +2007,7 @@ async fn sort_game<'a>(
                         source,
                         path: target,
                         moves_with: moves_with.clone(),
+                        rom_ids: vec![],
                         copy: None,
                     });
                 }
@@ -1771,14 +2016,21 @@ async fn sort_game<'a>(
                     source: patch_path,
                     path: new_patch_romfile_path,
                     moves_with: moves_with.clone(),
+                    rom_ids: vec![],
                     copy: None,
                 });
             }
+            let custom_extension = system.custom_extension.as_deref();
+            let rom_ids = match is_rom_itself(&common_romfile.path, &rom.name, custom_extension) {
+                true => vec![rom.id],
+                false => vec![],
+            };
             romfile_moves.push(RomfileMove {
                 romfile,
                 source: common_romfile.path,
                 path: new_romfile_path,
                 moves_with,
+                rom_ids,
                 copy: None,
             });
         }
@@ -1795,6 +2047,7 @@ async fn sort_game<'a>(
                 source,
                 path: new_playlist_romfile_path.clone(),
                 moves_with: (playlist_id, new_playlist_romfile_path),
+                rom_ids: vec![],
                 copy: None,
             });
         }

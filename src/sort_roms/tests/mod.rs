@@ -50,6 +50,58 @@ async fn library(games: &[(&str, &str, &str)]) -> (TestEnv, RecordingTerm) {
     (env, term)
 }
 
+/// Writes a ZIP of these ROMs at `path` in the system's folder, and links them to it.
+async fn store_archive(env: &mut TestEnv, path: &str, roms: &[(&str, &[u8])]) {
+    let system = env.system().await;
+    let path = env.system_directory(&system).await.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    crate::test_support::write_zip(&path, roms, zip::CompressionMethod::Stored);
+    let mut linked = vec![];
+    for (name, _) in roms {
+        linked.push(find_rom(env, name).await);
+    }
+    create_or_update_romfile(
+        &mut env.connection,
+        &env.progress_bar,
+        &path,
+        &linked.iter().collect_vec(),
+        Some(system.id),
+    )
+    .await
+    .unwrap();
+}
+
+/// Writes a patch of this ROM at `path` in the system's folder, and its rows.
+async fn store_patch(env: &mut TestEnv, path: &str, rom_name: &str) {
+    let system = env.system().await;
+    let path = env.system_directory(&system).await.join(path);
+    std::fs::write(&path, rom_name).unwrap();
+    let romfile_id = CommonRomfile::from_path(&path)
+        .unwrap()
+        .create(
+            &mut env.connection,
+            &env.progress_bar,
+            RomfileType::Patch,
+            Some(system.id),
+        )
+        .await
+        .unwrap();
+    let rom = find_rom(env, rom_name).await;
+    create_patch(&mut env.connection, rom_name, 0, rom.id, romfile_id).await;
+}
+
+/// The one ROM of this name.
+async fn find_rom(env: &mut TestEnv, name: &str) -> Rom {
+    let system = env.system().await;
+    for game in find_games_by_system_id(&mut env.connection, system.id).await {
+        let roms = find_roms_by_game_id_no_parents(&mut env.connection, game.id).await;
+        if let Some(rom) = roms.into_iter().find(|rom| rom.name == name) {
+            return rom;
+        }
+    }
+    panic!("no ROM \"{name}\"");
+}
+
 /// Where each game's file is in the system's folder, having checked that it holds
 /// that game's ROM.
 async fn places(env: &mut TestEnv) -> BTreeMap<String, String> {
@@ -219,6 +271,7 @@ mod test_sort_1g1r_playlist;
 mod test_sort_1g1r_subfolders_alpha;
 mod test_sort_1g1r_without_roms;
 mod test_sort_archive_custom_extension;
+mod test_sort_archive_of_a_kept_and_an_ignored_game;
 mod test_sort_by_name;
 mod test_sort_copies_of_a_shared_file;
 mod test_sort_custom_extension;
@@ -227,8 +280,11 @@ mod test_sort_files_in_each_others_place;
 mod test_sort_games_by_weight;
 mod test_sort_move_failure_keeps_committed_moves;
 mod test_sort_moves_patches_with_their_extension;
+mod test_sort_onto_an_equal_file;
 mod test_sort_onto_another_file;
+mod test_sort_patch_of_a_shared_archive;
 mod test_sort_patched_rom_onto_another_file;
+mod test_sort_patches_of_an_archive;
 mod test_sort_playlist_onto_another_file;
 mod test_sort_shared_file;
 mod test_sort_shared_file_wanted_in_several_places;

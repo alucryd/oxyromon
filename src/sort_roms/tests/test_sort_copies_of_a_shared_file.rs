@@ -47,72 +47,61 @@ async fn copies(env: &mut TestEnv) -> [String; 2] {
     paths.try_into().unwrap()
 }
 
-/// Each copy is in the other's place, so both stay: the elected game's in the trash.
+/// Sorts copies the settings no longer want where they are, checks that one run is
+/// enough, and that no game to keep loses a file to the purge that follows.
+async fn check(
+    (game_subfolders, options, places): (&str, &[&str], [&str; 2]),
+    new_options: &[&str],
+    expected: [&str; 2],
+    kept: &[&str],
+) {
+    // given
+    let mut env = library_with_copies(game_subfolders, options, places).await;
+    let system = env.system().await;
+    env.set_string("GAME_SUBFOLDERS", "never", system.id).await;
+
+    // when
+    let output = sort(&mut env, new_options).await.unwrap();
+
+    // then
+    assert!(!output.contains("is already taken"), "{output}");
+    assert_eq!(copies(&mut env).await, expected);
+    let rows = env.rows().await;
+    sort(&mut env, new_options).await.unwrap();
+    assert_eq!(env.rows().await, rows);
+
+    env.run(&["purge-roms", "-t", "-o", "-y"]).await.unwrap();
+    for (game_name, path) in [EUROPE, USA].iter().zip(expected) {
+        if kept.contains(game_name) {
+            let roms = rom_paths(&mut env, game_name).await;
+            assert_eq!(roms.len(), 2, "{roms:?}");
+            assert_eq!(roms[0].1, path);
+        }
+    }
+}
+
+/// Each copy is in the other's place: the games exchange them.
 #[tokio::test]
 async fn test_other_1g1r_region() {
-    // given
-    let places = ["Trash/1.bin", "1G1R/1.bin"];
-    let mut env = library_with_copies("never", &["-o", "US"], places).await;
-
-    for _ in 0..2 {
-        // when
-        let output = sort(&mut env, &["-o", "EU"]).await.unwrap();
-
-        // then
-        assert_eq!(output.matches("is already taken").count(), 2, "{output}");
-        assert_eq!(copies(&mut env).await, places);
-        assert_eq!(rom_paths(&mut env, EUROPE).await[1].1, "1G1R/a.cue");
-        assert_eq!(rom_paths(&mut env, USA).await[1].1, "Trash/b.cue");
-    }
+    let copies = ["Trash/1.bin", "1G1R/1.bin"];
+    let expected = ["1G1R/1.bin", "Trash/1.bin"];
+    let given: (&str, &[&str], _) = ("never", &["-o", "US"], copies);
+    check(given, &["-o", "EU"], expected, &[EUROPE]).await;
 }
 
-/// The copy in the trash stays there, as the other one has the place of both.
+/// The other copy already has the place of both.
 #[tokio::test]
 async fn test_added_region() {
-    // given
-    let places = ["Trash/1.bin", "1.bin"];
-    let mut env = library_with_copies("never", &["-r", "US"], places).await;
-
-    for _ in 0..2 {
-        // when
-        let output = sort(&mut env, &["-r", "US", "EU"]).await.unwrap();
-
-        // then
-        assert_eq!(output.matches("is already taken").count(), 1, "{output}");
-        assert_eq!(copies(&mut env).await, places);
-        assert_eq!(rom_paths(&mut env, EUROPE).await[1].1, "a.cue");
-    }
+    let given: (&str, &[&str], _) = ("never", &["-r", "US"], ["Trash/1.bin", "1.bin"]);
+    check(given, &["-r", "US", "EU"], ["1.bin"; 2], &[EUROPE, USA]).await;
 }
 
-/// Neither copy is in the place where both go now: the run stops before it moves
-/// anything, until the earlier settings are back.
+/// Neither copy is in the place where both go now.
 #[tokio::test]
 async fn test_one_place_again() {
-    let cases: [(&str, &[&str], [&str; 2]); 2] = [
-        ("never", &["-o", "US"], ["Trash/1.bin", "1G1R/1.bin"]),
-        ("always", &[], ["Game (Europe)/1.bin", "Game (USA)/1.bin"]),
-    ];
-    for (game_subfolders, options, places) in cases {
-        // given
-        let mut env = library_with_copies(game_subfolders, options, places).await;
-        let system = env.system().await;
-        let rows = env.rows().await;
-        env.set_string("GAME_SUBFOLDERS", "never", system.id).await;
-
-        for _ in 0..2 {
-            // when
-            let error = sort(&mut env, &[]).await.unwrap_err().to_string();
-
-            // then
-            assert!(error.contains("would both be moved to"), "{error}");
-            assert_eq!(copies(&mut env).await, places);
-            assert_eq!(env.rows().await, rows);
-        }
-
-        // and when, then
-        env.set_string("GAME_SUBFOLDERS", game_subfolders, system.id)
-            .await;
-        sort(&mut env, options).await.unwrap();
-        assert_eq!(env.rows().await, rows);
+    let undone: (&str, &[&str], _) = ("never", &["-o", "US"], ["Trash/1.bin", "1G1R/1.bin"]);
+    let set_back: (&str, &[&str], _) = ("always", &[], ["Game (Europe)/1.bin", "Game (USA)/1.bin"]);
+    for given in [undone, set_back] {
+        check(given, &[], ["1.bin"; 2], &[EUROPE, USA]).await;
     }
 }

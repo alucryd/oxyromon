@@ -219,12 +219,11 @@ async fn test_replaced_file_of_the_preferred_release() {
     .await;
 }
 
-/// The file has a header that the DAT's hashes leave out.
-#[tokio::test]
-async fn test_header() {
-    // given
-    let (mut env, directory) = library_for_folders(&[ALPHA, BETA]).await;
-    let system = env.system().await;
+/// A file whose header the hashes of a system with [`add_header`] leave out.
+const HEADERED: &[u8] = b"NES0123456789ABCsame";
+
+/// Gives `system` the header of [`HEADERED`].
+async fn add_header(env: &mut TestEnv, system: &System) {
     for query in [
         "INSERT INTO headers (name, version, size, system_id) VALUES ('Test', '1', 16, ?)",
         "INSERT INTO rules (start_byte, hex_value, header_id)
@@ -236,17 +235,68 @@ async fn test_header() {
             .await
             .unwrap();
     }
-    let headered = b"NES0123456789ABCsame";
-    std::fs::write(directory.join("1.bin"), headered).unwrap();
+}
+
+/// Two systems with one folder share a file, which only one of them lists without its
+/// header: sorting that one leaves the other's game its file.
+#[tokio::test]
+async fn test_file_shared_with_another_system() {
+    // given
+    let mut env = TestEnv::new().await;
+    let (without_header, whole) = ("Test System (Headerless)", "Test System (Whole)");
+    let shared: &[(&str, &[u8])] = &[("1.bin", b"same")];
+    let games: [GameRoms; 2] = [("Alpha", shared), ("Beta", shared)];
+    env.import_games_dat(without_header, "20260101", &games)
+        .await;
+    let system = env.system().await;
+    add_header(&mut env, &system).await;
+    env.import_games_dat(whole, "20260101", &[("Gamma", &[("1.bin", HEADERED)])])
+        .await;
+    let path = env.tmp_directory.join("1.bin");
+    for name in [without_header, without_header, whole] {
+        std::fs::write(&path, HEADERED).unwrap();
+        let path = path.to_str().unwrap();
+        env.run(&["import-roms", "-u", "first", "-s", name, path])
+            .await
+            .unwrap();
+    }
+    assert_eq!(env.romfiles().await.len(), 1);
+    env.set_string("GAME_SUBFOLDERS", "always", system.id).await;
+
+    // when
+    env.run(&["sort-roms", "-s", without_header, "-y"])
+        .await
+        .unwrap();
+
+    // then
+    let systems = find_systems(&mut env.connection).await;
+    let other = systems.iter().find(|system| system.name == whole).unwrap();
+    let roms = env.roms_with_romfiles(other).await;
+    assert_eq!(roms.len(), 1);
+    let romfile = find_romfile_by_id(&mut env.connection, roms[0].romfile_id.unwrap()).await;
+    assert_eq!(std::fs::read(env.romfile_path(&romfile)).unwrap(), HEADERED);
+    for name in ["Alpha", "Beta"] {
+        assert_eq!(shared_path(&mut env, name).await, format!("{name}/1.bin"));
+    }
+}
+
+/// The file has a header that the DAT's hashes leave out.
+#[tokio::test]
+async fn test_header() {
+    // given
+    let (mut env, directory) = library_for_folders(&[ALPHA, BETA]).await;
+    let system = env.system().await;
+    add_header(&mut env, &system).await;
+    std::fs::write(directory.join("1.bin"), HEADERED).unwrap();
 
     // when, then
     sort_into(
         &mut env,
         &directory,
         &[
-            ("Alpha/1.bin", headered),
+            ("Alpha/1.bin", HEADERED),
             ("Alpha/a.cue", b"a"),
-            ("Beta/1.bin", headered),
+            ("Beta/1.bin", HEADERED),
             ("Beta/b.cue", b"b"),
         ],
     )
