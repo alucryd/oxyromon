@@ -279,9 +279,6 @@ pub async fn main(
         Some(system_name) => {
             if is_editing {
                 let systems = prompt_for_systems_like(connection, system_name).await?;
-                if systems.is_empty() {
-                    return Err(no_matching_system(connection, system_name).await);
-                }
                 systems.into_iter().map(|s| Some(s.id)).collect()
             } else {
                 vec![Some(

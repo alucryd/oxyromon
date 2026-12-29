@@ -92,13 +92,15 @@ pub async fn prompt_for_system_like(
     }
 }
 
+/// The systems chosen of those `name` selects: none when none was, and an error
+/// when it selects none.
 pub async fn prompt_for_systems_like(
     connection: &mut SqliteConnection,
     name: &str,
 ) -> Result<Vec<System>> {
     let systems = find_systems_by_name_like(connection, name).await;
     match systems.len() {
-        0 => Ok(vec![]),
+        0 => Err(no_matching_system(connection, name).await),
         1 => Ok(systems),
         _ => {
             let indices = multiselect(
