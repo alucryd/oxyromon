@@ -1,7 +1,7 @@
 use super::merged_fixture::*;
 use super::outcome::{
-    ImportSummary, Outcome, RUN, finish_input, note_member, note_member_rom, note_present,
-    note_stored, summarize,
+    ImportSummary, Outcome, RUN, finish_input, note_failure, note_member, note_member_rom,
+    note_present, note_stored, summarize,
 };
 use super::*;
 use crate::test_support::{RecordingTerm, TestEnv, write_zip};
@@ -334,6 +334,39 @@ async fn test_members_of_one_name() {
     assert_eq!(members, [Outcome::Present, Outcome::Present]);
 }
 
+/// Why a member failed is kept whichever system was searched first, and a
+/// failure is forgotten once another system has the whole file.
+#[tokio::test]
+async fn test_reason_of_several_systems() {
+    let mut env = library().await;
+    let failed: Result<()> = Err(anyhow::anyhow!("no such file"));
+    let summary = RUN
+        .scope(Default::default(), async {
+            for (path, order) in [("a.zip", [true, false]), ("b.zip", [false, true])] {
+                for is_failed in order {
+                    note_member("one.rom");
+                    if is_failed {
+                        note_member("two.rom");
+                        note_failure("a reason");
+                    } else {
+                        note_present();
+                    }
+                    finish_input(&mut env.connection, Path::new(path), &Ok(())).await;
+                }
+            }
+            let path = Path::new("whole.rom");
+            finish_input(&mut env.connection, path, &failed).await;
+            let rom = find_roms(&mut env.connection).await.remove(0);
+            note_stored([&rom]);
+            finish_input(&mut env.connection, path, &Ok(())).await;
+            summarize(&mut env.connection).await
+        })
+        .await;
+
+    let reasons: Vec<_> = summary.inputs.iter().map(|i| i.reason.as_deref()).collect();
+    assert_eq!(reasons, [Some("a reason"), Some("a reason"), None]);
+}
+
 /// What is wrong in a large archive is listed, wherever it is, and what is
 /// left out is counted.
 #[cfg(feature = "mcp")]
@@ -364,6 +397,57 @@ async fn test_report_of_a_large_archive() {
     assert_eq!(file["members"][0]["name"], "149.rom");
     assert_eq!(file["member_count"], 150);
     assert_eq!(report["unmatched_members"], 1);
+}
+
+/// A set adopted again whose members now differ lost its ROM: it is not present.
+#[tokio::test]
+async fn test_in_place_member_that_lost_its_rom() {
+    let mut env = TestEnv::new().await;
+    let dat_path = write_merged_arcade_dat(&env.tmp_directory, "FBNeo Test");
+    env.run(&["import-dats", "--arcade", dat_path.to_str().unwrap()])
+        .await
+        .unwrap();
+    let system = env.system().await;
+    let directory = env.rom_directory.join(&system.name);
+    std::fs::create_dir_all(&directory).unwrap();
+    let zip = directory.join("parent.zip");
+    write_zstd_zip(&zip, &[("shared.rom", SHARED_ROM)]);
+    let name = system.name.as_str();
+    let path = zip.to_str().unwrap();
+    env.run(&["import-roms", "--system", name, "--in-place", path])
+        .await
+        .unwrap();
+    // without hashes in the DAT, two different members fit it
+    sqlx::query("UPDATE roms SET crc = NULL, md5 = NULL, sha1 = NULL WHERE romfile_id IS NOT NULL")
+        .execute(&mut *env.connection)
+        .await
+        .unwrap();
+    let other = vec![b'x'; SHARED_ROM.len()];
+    write_zstd_zip(
+        &zip,
+        &[("shared.rom", SHARED_ROM), ("parent/shared.rom", &other)],
+    );
+    let matches = subcommand().get_matches_from([
+        "import-roms",
+        "--force",
+        "--system",
+        name,
+        "--in-place",
+        path,
+    ]);
+
+    let summary = import(&mut env.connection, &matches, &env.progress_bar)
+        .await
+        .unwrap();
+
+    assert!(
+        find_roms_with_romfile_by_system_id(&mut env.connection, system.id)
+            .await
+            .is_empty()
+    );
+    let members = summary.inputs[0].members.iter();
+    let members: Vec<_> = members.map(|member| member.outcome).collect();
+    assert_eq!(members, [Outcome::NeedsChoice, Outcome::NeedsChoice]);
 }
 
 /// The members of a set adopted in place are told of too.

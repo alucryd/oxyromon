@@ -3,7 +3,7 @@
 //! MCP the same thing.
 
 use super::{MatchResult, MatchState};
-use crate::database::{find_games_by_rom_ids, find_rom_by_id};
+use crate::database::{find_games_by_ids, find_roms_with_romfile_by_game_ids};
 use crate::model::Rom;
 use crate::progress::{print_success, print_warning};
 use anyhow::Result;
@@ -80,10 +80,11 @@ pub(super) struct Run {
     outcome: Option<Outcome>,
     reason: Option<String>,
     members: Vec<Member>,
-    stored: BTreeSet<i64>,
+    /// The ROMs it stored, each with its game.
+    stored: BTreeMap<i64, i64>,
     /// Of the inputs before it.
     inputs: BTreeMap<PathBuf, Input>,
-    roms: BTreeSet<i64>,
+    roms: BTreeMap<i64, i64>,
 }
 
 tokio::task_local! {
@@ -139,10 +140,17 @@ impl Run {
                 None => known.members.push(member),
             }
         }
-        if input.outcome > known.outcome {
-            known.outcome = input.outcome;
-            known.reason = input.reason;
-        }
+        let (reason, other) = match input.outcome > known.outcome {
+            true => (input.reason, known.reason.take()),
+            false => (known.reason.take(), input.reason),
+        };
+        known.outcome = known.outcome.max(input.outcome);
+        // what one system failed at is moot once another has the whole file
+        let outcomes = known.members.iter().map(|member| member.outcome);
+        let is_failed = outcomes
+            .chain([known.outcome])
+            .any(|outcome| outcome == Outcome::Failed);
+        known.reason = reason.or(other.filter(|_| is_failed));
     }
 }
 
@@ -197,7 +205,16 @@ pub(super) fn note_failure(reason: impl Into<String>) {
 
 /// These ROMs have a file now.
 pub(crate) fn note_stored<'a>(roms: impl IntoIterator<Item = &'a Rom>) {
-    note(|run| run.stored.extend(roms.into_iter().map(|rom| rom.id)));
+    note(|run| {
+        run.stored
+            .extend(roms.into_iter().map(|rom| (rom.id, rom.game_id)))
+    });
+}
+
+/// The games of `roms`, each once.
+fn game_ids(roms: &BTreeMap<i64, i64>) -> Vec<i64> {
+    let games: BTreeSet<i64> = roms.values().copied().collect();
+    games.into_iter().collect()
 }
 
 /// The input at `path` is over. When `result` is a failure, what it stored may
@@ -207,16 +224,16 @@ pub(super) async fn finish_input<T>(
     path: &Path,
     result: &Result<T>,
 ) {
-    let mut kept = BTreeSet::new();
+    let mut kept = BTreeMap::new();
     if result.is_err() {
         let stored = RUN.try_with(|run| run.borrow().stored.clone());
-        for id in stored.unwrap_or_default() {
-            // shortcut: a ROM imported again with --force, then rolled back,
-            // had a file before and counts; compare its romfile if that matters
-            if find_rom_by_id(connection, id).await.romfile_id.is_some() {
-                kept.insert(id);
-            }
-        }
+        kept = stored.unwrap_or_default();
+        let game_ids = game_ids(&kept);
+        // shortcut: a ROM imported again with --force, then rolled back,
+        // had a file before and counts; compare its romfile if that matters
+        let roms = find_roms_with_romfile_by_game_ids(connection, &game_ids).await;
+        let ids: BTreeSet<i64> = roms.iter().map(|rom| rom.id).collect();
+        kept.retain(|id, _| ids.contains(id));
     }
     note(|run| {
         let mut outcome = run.outcome.take();
@@ -235,7 +252,7 @@ pub(super) async fn finish_input<T>(
         // a member that matches, but was not stored, is left for what the input is
         for member in &mut members {
             let Some(id) = member.rom_id else { continue };
-            if stored.contains(&id) {
+            if stored.contains_key(&id) {
                 member.outcome = Outcome::Added;
             } else if member.outcome == Outcome::Unmatched {
                 member.outcome = left;
@@ -294,8 +311,8 @@ pub(super) fn gather_extracted(archive: &Path, directory: &Path) {
 /// completion is computed.
 pub(super) async fn summarize(connection: &mut SqliteConnection) -> ImportSummary {
     let run = RUN.with(RefCell::take);
-    let rom_ids: Vec<i64> = run.roms.iter().copied().collect();
-    let games = find_games_by_rom_ids(connection, &rom_ids).await;
+    let mut games = find_games_by_ids(connection, &game_ids(&run.roms)).await;
+    games.sort_by_key(|game| game.id);
     let games = games.into_iter().map(|game| ImportedGame {
         id: game.id,
         system_id: game.system_id,

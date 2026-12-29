@@ -268,14 +268,18 @@ fn choose_roms<'a>(
     chosen
 }
 
-/// Tells of each member what its ROM's being `chosen`, or not, made of it.
+/// Tells of each member what its ROM's being `chosen`, or not, made of it. A
+/// ROM not chosen loses its link to the archive's `existing_romfile_id`.
 fn note_members(
     entries: &[ZipEntryHash],
     own_roms: &[Rom],
     inherited_roms: &[Rom],
     members: &[RomMembers],
     chosen: &[&Rom],
+    existing_romfile_id: Option<i64>,
 ) {
+    let is_elsewhere =
+        |rom: &Rom| rom.romfile_id.is_some() && rom.romfile_id != existing_romfile_id;
     let chosen: HashSet<i64> = chosen.iter().map(|rom| rom.id).collect();
     let mut roms_by_entry: Vec<Vec<&Rom>> = vec![vec![]; entries.len()];
     for (rom, RomMembers { direct, fallback }) in own_roms.iter().zip(members) {
@@ -287,12 +291,10 @@ fn note_members(
         note_member(&entry.path);
         if let Some(rom) = roms.iter().find(|rom| chosen.contains(&rom.id)) {
             note_member_rom(rom);
-        } else if roms.iter().any(|rom| rom.romfile_id.is_some())
+        } else if roms.iter().any(|rom| is_elsewhere(rom))
             || (roms.is_empty()
                 && inherited_roms.iter().any(|rom| {
-                    rom.romfile_id.is_some()
-                        && entry_matches(&entry.path, &rom.name)
-                        && is_rom(entry, rom)
+                    is_elsewhere(rom) && entry_matches(&entry.path, &rom.name) && is_rom(entry, rom)
                 }))
         {
             note_present();
@@ -419,6 +421,7 @@ pub(super) async fn import_archive_in_place(
         &inherited_roms,
         &members,
         &matched_roms,
+        existing.as_ref().map(|row| row.id),
     );
 
     if matched_roms.is_empty() {
