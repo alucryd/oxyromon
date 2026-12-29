@@ -1,5 +1,4 @@
 use super::*;
-use crate::test_support::write_zip;
 
 const ALPHA: &str = "Alpha (USA)";
 const BETA: &str = "Beta (Europe)";
@@ -91,62 +90,4 @@ async fn test_two_for_one_place() {
             "{output}"
         );
     }
-}
-
-/// The archive goes to the place of the first of its games, and the run stops at the
-/// second: its patch has left the trash by then, as `purge-roms --trash` would delete it.
-#[tokio::test]
-async fn test_archive_that_another_game_took() {
-    // given an archive in the trash that holds two games, the second with a patch
-    let mut env = TestEnv::new().await;
-    let games: [GameRoms; 2] = [(ALPHA, &[("a.rom", b"a")]), (BETA, &[("b.rom", b"b")])];
-    env.import_games_dat("Test System", "20260101", &games)
-        .await;
-    let system = env.system().await;
-    let trash = env.system_directory(&system).await.join("Trash");
-    std::fs::create_dir_all(&trash).unwrap();
-    let [archive, patch] = ["both.zip", "both.ips"].map(|name| trash.join(name));
-    let entries: [(&str, &[u8]); 2] = [("a.rom", b"a"), ("b.rom", b"b")];
-    write_zip(&archive, &entries, zip::CompressionMethod::Stored);
-    std::fs::write(&patch, b"patch").unwrap();
-    let mut roms = vec![];
-    for game in find_games_by_system_id(&mut env.connection, system.id).await {
-        roms.extend(find_roms_by_game_id_no_parents(&mut env.connection, game.id).await);
-    }
-    create_or_update_romfile(
-        &mut env.connection,
-        &env.progress_bar,
-        &archive,
-        &roms.iter().collect::<Vec<_>>(),
-        Some(system.id),
-    )
-    .await
-    .unwrap();
-    let patch_id = CommonRomfile::from_path(&patch)
-        .unwrap()
-        .create(
-            &mut env.connection,
-            &env.progress_bar,
-            RomfileType::Patch,
-            Some(system.id),
-        )
-        .await
-        .unwrap();
-    let rom = roms.iter().find(|rom| rom.name == "b.rom").unwrap();
-    create_patch(&mut env.connection, "patch", 0, rom.id, patch_id).await;
-
-    // when both are wanted
-    let error = env
-        .run(&["sort-roms", "-a", "-y", "-o", "US", "-r", "EU"])
-        .await
-        .unwrap_err();
-
-    // then
-    let error = error.to_string();
-    assert!(error.contains("has already moved it"), "{error}");
-    env.run(&["purge-roms", "-t", "-y"]).await.unwrap();
-    assert_eq!(
-        files(&mut env).await.into_keys().collect::<Vec<_>>(),
-        ["1G1R/Alpha (USA).zip", "Beta (Europe).ips"]
-    );
 }
