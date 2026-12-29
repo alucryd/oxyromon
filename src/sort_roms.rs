@@ -1447,9 +1447,10 @@ async fn stays(
         );
         return Ok(true);
     }
-    // before a patch moves, as it would leave the ROM behind
-    for romfile_move in moves.iter().filter(|m| m.copy.is_none()) {
-        check_not_moved(connection, romfile_move).await?;
+    // before a patch moves, as it would leave the ROM behind. Not for an archive: the one
+    // that another of its games took is gone from here, and the patch may be in the trash
+    if rom_move.copy.is_none() && !rom_move.rom_ids.is_empty() {
+        check_not_moved(connection, rom_move).await?;
     }
     Ok(false)
 }
