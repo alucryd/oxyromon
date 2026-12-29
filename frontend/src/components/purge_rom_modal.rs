@@ -27,6 +27,8 @@ pub fn PurgeRomModal() -> impl IntoView {
         directory => view! { <code class="purge-root">{directory}</code> }.into_any(),
     };
 
+    // Only the latest opening's request may name the directory.
+    let opening = StoredValue::new(0u64);
     // Every opening starts with nothing selected, however the last one ended.
     Effect::new(move |_| {
         if !open.get() {
@@ -36,8 +38,14 @@ pub fn PurgeRomModal() -> impl IntoView {
             choice.set(false);
         }
         rom_directory.set(String::new());
+        opening.update_value(|n| *n = n.wrapping_add(1));
+        let current = opening.get_value();
         spawn_local(async move {
-            match get_raw_settings(None).await {
+            let settings = get_raw_settings(None).await;
+            if opening.get_value() != current {
+                return;
+            }
+            match settings {
                 Ok(settings) => rom_directory.set(
                     settings
                         .into_iter()
