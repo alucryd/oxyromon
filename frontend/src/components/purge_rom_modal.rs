@@ -76,6 +76,8 @@ pub fn PurgeRomModal() -> impl IntoView {
         directory => view! { <code class="purge-root">{directory}</code> }.into_any(),
     };
 
+    // What an earlier opening asked for must not land in this one.
+    let opening = StoredValue::new(0u64);
     // Every opening starts with nothing selected, however the last one ended.
     Effect::new(move |_| {
         if !open.get() {
@@ -83,8 +85,16 @@ pub fn PurgeRomModal() -> impl IntoView {
         }
         selection.set(PurgeSelection::default());
         plan.set(None);
+        busy.set(false);
+        rom_directory.set(String::new());
+        opening.update_value(|n| *n = n.wrapping_add(1));
+        let current = opening.get_value();
         spawn_local(async move {
-            match get_raw_settings(None).await {
+            let settings = get_raw_settings(None).await;
+            if opening.get_value() != current {
+                return;
+            }
+            match settings {
                 Ok(settings) => rom_directory.set(
                     settings
                         .into_iter()
@@ -130,8 +140,12 @@ pub fn PurgeRomModal() -> impl IntoView {
 
     let review = move || {
         busy.set(true);
+        let current = opening.get_value();
         spawn_local(async move {
             let found = fetch_purge_plan(selection.get_untracked()).await;
+            if opening.get_value() != current {
+                return;
+            }
             busy.set(false);
             match found {
                 Ok(found) => {
@@ -151,8 +165,12 @@ pub fn PurgeRomModal() -> impl IntoView {
             return;
         };
         busy.set(true);
+        let current = opening.get_value();
         spawn_local(async move {
             let outcome = purge_roms(state, selection.get_untracked(), fingerprint).await;
+            if opening.get_value() != current {
+                return;
+            }
             busy.set(false);
             if outcome.is_ok() {
                 open.set(false);
@@ -168,6 +186,7 @@ pub fn PurgeRomModal() -> impl IntoView {
         view! {
             <wa-checkbox
                 prop:checked=move || selection.with(get)
+                prop:disabled=move || busy.get()
                 on:change=move |ev| selection.update(|selection| set(selection, control_checked(&ev)))
             >
                 {label}

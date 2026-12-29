@@ -1,6 +1,6 @@
 use super::model::*;
 use super::util::is_safe_relative_name;
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow};
 use itertools::Itertools;
 use sqlx::migrate::Migrator;
 use sqlx::prelude::*;
@@ -274,6 +274,7 @@ pub async fn update_system_merging(connection: &mut SqliteConnection, id: i64, m
     .unwrap_or_else(|_| panic!("Error while updating system with id {} merging", merging));
 }
 
+#[cfg(feature = "mcp")]
 pub async fn count_systems(connection: &mut SqliteConnection) -> i64 {
     sqlx::query!(
         "
@@ -305,7 +306,6 @@ pub async fn find_systems(connection: &mut SqliteConnection) -> Vec<System> {
 
 /// The library's counts and original sizes for the statistics card, its
 /// actual sizes left at zero for the caller to fill.
-#[cfg(feature = "server")]
 pub async fn count_library(connection: &mut SqliteConnection) -> LibraryStats {
     let row = sqlx::query!(
         r#"
@@ -433,13 +433,53 @@ pub async fn resolve_systems_by_name_like(
         let system_name = system_name.as_ref();
         let mut matching_systems = find_systems_by_name_like(connection, system_name).await;
         if matching_systems.is_empty() {
-            bail!("No matching system found for \"{}\"", system_name);
+            return Err(no_matching_system(connection, system_name).await);
         }
         systems.append(&mut matching_systems);
     }
     systems.sort_by_key(|system| system.id);
     systems.dedup_by_key(|system| system.id);
     Ok(systems)
+}
+
+/// The error of a name that selects no system, with the names it may have meant
+/// for the user to choose from: they are never selected instead.
+pub async fn no_matching_system(connection: &mut SqliteConnection, name: &str) -> anyhow::Error {
+    const LISTED: usize = 5;
+    let message = format!("No matching system found for \"{name}\"");
+    let systems = find_systems(connection).await;
+    if systems.is_empty() {
+        return anyhow!("{message}. There are no systems yet, import a DAT first");
+    }
+    let wanted = name.replace('%', "").trim().to_lowercase();
+    let mut likely: Vec<(f64, String)> = systems
+        .into_iter()
+        .filter_map(|system| {
+            let known = system.name.to_lowercase();
+            let score = match !wanted.is_empty() && known.contains(&wanted) {
+                true => 2.0,
+                false => strsim::jaro_winkler(&known, &wanted),
+            };
+            (score > 0.85).then_some((score, system.name))
+        })
+        .collect();
+    likely.sort_by(|(a, x), (b, y)| b.total_cmp(a).then_with(|| x.cmp(y)));
+    if likely.is_empty() {
+        return anyhow!("{message}. `oxyromon info` lists their names");
+    }
+    let more = match likely.len().saturating_sub(LISTED) {
+        0 => String::new(),
+        more => format!(", and {more} more"),
+    };
+    let names: Vec<String> = likely
+        .into_iter()
+        .take(LISTED)
+        .map(|(_, name)| format!("\"{name}\""))
+        .collect();
+    anyhow!(
+        "{message}. Close names: {}{more}. Give a whole name, or % for any part of it",
+        names.join(", ")
+    )
 }
 
 pub async fn find_system_by_id(connection: &mut SqliteConnection, id: i64) -> System {
@@ -981,6 +1021,7 @@ pub async fn update_game_playlist(
     .unwrap_or_else(|_| panic!("Error while updating game with id {}", id));
 }
 
+#[cfg(feature = "mcp")]
 pub async fn count_games(connection: &mut SqliteConnection) -> i64 {
     sqlx::query!(
         "
@@ -1614,6 +1655,7 @@ pub async fn find_rom_by_id_opt(connection: &mut SqliteConnection, id: i64) -> O
     .flatten()
 }
 
+#[cfg(feature = "mcp")]
 pub async fn count_roms(connection: &mut SqliteConnection) -> i64 {
     sqlx::query!(
         "

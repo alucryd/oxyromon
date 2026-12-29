@@ -13,8 +13,8 @@ async fn test() {
     let system = env.system().await;
     delete_game_by_name_and_system_id(&mut env.connection, "Test Game (USA, Europe)", system.id)
         .await;
-    let orphan = find_romfiles(&mut env.connection).await.remove(0);
-    let orphan_path = env.rom_directory.join(&orphan.path);
+    let orphan = env.single_romfile().await;
+    let orphan_path = env.romfile_path(&orphan);
     let notes_path = env.rom_directory.join("notes.txt");
     std::fs::write(&notes_path, "my notes").unwrap();
 

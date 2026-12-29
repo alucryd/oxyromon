@@ -32,7 +32,7 @@ Arcade games stored as archives stay as they are in the [directory layout](direc
 If you already have a merged arcade ZIP collection (for example, from RomVault or ClrMamePro, including Zstandard-compressed ZIPs) stored beneath the system's or global `ROM_DIRECTORY`, you can adopt it directly with [`import-roms`](commands/import-roms.md) `--in-place` instead of extracting and re-merging every archive:
 
 ```sh
-oxyromon import-roms -s "FBNeo" --in-place /path/to/rom/directory/FBNeo
+oxyromon import-roms --system "FBNeo" --in-place /path/to/rom/directory/FBNeo
 ```
 
 `--in-place` requires `-s` matching a single Split or Merged arcade system. It stream-verifies every ZIP member's decompressed bytes against all DAT hashes (CRC32, MD5, and SHA1) in memory without writing temporary files, and registers each game's ROMs against the ZIP that holds them, where it is; copies of a parent's or BIOS's ROMs bundled in another game's ZIP are left out. When clone ROMs are adopted inside a parent's ZIP, the system's merging strategy updates from `Split` to `Merged` automatically.
