@@ -1,4 +1,6 @@
-use super::outcome::{note_failure, note_present, note_stored};
+use super::outcome::{
+    note_failure, note_member, note_member_rom, note_needs_choice, note_present, note_stored,
+};
 use crate::archive::{
     ZipEntryHash, entry_matches, hash_zip_entries, parse_archive_entries, rom_matches_hashes,
 };
@@ -266,6 +268,41 @@ fn choose_roms<'a>(
     chosen
 }
 
+/// Tells of each member what its ROM's being `chosen`, or not, made of it.
+fn note_members(
+    entries: &[ZipEntryHash],
+    own_roms: &[Rom],
+    inherited_roms: &[Rom],
+    members: &[RomMembers],
+    chosen: &[&Rom],
+) {
+    let chosen: HashSet<i64> = chosen.iter().map(|rom| rom.id).collect();
+    let mut roms_by_entry: Vec<Vec<&Rom>> = vec![vec![]; entries.len()];
+    for (rom, RomMembers { direct, fallback }) in own_roms.iter().zip(members) {
+        for index in direct.iter().chain(fallback) {
+            roms_by_entry[*index].push(rom);
+        }
+    }
+    for (entry, roms) in entries.iter().zip(roms_by_entry) {
+        note_member(&entry.path);
+        if let Some(rom) = roms.iter().find(|rom| chosen.contains(&rom.id)) {
+            note_member_rom(rom);
+        } else if roms.iter().any(|rom| rom.romfile_id.is_some())
+            || (roms.is_empty()
+                && inherited_roms.iter().any(|rom| {
+                    rom.romfile_id.is_some()
+                        && entry_matches(&entry.path, &rom.name)
+                        && is_rom(entry, rom)
+                }))
+        {
+            note_present();
+        } else if !roms.is_empty() {
+            // its members of that name differ
+            note_needs_choice();
+        }
+    }
+}
+
 /// Adopt an existing arcade ZIP archive where it sits inside `ROM_DIRECTORY`
 /// without extracting it. Once registered, it is an ordinary managed romfile
 /// that `sort-roms` or `rebuild-roms` can move, rename, or rebuild.
@@ -375,6 +412,13 @@ pub(super) async fn import_archive_in_place(
         &members,
         existing.as_ref().map(|row| row.id),
         force,
+    );
+    note_members(
+        &entries,
+        &own_roms,
+        &inherited_roms,
+        &members,
+        &matched_roms,
     );
 
     if matched_roms.is_empty() {

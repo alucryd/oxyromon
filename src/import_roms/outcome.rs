@@ -11,7 +11,7 @@ use indicatif::ProgressBar;
 use serde::Serialize;
 use sqlx::sqlite::SqliteConnection;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use strum::IntoEnumIterator;
 
@@ -94,6 +94,11 @@ tokio::task_local! {
     pub(super) static RUN: RefCell<Run>;
 }
 
+fn file_name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
 fn note(change: impl FnOnce(&mut Run)) {
     let _ = RUN.try_with(|run| change(&mut run.borrow_mut()));
 }
@@ -104,6 +109,12 @@ impl Run {
         match self.members.last_mut() {
             Some(member) => member.outcome = member.outcome.max(outcome),
             None => self.outcome = self.outcome.max(Some(outcome)),
+        }
+    }
+
+    fn match_member(&mut self, rom: &Rom) {
+        if let Some(member) = self.members.last_mut() {
+            member.rom_id = Some(rom.id);
         }
     }
 }
@@ -119,12 +130,17 @@ pub(super) fn note_member(name: &str) {
     });
 }
 
+/// The member at hand is `rom`.
+pub(super) fn note_member_rom(rom: &Rom) {
+    note(|run| run.match_member(rom));
+}
+
 /// What the matcher found of a file by one of its hashes.
 pub(super) fn note_match(match_result: &MatchResult) {
     note(|run| match match_result.state {
         MatchState::Valid => {
-            if let Some(member) = run.members.last_mut() {
-                member.rom_id = match_result.rom.as_ref().map(|rom| rom.id);
+            if let Some(rom) = &match_result.rom {
+                run.match_member(rom);
             }
         }
         MatchState::Duplicate => run.raise(Outcome::Present),
@@ -157,14 +173,24 @@ pub(crate) fn note_stored<'a>(roms: impl IntoIterator<Item = &'a Rom>) {
     note(|run| run.stored.extend(roms.into_iter().map(|rom| rom.id)));
 }
 
-/// What was stored so far is committed: a later failure does not undo it.
-pub(super) fn note_committed() {
-    note(|run| run.roms.extend(&run.stored));
-}
-
-/// The input at `path` is over: `result` tells whether it failed, which rolls
-/// back what it stored.
-pub(super) fn finish_input<T>(path: &Path, result: &Result<T>) {
+/// The input at `path` is over. When `result` is a failure, what it stored may
+/// be rolled back, or committed a file at a time: the database tells.
+pub(super) async fn finish_input<T>(
+    connection: &mut SqliteConnection,
+    path: &Path,
+    result: &Result<T>,
+) {
+    let mut kept = BTreeSet::new();
+    if result.is_err() {
+        let stored = RUN.try_with(|run| run.borrow().stored.clone());
+        for id in stored.unwrap_or_default() {
+            // shortcut: a ROM imported again with --force, then rolled back,
+            // had a file before and counts; compare its romfile if that matters
+            if find_rom_by_id(connection, id).await.romfile_id.is_some() {
+                kept.insert(id);
+            }
+        }
+    }
     note(|run| {
         let mut outcome = run.outcome.take();
         let mut reason = run.reason.take();
@@ -175,17 +201,17 @@ pub(super) fn finish_input<T>(path: &Path, result: &Result<T>) {
             // its message can name the server's folders
             log::warn!("{}: {error:#}", path.display());
             reason = Some("it could not be read or stored".to_owned());
-            stored.retain(|id| run.roms.contains(id));
+            stored = kept;
         }
         let of_members = members.iter().map(|member| member.outcome).max();
         let left = outcome.max(of_members).unwrap_or(Outcome::Unmatched);
         // a member that matches, but was not stored, is left for what the input is
         for member in &mut members {
-            if let Some(id) = member.rom_id {
-                member.outcome = match stored.contains(&id) {
-                    true => Outcome::Added,
-                    false => left,
-                };
+            let Some(id) = member.rom_id else { continue };
+            if stored.contains(&id) {
+                member.outcome = Outcome::Added;
+            } else if member.outcome == Outcome::Unmatched {
+                member.outcome = left;
             }
         }
         let outcome = match stored.is_empty() || result.is_err() {
@@ -195,11 +221,7 @@ pub(super) fn finish_input<T>(path: &Path, result: &Result<T>) {
         run.roms.extend(stored);
 
         let input = Input {
-            name: path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
+            name: file_name(path),
             outcome,
             reason,
             members,
@@ -207,9 +229,16 @@ pub(super) fn finish_input<T>(path: &Path, result: &Result<T>) {
         // another system searched for the same file
         match run.inputs.get_mut(path) {
             Some(known) => {
+                let places = known.members.iter().enumerate();
+                let places: HashMap<String, usize> = places
+                    .map(|(index, member)| (member.name.clone(), index))
+                    .collect();
                 for member in input.members {
-                    match known.members.iter_mut().find(|m| m.name == member.name) {
-                        Some(known) => known.outcome = known.outcome.max(member.outcome),
+                    match places.get(&member.name) {
+                        Some(index) => {
+                            let known = &mut known.members[*index];
+                            known.outcome = known.outcome.max(member.outcome);
+                        }
                         None => known.members.push(member),
                     }
                 }
@@ -222,6 +251,39 @@ pub(super) fn finish_input<T>(path: &Path, result: &Result<T>) {
                 run.inputs.insert(path.to_owned(), input);
             }
         }
+    });
+}
+
+/// The files imported from `directory` are those `archive`, which was given,
+/// was extracted to: they are one input, and its members.
+pub(super) fn gather_extracted(archive: &Path, directory: &Path) {
+    note(|run| {
+        let (extracted, others) = std::mem::take(&mut run.inputs)
+            .into_iter()
+            .partition::<BTreeMap<_, _>, _>(|(path, _)| path.starts_with(directory));
+        run.inputs = others;
+        let mut gathered = Input {
+            name: file_name(archive),
+            outcome: Outcome::Unmatched,
+            reason: None,
+            members: vec![],
+        };
+        for (path, input) in extracted {
+            gathered.outcome = gathered.outcome.max(input.outcome);
+            gathered.reason = gathered.reason.or(input.reason);
+            // an archive in the archive has its own
+            if input.members.is_empty() {
+                let name = path.strip_prefix(directory).unwrap_or(&path);
+                gathered.members.push(Member {
+                    name: name.to_string_lossy().into_owned(),
+                    outcome: input.outcome,
+                    rom_id: None,
+                });
+            } else {
+                gathered.members.extend(input.members);
+            }
+        }
+        run.inputs.insert(archive.to_owned(), gathered);
     });
 }
 
@@ -299,8 +361,14 @@ impl ImportSummary {
         match self.inputs.as_slice() {
             [] => "No files to import. Nothing added.".to_owned(),
             [input] => {
+                let name = &input.name;
+                let added = match (&input.outcome, &input.reason) {
+                    (Outcome::Failed, Some(reason)) => {
+                        added.map(|added| format!("{added} {name}: {reason}."))
+                    }
+                    _ => added,
+                };
                 let added = added.unwrap_or_else(|| {
-                    let name = &input.name;
                     let what = match (input.outcome, &input.reason) {
                         (Outcome::Present, _) => format!("{name} is already in the library."),
                         (Outcome::NeedsChoice, _) => format!("{name} has several matches."),
@@ -313,11 +381,7 @@ impl ImportSummary {
                 let members = input.members.iter().map(|member| member.outcome);
                 if members.len() > 1 && members.clone().any(|member| member != Outcome::Added) {
                     let count = members.len();
-                    format!(
-                        "{added} {count} files in {}: {}.",
-                        input.name,
-                        tally(members)
-                    )
+                    format!("{added} {count} files in {name}: {}.", tally(members))
                 } else {
                     added
                 }

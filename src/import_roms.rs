@@ -63,7 +63,7 @@ mod in_place;
 pub(crate) mod outcome;
 
 use outcome::{
-    ImportSummary, RUN, finish_input, note_committed, note_failure, note_match, note_member,
+    ImportSummary, RUN, finish_input, gather_extracted, note_failure, note_match, note_member,
     note_needs_choice, note_present, note_stored, summarize,
 };
 
@@ -279,10 +279,12 @@ async fn import_paths(
             Some(create_tmp_directory(connection).await?)
         };
         let mut path = get_canonicalized_path(&path).await?;
+        let mut extracted = None;
         if let Some(tmp_directory) = &tmp_directory
             && matches.get_flag("EXTRACT")
             && extract_archive(progress_bar, &path, tmp_directory.path()).await?
         {
+            extracted = Some(path);
             path = tmp_directory.path().to_path_buf();
         }
         let options = PathOptions {
@@ -323,6 +325,9 @@ async fn import_paths(
             )
             .await?
         };
+        if let Some(archive) = extracted {
+            gather_extracted(&archive, &path);
+        }
         system_ids.extend(new_system_ids);
         game_ids.extend(new_game_ids);
     }
@@ -385,7 +390,7 @@ async fn import_path(
                 options.unattended_mode,
             )
             .await;
-            finish_input(path, &ids);
+            finish_input(connection, path, &ids).await;
             if let Some([system_id, game_id]) = ids? {
                 system_ids.insert(system_id);
                 game_ids.insert(game_id);
@@ -400,7 +405,7 @@ async fn import_path(
                 options.unattended_mode,
             )
             .await;
-            finish_input(path, &system_id);
+            finish_input(connection, path, &system_id).await;
             system_ids.extend(system_id?);
         } else {
             let (new_system_ids, new_game_ids) = if is_folder {
@@ -434,7 +439,7 @@ async fn import_path(
                     false,
                 )
                 .await;
-                finish_input(path, &ids);
+                finish_input(connection, path, &ids).await;
                 ids?
             };
             system_ids.extend(new_system_ids);
@@ -616,7 +621,7 @@ async fn import_folder(
                 unattended_mode,
             )
             .await;
-            finish_input(entry.path(), &ids);
+            finish_input(connection, entry.path(), &ids).await;
             match ids {
                 Ok(Some([system_id, game_id])) => {
                     system_ids.insert(system_id);
@@ -646,7 +651,7 @@ async fn import_folder(
                 false,
             )
             .await;
-            finish_input(entry.path(), &result);
+            finish_input(connection, entry.path(), &result).await;
             let (new_system_ids, new_game_ids) = match result {
                 Ok(v) => v,
                 Err(e) => {
@@ -1223,7 +1228,6 @@ async fn import_nus<P: AsRef<Path>>(
             )
             .await?;
             commit_transaction(transaction).await;
-            note_committed();
         }
         Ok(())
     }

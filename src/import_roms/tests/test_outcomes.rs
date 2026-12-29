@@ -1,4 +1,8 @@
-use super::outcome::{ImportSummary, Outcome};
+use super::merged_fixture::*;
+use super::outcome::{
+    ImportSummary, Outcome, RUN, finish_input, note_member, note_member_rom, note_present,
+    note_stored, summarize,
+};
 use super::*;
 use crate::test_support::{RecordingTerm, TestEnv, write_zip};
 
@@ -223,4 +227,102 @@ async fn test_several_systems() {
     assert_eq!(summary.inputs.len(), 1);
     assert_eq!((summary.roms, summary.games.len()), (2, 2));
     assert_eq!(summary.message(), "Imported 2 ROMs of 2 games.");
+}
+
+/// A failure undoes only what was not committed, and says why beside what was
+/// added; it says nothing of a member with an outcome of its own.
+#[tokio::test]
+async fn test_failure_after_a_commit() {
+    let mut env = library().await;
+    let cart = write(&env, CART);
+    import_paths(&mut env, &[&cart]).await;
+    let all = find_roms(&mut env.connection).await;
+    let rom = |name: &str| all.iter().find(|rom| rom.name == name).unwrap();
+
+    let connection = &mut env.connection;
+    let summary = RUN
+        .scope(RefCell::default(), async {
+            for (name, _) in [CART, DISC, SHEET] {
+                note_member(name);
+                note_member_rom(rom(name));
+            }
+            note_present();
+            // the disc's row was rolled back, the cartridge's was not
+            note_stored([rom(CART.0), rom(DISC.0)]);
+            let failed: Result<()> = Err(anyhow::anyhow!("no space"));
+            finish_input(connection, Path::new("/library/title.zip"), &failed).await;
+            summarize(connection).await
+        })
+        .await;
+
+    assert_eq!(summary.roms, 1);
+    let members = summary.inputs[0].members.iter();
+    let members: Vec<_> = members.map(|member| member.outcome).collect();
+    assert_eq!(members, [Outcome::Added, Outcome::Failed, Outcome::Present]);
+    assert_eq!(
+        summary.message(),
+        "Imported \"Cart\". title.zip: it could not be read or stored. 3 files in title.zip: \
+         1 added, 1 failed, 1 already present."
+    );
+}
+
+/// `--extract` tells of the archive it was given, not of what it was extracted to.
+#[tokio::test]
+async fn test_extracted_archive() {
+    let mut env = library().await;
+    let zip = env.tmp_directory.join("extracted.zip");
+    write_zip(&zip, &[CART, UNKNOWN], zip::CompressionMethod::Stored);
+    let matches =
+        subcommand().get_matches_from(["import-roms", "--extract", zip.to_str().unwrap()]);
+
+    let summary = import(&mut env.connection, &matches, &env.progress_bar)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        summary.message(),
+        "Imported \"Cart\". 2 files in extracted.zip: 1 added, 1 without a match."
+    );
+    let members = summary.inputs[0].members.iter();
+    let members: Vec<_> = members.map(|member| member.name.as_str()).collect();
+    assert_eq!(members, [CART.0, UNKNOWN.0]);
+}
+
+/// The members of a set adopted in place are told of too.
+#[tokio::test]
+async fn test_in_place_members() {
+    let mut env = TestEnv::new().await;
+    let dat_path = write_merged_arcade_dat(&env.tmp_directory, "FBNeo Test");
+    env.run(&["import-dats", "--arcade", dat_path.to_str().unwrap()])
+        .await
+        .unwrap();
+    let system = env.system().await;
+    let directory = env.rom_directory.join(&system.name);
+    std::fs::create_dir_all(&directory).unwrap();
+    let zip = directory.join("parent.zip");
+    write_zstd_zip(
+        &zip,
+        &[("shared.rom", SHARED_ROM), ("odd.rom", b"in no set")],
+    );
+    let matches = subcommand().get_matches_from([
+        "import-roms",
+        "--system",
+        &system.name,
+        "--in-place",
+        zip.to_str().unwrap(),
+    ]);
+
+    let summary = import(&mut env.connection, &matches, &env.progress_bar)
+        .await
+        .unwrap();
+
+    let members = summary.inputs[0].members.iter();
+    let members: Vec<_> = members.map(|m| (m.name.as_str(), m.outcome)).collect();
+    assert_eq!(
+        members,
+        [
+            ("shared.rom", Outcome::Added),
+            ("odd.rom", Outcome::Unmatched)
+        ]
+    );
 }

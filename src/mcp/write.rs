@@ -305,14 +305,13 @@ impl OxyromonMcp {
             Ok(summary) => summary,
             Err(message) => return Ok(tool_error(message)),
         };
-        if summary.roms > 0 {
-            match system_id {
-                Some(system_id) => {
-                    self.notify_resource_updated(&ctx.peer, &system_uri(system_id))
-                        .await
-                }
-                None => self.notify_resources_changed(&ctx.peer).await,
+        // even with nothing added: a file moved to the trash is in the library
+        match system_id {
+            Some(system_id) => {
+                self.notify_resource_updated(&ctx.peer, &system_uri(system_id))
+                    .await
             }
+            None => self.notify_resources_changed(&ctx.peer).await,
         }
         let mut report = summary.to_json();
         report["message"] = summary.message().into();
