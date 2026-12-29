@@ -294,9 +294,12 @@ fn note_members(
         } else if roms.iter().any(|rom| is_elsewhere(rom))
             || (roms.is_empty()
                 && inherited_roms.iter().any(|rom| {
-                    is_elsewhere(rom) && entry_matches(&entry.path, &rom.name) && is_rom(entry, rom)
+                    (!chosen.is_empty() || is_elsewhere(rom))
+                        && entry_matches(&entry.path, &rom.name)
+                        && is_rom(entry, rom)
                 }))
         {
+            // a copy of a ROM of the parent or BIOS is in the library with its set
             note_present();
         } else if !roms.is_empty() {
             // its members of that name differ

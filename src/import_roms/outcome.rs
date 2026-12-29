@@ -80,10 +80,11 @@ pub(super) struct Run {
     outcome: Option<Outcome>,
     reason: Option<String>,
     members: Vec<Member>,
-    /// The ROMs it stored, each with its game.
-    stored: BTreeMap<i64, i64>,
+    /// The ROMs it stored, as they were before.
+    stored: BTreeMap<i64, Rom>,
     /// Of the inputs before it.
     inputs: BTreeMap<PathBuf, Input>,
+    /// The ROMs they stored, each with its game.
     roms: BTreeMap<i64, i64>,
 }
 
@@ -140,6 +141,7 @@ impl Run {
                 None => known.members.push(member),
             }
         }
+        let is_tie = input.outcome == known.outcome;
         let (reason, other) = match input.outcome > known.outcome {
             true => (input.reason, known.reason.take()),
             false => (known.reason.take(), input.reason),
@@ -150,7 +152,10 @@ impl Run {
         let is_failed = outcomes
             .chain([known.outcome])
             .any(|outcome| outcome == Outcome::Failed);
-        known.reason = reason.or(other.filter(|_| is_failed));
+        known.reason = match is_failed {
+            true => reason.or(other),
+            false => reason.filter(|_| !is_tie || other.is_some()),
+        };
     }
 }
 
@@ -203,18 +208,13 @@ pub(super) fn note_failure(reason: impl Into<String>) {
     });
 }
 
-/// These ROMs have a file now.
+/// These ROMs, given as they were before, have a file now.
 pub(crate) fn note_stored<'a>(roms: impl IntoIterator<Item = &'a Rom>) {
     note(|run| {
-        run.stored
-            .extend(roms.into_iter().map(|rom| (rom.id, rom.game_id)))
+        for rom in roms {
+            run.stored.entry(rom.id).or_insert_with(|| rom.clone());
+        }
     });
-}
-
-/// The games of `roms`, each once.
-fn game_ids(roms: &BTreeMap<i64, i64>) -> Vec<i64> {
-    let games: BTreeSet<i64> = roms.values().copied().collect();
-    games.into_iter().collect()
 }
 
 /// The input at `path` is over. When `result` is a failure, what it stored may
@@ -228,12 +228,16 @@ pub(super) async fn finish_input<T>(
     if result.is_err() {
         let stored = RUN.try_with(|run| run.borrow().stored.clone());
         kept = stored.unwrap_or_default();
-        let game_ids = game_ids(&kept);
-        // shortcut: a ROM imported again with --force, then rolled back,
-        // had a file before and counts; compare its romfile if that matters
+        let game_ids: BTreeSet<i64> = kept.values().map(|rom| rom.game_id).collect();
+        let game_ids: Vec<i64> = game_ids.into_iter().collect();
         let roms = find_roms_with_romfile_by_game_ids(connection, &game_ids).await;
-        let ids: BTreeSet<i64> = roms.iter().map(|rom| rom.id).collect();
-        kept.retain(|id, _| ids.contains(id));
+        let romfile_ids: HashMap<i64, Option<i64>> =
+            roms.iter().map(|rom| (rom.id, rom.romfile_id)).collect();
+        // one imported again with --force had a file before
+        kept.retain(|id, rom| {
+            let romfile_id = romfile_ids.get(id);
+            romfile_id.is_some_and(|romfile_id| *romfile_id != rom.romfile_id)
+        });
     }
     note(|run| {
         let mut outcome = run.outcome.take();
@@ -262,7 +266,8 @@ pub(super) async fn finish_input<T>(
             true => left,
             false => Outcome::Added,
         };
-        run.roms.extend(stored);
+        run.roms
+            .extend(stored.into_iter().map(|(id, rom)| (id, rom.game_id)));
 
         let input = Input {
             name: file_name(path),
@@ -311,7 +316,9 @@ pub(super) fn gather_extracted(archive: &Path, directory: &Path) {
 /// completion is computed.
 pub(super) async fn summarize(connection: &mut SqliteConnection) -> ImportSummary {
     let run = RUN.with(RefCell::take);
-    let mut games = find_games_by_ids(connection, &game_ids(&run.roms)).await;
+    let game_ids: BTreeSet<i64> = run.roms.values().copied().collect();
+    let game_ids: Vec<i64> = game_ids.into_iter().collect();
+    let mut games = find_games_by_ids(connection, &game_ids).await;
     games.sort_by_key(|game| game.id);
     let games = games.into_iter().map(|game| ImportedGame {
         id: game.id,

@@ -235,8 +235,8 @@ async fn test_several_systems() {
 async fn test_failure_after_a_commit() {
     let mut env = library().await;
     let cart = write(&env, CART);
-    import_paths(&mut env, &[&cart]).await;
     let all = find_roms(&mut env.connection).await;
+    import_paths(&mut env, &[&cart]).await;
     let rom = |name: &str| all.iter().find(|rom| rom.name == name).unwrap();
 
     let connection = &mut env.connection;
@@ -264,6 +264,29 @@ async fn test_failure_after_a_commit() {
         "Imported \"Cart\". title.zip: it could not be read or stored. 3 files in title.zip: \
          1 added, 1 failed, 1 already present."
     );
+}
+
+/// A ROM imported again, then rolled back, keeps its old file: nothing is added.
+#[tokio::test]
+async fn test_failure_of_a_forced_import() {
+    let mut env = library().await;
+    let cart = write(&env, CART);
+    import_paths(&mut env, &[&cart]).await;
+    let roms = find_roms(&mut env.connection).await;
+    let rom = roms.iter().find(|rom| rom.name == CART.0).unwrap();
+
+    let connection = &mut env.connection;
+    let summary = RUN
+        .scope(RefCell::default(), async {
+            note_stored([rom]);
+            let failed: Result<()> = Err(anyhow::anyhow!("no space"));
+            finish_input(connection, Path::new(CART.0), &failed).await;
+            summarize(connection).await
+        })
+        .await;
+
+    assert_eq!(summary.roms, 0);
+    assert_eq!(summary.inputs[0].outcome, Outcome::Failed);
 }
 
 /// `--extract` tells of the archive it was given, not of what it was extracted to.
@@ -356,15 +379,29 @@ async fn test_reason_of_several_systems() {
             }
             let path = Path::new("whole.rom");
             finish_input(&mut env.connection, path, &failed).await;
-            let rom = find_roms(&mut env.connection).await.remove(0);
+            let mut roms = find_roms(&mut env.connection).await;
+            let (rom, other) = (roms.remove(0), roms.remove(0));
             note_stored([&rom]);
             finish_input(&mut env.connection, path, &Ok(())).await;
+            let path = Path::new("whole.zip");
+            for is_failed in [true, false] {
+                note_member("one.rom");
+                note_member_rom(&rom);
+                note_member("two.rom");
+                note_member_rom(&other);
+                note_stored([&rom]);
+                match is_failed {
+                    true => note_failure("a reason"),
+                    false => note_stored([&other]),
+                }
+                finish_input(&mut env.connection, path, &Ok(())).await;
+            }
             summarize(&mut env.connection).await
         })
         .await;
 
     let reasons: Vec<_> = summary.inputs.iter().map(|i| i.reason.as_deref()).collect();
-    assert_eq!(reasons, [Some("a reason"), Some("a reason"), None]);
+    assert_eq!(reasons, [Some("a reason"), Some("a reason"), None, None]);
 }
 
 /// What is wrong in a large archive is listed, wherever it is, and what is
@@ -464,7 +501,11 @@ async fn test_in_place_members() {
     let zip = directory.join("parent.zip");
     write_zstd_zip(
         &zip,
-        &[("shared.rom", SHARED_ROM), ("odd.rom", b"in no set")],
+        &[
+            ("shared.rom", SHARED_ROM),
+            ("bios.rom", BIOS_ROM),
+            ("odd.rom", b"in no set"),
+        ],
     );
     let matches = subcommand().get_matches_from([
         "import-roms",
@@ -484,6 +525,7 @@ async fn test_in_place_members() {
         members,
         [
             ("shared.rom", Outcome::Added),
+            ("bios.rom", Outcome::Present),
             ("odd.rom", Outcome::Unmatched)
         ]
     );
