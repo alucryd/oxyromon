@@ -45,6 +45,7 @@ The other lists have no order.
 | `TMP_DIRECTORY` | Scratch space for conversions and uploads, at least 8 GB for DVDs | The system's temp directory |
 
 The directory must exist before you set it. When it doesn't, `config --set` fails and keeps the previous one.
+If it goes missing later, as when its disk is not mounted, the setting stays, for when it is back.
 ROM file paths are stored relative to their system's `ROM_DIRECTORY`.
 Changing it moves no files: oxyROMon looks for them under the new directory, and still finds those left in the global one until `sort-roms` moves them.
 
