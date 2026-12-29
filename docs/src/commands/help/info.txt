@@ -1,4 +1,4 @@
-Print system information
+Print what the library holds, its systems and the format libraries' versions
 
 Usage: oxyromon info
 

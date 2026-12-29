@@ -3,6 +3,7 @@
 pub use super::*;
 
 mod test_election_order_migration;
+mod test_no_matching_system;
 mod test_pragmas_on_every_connection;
 mod test_rom_names_slash_migration;
 mod test_romfiles_path_unique_migration;
