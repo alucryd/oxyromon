@@ -20,12 +20,17 @@ use walkdir::WalkDir;
 
 pub fn subcommand() -> Command {
     Command::new("purge-roms")
-        .about("Purge trashed, missing, and orphan ROM files")
+        .about("Forget missing ROM files, and permanently delete trashed, orphan and untracked files")
+        .after_help(
+            "Deleted files can't be restored. Every option but --foreign works on the files \
+             oxyromon tracks. Whichever you pick, the update partitions no Wii U WUA uses any \
+             more are deleted as well.\nEach deletion is prompted for, and the default answer is No.",
+        )
         .arg(
             Arg::new("MISSING")
                 .short('m')
                 .long("missing")
-                .help("Delete missing ROM files from the database")
+                .help("Forget the ROM files that are gone from disk")
                 .required(false)
                 .action(ArgAction::SetTrue),
         )
@@ -33,7 +38,7 @@ pub fn subcommand() -> Command {
             Arg::new("ORPHAN")
                 .short('o')
                 .long("orphan")
-                .help("Delete ROM files without an associated ROM from the database, outside the trash")
+                .help("Permanently delete the tracked files no game uses, outside the trash")
                 .required(false)
                 .action(ArgAction::SetTrue),
         )
@@ -41,7 +46,7 @@ pub fn subcommand() -> Command {
             Arg::new("TRASH")
                 .short('t')
                 .long("trash")
-                .help("Physically delete ROM files from the trash directories")
+                .help("Permanently delete the tracked files in the trash directories")
                 .required(false)
                 .action(ArgAction::SetTrue),
         )
@@ -49,7 +54,7 @@ pub fn subcommand() -> Command {
             Arg::new("FOREIGN")
                 .short('f')
                 .long("foreign")
-                .help("Physically delete ROM files unknown to the database")
+                .help("Permanently delete every file under the global ROM_DIRECTORY that oxyromon doesn't track, saves, manuals and other non-ROM files included")
                 .required(false)
                 .action(ArgAction::SetTrue),
         )
@@ -106,7 +111,12 @@ async fn purge_missing_romfiles(
     let mut unreachable_directories = HashMap::new();
     let system_ids: HashSet<_> = romfiles.iter().map(|romfile| romfile.system_id).collect();
     for system_id in system_ids {
-        if let Some(directory) = unreachable_rom_directory(connection, system_id).await {
+        let mut directory = unreachable_rom_directory(connection, system_id).await;
+        // a system with a directory of its own can have files left under the global one
+        if directory.is_none() && system_id.is_some() {
+            directory = unreachable_rom_directory(connection, None).await;
+        }
+        if let Some(directory) = directory {
             unreachable_directories.insert(system_id, directory);
         }
     }
@@ -197,7 +207,7 @@ async fn purge_romfiles(
             print_info(progress_bar, &romfile.path);
         }
 
-        if answer_yes || confirm(true)? {
+        if answer_yes || confirm(false)? {
             let kept_directories = get_kept_directories(connection).await?;
             let recipes = imported_recipes(connection).await;
             let mut stores = HashSet::new();
@@ -296,7 +306,7 @@ async fn purge_foreign_romfiles(
                     progress_bar,
                     &format!("Foreign file found: \"{}\"", relative_path.display()),
                 );
-                if answer_yes || confirm(true)? {
+                if answer_yes || confirm(false)? {
                     // looked at again under the write lock, as in purge_romfiles
                     let mut transaction = try_begin_immediate_transaction(connection).await?;
                     let current_version = get_data_version(&mut transaction).await?;
@@ -458,7 +468,7 @@ async fn purge_unused_update_partitions(
                     relative_path.display()
                 ),
             );
-            if answer_yes || confirm(true)? {
+            if answer_yes || confirm(false)? {
                 remove_file(progress_bar, &path, false).await?;
                 count += 1;
             }

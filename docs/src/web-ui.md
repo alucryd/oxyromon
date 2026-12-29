@@ -29,6 +29,13 @@ Open the bell to read the full message and previous results from this session.
 Open the system's menu and choose **Import patch**. Select the game and ROM, add the patch file, then choose **Import**.
 If the game or ROM list fails to load, choose **Retry**. The dialog keeps your patch file while it reloads the list.
 
+## Clean up files
+
+Open **Purge ROM files** from the menu of all systems.
+**Forget files that are gone from disk** cleans up the database. Like the other choices, it also deletes the Wii U update partitions no game uses any more.
+The choices under **Permanently delete from disk** can't be undone. They include files outside `Trash`, and with the untracked choice, files that aren't ROMs.
+[`purge-roms`](commands/purge-roms.md) describes each one. The choices are cleared each time you open the dialog.
+
 ## Library totals
 
 Select **Library** to collapse or expand the totals.

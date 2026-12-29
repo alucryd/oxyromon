@@ -76,10 +76,10 @@ pub async fn main(
     let mut checked_stores = HashSet::new();
     for system in systems {
         print_header(progress_bar, &format!("Checking \"{}\"", system.name));
-        // its files are away, not missing, unless they are still under the global
-        // directory, where a sort has yet to move them from
+        // its files are away, not missing, unless its directory is a new one, and they
+        // are still under the global directory, where a sort has yet to move them from
         if let Some(directory) = unreachable_rom_directory(connection, Some(system.id)).await
-            && !has_reachable_romfile(connection, &system).await
+            && !(directory.is_dir() && has_reachable_romfile(connection, &system).await)
         {
             print_warning(
                 progress_bar,

@@ -716,8 +716,11 @@ pub async fn unreachable_rom_directory(
         Some(directory) => PathBuf::from(directory),
         None => get_rom_directory(connection).await,
     };
-    let has_entries =
-        std::fs::read_dir(&directory).is_ok_and(|mut entries| entries.next().is_some());
+    // one that can't be read is no better than one that is gone
+    let has_entries = match tokio::fs::read_dir(&directory).await {
+        Ok(mut entries) => matches!(entries.next_entry().await, Ok(Some(_))),
+        Err(_) => false,
+    };
     (!has_entries).then_some(directory)
 }
 

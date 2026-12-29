@@ -14,6 +14,7 @@ async fn other_connection(env: &mut TestEnv) -> SqliteConnection {
 }
 
 mod test_database_locked;
+mod test_enter_keeps_files;
 mod test_foreign;
 mod test_foreign_imported_meanwhile;
 #[cfg(unix)]

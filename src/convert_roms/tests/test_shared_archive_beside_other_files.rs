@@ -6,9 +6,8 @@ const OTHER: &[u8] = b"other";
 
 /// Converts `games`, which share an archive of `a.iso` and `b.iso` outside arcade,
 /// with each of `runs`, beside another `b.iso`, of the game `Other` or of none, then
-/// sorts them, which stops when `games` have a name in common: no file is lost, and
-/// the last game does not go to the other's place.
-async fn assert_other_file_kept(games: [GameRoms<'_>; 2], runs: &[&[&str]], has_common_name: bool) {
+/// sorts them: no file is lost, and the last game does not go to the other's place.
+async fn assert_other_file_kept(games: [GameRoms<'_>; 2], runs: &[&[&str]]) {
     for is_known in [true, false] {
         // given
         let other: GameRoms = ("Other", &[("b.iso", OTHER)]);
@@ -58,10 +57,9 @@ async fn assert_other_file_kept(games: [GameRoms<'_>; 2], runs: &[&[&str]], has_
         }
 
         // when
-        let sorted = env.run(&["sort-roms", "-a", "-y"]).await;
+        env.run(&["sort-roms", "-a", "-y"]).await.unwrap();
 
         // then
-        assert_eq!(sorted.is_err(), has_common_name);
         assert_eq!(std::fs::read(&other_path).unwrap(), OTHER);
         assert_roms_kept(&mut env, &kept).await;
     }
@@ -70,13 +68,13 @@ async fn assert_other_file_kept(games: [GameRoms<'_>; 2], runs: &[&[&str]], has_
 #[tokio::test]
 async fn test_in_one_run() {
     let games: [GameRoms; 2] = [("Game A", &[("a.iso", A)]), ("Game B", &[("b.iso", B)])];
-    assert_other_file_kept(games, &[&[]], false).await;
+    assert_other_file_kept(games, &[&[]]).await;
 }
 
 #[tokio::test]
 async fn test_in_two_runs() {
     let games: [GameRoms; 2] = [("Game A", &[("a.iso", A)]), ("Game B", &[("b.iso", B)])];
-    assert_other_file_kept(games, &[&["-g", "Game A"], &["-g", "Game B"]], false).await;
+    assert_other_file_kept(games, &[&["-g", "Game A"], &["-g", "Game B"]]).await;
 }
 
 /// The last game lists every file of the archive: nothing in it tells that another
@@ -87,5 +85,5 @@ async fn test_last_game_lists_every_file() {
         ("Game A", &[("a.iso", A)]),
         ("Game B", &[("a.iso", A), ("b.iso", B)]),
     ];
-    assert_other_file_kept(games, &[&[]], true).await;
+    assert_other_file_kept(games, &[&[]]).await;
 }

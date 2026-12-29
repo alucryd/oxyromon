@@ -25,3 +25,28 @@ async fn test() {
     std::fs::rename(&unmounted, &system_rom_directory).unwrap();
     assert!(system_rom_directory.join(&after.path).is_file());
 }
+
+/// A file left under the global directory does not make up for the directory that is gone.
+#[tokio::test]
+async fn test_file_left_in_the_global_directory() {
+    // given
+    let mut env = TestEnv::with_dat("Test System (20200721).dat").await;
+    let system = env.system().await;
+    let left_path = env.fixture("Test Game (USA, Europe).rom").await;
+    env.import_roms(&[&left_path]).await;
+    let system_rom_directory = env.sibling_directory("elsewhere");
+    env.set_system_rom_directory(&system, &system_rom_directory)
+        .await;
+    let away_path = env.fixture("Test Game (Japan).rom").await;
+    env.import_roms(&[&away_path]).await;
+    let rows = env.rows().await;
+    assert_eq!(rows.0.len(), 2);
+    let unmounted = env.tmp_directory.join("unmounted");
+    std::fs::rename(&system_rom_directory, &unmounted).unwrap();
+
+    // when
+    env.run(&["check-roms", "-a"]).await.unwrap();
+
+    // then
+    assert_eq!(env.rows().await, rows);
+}

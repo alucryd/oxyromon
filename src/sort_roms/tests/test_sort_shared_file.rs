@@ -5,9 +5,9 @@ const BETA: &str = "Beta (Europe)";
 const GAMMA: &str = "Gamma (Japan)";
 
 /// Two games share a file that each wants in another folder, and a third game's
-/// file goes to its place: sorts them, and checks that the run stops once the
-/// shared file has gone to one of the two, without taking the third game's for it.
-async fn check(another_file_at_the_other_place: bool) {
+/// file goes to its place: sorts them, and checks that each game has its own in
+/// `expected`, the third game's not taken for the shared one.
+async fn check(another_file_at_the_first_place: bool, expected: [&str; 3]) {
     // given
     let (mut env, _) = library(&[
         (ALPHA, "shared", "1.rom"),
@@ -18,37 +18,30 @@ async fn check(another_file_at_the_other_place: bool) {
     assert_eq!(env.romfiles().await.len(), 2);
     let system = env.system().await;
     let place = env.system_directory(&system).await.join("1G1R/1.rom");
-    if another_file_at_the_other_place {
+    if another_file_at_the_first_place {
         std::fs::create_dir(place.parent().unwrap()).unwrap();
         std::fs::write(&place, b"another file").unwrap();
     }
 
     // when
-    let result = env
-        .run(&["sort-roms", "-a", "-y", "-o", "US", "-r", "JP"])
-        .await;
+    env.run(&["sort-roms", "-a", "-y", "-o", "US", "-r", "JP"])
+        .await
+        .unwrap();
 
-    // then each game still has its ROM
-    assert_places(
-        &mut env,
-        &[
-            (ALPHA, "Trash/1.rom"),
-            (BETA, "Trash/1.rom"),
-            (GAMMA, "1.rom"),
-        ],
-    )
-    .await;
-    assert_eq!(place.exists(), another_file_at_the_other_place);
-    let error = result.unwrap_err().to_string();
-    assert!(error.contains("has already moved it"), "{error}");
+    // then
+    let [alpha, beta, gamma] = expected;
+    assert_places(&mut env, &[(ALPHA, alpha), (BETA, beta), (GAMMA, gamma)]).await;
+    if another_file_at_the_first_place {
+        assert_eq!(std::fs::read(&place).unwrap(), b"another file");
+    }
 }
 
 #[tokio::test]
 async fn test_file_waiting_for_its_place() {
-    check(false).await;
+    check(false, ["1G1R/1.rom", "Trash/1.rom", "1.rom"]).await;
 }
 
 #[tokio::test]
-async fn test_file_waiting_for_its_place_and_the_other_taken() {
-    check(true).await;
+async fn test_file_waiting_for_its_place_and_the_first_taken() {
+    check(true, ["1.rom", "Trash/1.rom", "Old/1.rom"]).await;
 }

@@ -44,3 +44,26 @@ async fn test_gone() {
 async fn test_empty_mount_point() {
     assert_library_kept(true).await;
 }
+
+/// The file of a system given a directory of its own is under the global one until a
+/// sort moves it, and is kept while that one is away.
+#[tokio::test]
+async fn test_file_left_in_the_global_directory() {
+    // given
+    let mut env = TestEnv::with_dat("Test System (20200721).dat").await;
+    let system = env.system().await;
+    let romfile_path = env.fixture("Test Game (USA, Europe).rom").await;
+    env.import_roms(&[&romfile_path]).await;
+    let system_rom_directory = env.sibling_directory("own");
+    std::fs::write(system_rom_directory.join("other"), b"other").unwrap();
+    env.set_system_rom_directory(&system, &system_rom_directory)
+        .await;
+    let rows = env.rows().await;
+    std::fs::rename(&env.rom_directory, env.tmp_directory.join("unmounted")).unwrap();
+
+    // when
+    env.run(&["purge-roms", "--missing"]).await.unwrap();
+
+    // then
+    assert_eq!(env.rows().await, rows);
+}

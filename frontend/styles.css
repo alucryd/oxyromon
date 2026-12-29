@@ -587,12 +587,16 @@
 
   /* === The purge dialog's risk groups === */
 
-  /* The four purge options split by how far the damage goes: two remove rows
-     from the database, two delete files from disk. The file group is set off
+  /* The four purge options split by how far the damage goes: one removes rows
+     from the database, three delete files from disk. The file group is set off
      in a danger tone so the risk is visible at a glance. */
   .purge-group-heading {
     font-weight: 600;
     color: var(--wa-color-text-quiet);
+  }
+
+  .purge-root {
+    overflow-wrap: anywhere;
   }
 
   .purge-danger {

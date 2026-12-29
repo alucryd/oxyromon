@@ -36,7 +36,7 @@ Look after them:
   compact-roms        Compact ORE stores, dropping what no game uses
 
 Remove things:
-  purge-roms          Purge trashed, missing, and orphan ROM files
+  purge-roms          Forget missing ROM files, and permanently delete trashed, orphan and untracked files
   purge-games         Move the files of games to the trash
   purge-irds          Unassociate games from IRD files
   purge-systems       Purge systems

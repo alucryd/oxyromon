@@ -1,11 +1,14 @@
-Purge trashed, missing, and orphan ROM files
+Forget missing ROM files, and permanently delete trashed, orphan and untracked files
 
 Usage: oxyromon purge-roms [OPTIONS]
 
 Options:
-  -m, --missing  Delete missing ROM files from the database
-  -o, --orphan   Delete ROM files without an associated ROM from the database, outside the trash
-  -t, --trash    Physically delete ROM files from the trash directories
-  -f, --foreign  Physically delete ROM files unknown to the database
+  -m, --missing  Forget the ROM files that are gone from disk
+  -o, --orphan   Permanently delete the tracked files no game uses, outside the trash
+  -t, --trash    Permanently delete the tracked files in the trash directories
+  -f, --foreign  Permanently delete every file under the global ROM_DIRECTORY that oxyromon doesn't track, saves, manuals and other non-ROM files included
   -y, --yes      Automatically say yes to prompts
   -h, --help     Print help
+
+Deleted files can't be restored. Every option but --foreign works on the files oxyromon tracks. Whichever you pick, the update partitions no Wii U WUA uses any more are deleted as well.
+Each deletion is prompted for, and the default answer is No.
