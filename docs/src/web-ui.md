@@ -39,6 +39,10 @@ The choices under **Permanently delete** can't be undone. They include files out
 **Review cleanup** then lists every file and record that would go, by reason and ROM directory, with its full path and size, and changes nothing. Search it by path, and tick the box for the untracked files if there are any.
 The button that confirms says how many files it deletes. When any file was added, moved or changed since the list was made, nothing is purged and you review it again. When some files can't be deleted, the others still go, and the notification names those that remain.
 
+## Sorting
+
+**Review sort…** shows where a system's files would go, and why, before anything moves: see [Reviewing a sort](sorting.md#reviewing-a-sort).
+
 ## Library totals
 
 Select **Library** to collapse or expand the totals.

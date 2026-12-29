@@ -261,6 +261,51 @@ pub struct PurgePlan {
     pub candidates: Vec<PurgeCandidate>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum SortDestination {
+    OneRegion,
+    System,
+    Trash,
+}
+
+impl SortDestination {
+    /// What may need a second look first.
+    pub const ALL: [Self; 3] = [Self::Trash, Self::OneRegion, Self::System];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OneRegion => "To the 1G1R folder",
+            Self::System => "To the system folder",
+            Self::Trash => "To Trash",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct PlannedMove {
+    pub release: String,
+    pub from: String,
+    pub to: String,
+    pub destination: SortDestination,
+    pub restored: bool,
+    pub why: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SystemSortPlan {
+    pub name: String,
+    pub unchanged: i64,
+    pub moves: Vec<PlannedMove>,
+}
+
+/// What a sort would do.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SortPlan {
+    pub fingerprint: String,
+    pub systems: Vec<SystemSortPlan>,
+}
+
 /// Notification shown in the bell dropdown / toast.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notification {

@@ -12,4 +12,5 @@ pub mod notifications;
 pub mod purge_rom_modal;
 pub mod rom_info_modal;
 pub mod settings_modal;
+pub mod sort_modal;
 pub mod system_info_modal;

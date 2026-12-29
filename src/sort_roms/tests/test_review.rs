@@ -198,6 +198,8 @@ async fn test_stale_plan() {
 #[tokio::test]
 async fn test_all_systems_and_left_file() {
     let mut env = releases(&[USA]).await;
+    let system = env.system().await;
+    let one_region = env.system_directory(&system).await.join("1G1R");
     env.import_games_dat(
         "Other System",
         "1",

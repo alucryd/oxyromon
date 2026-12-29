@@ -11,11 +11,11 @@ use crate::api::generate_playlists;
 use crate::api::purge_game;
 use crate::api::purge_irds;
 use crate::api::purge_system;
-use crate::api::sort_roms;
 use crate::components::game_info_modal::GameInfoModal;
 use crate::components::info::{InfoRow, completion_word, romfile_format};
 use crate::components::rom_info_modal::RomInfoModal;
 use crate::components::settings_modal::SettingsModal;
+use crate::components::sort_modal::SortModal;
 use crate::components::system_info_modal::SystemInfoModal;
 use crate::model::{Game, LibraryStats, Rom, Romfile, System};
 use crate::state::{AppState, ROW_HEIGHT};
@@ -125,10 +125,11 @@ fn AllSystemsMenu() -> impl IntoView {
                     Check all systems
                 </wa-dropdown-item>
                 <wa-dropdown-item on:click=move |_| {
-                    spawn_local(async move { sort_roms(state, -1).await });
+                    state.sort_modal_system_id.set(None);
+                    state.sort_modal_open.set(true);
                 }>
                     <wa-icon slot="icon" name="arrows-up-down"></wa-icon>
-                    Sort all systems
+                    "Review sort of all systems…"
                 </wa-dropdown-item>
                 <wa-dropdown-item on:click=move |_| {
                     spawn_local(async move { generate_playlists(state).await });
@@ -217,6 +218,19 @@ fn remember_position(event: &web_sys::Event, key: &str) {
 pub fn Page() -> impl IntoView {
     let state = expect_context::<AppState>();
     let modals = SystemModals::new();
+    let edit_preferences = Callback::new(move |system_id: Option<i64>| {
+        let Some(system_id) = system_id else {
+            state.settings_modal_open.set(true);
+            return;
+        };
+        let name = state.systems.with_untracked(|systems| {
+            let system = systems.iter().find(|system| system.id == system_id);
+            system.map(|system| system.name.clone()).unwrap_or_default()
+        });
+        modals.settings_id.set(Some(system_id));
+        modals.settings_title.set(format!("{name} Settings"));
+        modals.settings_open.set(true);
+    });
 
     view! {
         <div class="page">
@@ -243,6 +257,8 @@ pub fn Page() -> impl IntoView {
         />
 
         <DeleteModal open=modals.delete_open target=modals.delete_target />
+
+        <SortModal edit_preferences=edit_preferences />
 
         <PurgeGameModal />
 
@@ -467,13 +483,12 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
                                                     </wa-dropdown-item>
                                                     <wa-dropdown-item on:click=move |_| {
                                                         if state.sorting_system_id.get() == -1 {
-                                                            spawn_local(async move {
-                                                                sort_roms(state, id).await;
-                                                            });
+                                                            state.sort_modal_system_id.set(Some(id));
+                                                            state.sort_modal_open.set(true);
                                                         }
                                                     }>
                                                         <wa-icon slot="icon" name="arrows-up-down"></wa-icon>
-                                                        Sort
+                                                        "Review sort…"
                                                     </wa-dropdown-item>
                                                     <wa-dropdown-item on:click=move |_| {
                                                         state.convert_rom_system_id.set(id);

@@ -138,6 +138,9 @@ pub struct AppState {
     pub import_dat_modal_open: RwSignal<bool>,
     pub import_rom_modal_open: RwSignal<bool>,
     pub purge_rom_modal_open: RwSignal<bool>,
+    pub sort_modal_open: RwSignal<bool>,
+    /// The system the sort dialog reviews, all when none.
+    pub sort_modal_system_id: RwSignal<Option<i64>>,
     pub purge_game_modal_open: RwSignal<bool>,
     /// The game the purge dialog is about, picked from its row's menu.
     pub purge_game_target: RwSignal<Option<Game>>,
@@ -415,6 +418,8 @@ impl AppState {
             import_dat_modal_open: RwSignal::new(false),
             import_rom_modal_open: RwSignal::new(false),
             purge_rom_modal_open: RwSignal::new(false),
+            sort_modal_open: RwSignal::new(false),
+            sort_modal_system_id: RwSignal::new(None),
             purge_game_modal_open: RwSignal::new(false),
             purge_game_target: RwSignal::new(None),
             game_info_open: RwSignal::new(false),

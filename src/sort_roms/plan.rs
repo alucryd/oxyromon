@@ -49,6 +49,7 @@ pub(crate) struct SortPlan {
     pub systems: Vec<SystemSortPlan>,
 }
 
+#[cfg(feature = "server")]
 impl SortPlan {
     pub(super) fn new(systems: Vec<SystemSortPlan>) -> Self {
         let mut hasher = DefaultHasher::new();
@@ -116,6 +117,7 @@ pub(super) fn note_left(count: usize) {
 }
 
 /// What sorting the systems `matches` selects would do now.
+#[cfg(feature = "server")]
 pub(crate) async fn plan(
     connection: &mut SqliteConnection,
     matches: &ArgMatches,

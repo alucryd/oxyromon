@@ -629,6 +629,25 @@
     color: var(--wa-color-text-quiet);
   }
 
+  /* === The sort review === */
+
+  .sort-totals {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--wa-space-xs) var(--wa-space-l);
+    margin: 0;
+  }
+
+  .sort-totals dt { color: var(--wa-color-text-quiet); font-size: var(--wa-font-size-s); }
+  .sort-totals dd { margin: 0; font-weight: 600; }
+
+  .sort-release { padding: var(--wa-space-2xs) var(--wa-space-s); }
+  .sort-release summary { gap: var(--wa-space-s); margin: 0; padding: 0; overflow-wrap: anywhere; }
+  .sort-release summary small { margin-inline-start: auto; }
+  .sort-release dl { margin: 0; padding-inline-start: var(--wa-space-m); }
+  .sort-release dd { margin: 0 0 var(--wa-space-2xs); }
+  .sort-release li { display: block; }
+
   /* === Delete confirmations === */
 
   /* The thing about to go, marked by a round danger badge, then one line per
