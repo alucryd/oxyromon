@@ -837,13 +837,7 @@ async fn sort_system(
 
     progress_bar.disable_steady_tick();
     plan_copies(&mut transaction, shared_files, &mut romfile_moves).await?;
-    keep_out_of_trash(
-        &mut transaction,
-        progress_bar,
-        shared_files,
-        &mut romfile_moves,
-    )
-    .await?;
+    keep_out_of_trash(&mut transaction, progress_bar, &mut romfile_moves).await?;
 
     if !romfile_moves.is_empty() {
         // sort moves and print a summary
@@ -1727,19 +1721,19 @@ async fn plan_copies(
     Ok(())
 }
 
-/// Drops the moves to the trash, patches included, of an archive or another file that is
-/// not copied when a game that is kept uses it: that one would lose it to
-/// `purge-roms --trash`. Its games are looked up, as not all are in `shared_files`: not
-/// those of another system, nor a merged clone whose files are in its parent's archive.
+/// Drops the moves to the trash, patches included, of a file that a game that is kept uses:
+/// that one would lose it to `purge-roms --trash`. Copies still go there. The file's games
+/// are looked up, as the planning does not see all of them: not those of another system,
+/// nor a merged clone whose files are in its parent's archive.
 async fn keep_out_of_trash(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
-    shared_files: &SharedFiles,
     romfile_moves: &mut Vec<RomfileMove<'_>>,
 ) -> Result<()> {
     let mut trashed: BTreeMap<i64, (&Romfile, HashSet<PathBuf>)> = BTreeMap::new();
-    for RomfileMove { romfile, path, .. } in romfile_moves.iter() {
-        if shared_files.known.get(&romfile.id) != Some(&SharedFile::Copied)
+    for romfile_move in romfile_moves.iter() {
+        let RomfileMove { romfile, path, .. } = romfile_move;
+        if romfile_move.copy.is_none()
             && is_in_trash(&get_stored_path(connection, romfile, path).await?)
         {
             let (_, places) = trashed

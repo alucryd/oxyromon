@@ -268,6 +268,49 @@ crate::test_support::test_cases! { check_another_systems_game;
     test_another_systems_game_and_a_loose_file: false,
 }
 
+/// Two games of the other system are ignored: one of them gets a copy, and the file itself
+/// stays for the kept game.
+#[tokio::test]
+async fn test_another_systems_game_and_two_ignored_ones() {
+    // given
+    let mut env = TestEnv::new().await;
+    let kept = "Zeta (USA)";
+    let (first, second) = ("Test System (A)", "Test System (B)");
+    let shared: &[(&str, &[u8])] = &[("c.rom", b"c")];
+    env.import_games_dat(first, "20260101", &[(kept, shared)])
+        .await;
+    let games: [GameRoms; 2] = [(IGNORED, shared), ("Delta (Europe)", shared)];
+    env.import_games_dat(second, "20260101", &games).await;
+    let path = env.tmp_directory.join("c.rom");
+    for name in [first, second, second] {
+        std::fs::write(&path, b"c").unwrap();
+        let path = path.to_str().unwrap();
+        env.run(&["import-roms", "-u", "first", "-s", name, path])
+            .await
+            .unwrap();
+    }
+    assert_eq!(env.single_romfile().await.path, "Test System/c.rom");
+    env.run(&["config", "-s", "GAME_SUBFOLDERS", "always"])
+        .await
+        .unwrap();
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+
+    for _ in 0..2 {
+        // when
+        env.run(&["sort-roms", "-a", "-y", "-r", "US"])
+            .await
+            .unwrap();
+        env.run(&["purge-roms", "-t", "-y"]).await.unwrap();
+
+        // then
+        let place = format!("{kept}/c.rom");
+        assert_eq!(files(&directory), [place.clone()]);
+        let expected = [("c.rom".to_owned(), place)];
+        assert_eq!(rom_paths(&mut env, kept).await, expected);
+    }
+}
+
 /// A merged set, whose parent is ignored and its clones, which follow it, are kept.
 #[tokio::test]
 async fn test_merged_set() {
