@@ -77,9 +77,9 @@ pub async fn main(
     for system in systems {
         print_header(progress_bar, &format!("Checking \"{}\"", system.name));
         // its files are away, not missing, unless its directory is a new one, and they
-        // are still under the global directory, where a sort has yet to move them from
+        // are all still under the global directory, where a sort has yet to move them from
         if let Some(directory) = unreachable_rom_directory(connection, Some(system.id)).await
-            && !(directory.is_dir() && has_reachable_romfile(connection, &system).await)
+            && !(directory.is_dir() && has_all_romfiles(connection, &system).await)
         {
             print_warning(
                 progress_bar,
@@ -116,18 +116,18 @@ pub async fn main(
     Ok(())
 }
 
-/// Whether a file of `system` is where its row says.
-async fn has_reachable_romfile(connection: &mut SqliteConnection, system: &System) -> bool {
+/// Whether every file of `system` is where its row says.
+async fn has_all_romfiles(connection: &mut SqliteConnection, system: &System) -> bool {
     let mut directories = RomDirectories::default();
     for romfile in find_romfiles_by_system_id(connection, system.id).await {
         let path = directories
             .resolve(connection, romfile.system_id, &romfile.path)
             .await;
-        if path.is_file() {
-            return true;
+        if !path.is_file() {
+            return false;
         }
     }
-    false
+    true
 }
 
 async fn check_system(
