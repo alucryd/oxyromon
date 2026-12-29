@@ -545,6 +545,17 @@
     border-block-end: 1px solid var(--wa-color-surface-border);
   }
 
+  .import-details ul {
+    margin: 0;
+    padding-inline-start: var(--wa-space-m);
+  }
+
+  .toast-action {
+    display: block;
+    width: fit-content;
+    margin-block-start: var(--wa-space-2xs);
+  }
+
   /* === The download dialog's system picker === */
 
   .download-list {

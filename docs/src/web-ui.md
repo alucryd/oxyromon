@@ -23,6 +23,7 @@ The orange highlight marks your selection. A solid circle means complete, a half
 
 On wide screens, the toolbar shows the latest notification while you browse.
 Open the bell to read the full message and previous results from this session.
+A ROM import says "Imported" only when it added a ROM, by the name its DAT gives the game, and **Show game** then selects it. Otherwise it says why nothing was added: no match, already in the library, several matches or a failure. **Details** lists each file, and those inside an archive.
 
 ## Import a patch
 
