@@ -206,7 +206,7 @@ async fn test_update_partitions_of_a_trashed_wua() {
     }
 
     let plan = review(&mut env).await;
-    assert_eq!(paths(&plan, Reason::Orphan), [wua.clone()]);
+    assert_eq!(paths(&plan, Reason::Orphan), std::slice::from_ref(&wua));
     let partitions = paths(&plan, Reason::UpdatePartition);
     assert!(!partitions.is_empty());
 
