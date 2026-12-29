@@ -274,6 +274,7 @@ pub async fn update_system_merging(connection: &mut SqliteConnection, id: i64, m
     .unwrap_or_else(|_| panic!("Error while updating system with id {} merging", merging));
 }
 
+#[cfg(feature = "mcp")]
 pub async fn count_systems(connection: &mut SqliteConnection) -> i64 {
     sqlx::query!(
         "
@@ -1020,6 +1021,7 @@ pub async fn update_game_playlist(
     .unwrap_or_else(|_| panic!("Error while updating game with id {}", id));
 }
 
+#[cfg(feature = "mcp")]
 pub async fn count_games(connection: &mut SqliteConnection) -> i64 {
     sqlx::query!(
         "
@@ -1653,6 +1655,7 @@ pub async fn find_rom_by_id_opt(connection: &mut SqliteConnection, id: i64) -> O
     .flatten()
 }
 
+#[cfg(feature = "mcp")]
 pub async fn count_roms(connection: &mut SqliteConnection) -> i64 {
     sqlx::query!(
         "
