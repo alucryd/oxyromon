@@ -79,13 +79,13 @@ async fn test_damaged_chd() {
     assert_skipped(&mut env, &system_directory, &[], "skipping").await;
 }
 
-/// A file of the set that `check-roms` moved to `Trash` would come back in the archive,
+/// A file of the set in `Trash` would come back in the archive,
 /// or take the good ones there.
 #[tokio::test]
 async fn test_partly_in_trash() {
     for name in ["Game A.gdi", "Game A IP.BIN", "Game A.chd"] {
         let (mut env, system_directory) = sets_in_chds().await;
-        trash_good_file(&mut env, &system_directory.join(name)).await;
+        env.trash(&system_directory.join(name)).await;
         let warning = format!("Trash/{name}\" is in the trash but not \"");
         assert_skipped(&mut env, &system_directory, &["--no-check"], &warning).await;
     }
