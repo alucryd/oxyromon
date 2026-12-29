@@ -47,7 +47,7 @@ Once adopted, each ZIP is an ordinary managed oxyROMon file: [`sort-roms`](comma
 
 Arcade systems sort by set type instead of region.
 `REGIONS_ALL_ARCADE` and `REGIONS_ONE_ARCADE` say which of `bios`, `parent` and `clone` go to the system directory and to `1G1R`.
-With both empty, everything stays in the system directory, and otherwise the types left out are discarded.
+With both empty, everything stays in the system directory, and otherwise the types left out are discarded, but a merged set doesn't go to `Trash` while you keep one of its clones.
 
 ## Merging strategies
 
