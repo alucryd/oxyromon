@@ -305,9 +305,9 @@ async fn test_another_systems_game_and_two_ignored_ones() {
 
         // then
         let place = format!("{kept}/c.rom");
-        assert_eq!(files(&directory), [place.clone()]);
         let expected = [("c.rom".to_owned(), place)];
         assert_eq!(rom_paths(&mut env, kept).await, expected);
+        assert!(files(&directory).iter().eq([&expected[0].1]));
     }
 }
 
