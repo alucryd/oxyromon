@@ -74,6 +74,7 @@ mod test_original_crc_mismatch;
 mod test_original_size_mismatch;
 mod test_original_with_header;
 mod test_per_system_rom_directory_inside;
+mod test_per_system_rom_directory_new;
 mod test_per_system_rom_directory_outside;
 mod test_per_system_rom_directory_unreachable;
 mod test_replace_damaged_file;
