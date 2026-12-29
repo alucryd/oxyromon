@@ -468,6 +468,16 @@ async fn convert_all(env: &mut TestEnv, args: &[&str]) -> String {
     term.contents()
 }
 
+/// A library of "Game A" and "Game B", GDI sets in CHDs, and its directory.
+async fn sets_in_chds() -> (TestEnv, PathBuf) {
+    let sets = [("Game A", 1), ("Game B", 2)]
+        .map(|(game, seed)| (game, gdi_files(game, BIN_EXTENSION, seed)));
+    let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
+    convert_all(&mut env, &["CHD"]).await;
+    assert!(system_directory.join("Game A.chd").is_file());
+    (env, system_directory)
+}
+
 /// Converts every game to `format`, incomplete ones too as an import does, and returns
 /// what was printed.
 async fn convert_incomplete(env: &mut TestEnv, format: &str) -> String {
@@ -530,11 +540,13 @@ mod test_file_outside_cue_sheet_skips_game;
 mod test_game_exact;
 mod test_gb_ore_to_sevenzip;
 mod test_gb_to_ore_to_original;
+mod test_gdi_archive_diff;
 mod test_gdi_archive_to_chd_and_back;
 mod test_gdi_archive_to_chd_parents;
 mod test_gdi_archive_to_chd_skips_set;
 mod test_gdi_chd_from_cue_bin_to_original;
 mod test_gdi_chd_recompress_skips_game;
+mod test_gdi_chd_to_archive_skips_set;
 mod test_gdi_chd_to_original_same_track_names;
 mod test_gdi_chd_to_original_skips_set;
 mod test_gdi_conversion_rows_not_stored;

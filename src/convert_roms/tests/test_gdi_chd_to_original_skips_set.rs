@@ -1,15 +1,5 @@
 use super::*;
 
-/// A library of "Game A" and "Game B", GDI sets in CHDs, and its directory.
-async fn sets_in_chds() -> (TestEnv, PathBuf) {
-    let sets = [("Game A", 1), ("Game B", 2)]
-        .map(|(game, seed)| (game, gdi_files(game, BIN_EXTENSION, seed)));
-    let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
-    convert_all(&mut env, &["CHD"]).await;
-    assert!(system_directory.join("Game A.chd").is_file());
-    (env, system_directory)
-}
-
 /// Converts the library to `ORIGINAL`, without the check, and checks that "Game A"
 /// is skipped with `warning`, its files and rows as they were, and not "Game B".
 async fn assert_skipped(env: &mut TestEnv, system_directory: &Path, warning: &str) {

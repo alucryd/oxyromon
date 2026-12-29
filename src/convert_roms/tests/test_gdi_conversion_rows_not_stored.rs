@@ -64,6 +64,22 @@ async fn test_locked_from_archive() {
     }
 }
 
+#[tokio::test]
+async fn test_locked_to_archive() {
+    for format in ["ZIP", "7Z"] {
+        let sets = [("Game", gdi_files("", ISO_EXTENSION, 1))];
+        let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
+        let before = contents(&system_directory);
+        convert_all(&mut env, &["CHD"]).await;
+
+        assert_converted_once_unlocked(&mut env, &system_directory, format).await;
+        assert!(!system_directory.join("Game.chd").exists());
+
+        convert_all(&mut env, &["ORIGINAL"]).await;
+        assert_eq!(contents(&system_directory), before);
+    }
+}
+
 /// Another run, a `sort-roms` that has begun to give the set a folder, moves `name`
 /// once this one has made the files of `format`, `from` another, and before it stores
 /// them: the new files go, as the set would be split or lose a file, and the set
@@ -121,6 +137,7 @@ async fn assert_moved_meanwhile(from: &str, format: &str, name: &str, warning: &
     let converted = contents(&system_directory);
     let names: Vec<&str> = match format {
         "CHD" => vec!["Game.chd", "IP.BIN", "disc.gdi"],
+        "ZIP" => vec!["Game.zip"],
         _ => vec![
             "IP.BIN",
             "disc.gdi",
@@ -157,6 +174,14 @@ async fn test_sheet_moved_meanwhile_to_original() {
 async fn test_archive_moved_meanwhile() {
     let warning = "Archive converted or moved meanwhile, skipping";
     assert_moved_meanwhile("ZIP", "CHD", "Game.zip", warning).await;
+}
+
+#[tokio::test]
+async fn test_moved_meanwhile_to_archive() {
+    let warning = "GDI sheet converted or moved meanwhile, skipping";
+    assert_moved_meanwhile("CHD", "ZIP", "disc.gdi", warning).await;
+    let warning = "GDI set's file converted or moved meanwhile, skipping";
+    assert_moved_meanwhile("CHD", "ZIP", "IP.BIN", warning).await;
 }
 
 /// Another run has moved the archive, but not stored its new path yet.
@@ -266,6 +291,22 @@ async fn test_not_committed_from_archive() {
 
         assert_not_committed(&mut env, &system_directory, "CHD").await;
         assert!(system_directory.join("Game.chd").is_file());
+
+        convert_all(&mut env, &["ORIGINAL"]).await;
+        assert_eq!(contents(&system_directory), before);
+    }
+}
+
+#[tokio::test]
+async fn test_not_committed_to_archive() {
+    for format in ["ZIP", "7Z"] {
+        let sets = [("Game", gdi_files("", BIN_EXTENSION, 1))];
+        let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
+        let before = contents(&system_directory);
+        convert_all(&mut env, &["CHD"]).await;
+
+        assert_not_committed(&mut env, &system_directory, format).await;
+        assert!(!system_directory.join("Game.chd").exists());
 
         convert_all(&mut env, &["ORIGINAL"]).await;
         assert_eq!(contents(&system_directory), before);
