@@ -3,7 +3,7 @@
 //! MCP the same thing.
 
 use super::{MatchResult, MatchState};
-use crate::database::{find_game_by_id, find_rom_by_id};
+use crate::database::{find_games_by_rom_ids, find_rom_by_id};
 use crate::model::Rom;
 use crate::progress::{print_success, print_warning};
 use anyhow::Result;
@@ -11,7 +11,7 @@ use indicatif::ProgressBar;
 use serde::Serialize;
 use sqlx::sqlite::SqliteConnection;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use strum::IntoEnumIterator;
 
@@ -50,14 +50,12 @@ pub(crate) struct Member {
 }
 
 /// A file, or a disc or title folder, given to the import.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub(crate) struct Input {
     pub name: String,
     pub outcome: Outcome,
     /// Why it, or a part of it, failed.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub members: Vec<Member>,
 }
 
@@ -115,6 +113,35 @@ impl Run {
     fn match_member(&mut self, rom: &Rom) {
         if let Some(member) = self.members.last_mut() {
             member.rom_id = Some(rom.id);
+        }
+    }
+
+    /// Keep what became of the input at `path`, which another system can have
+    /// searched for too, or which can have been given twice.
+    fn record(&mut self, path: &Path, input: Input) {
+        let Some(known) = self.inputs.get_mut(path) else {
+            self.inputs.insert(path.to_owned(), input);
+            return;
+        };
+        // an archive can hold several members of one name, in the same order
+        // each time
+        let mut places: HashMap<String, VecDeque<usize>> = HashMap::new();
+        for (index, member) in known.members.iter().enumerate() {
+            let places = places.entry(member.name.clone()).or_default();
+            places.push_back(index);
+        }
+        for member in input.members {
+            match places.get_mut(&member.name).and_then(VecDeque::pop_front) {
+                Some(index) => {
+                    let known = &mut known.members[index];
+                    known.outcome = known.outcome.max(member.outcome);
+                }
+                None => known.members.push(member),
+            }
+        }
+        if input.outcome > known.outcome {
+            known.outcome = input.outcome;
+            known.reason = input.reason;
         }
     }
 }
@@ -226,31 +253,7 @@ pub(super) async fn finish_input<T>(
             reason,
             members,
         };
-        // another system searched for the same file
-        match run.inputs.get_mut(path) {
-            Some(known) => {
-                let places = known.members.iter().enumerate();
-                let places: HashMap<String, usize> = places
-                    .map(|(index, member)| (member.name.clone(), index))
-                    .collect();
-                for member in input.members {
-                    match places.get(&member.name) {
-                        Some(index) => {
-                            let known = &mut known.members[*index];
-                            known.outcome = known.outcome.max(member.outcome);
-                        }
-                        None => known.members.push(member),
-                    }
-                }
-                if input.outcome > known.outcome {
-                    known.outcome = input.outcome;
-                    known.reason = input.reason;
-                }
-            }
-            None => {
-                run.inputs.insert(path.to_owned(), input);
-            }
-        }
+        run.record(path, input);
     });
 }
 
@@ -283,7 +286,7 @@ pub(super) fn gather_extracted(archive: &Path, directory: &Path) {
                 gathered.members.extend(input.members);
             }
         }
-        run.inputs.insert(archive.to_owned(), gathered);
+        run.record(archive, gathered);
     });
 }
 
@@ -291,22 +294,17 @@ pub(super) fn gather_extracted(archive: &Path, directory: &Path) {
 /// completion is computed.
 pub(super) async fn summarize(connection: &mut SqliteConnection) -> ImportSummary {
     let run = RUN.with(RefCell::take);
-    let mut games = BTreeMap::new();
-    for id in &run.roms {
-        let game_id = find_rom_by_id(connection, *id).await.game_id;
-        if let std::collections::btree_map::Entry::Vacant(entry) = games.entry(game_id) {
-            let game = find_game_by_id(connection, game_id).await;
-            entry.insert(ImportedGame {
-                id: game.id,
-                system_id: game.system_id,
-                complete: game.completion == crate::model::Completion::Full as i64,
-                name: game.name,
-            });
-        }
-    }
+    let rom_ids: Vec<i64> = run.roms.iter().copied().collect();
+    let games = find_games_by_rom_ids(connection, &rom_ids).await;
+    let games = games.into_iter().map(|game| ImportedGame {
+        id: game.id,
+        system_id: game.system_id,
+        complete: game.completion == crate::model::Completion::Full as i64,
+        name: game.name,
+    });
     ImportSummary {
         inputs: run.inputs.into_values().collect(),
-        games: games.into_values().collect(),
+        games: games.collect(),
         roms: run.roms.len(),
     }
 }
@@ -403,30 +401,44 @@ impl ImportSummary {
         }
     }
 
-    /// The counts, the games and the files, those not added first. Files,
-    /// members and games past `LISTED` are only counted: a folder can hold
+    /// The counts, the games and the files, those not added first, as are the
+    /// members of each. Files, members and games past `LISTED` are only counted: a folder can hold
     /// tens of thousands, and each open page is sent this.
     #[cfg(feature = "mcp")]
     pub(crate) fn to_json(&self) -> serde_json::Value {
         const LISTED: usize = 100;
         let mut inputs: Vec<&Input> = self.inputs.iter().collect();
         inputs.sort_by_key(|input| input.outcome == Outcome::Added);
-        let files: Vec<Input> = inputs
+        let files: Vec<serde_json::Value> = inputs
             .into_iter()
             .take(LISTED)
-            .map(|input| Input {
-                members: input.members.iter().take(LISTED).cloned().collect(),
-                ..input.clone()
+            .map(|input| {
+                let mut members: Vec<&Member> = input.members.iter().collect();
+                members.sort_by_key(|member| member.outcome == Outcome::Added);
+                members.truncate(LISTED);
+                serde_json::json!({
+                    "name": input.name,
+                    "outcome": input.outcome,
+                    "reason": input.reason,
+                    "member_count": input.members.len(),
+                    "members": members,
+                })
             })
             .collect();
+        let members = self.inputs.iter().flat_map(|input| &input.members);
+        let unmatched_members = members
+            .clone()
+            .filter(|member| member.outcome == Outcome::Unmatched)
+            .count();
         serde_json::json!({
             "file_count": self.inputs.len(),
-            "member_count": self.inputs.iter().map(|input| input.members.len()).sum::<usize>(),
+            "member_count": members.count(),
             "rom_count": self.roms,
             "game_count": self.games.len(),
             "added": self.count(Outcome::Added),
             "present": self.count(Outcome::Present),
             "unmatched": self.count(Outcome::Unmatched),
+            "unmatched_members": unmatched_members,
             "needs_choice": self.count(Outcome::NeedsChoice),
             "failed": self.count(Outcome::Failed),
             "files": files,

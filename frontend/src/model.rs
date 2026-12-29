@@ -236,6 +236,8 @@ pub struct ImportReport {
     pub member_count: usize,
     pub game_count: usize,
     pub unmatched: usize,
+    /// Of the files inside archives.
+    pub unmatched_members: usize,
     pub files: Vec<ImportedFile>,
     pub games: Vec<ImportedGame>,
 }
@@ -246,7 +248,17 @@ pub struct ImportedFile {
     pub outcome: ImportOutcome,
     pub reason: Option<String>,
     #[serde(default)]
+    pub member_count: usize,
+    #[serde(default)]
     pub members: Vec<ImportedFile>,
+}
+
+impl ImportReport {
+    /// Whether a DAT may be missing. The manual beside the ROM of an archive
+    /// that was added is no reason to look for one.
+    pub fn is_missing_dat(&self) -> bool {
+        self.unmatched > 0 || (self.games.is_empty() && self.unmatched_members > 0)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

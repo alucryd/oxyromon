@@ -1702,7 +1702,6 @@ async fn import_jbfolder<P: AsRef<Path>>(
     .await?;
     note_match(&sfb_match_result);
     if sfb_match_result.state != MatchState::Valid {
-        print_warning(progress_bar, "No match");
         // TODO: implement sensible trashing or deleting
         commit_transaction(transaction).await;
         return Ok(system.id);

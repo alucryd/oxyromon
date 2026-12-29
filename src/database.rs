@@ -1135,6 +1135,26 @@ pub async fn find_games_by_ids(connection: &mut SqliteConnection, ids: &[i64]) -
         .expect("Error while finding games")
 }
 
+/// The games of the ROMs `rom_ids`, each once.
+pub async fn find_games_by_rom_ids(
+    connection: &mut SqliteConnection,
+    rom_ids: &[i64],
+) -> Vec<Game> {
+    let sql = format!(
+        "
+        SELECT *
+        FROM games
+        WHERE id IN (SELECT game_id FROM roms WHERE id IN ({}))
+        ORDER BY id
+        ",
+        rom_ids.iter().join(",")
+    );
+    sqlx::query_as::<_, Game>(AssertSqlSafe(sql.as_str()))
+        .fetch_all(connection)
+        .await
+        .expect("Error while finding games")
+}
+
 pub async fn find_parent_games_by_system_id(
     connection: &mut SqliteConnection,
     system_id: i64,

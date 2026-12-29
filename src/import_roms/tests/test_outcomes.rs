@@ -288,6 +288,84 @@ async fn test_extracted_archive() {
     assert_eq!(members, [CART.0, UNKNOWN.0]);
 }
 
+/// An archive given twice is one input, which keeps what the first run added.
+#[tokio::test]
+async fn test_extracted_archive_given_twice() {
+    let mut env = library().await;
+    let zip = env.tmp_directory.join("extracted.zip");
+    write_zip(&zip, &[CART, UNKNOWN], zip::CompressionMethod::Stored);
+    let path = zip.to_str().unwrap();
+    let matches = subcommand().get_matches_from(["import-roms", "--extract", path, path]);
+
+    let summary = import(&mut env.connection, &matches, &env.progress_bar)
+        .await
+        .unwrap();
+
+    let [input] = summary.inputs.as_slice() else {
+        panic!("one archive is one input: {summary:?}");
+    };
+    assert_eq!(input.outcome, Outcome::Added);
+    let members: Vec<_> = input.members.iter().map(|member| member.outcome).collect();
+    assert_eq!(members, [Outcome::Added, Outcome::Unmatched]);
+}
+
+/// Two members of one name keep an outcome each when several systems are searched.
+#[tokio::test]
+async fn test_members_of_one_name() {
+    let mut env = library().await;
+    let path = Path::new("twice.zip");
+    let outcomes = RUN
+        .scope(Default::default(), async {
+            for present in [0, 1] {
+                for index in 0..2 {
+                    note_member("same.rom");
+                    if index == present {
+                        note_present();
+                    }
+                }
+                finish_input(&mut env.connection, path, &Ok(())).await;
+            }
+            summarize(&mut env.connection).await
+        })
+        .await;
+
+    let members = outcomes.inputs[0].members.iter();
+    let members: Vec<_> = members.map(|member| member.outcome).collect();
+    assert_eq!(members, [Outcome::Present, Outcome::Present]);
+}
+
+/// What is wrong in a large archive is listed, wherever it is, and what is
+/// left out is counted.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn test_report_of_a_large_archive() {
+    let mut env = library().await;
+    let summary = RUN
+        .scope(Default::default(), async {
+            for index in 0..150 {
+                note_member(&format!("{index}.rom"));
+                if index < 149 {
+                    note_present();
+                }
+            }
+            finish_input(&mut env.connection, Path::new("large.zip"), &Ok(())).await;
+            let mut summary = summarize(&mut env.connection).await;
+            for member in &mut summary.inputs[0].members[..149] {
+                member.outcome = Outcome::Added;
+            }
+            summary
+        })
+        .await;
+
+    let report = summary.to_json();
+
+    let file = &report["files"][0];
+    assert_eq!(file["members"].as_array().unwrap().len(), 100);
+    assert_eq!(file["members"][0]["name"], "149.rom");
+    assert_eq!(file["member_count"], 150);
+    assert_eq!(report["unmatched_members"], 1);
+}
+
 /// The members of a set adopted in place are told of too.
 #[tokio::test]
 async fn test_in_place_members() {

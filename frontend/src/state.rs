@@ -501,7 +501,7 @@ impl ImportAction {
                 system_id: game.system_id,
                 game_id: game.id,
             }),
-            [] if import.unmatched > 0 => Some(Self::CheckDat),
+            [] if import.is_missing_dat() => Some(Self::CheckDat),
             _ => None,
         }
     }
