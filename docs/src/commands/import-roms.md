@@ -1,5 +1,7 @@
 # import-roms
 
+Import a [DAT](import-dats.md) first: without one there is nothing to match against, and the import stops before it touches a file.
+
 Hashes files and directories and moves those that match the database into their system's directory.
 A plain file, or a zip or 7z, whose name is not valid UTF-8 does not stop the import: it is still matched by its hash and moved to the name in the DAT. A path that cannot be stored as text is skipped with a warning.
 The system is usually detected, but you can narrow the search with `--system`, by a case-insensitive name, `%` standing for any part of it: `--system "%Game Boy"`.
@@ -19,10 +21,10 @@ Files are moved as they are, except archives holding several games, which are ex
 When the system has a `PREFER_FORMAT`, imported ROMs are then converted to it, unless you pass `--as-is`.
 Files the database already lists are skipped, unless you pass `-f`, which imports them again.
 An imported file never replaces another one with other bytes at its place in the library, be it another game's of the same name, that of a system sharing the directory, or one the database does not know: both are left where they are, and the output says so.
-Duplicates and files nothing matches are left where they are, moved to `Trash` with `-t` or deleted with `-d`.
+Copies of files already imported, and files nothing matches, are left where they are, moved to `Trash` with `-t` or deleted with `-d`.
 Outside `Trash`, a file the library uses, an imported ROM's, a playlist or a patch, is left where it is, as is a symlink to it, even with `-f` on the library itself: a damaged one is for [check-roms](check-roms.md) to deal with. A file the library reaches through a symlink, or whose name on disk differs from the database's in case, or in how an HFS+ disk stores its accents, may not be recognised when it is damaged or empty, or when another system lists it by other hashes; nor may a symlink to a library file in that last case.
 Files needing a choice, such as JB folders or ambiguous matches, prompt by default, and `-u` skips them or picks the first match instead.
-With `-t` or `-d`, an archive holding files already imported stays when a game still lacks another of its files, or when one was skipped. A CD's CHD or ORE, or a CIA, stays when one of its files was skipped; otherwise it goes when a track, or a file of the CIA, matches nothing, even if the library lacks the others. A GD-ROM's CHD also stays when one of its tracks is a ROM the library lacks, or when its GDI tracks cannot be read. When `--system` matches several systems, each is searched in turn and decides alone: the first may trash or delete what only the second lacks.
+With `-t` or `-d`, an archive holding files already imported stays when a game still lacks another of its files, or when one was skipped. A CD's CHD or ORE, or a CIA, stays when one of its files was skipped; otherwise it goes when a track, or a file of the CIA, matches nothing, even if the library lacks the others. A GD-ROM's CHD also stays when one of its tracks is a ROM the library lacks, or when its GDI tracks cannot be read. When `--system` matches several systems, each is searched in turn. `-t` and `-d` then only take the files that every one of them has no use for: a file one of them imports, skips or fails to read stays out of the `Trash`.
 
 ## Supported files
 
