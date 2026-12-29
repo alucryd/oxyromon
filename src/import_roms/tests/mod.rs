@@ -126,6 +126,7 @@ mod test_multiple_tracks_chd_symlinked_recompressed;
 mod test_multiple_tracks_ore;
 mod test_multiple_tracks_ore_dump_cue;
 mod test_multiple_tracks_ore_onto_a_file;
+mod test_no_systems;
 mod test_non_arcade_disk_chds_one_game;
 mod test_non_arcade_disk_chds_same_name;
 #[cfg(unix)]
@@ -172,6 +173,7 @@ mod test_sevenzip_multiple_files_mixed_games;
 mod test_sevenzip_multiple_files_partial_game;
 mod test_sevenzip_single_file;
 mod test_sevenzip_single_file_headered;
+mod test_several_systems_discard;
 mod test_single_track_chd;
 mod test_skips_only_its_own_row;
 mod test_skips_only_its_own_row_with_system;

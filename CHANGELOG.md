@@ -80,6 +80,7 @@
 
 ## Fixes
 
+- `import-roms` stops before it reads a file when there is no DAT to match against, where `--delete` deleted every file it was given. With `--system` matching several systems, `--trash` and `--delete` wait for all of them, where the first took what only the second lacked, and importing a single file no longer fails once the first system took it (#669)
 - If a game or ROM list fails to load during patch import, the web UI and desktop app let you retry without selecting the patch file again
 - Filtering a long game list after scrolling down can no longer put the visible range past the end of the filtered list and freeze the web UI
 - A damaged CHD whose hunks refer to one another in a loop is reported as corrupt, where reading it crashed oxyromon, and so is one that refers to a place past its parent's end, which could read as another part of the parent; one whose header counts more hunks, or a larger map, than its file can hold is refused before memory is taken for them, up to 4 GiB

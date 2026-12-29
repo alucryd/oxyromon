@@ -6,7 +6,7 @@ use crate::test_support::TestEnv;
 #[tokio::test]
 async fn test_ps3_folder_without_system() {
     // given
-    let mut env = TestEnv::new().await;
+    let mut env = TestEnv::with_dat("Test System (20200721).dat").await;
     let folder = env.tmp_directory.join("folder");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join(PS3_DISC_SFB), "").unwrap();
