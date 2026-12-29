@@ -26,7 +26,9 @@ async fn test() {
         assert!(error.contains("Create it first"), "{error}");
         assert_eq!(
             get_rom_directory(&mut env.connection).await,
-            env.rom_directory
+            crate::util::get_canonicalized_path(&env.rom_directory)
+                .await
+                .unwrap()
         );
     }
 }
