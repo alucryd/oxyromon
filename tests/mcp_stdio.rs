@@ -243,7 +243,7 @@ fn destructive_tools_need_confirmation() {
     for tool in ["purge_roms", "purge_systems", "purge_irds", "purge_games"] {
         let arguments = match tool {
             // confirm omitted: it is optional, so absence must refuse too
-            "purge_roms" => json!({"trash": true}),
+            "purge_roms" => json!({"orphan": true}),
             "purge_games" => json!({"game_ids": [1]}),
             _ => json!({"system_id": 1, "confirm": false}),
         };

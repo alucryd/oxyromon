@@ -21,11 +21,10 @@ fn ImportDetails(import: ImportReport) -> impl IntoView {
             </div>
         }
     });
-    let unmatched = (import.unmatched > 0).then_some(
-        "No imported DAT lists it. Check that you have the DAT of its system, and a recent one.",
+    let unmatched = import.is_missing_dat().then_some(
+        "No imported DAT lists what has no match. Check that you have the DAT of its system, and a recent one.",
     );
     let show_details = import.file_count > 1 || import.member_count > 1 || import.game_count > 1;
-    let omitted = import.file_count.saturating_sub(import.files.len());
     let games = (import.game_count > 1).then(|| {
         import
             .games
@@ -57,7 +56,8 @@ fn ImportDetails(import: ImportReport) -> impl IntoView {
             <details class="import-details">
                 <summary>"Details"</summary>
                 <ul>{games} {import.files.iter().map(file_line).collect_view()}</ul>
-                {(omitted > 0).then(|| format!("and {omitted} more files"))}
+                {omitted(import.game_count, import.games.len(), "games")}
+                {omitted(import.file_count, import.files.len(), "files")}
             </details>
         }
     });
@@ -68,10 +68,20 @@ fn ImportDetails(import: ImportReport) -> impl IntoView {
     }
 }
 
+/// "and 12 more files", when the server listed only some of them.
+fn omitted(count: usize, listed: usize, noun: &str) -> Option<AnyView> {
+    let omitted = count.saturating_sub(listed);
+    (omitted > 0).then(|| view! { <div>{format!("and {omitted} more {noun}")}</div> }.into_any())
+}
+
 fn file_line(file: &ImportedFile) -> AnyView {
     let reason = file.reason.as_ref().map(|reason| format!(": {reason}"));
-    let members = (file.members.len() > 1)
-        .then(|| view! { <ul>{file.members.iter().map(file_line).collect_view()}</ul> });
+    let members = (file.members.len() > 1).then(|| {
+        view! {
+            <ul>{file.members.iter().map(file_line).collect_view()}</ul>
+            {omitted(file.member_count, file.members.len(), "files in it")}
+        }
+    });
     view! {
         <li>
             {file.name.clone()} " · " {file.outcome.label()} {reason}

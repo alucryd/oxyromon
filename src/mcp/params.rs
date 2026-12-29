@@ -204,17 +204,17 @@ pub(crate) struct PurgeRomsParams {
     /// Forget ROM file records whose file is missing on disk.
     #[serde(default)]
     pub missing: bool,
-    /// Forget ROM file records that no imported ROM references, outside the Trash.
+    /// Permanently delete the tracked files no game uses, outside the Trash.
     #[serde(default)]
     pub orphan: bool,
-    /// Delete the files currently in the Trash directories.
+    /// Permanently delete the tracked files in the Trash directories.
     #[serde(default)]
     pub trash: bool,
-    /// Delete files in the ROM directories that oxyromon does not know.
+    /// Permanently delete every file under the global ROM_DIRECTORY that
+    /// oxyromon does not track, non-ROM files included.
     #[serde(default)]
     pub foreign: bool,
-    /// Must be true when trash or foreign is set: the file deletions cannot
-    /// be undone.
+    /// Must be true: file deletions cannot be undone.
     #[serde(default)]
     pub confirm: bool,
 }

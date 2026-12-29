@@ -23,7 +23,7 @@ async fn test() {
         // then
         assert_eq!(
             error.to_string(),
-            "No matching system found for \"Unknown System\"",
+            "No matching system found for \"Unknown System\". `oxyromon info` lists their names",
             "{args:?}"
         );
     }

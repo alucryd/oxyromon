@@ -146,6 +146,37 @@ async fn assert_left_alone_meanwhile(has_folder: bool) {
     assert_eq!(directory.join("Game A").exists(), has_folder);
 }
 
+/// A companion of two sets is loose until both are in an archive.
+#[tokio::test]
+async fn test_companion() {
+    // given
+    let mut sets = [("Game A", 1), ("Game B", 2)]
+        .map(|(game, seed)| (game, gdi_files(game, BIN_EXTENSION, seed)));
+    let companion = synthetic_bytes(512, 3, 3);
+    for (_, files) in &mut sets {
+        files[1] = ("IP.BIN".to_owned(), companion.clone());
+    }
+    let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
+    convert_all(&mut env, &["CHD"]).await;
+    let path = system_directory.join("IP.BIN");
+
+    // when
+    convert_all(&mut env, &["ZIP", "--game-exact", "Game A"]).await;
+
+    // then
+    assert!(system_directory.join("Game A.zip").is_file());
+    assert_eq!(std::fs::read(&path).unwrap(), companion);
+    assert_all_complete(&mut env).await;
+
+    // when
+    convert_all(&mut env, &["ZIP"]).await;
+
+    // then
+    let expected = ["Game A.zip", "Game B.zip"].map(|name| system_directory.join(name));
+    assert!(contents(&system_directory).into_keys().eq(expected));
+    assert_all_complete(&mut env).await;
+}
+
 /// Converts one of two games that list the same tracks from their CHD to `format`, which
 /// makes the file `name`, and checks that the CHD stays for the other.
 async fn assert_chd_stays(format: &str, name: &str) {
@@ -194,4 +225,9 @@ async fn assert_chd_stays(format: &str, name: &str) {
 #[tokio::test]
 async fn test_chd_to_original() {
     assert_chd_stays("ORIGINAL", "track01.bin").await;
+}
+
+#[tokio::test]
+async fn test_chd_to_archive() {
+    assert_chd_stays("ZIP", "Game A.zip").await;
 }

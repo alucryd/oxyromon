@@ -1,6 +1,8 @@
 # check-roms
 
 Hashes every ROM file of the selected systems again and moves corrupt ones to `Trash`.
+Their games then miss those ROMs: import a good copy to replace them. The corrupt files stay in `Trash`, where [`sort-roms`](sort-roms.md) leaves them, until you [empty it](purge-roms.md).
+An archive goes there whole, with the good ROMs in it: `import-roms --force` on it takes them back.
 `--size` also recomputes stored file sizes.
 
 ```sh

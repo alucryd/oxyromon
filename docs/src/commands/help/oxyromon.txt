@@ -2,34 +2,51 @@ Rusty ROM OrgaNizer
 
 Usage: oxyromon [COMMAND]
 
-Commands:
-  info                Print system information
+Set oxyROMon up:
   config              Query and modify the oxyromon settings
-  create-dats         Create DAT files from directories
+  import-keys         Import Wii, Wii U, Switch, 3DS, PS3 and PS Vita keys into oxyromon
+  benchmark           Benchmark oxyromon
+  info                Print what the library holds, its systems and the format libraries' versions
+
+Say which games exist:
   import-dats         Parse and import Logiqx DAT files into oxyromon
   download-dats       Download and import Redump DAT files, or check No-Intro systems for updates
+  create-dats         Create DAT files from directories
   import-irds         Parse and import PlayStation 3 IRD files into oxyromon
-  import-patches      Import patch files and alloy recipes into oxyromon
-  import-keys         Import Wii, Wii U, Switch, 3DS, PS3 and PS Vita keys into oxyromon
+
+Refine the 1G1R election:
   import-clone-lists  Import Retool clone lists into oxyromon
   import-metadata     Import oxyromon-metadata annotations into oxyromon
+
+Add files:
   import-roms         Validate and import ROM files or directories into oxyromon
-  purge-games         Move the files of games to the trash
-  purge-irds          Unassociate games from IRD files
+  import-patches      Import patch files and alloy recipes into oxyromon
+
+Organize them:
   sort-roms           Sort ROM files according to region and version preferences
+  generate-playlists  Generate M3U playlists for multi-disc games
+  rebuild-roms        Rebuild arcade ROM sets according to the selected strategy
+
+Change or copy them:
   convert-roms        Convert ROM files between common formats
   export-roms         Export ROM files to common formats
-  rebuild-roms        Rebuild arcade ROM sets according to the selected strategy
+
+Look after them:
   check-roms          Check ROM files' integrity
-  purge-roms          Purge trashed, missing, and orphan ROM files
   compact-roms        Compact ORE stores, dropping what no game uses
+
+Remove things:
+  purge-roms          Forget missing ROM files, and permanently delete trashed, orphan and untracked files
+  purge-games         Move the files of games to the trash
+  purge-irds          Unassociate games from IRD files
   purge-systems       Purge systems
-  generate-playlists  Generate M3U playlists for multi-disc games
-  benchmark           Benchmark oxyromon
-  mcp                 Serve the Model Context Protocol on stdin/stdout
+
+Use it from somewhere else:
   server              Launch the backend server
-  help                Print this message or the help of the given subcommand(s)
+  mcp                 Serve the Model Context Protocol on stdin/stdout
 
 Options:
   -h, --help     Print help
   -V, --version  Print version
+
+Run `oxyromon` alone to see where to start, and `oxyromon help <COMMAND>` for a command.

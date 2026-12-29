@@ -123,9 +123,9 @@ fn add_action(item: &web_sys::Element, label: &str, run: Box<dyn Fn()>) {
     let _ = button.set_attribute("size", "small");
     let _ = button.set_attribute("class", "toast-action");
     button.set_text_content(Some(label));
-    let on_click = Closure::<dyn FnMut()>::new(run);
-    let _ = button.add_event_listener_with_callback("click", on_click.as_ref().unchecked_ref());
-    on_click.forget();
+    // the browser's to free, with the button
+    let on_click = Closure::<dyn FnMut()>::new(run).into_js_value();
+    let _ = button.add_event_listener_with_callback("click", on_click.unchecked_ref());
     let _ = item.append_child(&button);
 }
 

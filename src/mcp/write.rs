@@ -305,14 +305,13 @@ impl OxyromonMcp {
             Ok(summary) => summary,
             Err(message) => return Ok(tool_error(message)),
         };
-        if summary.roms > 0 {
-            match system_id {
-                Some(system_id) => {
-                    self.notify_resource_updated(&ctx.peer, &system_uri(system_id))
-                        .await
-                }
-                None => self.notify_resources_changed(&ctx.peer).await,
+        // even with nothing added: a file moved to the trash is in the library
+        match system_id {
+            Some(system_id) => {
+                self.notify_resource_updated(&ctx.peer, &system_uri(system_id))
+                    .await
             }
+            None => self.notify_resources_changed(&ctx.peer).await,
         }
         let mut report = summary.to_json();
         report["message"] = summary.message().into();
@@ -641,7 +640,7 @@ impl OxyromonMcp {
     }
 
     #[tool(
-        description = "Forget ROM-file records whose files are gone (missing), records no ROM references outside the Trash (orphan), the Trash directories' files (trash), or files oxyromon does not know in the ROM directories (foreign). Any of trash/foreign deletes files: needs confirm: true.",
+        description = "Clean up ROM files. missing forgets the records of files that are gone. orphan, trash and foreign permanently delete files from disk: those no game uses outside the Trash, those in the Trash directories, and every file oxyromon does not track under the global ROM_DIRECTORY, non-ROM files included. All of them also delete the Wii U update partitions no WUA uses. Needs confirm: true.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn purge_roms(
@@ -652,8 +651,7 @@ impl OxyromonMcp {
         if self.read_only {
             return Ok(read_only_denial("purge_roms"));
         }
-        let deletes_files = params.trash || params.foreign;
-        if deletes_files && !params.confirm {
+        if !params.confirm {
             return Ok(need_confirm("purge_roms"));
         }
         let mut argv = vec!["purge-roms".to_string()];

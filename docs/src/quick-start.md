@@ -34,15 +34,74 @@ The games are fictional and there is nothing to play. The DAT adds a system call
 
 ### Command line
 
-> **Use copies for a trial run.** The CLI moves matching files out of the input directory by default.
-> Start with a separate inbox and adjust these paths to match your system.
+> **Use a copy for a trial run.** The CLI moves matching files out of the input directory.
+> Put a copy of one game in a separate inbox, and adjust the paths below to yours.
+
+Run the steps one at a time. If one prints an error, fix it before the next: a later step would use the previous settings.
+
+**Choose where the library goes.** The directory must exist first.
+Already have a library? Skip this step to keep its directory, or run only the last line to see where it is.
+
+On Linux or macOS:
 
 ```sh
-oxyromon config --set ROM_DIRECTORY "$HOME/Emulation"
+mkdir -p "$HOME/Emulation" &&
+oxyromon config --set ROM_DIRECTORY "$HOME/Emulation" &&
+oxyromon config --get ROM_DIRECTORY
+```
+
+In Windows PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\Emulation" -ErrorAction Stop
+oxyromon config --set ROM_DIRECTORY "$HOME\Emulation"
+oxyromon config --get ROM_DIRECTORY
+```
+
+The last line shows the directory files will go to:
+
+```text
+ℹ ROM_DIRECTORY = /home/you/Emulation
+```
+
+**Import the DAT.** This creates the system. No file moves yet.
+
+```sh
 oxyromon import-dats "Nintendo - Game Boy (20260101-000000).dat"
+```
+
+Check the system's name and that games were found:
+
+```text
+◆ Processing "Nintendo - Game Boy (20260101-000000).dat"
+ℹ System: Nintendo - Game Boy
+ℹ Version: 20260101-000000
+ℹ Games: 15
+```
+
+**Import your copy.** Only matching files move.
+
+On Linux or macOS:
+
+```sh
 oxyromon import-roms "$HOME/inbox"
 ```
 
+In Windows PowerShell:
+
+```powershell
+oxyromon import-roms "$HOME\inbox"
+```
+
+```text
+▸ Processing "dump_01.gb"
+✔ Matches "Signal Lake (USA).gb"
+→ Moving to "/home/you/Emulation/Nintendo - Game Boy/Signal Lake (USA).gb"
+▸ Processing "unknown.gb"
+⚠ No match
+```
+
+`Matches` is your first verified game: its size and checksum are those of a known-good dump.
 With the default layout, a match and an unknown file leave you with this tree.
 
 ```text
@@ -53,8 +112,11 @@ inbox/
 └── unknown.gb
 ```
 
-The unknown file stays in the inbox. Check that you imported the DAT for the right system and dump type, then retry the import.
+The unknown file stays in the inbox. In a browser, the file you upload is a copy: the server discards it when nothing matches, and your own file is still where it was.
+Check that you imported the DAT for the right system and dump type, then retry the import.
 See [Troubleshooting](troubleshooting.md) if it still fails.
+
+That is all a first import takes. The next steps are optional.
 
 ## 3. Choose releases and sort
 

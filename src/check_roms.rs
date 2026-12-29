@@ -57,7 +57,7 @@ pub fn subcommand() -> Command {
             Arg::new("SYSTEM")
                 .short('s')
                 .long("system")
-                .help("Select systems by name")
+                .help(super::SYSTEM_HELP)
                 .required(false)
                 .action(ArgAction::Append),
         )
@@ -76,13 +76,17 @@ pub async fn main(
     let mut checked_stores = HashSet::new();
     for system in systems {
         print_header(progress_bar, &format!("Checking \"{}\"", system.name));
-        // its rows would resolve where its files are not, and be trashed
-        if let Some(directory) = unreachable_rom_directory(connection, system.id).await {
+        // its files are away, not missing, unless its directory is a new one, and they
+        // are all still under the global directory, where a sort has yet to move them from
+        if let Some(directory) = unreachable_rom_directory(connection, Some(system.id)).await
+            && !(directory.is_dir() && has_all_romfiles(connection, &system).await)
+        {
             print_warning(
                 progress_bar,
                 &format!(
-                    "\"{}\" is not a directory, skipping \"{}\"",
-                    directory, system.name
+                    "\"{}\" is missing or empty, as when its disk is not mounted, skipping \"{}\"",
+                    directory.display(),
+                    system.name
                 ),
             );
             print_separator(progress_bar);
@@ -110,6 +114,20 @@ pub async fn main(
         print_separator(progress_bar);
     }
     Ok(())
+}
+
+/// Whether every file of `system` is where its row says.
+async fn has_all_romfiles(connection: &mut SqliteConnection, system: &System) -> bool {
+    let mut directories = RomDirectories::default();
+    for romfile in find_romfiles_by_system_id(connection, system.id).await {
+        let path = directories
+            .resolve(connection, romfile.system_id, &romfile.path)
+            .await;
+        if !path.is_file() {
+            return false;
+        }
+    }
+    true
 }
 
 async fn check_system(
@@ -222,7 +240,8 @@ async fn check_system(
                     romfile_path.file_name().unwrap().to_string_lossy()
                 ),
             );
-            move_to_trash(&mut transaction, progress_bar, system, romfile).await?;
+            let game_ids = move_to_trash(&mut transaction, progress_bar, system, romfile).await?;
+            unlinked_game_ids.extend(game_ids);
         } else {
             print_success(
                 progress_bar,
@@ -753,12 +772,15 @@ async fn check_unheadered_archive(
     Ok(())
 }
 
+/// Moves a file that failed its check to Trash. Its ROMs let go of it: they are
+/// missing, so that a good copy can be imported, and a sort leaves this one
+/// there. Returns their games.
 async fn move_to_trash(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     system: &System,
     romfile: &Romfile,
-) -> Result<()> {
+) -> Result<HashSet<i64>> {
     let common_romfile = romfile.as_common(connection).await?;
     let new_path = get_trash_path(connection, Some(system), &common_romfile.path).await?;
     common_romfile
@@ -766,7 +788,12 @@ async fn move_to_trash(
         .await?
         .update(connection, progress_bar, romfile.id)
         .await?;
-    Ok(())
+    let mut game_ids = HashSet::new();
+    for rom in find_roms_by_romfile_id(connection, romfile.id).await {
+        update_rom_romfile(connection, rom.id, None).await;
+        game_ids.insert(rom.game_id);
+    }
+    Ok(game_ids)
 }
 
 #[cfg(test)]

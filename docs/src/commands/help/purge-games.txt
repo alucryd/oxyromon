@@ -3,7 +3,7 @@ Move the files of games to the trash
 Usage: oxyromon purge-games [OPTIONS]
 
 Options:
-  -s, --system <SYSTEM>  Select systems by name
+  -s, --system <SYSTEM>  Select systems by their whole name, in any case; % stands for any part of it, as in "%Game Boy%"
   -g, --game <GAME>      Select games by name
   -i, --incomplete       Select the games missing some of their files
   -h, --help             Print help
