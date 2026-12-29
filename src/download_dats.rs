@@ -194,12 +194,12 @@ pub async fn download_redump_systems(
 
 pub fn subcommand() -> Command {
     Command::new("download-dats")
-        .about("Download No-Intro and Redump DAT files and import them into oxyromon")
+        .about("Download and import Redump DAT files, or check No-Intro systems for updates")
         .arg(
             Arg::new("NOINTRO")
                 .short('n')
                 .long("nointro")
-                .help("Download No-Intro DAT files")
+                .help("Check imported No-Intro systems for updates, with --update; downloads nothing")
                 .required(false)
                 .action(ArgAction::SetTrue)
                 .conflicts_with("REDUMP")
@@ -209,7 +209,7 @@ pub fn subcommand() -> Command {
             Arg::new("REDUMP")
                 .short('r')
                 .long("redump")
-                .help("Download Redump DAT files")
+                .help("Download and import Redump DAT files")
                 .required(false)
                 .action(ArgAction::SetTrue)
                 .conflicts_with("NOINTRO")
@@ -219,7 +219,7 @@ pub fn subcommand() -> Command {
             Arg::new("UPDATE")
                 .short('u')
                 .long("update")
-                .help("Check for system updates")
+                .help("Redump: download and import newer DAT files of imported systems. No-Intro: only report them")
                 .required(false)
                 .action(ArgAction::SetTrue),
         )
@@ -227,7 +227,7 @@ pub fn subcommand() -> Command {
             Arg::new("ALL")
                 .short('a')
                 .long("all")
-                .help("Import all systems")
+                .help("Select all systems instead of prompting")
                 .required(false)
                 .action(ArgAction::SetTrue),
         )
@@ -235,7 +235,7 @@ pub fn subcommand() -> Command {
             Arg::new("FORCE")
                 .short('f')
                 .long("force")
-                .help("Force import of outdated DAT files")
+                .help("Force import of outdated Redump DAT files")
                 .required(false)
                 .action(ArgAction::SetTrue),
         )
@@ -243,7 +243,7 @@ pub fn subcommand() -> Command {
             Arg::new("SAVE_DIRECTORY")
                 .short('s')
                 .long("save")
-                .help("Save downloaded DAT files to the specified directory")
+                .help("Save downloaded Redump DAT files to the specified directory")
                 .required(false)
                 .value_name("DIRECTORY"),
         )
@@ -257,17 +257,21 @@ pub async fn main(
     let save_directory = matches.get_one::<String>("SAVE_DIRECTORY");
 
     if matches.get_flag("NOINTRO") {
-        if matches.get_flag("UPDATE") {
-            update_nointro_dats(
-                connection,
-                progress_bar,
-                NOINTRO_BASE_URL,
-                matches.get_flag("ALL"),
-            )
-            .await?
-        } else {
-            print_warning(progress_bar, "Not supported");
+        if !matches.get_flag("UPDATE") || matches.get_flag("FORCE") || save_directory.is_some() {
+            bail!(
+                "No-Intro DAT files can't be downloaded, only checked for updates.\n\
+                 To check the systems you imported: oxyromon download-dats --nointro --update\n\
+                 To import a DAT file: download it from {NOINTRO_BASE_URL} in your browser, \
+                 then run: oxyromon import-dats <FILE>"
+            );
         }
+        update_nointro_dats(
+            connection,
+            progress_bar,
+            NOINTRO_BASE_URL,
+            matches.get_flag("ALL"),
+        )
+        .await?
     } else if matches.get_flag("REDUMP") {
         if matches.get_flag("UPDATE") {
             update_redump_dats(

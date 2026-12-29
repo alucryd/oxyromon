@@ -7,7 +7,7 @@ Commands:
   config              Query and modify the oxyromon settings
   create-dats         Create DAT files from directories
   import-dats         Parse and import Logiqx DAT files into oxyromon
-  download-dats       Download No-Intro and Redump DAT files and import them into oxyromon
+  download-dats       Download and import Redump DAT files, or check No-Intro systems for updates
   import-irds         Parse and import PlayStation 3 IRD files into oxyromon
   import-patches      Import patch files and alloy recipes into oxyromon
   import-keys         Import Wii, Wii U, Switch, 3DS, PS3 and PS Vita keys into oxyromon
