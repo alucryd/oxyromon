@@ -21,7 +21,11 @@ pub fn PurgeRomModal() -> impl IntoView {
 
     let none_selected = move || !missing.get() && !orphan.get() && !trash.get() && !foreign.get();
 
-    let deletes_files = move || orphan.get() || trash.get() || foreign.get();
+    // The setting has no value until the server first needs the directory.
+    let searched = move || match rom_directory.get() {
+        directory if directory.is_empty() => "the ROM directory".into_any(),
+        directory => view! { <code class="purge-root">{directory}</code> }.into_any(),
+    };
 
     // Every opening starts with nothing selected, however the last one ended.
     Effect::new(move |_| {
@@ -73,12 +77,15 @@ pub fn PurgeRomModal() -> impl IntoView {
         <Modal open=open title=Signal::derive(|| "Purge ROM files".to_string()) size="sm">
             <div class="wa-stack wa-gap-m">
                 <div class="wa-stack wa-gap-s">
-                    <div class="purge-group-heading">Database only</div>
+                    <div class="purge-group-heading">Clean up the database</div>
                     <wa-checkbox
                         prop:checked=move || missing.get()
                         on:change=move |ev| missing.set(control_checked(&ev))
                     >
-                        Forget files that are gone from disk
+                        "Forget files that are gone from disk"
+                        <span slot="hint">
+                            "Also deletes the Wii U update partitions no game uses any more."
+                        </span>
                     </wa-checkbox>
                 </div>
                 <div class="wa-stack wa-gap-s purge-danger">
@@ -102,13 +109,13 @@ pub fn PurgeRomModal() -> impl IntoView {
                         "Every file oxyROMon doesn't track"
                         <span slot="hint">
                             "Searches all of "
-                            <code class="purge-root">{move || rom_directory.get()}</code>
+                            {searched}
                             ", and deletes saves, manuals and any other non-ROM file it finds there."
                         </span>
                     </wa-checkbox>
                 </div>
                 <small class="wa-color-text-quiet">
-                    "Any of these also deletes the Wii U update partitions no game uses any more. "
+                    "Any choice also deletes the Wii U update partitions no game uses any more. "
                     "Deleted files can't be restored."
                 </small>
             </div>
@@ -118,13 +125,13 @@ pub fn PurgeRomModal() -> impl IntoView {
             </wa-button>
             <wa-button
                 slot="footer"
-                variant=move || if deletes_files() { "danger" } else { "brand" }
+                variant="danger"
                 appearance="filled"
                 prop:disabled=move || none_selected() || purging.get()
                 prop:loading=move || purging.get()
                 on:click=move |_| do_purge()
             >
-                {move || if deletes_files() { "Permanently delete" } else { "Forget missing files" }}
+                Purge permanently
             </wa-button>
         </Modal>
     }
