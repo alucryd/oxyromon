@@ -27,6 +27,11 @@ use std::sync::LazyLock;
 use std::time::Duration;
 use strum::VariantNames;
 
+mod plan;
+use plan::{DiscardRules, Why};
+#[cfg(feature = "server")]
+pub(crate) use plan::{SortPlan, plan, sort_reviewed};
+
 pub static LANGUAGE_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Z][a-z]").unwrap());
 pub static VARIANT_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Z]{2}").unwrap());
 
@@ -203,6 +208,14 @@ pub async fn main(
     matches: &ArgMatches,
     progress_bar: &ProgressBar,
 ) -> Result<()> {
+    sort_systems(connection, matches, progress_bar).await
+}
+
+async fn sort_systems(
+    connection: &mut SqliteConnection,
+    matches: &ArgMatches,
+    progress_bar: &ProgressBar,
+) -> Result<()> {
     let systems = match matches.get_many::<String>("SYSTEM") {
         Some(system_names) => resolve_systems_by_name_like(connection, system_names).await?,
         None => prompt_for_systems(connection, None, false, false, matches.get_flag("ALL")).await?,
@@ -352,6 +365,7 @@ async fn sort_system(
     let mut incomplete_all_regions_games: Vec<Game> = vec![];
     let mut incomplete_one_region_games: Vec<Game> = vec![];
     let mut romfile_moves: Vec<RomfileMove> = vec![];
+    let mut whys: HashMap<i64, Why> = HashMap::new();
 
     let romfiles = find_romfiles_by_system_id(connection, system.id).await;
     let mut romfiles_by_id: HashMap<i64, Romfile> = romfiles
@@ -475,6 +489,7 @@ async fn sort_system(
                 ignored_categories,
                 system.arcade,
             );
+            whys.extend(left_games.iter().map(|game| (game.id, Why::Discarded)));
             ignored_games.append(&mut left_games);
             games = right_games;
             let (mut left_games, right_games) =
@@ -482,6 +497,7 @@ async fn sort_system(
             games = if right_games.is_empty() && !left_games.is_empty() {
                 left_games
             } else {
+                whys.extend(left_games.iter().map(|game| (game.id, Why::Discarded)));
                 ignored_games.append(&mut left_games);
                 right_games
             };
@@ -492,15 +508,22 @@ async fn sort_system(
             let no_full = games
                 .iter()
                 .all(|game| game.completion != Completion::Full as i64);
+            let in_one_regions = |game: &Game| {
+                Region::try_from_tosec_region(&game.regions)
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|region| one_regions.contains(region))
+            };
             let i = games.iter().position(|game| {
                 (game.completion == Completion::Full as i64 || one_regions_strict || no_full)
-                    && Region::try_from_tosec_region(&game.regions)
-                        .unwrap_or_default()
-                        .iter()
-                        .any(|region| one_regions.contains(region))
+                    && in_one_regions(game)
             });
+            let elected = i.map(|i| games[i].id);
             if let Some(i) = i {
+                let above = games[..i].iter().find(|game| in_one_regions(game));
+                let above = above.map(|game| game.id);
                 let game = games.remove(i);
+                whys.insert(game.id, Why::Elected { above });
                 if game.completion == Completion::Full as i64 {
                     one_region_games.push(game);
                 } else {
@@ -517,6 +540,11 @@ async fn sort_system(
                             .unwrap_or_default()
                             .contains(region)
                     });
+                let why = match region_in_all_regions {
+                    true => Why::RegionKept,
+                    false => Why::NotElected { elected },
+                };
+                whys.insert(game.id, why);
                 if region_in_all_regions {
                     if game.completion == Completion::Full as i64 {
                         all_regions_games.push(game);
@@ -541,6 +569,7 @@ async fn sort_system(
             ignored_categories,
             system.arcade,
         );
+        whys.extend(left_games.iter().map(|game| (game.id, Why::Discarded)));
         ignored_games.append(&mut left_games);
         games = right_games;
 
@@ -550,6 +579,11 @@ async fn sort_system(
                     .unwrap_or_default()
                     .contains(region)
             });
+            let why = match region_in_all_regions {
+                true => Why::RegionKept,
+                false => Why::RegionNotKept,
+            };
+            whys.insert(game.id, why);
             if region_in_all_regions {
                 if game.completion == Completion::Full as i64 {
                     all_regions_games.push(game);
@@ -574,6 +608,7 @@ async fn sort_system(
             ignored_categories,
             system.arcade,
         );
+        whys.extend(left_games.iter().map(|game| (game.id, Why::Discarded)));
         ignored_games.append(&mut left_games);
         parent_games = right_games;
         let (mut left_games, right_games) = trim_ignored_games(
@@ -584,8 +619,11 @@ async fn sort_system(
             ignored_categories,
             system.arcade,
         );
+        whys.extend(left_games.iter().map(|game| (game.id, Why::Discarded)));
         ignored_games.append(&mut left_games);
         clone_games = right_games;
+        let kept = parent_games.iter().chain(&clone_games);
+        whys.extend(kept.map(|game| (game.id, Why::Arcade)));
 
         let (mut bios_games, mut parent_games): (Vec<Game>, Vec<Game>) =
             parent_games.into_iter().partition(|game| game.bios);
@@ -623,10 +661,12 @@ async fn sort_system(
             ignored_categories,
             system.arcade,
         );
+        whys.extend(left_games.iter().map(|game| (game.id, Why::Discarded)));
         ignored_games.append(&mut left_games);
         games = right_games;
 
         for game in games {
+            whys.insert(game.id, Why::Everything);
             if game.completion == Completion::Full as i64 {
                 all_regions_games.push(game);
             } else {
@@ -706,11 +746,7 @@ async fn sort_system(
 
     // process all region games
     for game in all_regions_games.iter_mut() {
-        if game
-            .update_sorting(&mut transaction, Sorting::AllRegions)
-            .await
-        {
-            game.sorting = Sorting::AllRegions as i64;
+        if set_sorting(&mut transaction, game, Sorting::AllRegions).await {
             changes += 1;
         }
         romfile_moves.append(
@@ -728,13 +764,9 @@ async fn sort_system(
 
     // process one region games
     for game in one_region_games.iter_mut() {
-        if game
-            .update_sorting(&mut transaction, Sorting::OneRegion)
-            .await
-        {
-            game.sorting = Sorting::OneRegion as i64;
+        if set_sorting(&mut transaction, game, Sorting::OneRegion).await {
             changes += 1;
-        };
+        }
         romfile_moves.append(
             &mut sort_game(
                 &mut transaction,
@@ -750,11 +782,7 @@ async fn sort_system(
 
     // process incomplete games
     for game in incomplete_all_regions_games.iter_mut() {
-        if game
-            .update_sorting(&mut transaction, Sorting::AllRegions)
-            .await
-        {
-            game.sorting = Sorting::AllRegions as i64;
+        if set_sorting(&mut transaction, game, Sorting::AllRegions).await {
             changes += 1;
         }
         romfile_moves.append(
@@ -770,11 +798,7 @@ async fn sort_system(
         );
     }
     for game in incomplete_one_region_games.iter_mut() {
-        if game
-            .update_sorting(&mut transaction, Sorting::OneRegion)
-            .await
-        {
-            game.sorting = Sorting::OneRegion as i64;
+        if set_sorting(&mut transaction, game, Sorting::OneRegion).await {
             changes += 1;
         }
         romfile_moves.append(
@@ -792,11 +816,7 @@ async fn sort_system(
 
     // process ignored games
     for game in ignored_games.iter_mut() {
-        if game
-            .update_sorting(&mut transaction, Sorting::Ignored)
-            .await
-        {
-            game.sorting = Sorting::Ignored as i64;
+        if set_sorting(&mut transaction, game, Sorting::Ignored).await {
             changes += 1;
         }
         romfile_moves.append(
@@ -814,24 +834,50 @@ async fn sort_system(
 
     progress_bar.disable_steady_tick();
 
-    if !romfile_moves.is_empty() {
-        // sort moves and print a summary
-        romfile_moves.sort_by(|a, b| a.path.cmp(&b.path));
-        // a romfile holding several ROMs is planned once a ROM; two romfiles
-        // can't both go to one path
-        romfile_moves.dedup_by(|a, b| a.romfile.id == b.romfile.id && a.path == b.path);
-        if let Some(pair) = romfile_moves
-            .windows(2)
-            .find(|pair| pair[0].path == pair[1].path)
-        {
-            bail!(
-                "\"{}\" and \"{}\" would both be moved to \"{}\"",
-                pair[0].romfile.path,
-                pair[1].romfile.path,
-                pair[0].path.display()
-            );
-        }
+    romfile_moves.sort_by(|a, b| a.path.cmp(&b.path));
+    // a romfile holding several ROMs is planned once a ROM; two romfiles
+    // can't both go to one path
+    romfile_moves.dedup_by(|a, b| a.romfile.id == b.romfile.id && a.path == b.path);
+    if let Some(pair) = romfile_moves
+        .windows(2)
+        .find(|pair| pair[0].path == pair[1].path)
+    {
+        bail!(
+            "\"{}\" and \"{}\" would both be moved to \"{}\"",
+            pair[0].romfile.path,
+            pair[1].romfile.path,
+            pair[0].path.display()
+        );
+    }
 
+    if plan::is_plan_needed() {
+        let plan = plan::system_plan(
+            system,
+            &[
+                &all_regions_games,
+                &one_region_games,
+                &incomplete_all_regions_games,
+                &incomplete_one_region_games,
+                &ignored_games,
+            ],
+            &whys,
+            &DiscardRules {
+                releases: ignored_releases,
+                flags: ignored_flags,
+                categories: ignored_categories,
+            },
+            &romfile_moves,
+            romfiles_by_id.len(),
+            &rom_directory,
+        );
+        plan::submit(plan)?;
+        if plan::is_planning() {
+            // nothing was written
+            return Ok(());
+        }
+    }
+
+    if !romfile_moves.is_empty() {
         print_subheader(progress_bar, "Summary:");
         for romfile_move in &romfile_moves {
             print_action(
@@ -868,6 +914,7 @@ async fn sort_system(
         if answer_yes || confirm(true)? {
             for moves in order_moves(romfile_moves) {
                 if stays(connection, progress_bar, &moves).await? {
+                    plan::note_left(moves.len());
                     continue;
                 }
                 for romfile_move in moves {
@@ -893,6 +940,7 @@ async fn sort_system(
                         .update(&mut transaction, progress_bar, romfile_move.romfile.id)
                         .await?;
                     commit_transaction(transaction).await;
+                    plan::note_moved();
                     remove_empty_directories(
                         progress_bar,
                         directory,
@@ -919,6 +967,18 @@ async fn sort_system(
     }
 
     Ok(())
+}
+
+/// Files the game under `sorting`, in the database too unless only planning.
+/// False when it was already.
+async fn set_sorting(connection: &mut SqliteConnection, game: &mut Game, sorting: Sorting) -> bool {
+    let value = sorting as i64;
+    let changed = match plan::is_planning() {
+        true => game.sorting != value,
+        false => game.update_sorting(connection, sorting).await,
+    };
+    game.sorting = value;
+    changed
 }
 
 /// Deletes `directory` and its parents while they are empty, up to the system
@@ -1161,6 +1221,8 @@ impl MergedParentIndex {
 
 /// A file to move, and where.
 struct RomfileMove<'a> {
+    /// The game it was planned for.
+    game_id: i64,
     romfile: &'a Romfile,
     source: PathBuf,
     path: PathBuf,
@@ -1398,6 +1460,7 @@ async fn sort_game<'a>(
                         new_romfile_path.with_extension(ext)
                     };
                     romfile_moves.push(RomfileMove {
+                        game_id: game.id,
                         romfile: file,
                         source,
                         path: target,
@@ -1405,6 +1468,7 @@ async fn sort_game<'a>(
                     });
                 }
                 romfile_moves.push(RomfileMove {
+                    game_id: game.id,
                     romfile: patch_romfile,
                     source: patch_path,
                     path: new_patch_romfile_path,
@@ -1412,6 +1476,7 @@ async fn sort_game<'a>(
                 });
             }
             romfile_moves.push(RomfileMove {
+                game_id: game.id,
                 romfile,
                 source: common_romfile.path,
                 path: new_romfile_path,
@@ -1427,6 +1492,7 @@ async fn sort_game<'a>(
         let source = playlist_romfile.as_common(connection).await?.path;
         if source != new_playlist_romfile_path {
             romfile_moves.push(RomfileMove {
+                game_id: game.id,
                 romfile: playlist_romfile,
                 source,
                 path: new_playlist_romfile_path.clone(),

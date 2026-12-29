@@ -8,7 +8,7 @@ use tokio::time::timeout;
 async fn panic_job_reports_error(
     prefix: &'static str,
     expected: &str,
-    run: impl for<'a> FnOnce(&'a mut SqliteConnection) -> BoxFuture<'a, anyhow::Result<()>>
+    run: impl for<'a> FnOnce(&'a mut SqliteConnection) -> BoxFuture<'a, anyhow::Result<Option<String>>>
     + Send
     + 'static,
 ) {

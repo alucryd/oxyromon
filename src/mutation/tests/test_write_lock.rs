@@ -24,7 +24,7 @@ async fn test() {
         move |_| {
             Box::pin(async move {
                 ran_tx.send(()).unwrap();
-                Ok(())
+                Ok(None)
             })
         },
     );

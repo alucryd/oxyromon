@@ -1,0 +1,317 @@
+//! What a sort would do, for the web UI to show before it is confirmed. It is
+//! decided by [`super::sort_system`] itself, stopped before it writes anything.
+
+use super::*;
+use std::cell::RefCell;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+/// Where a file would go.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+#[cfg_attr(feature = "server", derive(async_graphql::Enum))]
+pub(crate) enum Destination {
+    OneRegion,
+    System,
+    Trash,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+#[cfg_attr(feature = "server", derive(async_graphql::SimpleObject))]
+pub(crate) struct PlannedMove {
+    /// The game, or the release of a game, the file is of.
+    pub release: String,
+    /// Where the file is and would go, from the ROM directory.
+    pub from: String,
+    pub to: String,
+    pub destination: Destination,
+    /// Whether it leaves the Trash.
+    pub restored: bool,
+    /// The rule that decided.
+    pub why: String,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+#[cfg_attr(feature = "server", derive(async_graphql::SimpleObject))]
+pub(crate) struct SystemSortPlan {
+    pub id: i64,
+    pub name: String,
+    /// The files that are already where they belong.
+    pub unchanged: i64,
+    pub moves: Vec<PlannedMove>,
+}
+
+#[derive(Debug)]
+#[cfg_attr(feature = "server", derive(async_graphql::SimpleObject))]
+// Only the GraphQL layer reads them all.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) struct SortPlan {
+    /// Of every system's moves and their reasons.
+    pub fingerprint: String,
+    pub systems: Vec<SystemSortPlan>,
+}
+
+impl SortPlan {
+    pub(super) fn new(systems: Vec<SystemSortPlan>) -> Self {
+        let mut hasher = DefaultHasher::new();
+        systems.hash(&mut hasher);
+        Self {
+            fingerprint: format!("{:016x}", hasher.finish()),
+            systems,
+        }
+    }
+}
+
+/// The sort under way, over all its systems.
+#[derive(Default)]
+pub(super) struct Run {
+    /// Nothing is to be written, only planned.
+    planning: bool,
+    /// The systems' plans when planning, or when a reviewed one is to be kept to.
+    plans: Vec<SystemSortPlan>,
+    reviewed: bool,
+    moved: usize,
+    left: usize,
+}
+
+tokio::task_local! {
+    static RUN: RefCell<Run>;
+}
+
+pub(super) const CHANGED: &str =
+    "The library or its settings changed since you reviewed this sort. Review it again";
+
+fn note(change: impl FnOnce(&mut Run)) {
+    let _ = RUN.try_with(|run| change(&mut run.borrow_mut()));
+}
+
+pub(super) fn is_planning() -> bool {
+    RUN.try_with(|run| run.borrow().planning).unwrap_or(false)
+}
+
+/// Whether a system's plan is to be [`submit`]ted.
+pub(super) fn is_plan_needed() -> bool {
+    RUN.try_with(|run| run.borrow().planning || run.borrow().reviewed)
+        .unwrap_or(false)
+}
+
+/// Keeps the plan when planning. Fails when it is not the one reviewed.
+pub(super) fn submit(plan: SystemSortPlan) -> Result<()> {
+    RUN.with(|run| {
+        let mut run = run.borrow_mut();
+        if run.planning {
+            run.plans.push(plan);
+        } else if !run.plans.contains(&plan) {
+            bail!(CHANGED);
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn note_moved() {
+    note(|run| run.moved += 1);
+}
+
+/// Files left where they are, as another has their place.
+pub(super) fn note_left(count: usize) {
+    note(|run| run.left += count);
+}
+
+/// What sorting the systems `matches` selects would do now.
+pub(crate) async fn plan(
+    connection: &mut SqliteConnection,
+    matches: &ArgMatches,
+    progress_bar: &ProgressBar,
+) -> Result<SortPlan> {
+    let run = Run {
+        planning: true,
+        ..Default::default()
+    };
+    RUN.scope(RefCell::new(run), async {
+        sort_systems(connection, matches, progress_bar).await?;
+        Ok(SortPlan::new(RUN.with(RefCell::take).plans))
+    })
+    .await
+}
+
+/// Sorts the systems `matches` selects, when that does what the plan with the
+/// fingerprint `reviewed` says and nothing else, and tells what it did.
+#[cfg(feature = "server")]
+pub(crate) async fn sort_reviewed(
+    connection: &mut SqliteConnection,
+    matches: &ArgMatches,
+    progress_bar: &ProgressBar,
+    reviewed: &str,
+) -> Result<String> {
+    let plan = plan(connection, matches, progress_bar).await?;
+    if plan.fingerprint != reviewed {
+        bail!(CHANGED);
+    }
+    let run = Run {
+        plans: plan.systems,
+        reviewed: true,
+        ..Default::default()
+    };
+    RUN.scope(RefCell::new(run), async {
+        let result = sort_systems(connection, matches, progress_bar).await;
+        let Run { moved, left, .. } = RUN.with(RefCell::take);
+        let mut message = match moved {
+            0 => "no file moved".to_owned(),
+            1 => "1 file moved".to_owned(),
+            moved => format!("{moved} files moved"),
+        };
+        if left > 0 {
+            message.push_str(&format!(
+                ", {left} left where they are as another file has their place"
+            ));
+        }
+        match result {
+            Ok(()) => Ok(message),
+            Err(e) if moved + left > 0 => Err(e.context(format!("{message}, then one failed"))),
+            Err(e) => Err(e),
+        }
+    })
+    .await
+}
+
+/// What decided where a game goes, noted as each is.
+pub(super) enum Why {
+    /// 1G1R: elected, although a release ranked above it is missing.
+    Elected { above: Option<i64> },
+    /// 1G1R: another release was elected, if one was, and no region of this
+    /// one is kept.
+    NotElected { elected: Option<i64> },
+    /// 1G1R or regions: one of its regions is kept.
+    RegionKept,
+    /// Regions: none of its regions is.
+    RegionNotKept,
+    /// One of the discard rules, or the languages.
+    Discarded,
+    /// Its type, BIOS, parent or clone.
+    Arcade,
+    /// No region is asked for.
+    Everything,
+}
+
+/// The rules that discard a game, but for its languages, as [`trim_ignored_games`]
+/// takes them.
+pub(super) struct DiscardRules<'a> {
+    pub releases: &'a [&'a str],
+    pub flags: &'a [&'a str],
+    pub categories: &'a [&'a str],
+}
+
+impl DiscardRules<'_> {
+    /// The settings are called what the web UI does.
+    fn explain(&self, game: &Game, arcade: bool) -> String {
+        let trims = |languages, releases, flags, categories| {
+            let games = vec![game.clone()];
+            let (ignored, _) =
+                trim_ignored_games(games, languages, releases, flags, categories, arcade);
+            !ignored.is_empty()
+        };
+        let rule = if trims(&[], &[], &[], self.categories) {
+            "Discard Categories lists its category"
+        } else if trims(&[], self.releases, &[], &[]) {
+            "Discard Releases lists its release status"
+        } else if trims(&[], &[], self.flags, &[]) {
+            "Discard Flags lists one of its flags"
+        } else {
+            "Languages lists none of its languages"
+        };
+        rule.to_owned()
+    }
+}
+
+/// The plan of `system`: the `moves` its `games` are to make.
+pub(super) fn system_plan(
+    system: &System,
+    games: &[&[Game]],
+    whys: &HashMap<i64, Why>,
+    rules: &DiscardRules<'_>,
+    moves: &[RomfileMove<'_>],
+    file_count: usize,
+    rom_directory: &Path,
+) -> SystemSortPlan {
+    let games: HashMap<i64, &Game> = games
+        .iter()
+        .flat_map(|games| games.iter())
+        .map(|game| (game.id, game))
+        .collect();
+    let name = |id: &i64| games.get(id).map_or("", |game| game.name.as_str());
+    let missing = |id: &i64| {
+        games
+            .get(id)
+            .is_some_and(|game| game.completion != Completion::Full as i64)
+    };
+    let relative = |path: &Path| {
+        let path = path.strip_prefix(rom_directory).unwrap_or(path);
+        path.display().to_string()
+    };
+    let explain = |game: &Game| match whys.get(&game.id) {
+        Some(Why::Elected { above: Some(id) }) => format!(
+            "Picked for 1G1R. \"{}\" ranks higher, but you don't have it",
+            name(id)
+        ),
+        Some(Why::Elected { above: None }) => {
+            "Picked for 1G1R: the best release by your preferences".to_owned()
+        }
+        Some(Why::NotElected { elected: Some(id) }) if missing(id) => format!(
+            "\"{}\" was picked for 1G1R, though you don't have it, and All Regions lists none of this release's regions",
+            name(id)
+        ),
+        Some(Why::NotElected { elected: Some(id) }) => format!(
+            "\"{}\" was picked for 1G1R, and All Regions lists none of this release's regions",
+            name(id)
+        ),
+        Some(Why::NotElected { elected: None }) => {
+            "Neither 1G1R Regions nor All Regions lists its regions".to_owned()
+        }
+        Some(Why::RegionKept) => "All Regions lists one of its regions".to_owned(),
+        Some(Why::RegionNotKept) => "All Regions lists none of its regions".to_owned(),
+        Some(Why::Discarded) => rules.explain(game, system.arcade),
+        Some(Why::Arcade) => {
+            let kind = match game {
+                game if game.bios => "BIOS",
+                game if game.parent_id.is_some() => "clone",
+                _ => "parent",
+            };
+            match Sorting::from_i64(game.sorting) {
+                Some(Sorting::Ignored) => format!(
+                    "It is a {kind}, which neither REGIONS_ONE_ARCADE nor REGIONS_ALL_ARCADE lists"
+                ),
+                Some(Sorting::OneRegion) => format!("REGIONS_ONE_ARCADE lists {kind} sets"),
+                _ => format!("REGIONS_ALL_ARCADE lists {kind} sets"),
+            }
+        }
+        Some(Why::Everything) | None => "No region is set, so every game is kept".to_owned(),
+    };
+
+    let moved: HashSet<i64> = moves.iter().map(|m| m.romfile.id).collect();
+    let moves = moves
+        .iter()
+        .filter_map(|romfile_move| {
+            let game = games.get(&romfile_move.game_id)?;
+            let destination = match Sorting::from_i64(game.sorting) {
+                Some(Sorting::OneRegion) => Destination::OneRegion,
+                Some(Sorting::Ignored) => Destination::Trash,
+                _ => Destination::System,
+            };
+            let was_trashed = Path::new(&romfile_move.romfile.path)
+                .components()
+                .any(|component| component.as_os_str() == "Trash");
+            Some(PlannedMove {
+                release: game.name.clone(),
+                from: relative(&romfile_move.source),
+                to: relative(&romfile_move.path),
+                destination,
+                restored: was_trashed && destination != Destination::Trash,
+                why: explain(game),
+            })
+        })
+        .collect();
+    SystemSortPlan {
+        id: system.id,
+        name: system.name.clone(),
+        unchanged: (file_count - moved.len()) as i64,
+        moves,
+    }
+}

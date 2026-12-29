@@ -31,6 +31,8 @@ use tokio::sync::broadcast;
 /// Spawn a background task that runs a CLI subcommand's `main()` and reports the
 /// outcome over SSE as `{prefix}_started` / `{prefix}_complete` / `{prefix}_error`.
 ///
+/// `run` can return what it did, to follow `complete_message`.
+///
 /// The connection is acquired *inside* the task and a failure to acquire is
 /// reported as an SSE error rather than a panic, so the UI never hangs waiting
 /// for a completion event that will never arrive. `{prefix}_started` goes out
@@ -44,7 +46,7 @@ fn spawn_cli_action(
     start_message: String,
     complete_message: String,
     fail_prefix: &'static str,
-    run: impl for<'a> FnOnce(&'a mut SqliteConnection) -> BoxFuture<'a, anyhow::Result<()>>
+    run: impl for<'a> FnOnce(&'a mut SqliteConnection) -> BoxFuture<'a, anyhow::Result<Option<String>>>
     + Send
     + 'static,
 ) {
@@ -87,7 +89,11 @@ fn spawn_cli_action(
                 anyhow::bail!("panicked: {reason}")
             });
         match outcome {
-            Ok(()) => {
+            Ok(result) => {
+                let complete_message = match result {
+                    Some(result) => format!("{complete_message}: {result}"),
+                    None => complete_message,
+                };
                 log::info!("{complete_message}");
                 task.finish(
                     &format!("{prefix}_complete"),
@@ -104,6 +110,17 @@ fn spawn_cli_action(
             }
         }
     });
+}
+
+/// The arguments of `sort-roms` for one system, or all. The web UI asked for the
+/// confirmation, so it is answered instead of waiting on a TTY.
+pub(crate) fn sort_matches(system_name: Option<String>) -> anyhow::Result<clap::ArgMatches> {
+    let mut arguments = vec!["sort-roms".to_string(), "-y".to_string()];
+    match system_name {
+        Some(name) => arguments.extend(["-s".to_string(), name]),
+        None => arguments.push("-a".to_string()),
+    }
+    Ok(sort_roms::subcommand().try_get_matches_from(arguments)?)
 }
 
 /// The typed error returned by every mutation that resolves a caller-supplied
@@ -546,7 +563,9 @@ impl Mutation {
             move |connection| {
                 Box::pin(async move {
                     let progress_bar = ProgressBar::hidden();
-                    purge_games::purge_games(connection, &progress_bar, &games).await
+                    purge_games::purge_games(connection, &progress_bar, &games)
+                        .await
+                        .map(|()| None)
                 })
             },
         );
@@ -559,7 +578,15 @@ impl Mutation {
     ///
     /// Returns as soon as the work is handed to a background task; the outcome
     /// arrives over SSE, the same way purging a system does.
-    async fn sort_roms(&self, ctx: &Context<'_>, system_id: Option<i64>) -> Result<bool> {
+    ///
+    /// `reviewed` is the fingerprint of the `sortPlan` of the same systems: when
+    /// sorting would no longer do what it lists, the job fails and moves nothing.
+    async fn sort_roms(
+        &self,
+        ctx: &Context<'_>,
+        system_id: Option<i64>,
+        reviewed: String,
+    ) -> Result<bool> {
         log::debug!("mutation::sort_roms({:?})", system_id);
         let pool = ctx.data_unchecked::<SqlitePool>().clone();
         let sse_tx = ctx.data_unchecked::<Jobs>().clone();
@@ -592,19 +619,10 @@ impl Mutation {
             move |connection| {
                 Box::pin(async move {
                     let progress_bar = ProgressBar::hidden();
-                    let mut arguments: Vec<String> = vec!["sort-roms".to_string()];
-                    match system_name {
-                        Some(name) => {
-                            arguments.push("-s".to_string());
-                            arguments.push(name);
-                        }
-                        None => arguments.push("-a".to_string()),
-                    }
-                    // The action was asked for from the UI, so answer the
-                    // per-system confirmation instead of waiting on a TTY.
-                    arguments.push("-y".to_string());
-                    let matches = sort_roms::subcommand().try_get_matches_from(arguments)?;
-                    sort_roms::main(connection, &matches, &progress_bar).await
+                    let matches = sort_matches(system_name)?;
+                    sort_roms::sort_reviewed(connection, &matches, &progress_bar, &reviewed)
+                        .await
+                        .map(Some)
                 })
             },
         );
@@ -657,7 +675,9 @@ impl Mutation {
                         None => arguments.push("-a".to_string()),
                     }
                     let matches = check_roms::subcommand().try_get_matches_from(arguments)?;
-                    check_roms::main(connection, &matches, &progress_bar).await
+                    check_roms::main(connection, &matches, &progress_bar)
+                        .await
+                        .map(|()| None)
                 })
             },
         );
@@ -684,7 +704,9 @@ impl Mutation {
                     let arguments = vec!["generate-playlists".to_string(), "-a".to_string()];
                     let matches =
                         generate_playlists::subcommand().try_get_matches_from(arguments)?;
-                    generate_playlists::main(connection, &matches, &progress_bar).await
+                    generate_playlists::main(connection, &matches, &progress_bar)
+                        .await
+                        .map(|()| None)
                 })
             },
         );
@@ -722,7 +744,9 @@ impl Mutation {
                     }
                     arguments.extend(paths);
                     let matches = import_metadata::subcommand().try_get_matches_from(arguments)?;
-                    import_metadata::main(connection, &matches, &progress_bar).await
+                    import_metadata::main(connection, &matches, &progress_bar)
+                        .await
+                        .map(|()| None)
                 })
             },
         );
@@ -782,7 +806,9 @@ impl Mutation {
                     }
                     arguments.extend(["-y".to_string(), format!("--reviewed={reviewed}")]);
                     let matches = purge_roms::subcommand().try_get_matches_from(arguments)?;
-                    purge_roms::main(connection, &matches, &progress_bar).await
+                    purge_roms::main(connection, &matches, &progress_bar)
+                        .await
+                        .map(|()| None)
                 })
             },
         );
@@ -812,7 +838,9 @@ impl Mutation {
                         arguments.push("-r".to_string());
                     }
                     let matches = compact_roms::subcommand().try_get_matches_from(arguments)?;
-                    compact_roms::main(connection, &matches, &progress_bar).await
+                    compact_roms::main(connection, &matches, &progress_bar)
+                        .await
+                        .map(|()| None)
                 })
             },
         );
@@ -876,7 +904,9 @@ impl Mutation {
                         arguments.push("--no-check".to_string());
                     }
                     let matches = convert_roms::subcommand().try_get_matches_from(arguments)?;
-                    convert_roms::main(connection, &matches, &progress_bar).await
+                    convert_roms::main(connection, &matches, &progress_bar)
+                        .await
+                        .map(|()| None)
                 })
             },
         );
@@ -914,7 +944,9 @@ impl Mutation {
                         system_name,
                     ];
                     let matches = purge_irds::subcommand().try_get_matches_from(arguments)?;
-                    purge_irds::main(connection, &matches, &progress_bar).await
+                    purge_irds::main(connection, &matches, &progress_bar)
+                        .await
+                        .map(|()| None)
                 })
             },
         );

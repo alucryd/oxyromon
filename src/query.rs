@@ -724,6 +724,27 @@ impl QueryRoot {
         Ok(count_roms(&mut *pool.acquire().await?).await)
     }
 
+    /// What `sortRoms` would do now, for one system or all of them.
+    async fn sort_plan(
+        &self,
+        ctx: &Context<'_>,
+        system_id: Option<i64>,
+    ) -> Result<crate::sort_roms::SortPlan> {
+        log::debug!("query::sort_plan({system_id:?})");
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let mut connection = pool.acquire().await?;
+        let system_name = match system_id {
+            Some(id) => match find_system_by_id_opt(&mut connection, id).await {
+                Some(system) => Some(system.name),
+                None => return Err(Error::new(format!("System {id} not found"))),
+            },
+            None => None,
+        };
+        let matches = crate::mutation::sort_matches(system_name)?;
+        let progress_bar = indicatif::ProgressBar::hidden();
+        Ok(crate::sort_roms::plan(&mut connection, &matches, &progress_bar).await?)
+    }
+
     /// What `purgeRoms` would delete now: every file and record, those no
     /// selection names but that go with it included.
     async fn purge_plan(
