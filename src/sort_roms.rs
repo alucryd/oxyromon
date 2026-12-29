@@ -1616,9 +1616,28 @@ async fn take_patches_out_of_trash(
         });
     }
     'groups: for moves in groups.values() {
+        let recipe_folder = moves
+            .iter()
+            .find(|romfile_move| is_recipe(&romfile_move.source))
+            .map(|recipe| payload::folder(&recipe.path));
         for romfile_move in moves {
             // one deleted by hand can't move
             if !romfile_move.source.is_file() {
+                continue 'groups;
+            }
+            // a recipe with a link in its folder stops every later sort
+            if let Some(folder) = &recipe_folder
+                && let Ok(relative) = romfile_move.path.strip_prefix(folder)
+                && let Err(error) = payload::validate(folder, relative)
+            {
+                print_warning(
+                    progress_bar,
+                    &format!(
+                        "Can't move a recipe's file to \"{}\" ({error:#}), leaving \"{}\" in Trash",
+                        romfile_move.path.display(),
+                        romfile_move.romfile.path
+                    ),
+                );
                 continue 'groups;
             }
             if is_taken(connection, progress_bar, romfile_move).await? {

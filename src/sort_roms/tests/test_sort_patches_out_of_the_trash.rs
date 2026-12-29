@@ -441,3 +441,50 @@ async fn test_copy_in_the_trash() {
     ];
     assert_files(&mut env, &expected).await;
 }
+
+/// A link or a file of the user's is where the recipe's folder would go: sorting refuses a
+/// recipe whose files are behind a link, so it stays in the trash, and the run goes on.
+#[cfg(unix)]
+#[tokio::test]
+async fn test_recipe_folder_that_is_no_folder() {
+    for is_link in [true, false] {
+        // given
+        let (mut env, directory) = library_in_trash().await;
+        store_recipe(&mut env, &directory).await;
+        let elsewhere = env.tmp_directory.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let place = directory.join("1");
+        match is_link {
+            true => std::os::unix::fs::symlink(&elsewhere, &place).unwrap(),
+            false => write_users(&place),
+        }
+
+        for _ in 0..2 {
+            // when
+            let output = sort(&mut env, &["-o", "US", "-r", "EU"]).await;
+
+            // then
+            for path in ["1.ips", "Trash/1.toml", "Trash/1/a.bin"] {
+                assert!(directory.join(path).is_file(), "{path}: {output}");
+            }
+            assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+            let warning = "leaving \"Test System/Trash/1/a.bin\" in Trash";
+            assert!(output.contains(warning), "{output}");
+        }
+
+        // and when
+        std::fs::remove_file(&place).unwrap();
+        sort(&mut env, &["-o", "US", "-r", "EU"]).await;
+
+        // then
+        let expected = [
+            "1.ips",
+            "1.rom",
+            "1.toml",
+            "1/a.bin",
+            "1G1R/1.rom",
+            "Trash/1.flux",
+        ];
+        assert_files(&mut env, &expected).await;
+    }
+}
