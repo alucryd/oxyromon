@@ -407,3 +407,37 @@ async fn test_recipe_with_a_folder_named_trash() {
         assert!(!output.contains("Trash/extra\" → "), "{output}");
     }
 }
+
+/// The ignored game's copy goes to the trash, and the kept one's ROM stays: its patch goes
+/// beside the file it still uses.
+#[tokio::test]
+async fn test_copy_in_the_trash() {
+    // given
+    let zeta = "Zeta (USA)";
+    let (mut env, _) = library(&[(BETA, "a", "1.rom"), (zeta, "a", "1.rom")]).await;
+    import_patch(&mut env, zeta, "1.rom", b'b').await;
+    sort(&mut env, &["-r", "JP"]).await;
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    write_users(&directory.join("1G1R/1.rom"));
+    write_users(&directory.join("1.ips"));
+    sort(&mut env, &["-o", "US", "-r", "EU"]).await;
+    std::fs::remove_file(directory.join("1.ips")).unwrap();
+    assert_places(&mut env, &[(BETA, "1.rom"), (zeta, "1.rom")]).await;
+    env.set_string("GAME_SUBFOLDERS", "always", system.id).await;
+    write_users(&directory.join("Zeta (USA)/1.rom"));
+
+    // when
+    sort(&mut env, &["-r", "US"]).await;
+
+    // then
+    let expected = [
+        "1.ips",
+        "1.rom",
+        "1G1R/1.rom",
+        "Trash/1.flux",
+        "Trash/Beta (Europe)/1.rom",
+        "Zeta (USA)/1.rom",
+    ];
+    assert_files(&mut env, &expected).await;
+}

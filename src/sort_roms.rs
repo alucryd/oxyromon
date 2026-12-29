@@ -1566,10 +1566,13 @@ async fn take_patches_out_of_trash(
     let Some((rom_move, patches)) = moves.split_last() else {
         return Ok(());
     };
+    // some of these ROMs may have a copy elsewhere by now, or all be linked to an equal file
+    let roms = find_roms_by_romfile_id(connection, rom_move.romfile.id).await;
     let romfile_id = match rom_move.rom_ids.first() {
-        // the ROM may be linked to an equal file by now
-        Some(&rom_id) => find_rom_by_id(connection, rom_id).await.romfile_id,
-        None => Some(rom_move.romfile.id),
+        Some(&rom_id) if !roms.iter().any(|rom| rom_move.rom_ids.contains(&rom.id)) => {
+            find_rom_by_id(connection, rom_id).await.romfile_id
+        }
+        _ => Some(rom_move.romfile.id),
     };
     let Some(romfile) = find_romfiles_by_ids(connection, romfile_id.as_slice())
         .await
