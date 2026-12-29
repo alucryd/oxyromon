@@ -1,35 +1,5 @@
 use super::*;
 use crate::test_support::TestEnv;
-use axum::extract::FromRequest;
-
-/// Uploads `data` as `filename` and gives the job's result event, with the
-/// `job_finished` one that the bell shows.
-async fn upload(state: &AppState, filename: &str, data: &[u8]) -> (SseMessage, Value) {
-    let mut events = state.sse_tx.events.subscribe();
-    let (body, content_type) = multipart(&[("file", Some(filename), data)]);
-    let request = axum::http::Request::builder()
-        .header(header::CONTENT_TYPE, content_type)
-        .body(Body::from(body))
-        .unwrap();
-    let form = Multipart::from_request(request, state).await.unwrap();
-    let response = upload_rom(State(state.clone()), form).await;
-    assert_eq!(response.status(), StatusCode::ACCEPTED);
-    tokio::time::timeout(Duration::from_secs(30), async {
-        let mut result = None;
-        loop {
-            let message = events.recv().await.unwrap();
-            if message.event == "job_finished" {
-                return (
-                    result.unwrap(),
-                    serde_json::from_str(&message.data).unwrap(),
-                );
-            }
-            result = Some(message);
-        }
-    })
-    .await
-    .unwrap()
-}
 
 /// An upload is only said to be imported when a ROM was added.
 #[tokio::test]
@@ -38,11 +8,7 @@ async fn test_upload_rom_outcome() {
     let mut env = TestEnv::with_dat("Test System (20200721).dat").await;
     let system = env.system().await;
     let rom = std::fs::read(env.fixture_source("Test Game (USA, Europe).rom")).unwrap();
-    let state = AppState {
-        pool: env.pool.clone(),
-        sse_tx: broadcast::channel(16).0.into(),
-        cancel: CancellationToken::new(),
-    };
+    let state = app_state(&env);
 
     for (name, data, event, status, outcome, message) in [
         (
@@ -79,7 +45,7 @@ async fn test_upload_rom_outcome() {
         ),
     ] {
         // when
-        let (result, finished) = upload(&state, name, data).await;
+        let (result, finished) = upload_rom_to(&state, name, data, &[]).await;
 
         // then
         assert_eq!(result.event, event, "{name}");

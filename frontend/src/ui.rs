@@ -254,29 +254,13 @@ pub fn Dropzone(
     selected: RwSignal<Option<web_sys::File>>,
     input_ref: NodeRef<leptos::html::Input>,
 ) -> impl IntoView {
-    let choose = move |files: Option<web_sys::FileList>| {
-        if let Some(file) = files.and_then(|files| files.get(0)) {
+    let choose = Callback::new(move |files: Vec<web_sys::File>| {
+        if let Some(file) = files.into_iter().next() {
             selected.set(Some(file));
         }
-    };
+    });
     view! {
-        <button
-            class="plain-button dropzone"
-            on:click=move |_| {
-                if let Some(input) = input_ref.get_untracked() {
-                    input.click();
-                }
-            }
-            on:drop=move |ev: web_sys::DragEvent| {
-                ev.prevent_default();
-                choose(ev.data_transfer().and_then(|transfer| transfer.files()));
-            }
-            on:dragover=move |ev| ev.prevent_default()
-        >
-            <wa-icon
-                name=icon
-                style="font-size: var(--wa-font-size-2xl); color: var(--wa-color-text-quiet);"
-            ></wa-icon>
+        <FileTarget icon=icon accept=accept choose=choose input_ref=input_ref>
             <Show
                 when=move || selected.get().is_some()
                 fallback=move || {
@@ -301,10 +285,49 @@ pub fn Dropzone(
                         })
                 }}
             </Show>
+        </FileTarget>
+    }
+}
+
+/// The click-or-drop target itself, whose `children` say what it takes or
+/// holds. `choose` gets the files, one at a time unless `multiple`.
+#[component]
+pub fn FileTarget(
+    icon: &'static str,
+    #[prop(optional_no_strip)] accept: Option<&'static str>,
+    #[prop(optional)] multiple: bool,
+    choose: Callback<Vec<web_sys::File>>,
+    input_ref: NodeRef<leptos::html::Input>,
+    children: Children,
+) -> impl IntoView {
+    let choose = move |files: Option<web_sys::FileList>| {
+        let files = files.map(|files| (0..files.length()).filter_map(|i| files.get(i)).collect());
+        choose.run(files.unwrap_or_default());
+    };
+    view! {
+        <button
+            class="plain-button dropzone"
+            on:click=move |_| {
+                if let Some(input) = input_ref.get_untracked() {
+                    input.click();
+                }
+            }
+            on:drop=move |ev: web_sys::DragEvent| {
+                ev.prevent_default();
+                choose(ev.data_transfer().and_then(|transfer| transfer.files()));
+            }
+            on:dragover=move |ev| ev.prevent_default()
+        >
+            <wa-icon
+                name=icon
+                style="font-size: var(--wa-font-size-2xl); color: var(--wa-color-text-quiet);"
+            ></wa-icon>
+            {children()}
         </button>
         <input
             node_ref=input_ref
             type="file"
+            multiple=multiple
             accept=accept
             style="display: none;"
             on:change=move |_| choose(input_ref.get_untracked().and_then(|input| input.files()))

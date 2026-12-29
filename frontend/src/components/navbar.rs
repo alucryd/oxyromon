@@ -87,7 +87,7 @@ pub fn Navbar() -> impl IntoView {
                     <wa-icon slot="start" name="upload"></wa-icon>
                     Import
                 </wa-button>
-                <wa-dropdown-item on:click=move |_| state.import_rom_modal_open.set(true)>
+                <wa-dropdown-item on:click=move |_| state.open_rom_import(None)>
                     <wa-icon slot="icon" name="upload"></wa-icon>
                     "ROMs…"
                 </wa-dropdown-item>
