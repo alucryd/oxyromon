@@ -54,6 +54,7 @@ pub(crate) struct Member {
 pub(crate) struct Input {
     pub name: String,
     pub outcome: Outcome,
+    /// Why it, or a part of it, failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -81,7 +82,7 @@ pub(super) struct Run {
     outcome: Option<Outcome>,
     reason: Option<String>,
     members: Vec<Member>,
-    stored: Vec<i64>,
+    stored: BTreeSet<i64>,
     /// Of the inputs before it.
     inputs: BTreeMap<PathBuf, Input>,
     roms: BTreeSet<i64>,
@@ -171,7 +172,9 @@ pub(super) fn finish_input<T>(path: &Path, result: &Result<T>) {
         let mut stored = std::mem::take(&mut run.stored);
         if let Err(error) = result {
             outcome = Some(Outcome::Failed);
-            reason = Some(error.to_string());
+            // its message can name the server's folders
+            log::warn!("{}: {error:#}", path.display());
+            reason = Some("it could not be read or stored".to_owned());
             stored.retain(|id| run.roms.contains(id));
         }
         let of_members = members.iter().map(|member| member.outcome).max();
@@ -198,7 +201,7 @@ pub(super) fn finish_input<T>(path: &Path, result: &Result<T>) {
                 .to_string_lossy()
                 .into_owned(),
             outcome,
-            reason: reason.filter(|_| outcome == Outcome::Failed),
+            reason,
             members,
         };
         // another system searched for the same file

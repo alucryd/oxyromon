@@ -76,6 +76,45 @@ async fn test_mixed_zip() {
     );
 }
 
+/// An archive added in part keeps why the rest of it was not.
+#[tokio::test]
+async fn test_partly_failed_zip() {
+    let mut env = library().await;
+    let system_directory = env.rom_directory.join("System");
+    std::fs::create_dir_all(&system_directory).unwrap();
+    std::fs::write(system_directory.join(DISC.0), "another file").unwrap();
+    let zip = env.tmp_directory.join("part.zip");
+    write_zip(&zip, &[DISC, CART], zip::CompressionMethod::Stored);
+
+    let summary = import_paths(&mut env, &[&zip]).await;
+
+    let input = &summary.inputs[0];
+    assert_eq!(input.outcome, Outcome::Added);
+    assert_eq!(
+        input.reason.as_deref(),
+        Some("another file is already at \"disc.bin\"")
+    );
+    let members: Vec<_> = input.members.iter().map(|member| member.outcome).collect();
+    assert_eq!(members, [Outcome::Failed, Outcome::Added]);
+}
+
+/// A file that breaks the import of its folder is told apart without the path
+/// its error names.
+#[tokio::test]
+async fn test_broken_file_in_folder() {
+    let mut env = library().await;
+    let folder = env.tmp_directory.join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("broken.zip"), b"PK\x03\x04 and nothing else").unwrap();
+
+    let summary = import_paths(&mut env, &[&folder]).await;
+
+    let input = &summary.inputs[0];
+    assert_eq!(input.outcome, Outcome::Failed);
+    let reason = input.reason.as_deref().unwrap();
+    assert!(!reason.contains('/'), "{reason}");
+}
+
 #[tokio::test]
 async fn test_partial_then_complete_game() {
     let mut env = library().await;
