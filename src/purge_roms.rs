@@ -716,6 +716,10 @@ async fn recount_stores(
     stores: HashSet<PathBuf>,
 ) -> Result<()> {
     for store in stores {
+        // another run may have deleted it meanwhile
+        if !store.is_dir() {
+            continue;
+        }
         let name = store.display().to_string();
         print_action(progress_bar, &format!("Recounting \"{name}\""));
         match &purge.reviewed {

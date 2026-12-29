@@ -86,8 +86,8 @@ impl Reviewed {
     }
 }
 
-/// The ORE stores that no ORE uses but those `leaving`, each with its size. As
-/// in a recount, one that can't be read may use its store.
+/// The ORE stores that no ORE uses but those `leaving`, each with its size. One
+/// that can't be read may use its store, as may one in a folder that can't be.
 fn find_unused_stores(leaving: &HashSet<PathBuf>) -> Result<HashMap<PathBuf, u64>> {
     let stores: HashSet<PathBuf> = leaving
         .iter()
@@ -97,14 +97,25 @@ fn find_unused_stores(leaving: &HashSet<PathBuf>) -> Result<HashMap<PathBuf, u64
     for store in stores {
         let is_used = WalkDir::new(store.parent().context("Failed to get parent directory")?)
             .into_iter()
-            .filter_map(|entry| entry.ok())
-            .map(|entry| entry.into_path())
-            .filter(|path| has_extension(path, ORE_EXTENSION) && path.is_file())
-            .filter(|path| !leaving.contains(path))
-            .any(|path| match ore_rs::ore_weights(&[&path]).pop() {
-                Some(ore_rs::OreWeight::Thin { store: used, .. }) => used == store,
-                Some(ore_rs::OreWeight::Standalone) => false,
-                _ => true,
+            .any(|entry| {
+                let Ok(path) = entry.map(|entry| entry.into_path()) else {
+                    return true;
+                };
+                if !has_extension(&path, ORE_EXTENSION) || leaving.contains(&path) {
+                    return false;
+                }
+                match path.metadata() {
+                    Ok(metadata) if !metadata.is_file() => return false,
+                    // a link that leads nowhere
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+                    Ok(_) => {}
+                    Err(_) => return true,
+                }
+                match ore_rs::ore_weights(&[&path]).pop() {
+                    Some(ore_rs::OreWeight::Thin { store: used, .. }) => used == store,
+                    Some(ore_rs::OreWeight::Standalone) => false,
+                    _ => true,
+                }
             });
         if !is_used {
             let size = ore_rs::store_size(&store)?;
