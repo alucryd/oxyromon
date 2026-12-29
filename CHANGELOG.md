@@ -2,6 +2,7 @@
 
 ## Features
 
+- The web UI shows what **Purge ROM files** would do before it does it: every file and record by folder and reason, with its full path and size, the Wii U update partitions that go with them included. Only what was reviewed goes: when a file was added, moved or changed since, nothing is purged (#671)
 - The web UI and desktop app show queued and running jobs across windows and reconnects. Each DAT upload reports one final summary, including all-skipped uploads (#664)
 - The web UI's ROM info modal shows what the ORE holding a ROM records about itself: its writer, profile, codec, store, file index, how its areas are stored, the writer's steps and the hashes it recorded. It also says when rebuilding it today would change it: a store, profile or codec setting changed since, keys imported that would decrypt it, or a file index a newer writer may add. MCP clients get the same from `get_ore_details`
 - `import-keys` takes a console's `seeddb.bin`, and 3DS eShop titles encrypted with a seed are stored decrypted in ORE, as are NCCHs under an application's fixed key and NCCH version 1 (#290)
@@ -67,6 +68,8 @@
 
 ## Changes
 
+- GraphQL's `purgeRoms` takes `reviewed`, the fingerprint of the `purgePlan` it applies (#671)
+- `purge-roms` goes on when a file can't be deleted, then fails and names the files that remain, where it stopped at the first one (#671)
 - `purge-roms` prompts default to No, and its help, guide, MCP tool and web dialog say which options permanently delete files: `--orphan` does, outside `Trash` as well, and `--foreign` deletes files that aren't ROMs. MCP's `purge_roms` needs `confirm: true` whatever it purges (#668)
 - `download-dats --nointro` without `--update` fails and names the update check and the manual import, where it printed `Not supported` and succeeded. So does `--nointro` with `--force` or `--save`, which did nothing. The help says that No-Intro DATs are only checked for updates (#676)
 - `convert-roms -f ORIGINAL` skips a DVD, hard disk, LaserDisc or single-track CD CHD with a warning when the file it would write already exists, where it replaced that file

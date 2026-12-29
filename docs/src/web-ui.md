@@ -32,9 +32,12 @@ If the game or ROM list fails to load, choose **Retry**. The dialog keeps your p
 ## Clean up files
 
 Open **Purge ROM files** from the menu of all systems.
-**Forget missing files** only changes the database.
-The choices under **Permanently delete from disk** can't be undone. They include files outside `Trash`, and with the untracked choice, files that aren't ROMs.
+**Forget files that are gone from disk** only changes the database.
+The choices under **Permanently delete** can't be undone. They include files outside `Trash`, and with the untracked choice, files that aren't ROMs.
 [`purge-roms`](commands/purge-roms.md) describes each one. The choices are cleared each time you open the dialog.
+
+**Review cleanup** then lists every file and record that would go, by reason and ROM directory, with its full path and size, and changes nothing. Search it by path, and tick the box for the untracked files if there are any.
+The button that confirms says how many files it deletes. When any file was added, moved or changed since the list was made, nothing is purged and you review it again. When some files can't be deleted, the others still go, and the notification names those that remain.
 
 ## Library totals
 

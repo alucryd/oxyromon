@@ -37,6 +37,7 @@ mod test_orphans_linked_meanwhile;
 mod test_orphans_per_system_rom_directory;
 mod test_orphans_skip_trash;
 mod test_orphans_subfolder;
+mod test_review;
 mod test_trashed;
 mod test_trashed_moved_meanwhile;
 mod test_trashed_rom_directory;

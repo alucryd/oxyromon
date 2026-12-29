@@ -40,9 +40,7 @@ async fn test() {
         .unwrap();
 
     // when
-    purge_foreign_romfiles(&mut env.connection, &env.progress_bar, true)
-        .await
-        .unwrap();
+    env.run(&["purge-roms", "-f", "-y"]).await.unwrap();
 
     // then every update partition is kept
     assert!(wua.is_file());

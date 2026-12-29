@@ -9,7 +9,7 @@ use super::progress::*;
 use super::prompt::*;
 use super::util::*;
 use super::wux::STORE_DIR;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use indicatif::ProgressBar;
 use sqlx::sqlite::SqliteConnection;
@@ -17,6 +17,12 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
+
+mod plan;
+
+use plan::Reviewed;
+#[cfg(feature = "server")]
+pub(crate) use plan::{PurgePlan, plan};
 
 pub fn subcommand() -> Command {
     Command::new("purge-roms")
@@ -66,6 +72,25 @@ pub fn subcommand() -> Command {
                 .required(false)
                 .action(ArgAction::SetTrue),
         )
+        // the web UI's: the fingerprint of the plan that was reviewed, whose
+        // files alone may go
+        .arg(
+            Arg::new("REVIEWED")
+                .long("reviewed")
+                .value_name("FINGERPRINT")
+                .hide(true)
+                .required(false)
+                .num_args(1),
+        )
+}
+
+/// What to purge.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Selection {
+    pub missing: bool,
+    pub orphan: bool,
+    pub trash: bool,
+    pub foreign: bool,
 }
 
 pub async fn main(
@@ -74,38 +99,116 @@ pub async fn main(
     progress_bar: &ProgressBar,
 ) -> Result<()> {
     let answer_yes = matches.get_flag("YES");
-    let missing = matches.get_flag("MISSING");
-    let trash = matches.get_flag("TRASH");
-    let orphan = matches.get_flag("ORPHAN");
-    let foreign = matches.get_flag("FOREIGN");
+    let selection = Selection {
+        missing: matches.get_flag("MISSING"),
+        orphan: matches.get_flag("ORPHAN"),
+        trash: matches.get_flag("TRASH"),
+        foreign: matches.get_flag("FOREIGN"),
+    };
+    let Selection {
+        missing,
+        orphan,
+        trash,
+        foreign,
+    } = selection;
+    let reviewed = match matches.get_one::<String>("REVIEWED") {
+        Some(fingerprint) => {
+            let plan = plan::plan(connection, progress_bar, selection).await?;
+            if plan.fingerprint != *fingerprint {
+                bail!(
+                    "The files changed since you reviewed them. Nothing was purged, review again"
+                );
+            }
+            Some(plan.reviewed())
+        }
+        None => None,
+    };
+    let mut purge = Purge::new(answer_yes, reviewed);
     if missing {
-        purge_missing_romfiles(connection, progress_bar).await?;
+        purge_missing_romfiles(connection, progress_bar, &mut purge).await?;
     }
     if trash {
         let romfiles = find_romfiles_in_trash(connection).await;
-        purge_romfiles(connection, progress_bar, answer_yes, "trashed", romfiles).await?;
+        purge_romfiles(connection, progress_bar, &mut purge, "trashed", romfiles).await?;
     }
     if orphan {
         let romfiles = find_orphan_romfiles(connection).await;
-        purge_romfiles(connection, progress_bar, answer_yes, "orphan", romfiles).await?;
+        purge_romfiles(connection, progress_bar, &mut purge, "orphan", romfiles).await?;
     }
     if foreign {
-        purge_foreign_romfiles(connection, progress_bar, answer_yes).await?;
-    } else if missing || trash || orphan {
-        purge_unused_update_partitions(connection, progress_bar, answer_yes).await?;
+        purge_foreign_romfiles(connection, progress_bar, &mut purge).await?;
+    }
+    if missing || trash || orphan || foreign {
+        purge_unused_update_partitions(connection, progress_bar, &mut purge).await?;
     }
     for system in find_systems(connection).await {
         compute_system_completion(connection, progress_bar, &system).await?;
     }
-    Ok(())
+    purge.finish()
 }
 
-async fn purge_missing_romfiles(
+/// A purge under way.
+struct Purge {
+    answer_yes: bool,
+    /// The files the user reviewed, which alone may go.
+    reviewed: Option<Reviewed>,
+    /// The files that can't be deleted, each with why.
+    failures: Vec<String>,
+}
+
+impl Purge {
+    fn new(answer_yes: bool, reviewed: Option<Reviewed>) -> Self {
+        Self {
+            answer_yes,
+            reviewed,
+            failures: vec![],
+        }
+    }
+
+    /// Whether the file at `path` is as it was reviewed, if it had to be.
+    fn allows(&self, progress_bar: &ProgressBar, path: &Path) -> bool {
+        let allowed = self
+            .reviewed
+            .as_ref()
+            .is_none_or(|reviewed| reviewed.allows(path));
+        if !allowed {
+            print_skip(
+                progress_bar,
+                &format!(
+                    "\"{}\" was not reviewed as it is now, keeping it",
+                    path.display()
+                ),
+            );
+        }
+        allowed
+    }
+
+    /// Report a file that can't be deleted, for the others still to be.
+    fn fail(&mut self, progress_bar: &ProgressBar, error: &anyhow::Error) {
+        let failure = format!("{error:#}");
+        print_error(progress_bar, &failure);
+        self.failures.push(failure);
+    }
+
+    fn finish(self) -> Result<()> {
+        const LISTED: usize = 5;
+        let count = self.failures.len();
+        if count == 0 {
+            return Ok(());
+        }
+        let mut listed = self.failures[..count.min(LISTED)].join("; ");
+        if count > LISTED {
+            listed.push_str(&format!("; and {} more", count - LISTED));
+        }
+        bail!("{count} file(s) could not be deleted and remain: {listed}")
+    }
+}
+
+/// The rows whose file is gone from disk, each with where it would be.
+async fn find_missing_romfiles(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
-) -> Result<()> {
-    print_subheader(progress_bar, "Processing missing ROM files");
-
+) -> Result<Vec<(Romfile, PathBuf)>> {
     // a system whose own ROM_DIRECTORY is gone, as an unmounted disk is,
     // resolves its rows under the global directory, where its files are not:
     // they are kept until the directory is back
@@ -122,14 +225,8 @@ async fn purge_missing_romfiles(
             unreachable_systems.insert(system.id);
         }
     }
-
-    let romfiles = find_romfiles(connection).await;
-    let kept_directories = get_kept_directories(connection).await?;
-    let recipes = imported_recipes(connection).await;
-    let mut stores = HashSet::new();
-    let mut count = 0;
-
-    for romfile in romfiles {
+    let mut missing = vec![];
+    for romfile in find_romfiles(connection).await {
         if romfile
             .system_id
             .is_some_and(|system_id| unreachable_systems.contains(&system_id))
@@ -138,16 +235,37 @@ async fn purge_missing_romfiles(
         }
         let path = romfile.as_common(connection).await?.path;
         if !path.is_file() {
-            if let Some(store) = store_of_ore(&path) {
-                stores.insert(store);
-            }
-            warn_unbuildable(connection, progress_bar, &recipes, romfile.id).await;
-            delete_romfile_by_id(connection, romfile.id).await;
-            if let Some(directory) = path.parent() {
-                remove_empty_directories(directory, &kept_directories).await?;
-            }
-            count += 1;
+            missing.push((romfile, path));
         }
+    }
+    Ok(missing)
+}
+
+async fn purge_missing_romfiles(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    purge: &mut Purge,
+) -> Result<()> {
+    print_subheader(progress_bar, "Processing missing ROM files");
+
+    let kept_directories = get_kept_directories(connection).await?;
+    let recipes = imported_recipes(connection).await;
+    let mut stores = HashSet::new();
+    let mut count = 0;
+
+    for (romfile, path) in find_missing_romfiles(connection, progress_bar).await? {
+        if path.is_file() || !purge.allows(progress_bar, &path) {
+            continue;
+        }
+        if let Some(store) = store_of_ore(&path) {
+            stores.insert(store);
+        }
+        warn_unbuildable(connection, progress_bar, &recipes, romfile.id).await;
+        delete_romfile_by_id(connection, romfile.id).await;
+        if let Some(directory) = path.parent() {
+            remove_empty_directories(directory, &kept_directories).await?;
+        }
+        count += 1;
     }
 
     if count > 0 {
@@ -160,18 +278,14 @@ async fn purge_missing_romfiles(
     recount_stores(progress_bar, stores).await
 }
 
-async fn purge_romfiles(
+/// `romfiles`, trashed or orphan, with the payload files of the recipes among
+/// them, which go with their recipe only.
+async fn with_payloads(
     connection: &mut SqliteConnection,
-    progress_bar: &ProgressBar,
-    answer_yes: bool,
-    label: &str,
-    romfiles: Vec<Romfile>,
-) -> Result<()> {
-    print_subheader(progress_bar, &format!("Processing {} ROM files", label));
-
+    mut romfiles: Vec<Romfile>,
+) -> Result<Vec<Romfile>> {
     // A folder named Trash inside a recipe says nothing about whether
     // the recipe itself is trashed. Select the payload by its parent.
-    let mut romfiles = romfiles;
     let selected: HashSet<_> = romfiles.iter().map(|file| file.id).collect();
     romfiles.retain(|file| {
         file.romfile_type != RomfileType::Patch as i64
@@ -195,6 +309,19 @@ async fn purge_romfiles(
         }
     }
     romfiles.extend(children);
+    Ok(romfiles)
+}
+
+async fn purge_romfiles(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    purge: &mut Purge,
+    label: &str,
+    romfiles: Vec<Romfile>,
+) -> Result<()> {
+    print_subheader(progress_bar, &format!("Processing {} ROM files", label));
+
+    let romfiles = with_payloads(connection, romfiles).await?;
     let mut count = 0;
 
     if !romfiles.is_empty() {
@@ -203,7 +330,7 @@ async fn purge_romfiles(
             print_info(progress_bar, &romfile.path);
         }
 
-        if answer_yes || confirm(false)? {
+        if purge.answer_yes || confirm(false)? {
             let kept_directories = get_kept_directories(connection).await?;
             let recipes = imported_recipes(connection).await;
             let mut stores = HashSet::new();
@@ -220,7 +347,8 @@ async fn purge_romfiles(
                     continue;
                 }
                 let common_romfile = romfile.as_common(&mut transaction).await?;
-                if common_romfile.path.is_file() {
+                if common_romfile.path.is_file() && purge.allows(progress_bar, &common_romfile.path)
+                {
                     let path = common_romfile.path.clone();
                     if let Some(store) = store_of_ore(&path) {
                         stores.insert(store);
@@ -229,7 +357,10 @@ async fn purge_romfiles(
                     // its own short transaction: a later failure can no longer
                     // roll a deleted row back to a file already gone (#471).
                     warn_unbuildable(&mut transaction, progress_bar, &recipes, romfile.id).await;
-                    common_romfile.delete(progress_bar, false).await?;
+                    if let Err(error) = common_romfile.delete(progress_bar, false).await {
+                        purge.fail(progress_bar, &error);
+                        continue;
+                    }
                     delete_romfile_by_id(&mut transaction, romfile.id).await;
                     commit_transaction(transaction).await;
                     if let Some(directory) = path.parent() {
@@ -263,37 +394,37 @@ async fn is_as_listed(connection: &mut SqliteConnection, romfile: &Romfile) -> b
         )
 }
 
+/// The files under `rom_directory` that are not `known`. An ORE store's
+/// segments and index belong to the thin OREs beneath it, which the database
+/// knows, never to it; legacy update partition stores are swept separately.
+fn find_foreign_files(rom_directory: &Path, known: &HashSet<PathBuf>) -> Vec<PathBuf> {
+    WalkDir::new(rom_directory)
+        .into_iter()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path().to_path_buf())
+        .filter(|path| path.is_file() && !known.contains(path))
+        .filter(|path| {
+            !path.components().any(|component| {
+                component.as_os_str() == ore_rs::STORE_DIR || component.as_os_str() == STORE_DIR
+            })
+        })
+        .collect()
+}
+
 async fn purge_foreign_romfiles(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
-    answer_yes: bool,
+    purge: &mut Purge,
 ) -> Result<()> {
     print_subheader(progress_bar, "Processing foreign ROM files");
     let rom_directory = get_rom_directory(connection).await;
     let mut data_version = get_data_version(connection).await?;
     let mut known = find_known_paths(connection, &rom_directory).await;
-    let mut files = Vec::new();
-    for entry in WalkDir::new(&rom_directory)
-        .into_iter()
-        .filter_map(|e| e.ok())
-    {
-        if entry.path().is_file() {
-            files.push(entry.path().to_path_buf());
-        }
-    }
     let mut emptied_directories: HashSet<PathBuf> = HashSet::new();
     let mut stores = HashSet::new();
     let mut count = 0;
-    for path in files {
-        // An ORE store's segments and index belong to the thin OREs beneath
-        // it, which the database knows, never to it; legacy update partition
-        // stores are swept separately below.
-        if path.components().any(|component| {
-            component.as_os_str() == ore_rs::STORE_DIR || component.as_os_str() == STORE_DIR
-        }) {
-            continue;
-        }
-        if !known.contains(&path) {
+    for path in find_foreign_files(&rom_directory, &known) {
+        {
             let relative_path = path
                 .strip_prefix(&rom_directory)
                 .context("Failed to retrieve relative path")?;
@@ -302,7 +433,7 @@ async fn purge_foreign_romfiles(
                     progress_bar,
                     &format!("Foreign file found: \"{}\"", relative_path.display()),
                 );
-                if answer_yes || confirm(false)? {
+                if purge.answer_yes || confirm(false)? {
                     // looked at again under the write lock, as in purge_romfiles
                     let mut transaction = try_begin_immediate_transaction(connection).await?;
                     let current_version = get_data_version(&mut transaction).await?;
@@ -322,10 +453,16 @@ async fn purge_foreign_romfiles(
                         );
                         continue;
                     }
+                    if !purge.allows(progress_bar, &path) {
+                        continue;
+                    }
                     if let Some(store) = store_of_ore(&path) {
                         stores.insert(store);
                     }
-                    remove_file(progress_bar, &path, false).await?;
+                    if let Err(error) = remove_file(progress_bar, &path, false).await {
+                        purge.fail(progress_bar, &error);
+                        continue;
+                    }
                     commit_transaction(transaction).await;
                     if let Some(directory) = path.parent() {
                         emptied_directories.insert(directory.to_path_buf());
@@ -349,8 +486,7 @@ async fn purge_foreign_romfiles(
             ),
         );
     }
-    recount_stores(progress_bar, stores).await?;
-    purge_unused_update_partitions(connection, progress_bar, answer_yes).await
+    recount_stores(progress_bar, stores).await
 }
 
 /// Every file some row could refer to, whether it exists or not: each row's
@@ -391,23 +527,24 @@ async fn find_known_paths(
     known
 }
 
-/// Delete legacy `.update-partitions` entries that no WUA in the database
-/// names any more, and remove the store directory once empty. Fails closed:
-/// if any WUA in the database cannot be read, all entries are kept.
-async fn purge_unused_update_partitions(
+/// The legacy `.update-partitions` entries that no WUA in the database names,
+/// but for those in `leaving`, by row, which the purge takes first. Fails
+/// closed: if any WUA cannot be read, there are none.
+async fn find_unused_update_partitions(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
-    answer_yes: bool,
-) -> Result<()> {
+    leaving: &HashSet<i64>,
+) -> Vec<PathBuf> {
     let rom_directory = get_rom_directory(connection).await;
-    let store_dirs: Vec<PathBuf> = WalkDir::new(&rom_directory)
+    let entries: Vec<PathBuf> = WalkDir::new(&rom_directory)
         .into_iter()
         .filter_map(|e| e.ok())
-        .filter(|e| e.path().is_dir() && e.file_name() == STORE_DIR)
-        .map(|e| e.into_path())
+        .map(|e| e.path().to_path_buf())
+        .filter(|path| path.components().any(|part| part.as_os_str() == STORE_DIR))
+        .filter(|path| path.is_file())
         .collect();
-    if store_dirs.is_empty() {
-        return Ok(());
+    if entries.is_empty() {
+        return entries;
     }
 
     // Collect every entry named by any WUA in the database. Fail closed if
@@ -415,7 +552,8 @@ async fn purge_unused_update_partitions(
     let mut referenced: HashSet<String> = HashSet::new();
     let mut rom_directories = RomDirectories::default();
     for romfile in find_romfiles(connection).await {
-        if !has_extension(Path::new(&romfile.path), WUA_EXTENSION) {
+        if !has_extension(Path::new(&romfile.path), WUA_EXTENSION) || leaving.contains(&romfile.id)
+        {
             continue;
         }
         let path = rom_directories
@@ -431,45 +569,51 @@ async fn purge_unused_update_partitions(
                         path.display()
                     ),
                 );
-                return Ok(());
+                return vec![];
             }
         }
     }
+    entries
+        .into_iter()
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_none_or(|name| !referenced.contains(name))
+        })
+        .collect()
+}
 
+/// Delete the update partitions no WUA uses, and their store directory once
+/// empty.
+async fn purge_unused_update_partitions(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    purge: &mut Purge,
+) -> Result<()> {
+    let rom_directory = get_rom_directory(connection).await;
     let kept_directories = get_kept_directories(connection).await?;
     let mut count = 0;
-    for store_dir in store_dirs {
-        let mut candidates = Vec::new();
-        for entry in WalkDir::new(&store_dir).into_iter().filter_map(|e| e.ok()) {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let needed = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| referenced.contains(name));
-            if !needed {
-                candidates.push(path.to_path_buf());
-            }
-        }
-        for path in candidates {
-            let relative_path = path
-                .strip_prefix(&rom_directory)
-                .context("Failed to retrieve relative path")?;
-            print_action(
-                progress_bar,
-                &format!(
-                    "Unused update partition found: \"{}\"",
-                    relative_path.display()
-                ),
-            );
-            if answer_yes || confirm(false)? {
-                remove_file(progress_bar, &path, false).await?;
-                count += 1;
+    let unused = find_unused_update_partitions(connection, progress_bar, &HashSet::new()).await;
+    for path in unused {
+        let relative_path = path
+            .strip_prefix(&rom_directory)
+            .context("Failed to retrieve relative path")?;
+        print_action(
+            progress_bar,
+            &format!(
+                "Unused update partition found: \"{}\"",
+                relative_path.display()
+            ),
+        );
+        if (purge.answer_yes || confirm(false)?) && purge.allows(progress_bar, &path) {
+            match remove_file(progress_bar, &path, false).await {
+                Ok(()) => count += 1,
+                Err(error) => purge.fail(progress_bar, &error),
             }
         }
-        remove_empty_directories(&store_dir, &kept_directories).await?;
+        if let Some(directory) = path.parent() {
+            remove_empty_directories(directory, &kept_directories).await?;
+        }
     }
     if count > 0 {
         print_success(

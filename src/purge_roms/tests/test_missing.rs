@@ -27,9 +27,13 @@ async fn test() {
         .unwrap();
 
     // when
-    purge_missing_romfiles(&mut env.connection, &env.progress_bar)
-        .await
-        .unwrap();
+    purge_missing_romfiles(
+        &mut env.connection,
+        &env.progress_bar,
+        &mut Purge::new(true, None),
+    )
+    .await
+    .unwrap();
 
     // then
     let romfiles = find_romfiles(&mut env.connection).await;

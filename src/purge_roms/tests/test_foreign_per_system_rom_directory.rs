@@ -20,9 +20,13 @@ async fn test() {
         .await;
 
     // when
-    purge_foreign_romfiles(&mut env.connection, &env.progress_bar, true)
-        .await
-        .unwrap();
+    purge_foreign_romfiles(
+        &mut env.connection,
+        &env.progress_bar,
+        &mut Purge::new(true, None),
+    )
+    .await
+    .unwrap();
 
     // then: the foreign file is deleted, and every row's file kept
     assert!(!foreign_path.exists());

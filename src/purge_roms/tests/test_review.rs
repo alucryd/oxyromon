@@ -1,0 +1,215 @@
+use super::plan::{PurgePlan, Reason, plan};
+use super::*;
+
+const SELECTION: Selection = Selection {
+    missing: true,
+    orphan: true,
+    trash: true,
+    foreign: true,
+};
+
+/// A library with a file to purge for each reason but the update partitions:
+/// one missing, one orphan, one trashed and one it does not know.
+async fn library() -> TestEnv {
+    let mut env = TestEnv::with_dat("Test System (20200721).dat").await;
+    let names = [
+        "Test Game (Asia).rom",
+        "Test Game (Japan).rom",
+        "Test Game (USA, Europe).rom",
+    ];
+    for name in names {
+        let path = env.fixture(name).await;
+        env.import_roms(&[&path]).await;
+    }
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    std::fs::remove_file(directory.join(names[0])).unwrap();
+    for rom in env.roms_with_romfiles(&system).await {
+        if rom.name == names[1] {
+            update_rom_romfile(&mut env.connection, rom.id, None).await;
+        }
+    }
+    let copy = env.fixture(names[2]).await;
+    env.run(&["import-roms", "--trash", copy.to_str().unwrap()])
+        .await
+        .unwrap();
+    std::fs::write(env.rom_directory.join("save.sav"), "a save").unwrap();
+    env
+}
+
+async fn review(env: &mut TestEnv) -> PurgePlan {
+    plan(&mut env.connection, &env.progress_bar, SELECTION)
+        .await
+        .unwrap()
+}
+
+async fn apply(env: &mut TestEnv, plan: &PurgePlan) -> Result<()> {
+    let reviewed = format!("--reviewed={}", plan.fingerprint);
+    env.run(&["purge-roms", "-m", "-o", "-t", "-f", "-y", &reviewed])
+        .await
+}
+
+fn paths(plan: &PurgePlan, reason: Reason) -> Vec<PathBuf> {
+    let candidates = plan.candidates.iter();
+    candidates
+        .filter(|candidate| candidate.reason == reason)
+        .map(|candidate| PathBuf::from(&candidate.path))
+        .collect()
+}
+
+/// The plan lists every file and record that goes, and nothing else goes.
+#[tokio::test]
+async fn test_mixed_selection() {
+    // given
+    let mut env = library().await;
+
+    // when
+    let plan = review(&mut env).await;
+
+    // then it lists them, and only looking changes nothing
+    let reasons = [
+        Reason::Missing,
+        Reason::Orphan,
+        Reason::Trashed,
+        Reason::Foreign,
+    ];
+    for reason in reasons {
+        assert_eq!(paths(&plan, reason).len(), 1, "{reason:?}: {plan:?}");
+    }
+    assert_eq!(plan.candidates.len(), 4);
+    assert_eq!(review(&mut env).await.fingerprint, plan.fingerprint);
+    let root = env.rom_directory.display().to_string();
+    for candidate in &plan.candidates {
+        assert_eq!(candidate.root, root);
+        let is_missing = candidate.reason == Reason::Missing;
+        assert_eq!(Path::new(&candidate.path).is_file(), !is_missing);
+        assert_eq!(candidate.size > 0, !is_missing);
+    }
+
+    // when
+    apply(&mut env, &plan).await.unwrap();
+
+    // then
+    for candidate in &plan.candidates {
+        assert!(!Path::new(&candidate.path).exists());
+    }
+    let kept = env.single_romfile().await;
+    assert!(env.romfile_path(&kept).is_file());
+    assert!(review(&mut env).await.candidates.is_empty());
+}
+
+/// A file added, changed or used since the review stops the whole purge.
+#[tokio::test]
+async fn test_stale_plan() {
+    let mut env = library().await;
+    let save = env.rom_directory.join("save.sav");
+    let rows = env.romfiles().await.len();
+
+    // a new file
+    let plan = review(&mut env).await;
+    let added = env.rom_directory.join("new.sav");
+    std::fs::write(&added, "another").unwrap();
+    let error = apply(&mut env, &plan).await.unwrap_err();
+    assert!(error.to_string().contains("Nothing was purged"), "{error}");
+    std::fs::remove_file(&added).unwrap();
+
+    // a changed one
+    let plan = review(&mut env).await;
+    std::fs::write(&save, "played since").unwrap();
+    apply(&mut env, &plan).await.unwrap_err();
+
+    // an orphan its game took back
+    let plan = review(&mut env).await;
+    let orphan = find_orphan_romfiles(&mut env.connection).await.remove(0);
+    let roms = find_roms(&mut env.connection).await;
+    let rom = roms
+        .iter()
+        .find(|rom| orphan.path.ends_with(&rom.name))
+        .unwrap();
+    update_rom_romfile(&mut env.connection, rom.id, Some(orphan.id)).await;
+    apply(&mut env, &plan).await.unwrap_err();
+
+    assert!(save.is_file());
+    assert!(env.romfile_path(&orphan).is_file());
+    assert_eq!(env.romfiles().await.len(), rows);
+}
+
+/// A file that changes once the purge has begun is kept, and only it.
+#[tokio::test]
+async fn test_changed_during_purge() {
+    let mut env = library().await;
+    let plan = review(&mut env).await;
+    let save = env.rom_directory.join("save.sav");
+    let reviewed = plan.reviewed();
+    std::fs::write(&save, "played since").unwrap();
+    let mut purge = Purge::new(true, Some(reviewed));
+
+    purge_foreign_romfiles(&mut env.connection, &env.progress_bar, &mut purge)
+        .await
+        .unwrap();
+
+    assert!(save.is_file());
+}
+
+/// A file that can't be deleted doesn't keep the others, and is named.
+#[cfg(unix)]
+#[tokio::test]
+async fn test_partial_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut env = library().await;
+    let locked = env.rom_directory.join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    let stuck = locked.join("stuck.sav");
+    std::fs::write(&stuck, "a save").unwrap();
+    std::fs::set_permissions(&locked, PermissionsExt::from_mode(0o555)).unwrap();
+    // root deletes it all the same
+    if std::fs::write(locked.join("probe"), "").is_ok() {
+        return;
+    }
+    let plan = review(&mut env).await;
+
+    let error = apply(&mut env, &plan).await.unwrap_err().to_string();
+
+    assert!(error.contains("1 file(s) could not be deleted"), "{error}");
+    assert!(error.contains("stuck.sav"), "{error}");
+    let left = review(&mut env).await;
+    assert_eq!(paths(&left, Reason::Foreign), [stuck]);
+    assert_eq!(left.candidates.len(), 1);
+    std::fs::set_permissions(&locked, PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+/// The update partitions only the WUAs purged use are in the plan with them.
+#[tokio::test]
+async fn test_update_partitions_of_a_trashed_wua() {
+    let mut env = TestEnv::with_dat("Test System (20261025) (WUD).dat").await;
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    std::fs::create_dir_all(&directory).unwrap();
+    let wua = directory.join("Test Game (USA).wua");
+    let store = directory.join(STORE_DIR);
+    let keys = wux_rs::load_keys(&env.fixture_source("Test Game (USA).keys.txt")).unwrap();
+    wux_rs::to_wua(
+        &[&env.fixture_source("Test Game (USA).wux")],
+        &wua,
+        &keys,
+        Some(&store),
+        &mut |_| {},
+    )
+    .unwrap();
+    env.import_roms(&[&wua]).await;
+    assert!(
+        review(&mut env).await.candidates.is_empty(),
+        "a game uses it all"
+    );
+    for rom in env.roms_with_romfiles(&system).await {
+        update_rom_romfile(&mut env.connection, rom.id, None).await;
+    }
+
+    let plan = review(&mut env).await;
+    assert_eq!(paths(&plan, Reason::Orphan), [wua.clone()]);
+    let partitions = paths(&plan, Reason::UpdatePartition);
+    assert!(!partitions.is_empty());
+
+    apply(&mut env, &plan).await.unwrap();
+    assert!(!wua.exists() && !store.exists());
+}

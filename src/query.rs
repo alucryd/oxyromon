@@ -724,6 +724,28 @@ impl QueryRoot {
         Ok(count_roms(&mut *pool.acquire().await?).await)
     }
 
+    /// What `purgeRoms` would delete now: every file and record, those no
+    /// selection names but that go with it included.
+    async fn purge_plan(
+        &self,
+        ctx: &Context<'_>,
+        missing: bool,
+        orphan: bool,
+        trash: bool,
+        foreign: bool,
+    ) -> Result<crate::purge_roms::PurgePlan> {
+        log::debug!("query::purge_plan({missing}, {orphan}, {trash}, {foreign})");
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let selection = crate::purge_roms::Selection {
+            missing,
+            orphan,
+            trash,
+            foreign,
+        };
+        let progress_bar = indicatif::ProgressBar::hidden();
+        Ok(crate::purge_roms::plan(&mut *pool.acquire().await?, &progress_bar, selection).await?)
+    }
+
     async fn settings(&self, ctx: &Context<'_>) -> Result<Vec<Setting>> {
         log::debug!("query::get settings()");
         let pool = ctx.data_unchecked::<SqlitePool>();

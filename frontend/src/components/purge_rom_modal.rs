@@ -1,36 +1,82 @@
-//! Purge ROM files dialog: pick which categories to delete.
+//! Purge ROM files dialog: pick which categories to clean up, then review
+//! every file and record that would go before confirming.
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::api::{get_raw_settings, purge_roms, report_error};
+use crate::api::{fetch_purge_plan, get_raw_settings, purge_roms, report_error};
+use crate::model::{PurgeCandidate, PurgePlan, PurgeReason, PurgeSelection};
 use crate::state::{AppState, ROM_DIRECTORY_KEY};
-use crate::ui::{Modal, control_checked};
+use crate::ui::{Modal, control_checked, control_value};
+
+/// How many files a group draws. The filter reaches the others.
+const DRAWN: usize = 200;
+
+/// "1 file", "14 files"
+fn count(number: usize, noun: &str) -> String {
+    format!("{number} {noun}{}", if number == 1 { "" } else { "s" })
+}
+
+/// The candidates of one reason in one ROM directory.
+#[derive(Clone, PartialEq)]
+struct Group {
+    reason: PurgeReason,
+    root: String,
+    files: Vec<PurgeCandidate>,
+    count: usize,
+    size: i64,
+}
+
+/// The candidates whose path holds `needle`, by reason, then ROM directory.
+fn groups(plan: &PurgePlan, needle: &str) -> Vec<Group> {
+    let needle = needle.to_lowercase();
+    let mut groups: Vec<Group> = vec![];
+    for file in &plan.candidates {
+        if !needle.is_empty() && !file.path.to_lowercase().contains(&needle) {
+            continue;
+        }
+        let found = groups
+            .iter()
+            .position(|group| group.reason == file.reason && group.root == file.root);
+        let index = found.unwrap_or_else(|| {
+            groups.push(Group {
+                reason: file.reason,
+                root: file.root.clone(),
+                files: vec![],
+                count: 0,
+                size: 0,
+            });
+            groups.len() - 1
+        });
+        let group = &mut groups[index];
+        group.count += 1;
+        group.size += file.size;
+        if group.files.len() < DRAWN {
+            group.files.push(file.clone());
+        }
+    }
+    groups
+}
 
 #[component]
 pub fn PurgeRomModal() -> impl IntoView {
     let state = expect_context::<AppState>();
     let open = state.purge_rom_modal_open;
 
-    let missing = RwSignal::new(false);
-    let orphan = RwSignal::new(false);
-    let trash = RwSignal::new(false);
-    let foreign = RwSignal::new(false);
-    let purging = RwSignal::new(false);
+    let selection = RwSignal::new(PurgeSelection::default());
+    let plan = RwSignal::new(Option::<PurgePlan>::None);
+    let search = RwSignal::new(String::new());
+    let foreign_checked = RwSignal::new(false);
+    let busy = RwSignal::new(false);
     let rom_directory = RwSignal::new(String::new());
-
-    let none_selected = move || !missing.get() && !orphan.get() && !trash.get() && !foreign.get();
-
-    let deletes_files = move || orphan.get() || trash.get() || foreign.get();
 
     // Every opening starts with nothing selected, however the last one ended.
     Effect::new(move |_| {
         if !open.get() {
             return;
         }
-        for choice in [missing, orphan, trash, foreign] {
-            choice.set(false);
-        }
+        selection.set(PurgeSelection::default());
+        plan.set(None);
         spawn_local(async move {
             match get_raw_settings(None).await {
                 Ok(settings) => rom_directory.set(
@@ -45,87 +91,247 @@ pub fn PurgeRomModal() -> impl IntoView {
         });
     });
 
-    let do_purge = move || {
-        let missing_value = missing.get_untracked();
-        let orphan_value = orphan.get_untracked();
-        let trash_value = trash.get_untracked();
-        let foreign_value = foreign.get_untracked();
-        purging.set(true);
-        spawn_local(async move {
-            let outcome = purge_roms(
-                state,
-                missing_value,
-                orphan_value,
-                trash_value,
-                foreign_value,
+    // The files that go, the records that do, and whether some are untracked.
+    let totals = Memo::new(move |_| {
+        plan.with(|plan| {
+            let candidates = plan.iter().flat_map(|plan| &plan.candidates);
+            let of = |reason| {
+                candidates
+                    .clone()
+                    .filter(|file| file.reason == reason)
+                    .count()
+            };
+            let records = of(PurgeReason::Missing);
+            (
+                candidates.clone().count() - records,
+                records,
+                of(PurgeReason::Foreign),
             )
-            .await;
-            purging.set(false);
+        })
+    });
+    let has_foreign = move || totals.with(|(_, _, foreign)| *foreign > 0);
+    let variant = move || match totals.get() {
+        (0, ..) => "brand",
+        _ => "danger",
+    };
+    let shown = Memo::new(move |_| {
+        plan.with(|plan| {
+            plan.as_ref()
+                .map(|plan| search.with(|needle| groups(plan, needle)))
+                .unwrap_or_default()
+        })
+    });
+
+    let review = move || {
+        busy.set(true);
+        spawn_local(async move {
+            let found = fetch_purge_plan(selection.get_untracked()).await;
+            busy.set(false);
+            match found {
+                Ok(found) => {
+                    search.set(String::new());
+                    foreign_checked.set(false);
+                    plan.set(Some(found));
+                }
+                Err(e) => report_error(state.notifier, "Listing the files to purge", &e),
+            }
+        });
+    };
+    let purge = move || {
+        let Some(fingerprint) = plan.with_untracked(|plan| {
+            let plan = plan.as_ref()?;
+            Some(plan.fingerprint.clone())
+        }) else {
+            return;
+        };
+        busy.set(true);
+        spawn_local(async move {
+            let outcome = purge_roms(state, selection.get_untracked(), fingerprint).await;
+            busy.set(false);
             if outcome.is_ok() {
                 open.set(false);
             }
-            // On failure the helper already reported the error, and the
-            // selections are left as they are so the attempt can be retried.
+            // On failure the helper already reported the error, and the review
+            // is left as it is so the attempt can be retried.
         });
     };
 
-    view! {
-        <Modal open=open title=Signal::derive(|| "Purge ROM files".to_string()) size="sm">
-            <div class="wa-stack wa-gap-m">
-                <div class="wa-stack wa-gap-s">
-                    <div class="purge-group-heading">Database only</div>
-                    <wa-checkbox
-                        prop:checked=move || missing.get()
-                        on:change=move |ev| missing.set(control_checked(&ev))
-                    >
-                        Forget files that are gone from disk
-                    </wa-checkbox>
-                </div>
-                <div class="wa-stack wa-gap-s purge-danger">
-                    <div class="purge-group-heading">Permanently delete from disk</div>
-                    <wa-checkbox
-                        prop:checked=move || orphan.get()
-                        on:change=move |ev| orphan.set(control_checked(&ev))
-                    >
-                        Files no game uses, including files outside Trash
-                    </wa-checkbox>
-                    <wa-checkbox
-                        prop:checked=move || trash.get()
-                        on:change=move |ev| trash.set(control_checked(&ev))
-                    >
-                        Files in the Trash folders
-                    </wa-checkbox>
-                    <wa-checkbox
-                        prop:checked=move || foreign.get()
-                        on:change=move |ev| foreign.set(control_checked(&ev))
-                    >
-                        "Every file oxyROMon doesn't track"
-                        <span slot="hint">
-                            "Searches all of "
-                            <code class="purge-root">{move || rom_directory.get()}</code>
-                            ", and deletes saves, manuals and any other non-ROM file it finds there."
-                        </span>
-                    </wa-checkbox>
-                </div>
-                <small class="wa-color-text-quiet">
-                    "Any of these also deletes the Wii U update partitions no game uses any more. "
-                    "Deleted files can't be restored."
-                </small>
-            </div>
+    let choice = move |label: &'static str,
+                       get: fn(&PurgeSelection) -> bool,
+                       set: fn(&mut PurgeSelection, bool)| {
+        view! {
+            <wa-checkbox
+                prop:checked=move || selection.with(get)
+                on:change=move |ev| selection.update(|selection| set(selection, control_checked(&ev)))
+            >
+                {label}
+            </wa-checkbox>
+        }
+    };
 
+    view! {
+        <Modal open=open title=Signal::derive(move || {
+            if plan.with(Option::is_some) { "Review cleanup" } else { "Purge ROM files" }.to_string()
+        })>
+            <Show
+                when=move || plan.with(Option::is_some)
+                fallback=move || view! {
+                    <div class="wa-stack wa-gap-m">
+                        <div class="wa-stack wa-gap-s">
+                            <div class="purge-group-heading">Database only</div>
+                            {choice(
+                                "Forget files that are gone from disk",
+                                |selection| selection.missing,
+                                |selection, checked| selection.missing = checked,
+                            )}
+                        </div>
+                        <div class="wa-stack wa-gap-s purge-danger">
+                            <div class="purge-group-heading">Permanently delete tracked files</div>
+                            {choice(
+                                "Files no game uses, including files outside Trash",
+                                |selection| selection.orphan,
+                                |selection, checked| selection.orphan = checked,
+                            )}
+                            {choice(
+                                "Files in the Trash folders",
+                                |selection| selection.trash,
+                                |selection, checked| selection.trash = checked,
+                            )}
+                        </div>
+                        <div class="wa-stack wa-gap-s purge-danger">
+                            <div class="purge-group-heading">Permanently delete everything else</div>
+                            {choice(
+                                "Every file oxyROMon doesn't track",
+                                |selection| selection.foreign,
+                                |selection, checked| selection.foreign = checked,
+                            )}
+                            <small>
+                                "Searches all of "
+                                <code class="purge-root">{move || rom_directory.get()}</code>
+                                ", and finds saves, manuals and any other non-ROM file there."
+                            </small>
+                        </div>
+                        <small class="wa-color-text-quiet">
+                            "Any of these also deletes the Wii U update partitions no game uses any more. "
+                            "You review the files before anything goes."
+                        </small>
+                    </div>
+                }
+            >
+                <div class="wa-stack wa-gap-m">
+                    <Show
+                        when=move || plan.with(|plan| plan.as_ref().is_some_and(|plan| !plan.candidates.is_empty()))
+                        fallback=|| view! { <p>"Nothing to clean up. No file or record matches what you chose."</p> }
+                    >
+                        <wa-input
+                            type="search"
+                            label="Find a file"
+                            with-clear=""
+                            prop:value=move || search.get()
+                            on:input=move |ev| search.set(control_value(&ev))
+                        ></wa-input>
+                        <div class="purge-list wa-stack wa-gap-m" tabindex="0" role="region" aria-label="Files and records to purge">
+                            {move || {
+                                let groups = shown.get();
+                                if groups.is_empty() {
+                                    return view! { <p>"No path here holds that text."</p> }.into_any();
+                                }
+                                groups.into_iter().map(group_view).collect_view().into_any()
+                            }}
+                        </div>
+                        <Show when=has_foreign>
+                            <wa-checkbox
+                                class="purge-danger"
+                                prop:checked=move || foreign_checked.get()
+                                on:change=move |ev| foreign_checked.set(control_checked(&ev))
+                            >
+                                {move || format!("Also delete {} oxyROMon doesn't track", count(totals.get().2, "file"))}
+                            </wa-checkbox>
+                        </Show>
+                        <small class="wa-color-text-quiet">
+                            "Deleted files can't be restored. If any of them changes before you confirm, nothing is purged."
+                        </small>
+                    </Show>
+                </div>
+            </Show>
+
+            <Show when=move || plan.with(Option::is_some)>
+                <wa-button slot="footer" appearance="plain" on:click=move |_| plan.set(None)>
+                    Back
+                </wa-button>
+            </Show>
             <wa-button slot="footer" appearance="plain" on:click=move |_| open.set(false)>
                 Cancel
             </wa-button>
-            <wa-button
-                slot="footer"
-                variant=move || if deletes_files() { "danger" } else { "brand" }
-                appearance="filled"
-                prop:disabled=move || none_selected() || purging.get()
-                prop:loading=move || purging.get()
-                on:click=move |_| do_purge()
+            <Show
+                when=move || plan.with(Option::is_some)
+                fallback=move || view! {
+                    <wa-button
+                        slot="footer"
+                        variant="brand"
+                        appearance="filled"
+                        prop:disabled=move || selection.get() == PurgeSelection::default() || busy.get()
+                        prop:loading=move || busy.get()
+                        on:click=move |_| review()
+                    >
+                        Review cleanup
+                    </wa-button>
+                }
             >
-                {move || if deletes_files() { "Permanently delete" } else { "Forget missing files" }}
-            </wa-button>
+                <wa-button
+                    slot="footer"
+                    variant=variant
+                    appearance="filled"
+                    prop:disabled=move || {
+                        let (files, records, foreign) = totals.get();
+                        files + records == 0 || (foreign > 0 && !foreign_checked.get()) || busy.get()
+                    }
+                    prop:loading=move || busy.get()
+                    on:click=move |_| purge()
+                >
+                    {move || match totals.get() {
+                        (files, 0, _) => format!("Permanently delete {}", count(files, "file")),
+                        (0, records, _) => format!("Forget {}", count(records, "record")),
+                        (files, records, _) => format!(
+                            "Permanently delete {}, forget {}",
+                            count(files, "file"),
+                            count(records, "record"),
+                        ),
+                    }}
+                </wa-button>
+            </Show>
         </Modal>
+    }
+}
+
+fn group_view(group: Group) -> impl IntoView {
+    let is_record = group.reason == PurgeReason::Missing;
+    let hidden = group.count - group.files.len();
+    let files = group
+        .files
+        .into_iter()
+        .map(|file| {
+            view! {
+                <li>
+                    <span>{file.path}</span>
+                    <span>
+                        {(!is_record).then(|| view! { <wa-format-bytes prop:value=file.size as f64></wa-format-bytes> })}
+                    </span>
+                </li>
+            }
+        })
+        .collect_view();
+    view! {
+        <section>
+            <div class="purge-group-heading">{group.reason.label()}</div>
+            <small>
+                <code class="purge-root">{group.root}</code>
+                " · "
+                {count(group.count, if is_record { "record" } else { "file" })}
+                {(!is_record).then(|| view! { " · " <wa-format-bytes prop:value=group.size as f64></wa-format-bytes> })}
+            </small>
+            <ul>{files}</ul>
+            {(hidden > 0).then(|| format!("and {hidden} more: search to list them"))}
+        </section>
     }
 }
