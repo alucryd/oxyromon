@@ -837,6 +837,13 @@ async fn sort_system(
 
     progress_bar.disable_steady_tick();
     plan_copies(&mut transaction, shared_files, &mut romfile_moves).await?;
+    keep_out_of_trash(
+        &mut transaction,
+        progress_bar,
+        shared_files,
+        &mut romfile_moves,
+    )
+    .await?;
 
     if !romfile_moves.is_empty() {
         // sort moves and print a summary
@@ -894,20 +901,12 @@ async fn sort_system(
         // prompt user for confirmation
         if answer_yes || confirm(true)? {
             let mut groups = order_moves(romfile_moves);
-            let put_off = put_off_trash(connection, shared_files, &mut groups).await?;
             let directories = (system_directory.as_path(), rom_directory.as_path());
-            let mut staying = HashSet::new();
             for index in 0..groups.len() {
-                let romfile_id = groups[index].last().map(|rom_move| rom_move.romfile.id);
-                // the warning of the game that keeps it says that it stays
-                if index >= put_off && staying.contains(&romfile_id) {
-                    continue;
-                }
                 if link_to_equal_file(connection, progress_bar, directories, &mut groups, index)
                     .await?
                     || stays(connection, progress_bar, &groups[index]).await?
                 {
-                    staying.insert(romfile_id);
                     continue;
                 }
                 for romfile_move in &groups[index] {
@@ -1285,36 +1284,6 @@ fn order_moves(romfile_moves: Vec<RomfileMove<'_>>) -> Vec<Vec<RomfileMove<'_>>>
         .into_iter()
         .filter_map(|index| groups[index].take())
         .collect()
-}
-
-/// Puts last the moves of an archive or another container to the trash when another of its
-/// games wants it elsewhere: if it can't go there, it is to stay for that game, which would
-/// lose it to `purge-roms --trash`. Returns the index of the first of them.
-async fn put_off_trash(
-    connection: &mut SqliteConnection,
-    shared_files: &SharedFiles,
-    groups: &mut [Vec<RomfileMove<'_>>],
-) -> Result<usize> {
-    let (mut kept, mut trashed) = (HashSet::new(), HashSet::new());
-    for rom_move in groups.iter().filter_map(|moves| moves.last()) {
-        let romfile = rom_move.romfile;
-        if !rom_move.rom_ids.is_empty() || !shared_files.wanted.contains_key(&romfile.id) {
-            continue;
-        }
-        if is_in_trash(&get_stored_path(connection, romfile, &rom_move.path).await?) {
-            trashed.insert(rom_move.moves_with.clone());
-        } else {
-            kept.insert(romfile.id);
-        }
-    }
-    let is_put_off = |moves: &Vec<RomfileMove>| {
-        moves.last().is_some_and(|rom_move| {
-            trashed.contains(&rom_move.moves_with) && kept.contains(&rom_move.romfile.id)
-        })
-    };
-    // the others keep their order
-    groups.sort_by_key(is_put_off);
-    Ok(groups.partition_point(|moves| !is_put_off(moves)))
 }
 
 /// Links the ROMs of the file that `groups[index]` moves or copies to the one the
@@ -1755,6 +1724,54 @@ async fn plan_copies(
         romfile_move.rom_ids = rom_ids_by_path.values().flatten().copied().collect();
     }
     romfile_moves.extend(copies_to_source);
+    Ok(())
+}
+
+/// Drops the moves to the trash, patches included, of an archive or another file that is
+/// not copied when a game that is kept uses it: that one would lose it to
+/// `purge-roms --trash`. Its games are looked up, as not all are in `shared_files`: not
+/// those of another system, nor a merged clone whose files are in its parent's archive.
+async fn keep_out_of_trash(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    shared_files: &SharedFiles,
+    romfile_moves: &mut Vec<RomfileMove<'_>>,
+) -> Result<()> {
+    let mut trashed: BTreeMap<i64, (&Romfile, HashSet<PathBuf>)> = BTreeMap::new();
+    for RomfileMove { romfile, path, .. } in romfile_moves.iter() {
+        if shared_files.known.get(&romfile.id) != Some(&SharedFile::Copied)
+            && is_in_trash(&get_stored_path(connection, romfile, path).await?)
+        {
+            let (_, places) = trashed
+                .entry(romfile.id)
+                .or_insert((romfile, HashSet::new()));
+            places.insert(path.clone());
+        }
+    }
+    let mut dropped = HashSet::new();
+    for (romfile_id, (romfile, places)) in trashed {
+        // none for a patch or a playlist
+        let roms = find_roms_by_romfile_id(connection, romfile_id).await;
+        let game_ids: Vec<i64> = roms.iter().map(|rom| rom.game_id).unique().collect();
+        let games = find_games_by_ids(connection, &game_ids).await;
+        let Some(kept) = games
+            .iter()
+            .find(|game| game.sorting != Sorting::Ignored as i64)
+        else {
+            continue;
+        };
+        if !is_in_trash(Path::new(&romfile.path)) {
+            print_skip(
+                progress_bar,
+                &format!(
+                    "\"{}\" does not go to Trash: \"{}\" is kept, and uses it too",
+                    romfile.path, kept.name
+                ),
+            );
+        }
+        dropped.extend(places.into_iter().map(|place| (romfile_id, place)));
+    }
+    romfile_moves.retain(|romfile_move| !dropped.contains(&romfile_move.moves_with));
     Ok(())
 }
 
