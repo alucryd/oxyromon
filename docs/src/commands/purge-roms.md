@@ -2,6 +2,7 @@
 
 Forgets ROM files that went missing or that no ROM references, and deletes the files in every `Trash` directory, the ROM directory's own included.
 A file in a `Trash` directory is never an orphan: only `--trash` deletes it.
+`--missing` keeps the files of a `ROM_DIRECTORY` that is missing or empty, as when its disk is not mounted, and warns about it.
 `--foreign` deletes files in the ROM directory that the database doesn't know.
 Directories left empty are deleted, except the ROM, system and `Trash` directories.
 An ORE store's files are never foreign; the chunks of games purged stay in it until `compact-roms`, and the store is deleted once its last game is purged.

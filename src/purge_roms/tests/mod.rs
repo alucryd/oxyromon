@@ -29,6 +29,7 @@ mod test_missing_alloy_input;
 mod test_missing_last_ore_of_a_store;
 mod test_missing_per_system_rom_directory;
 mod test_missing_subfolder;
+mod test_missing_unreachable_rom_directory;
 mod test_missing_unreachable_system_rom_directory;
 mod test_orphans;
 mod test_orphans_game_subfolders;
