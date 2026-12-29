@@ -527,3 +527,31 @@ async fn test_file_that_waits_for_the_patch_of_a_copy() {
         ["1.ips", "1.rom", "1G1R/1.rom", "Trash/1.ips", "Trash/1.rom"]
     );
 }
+
+/// The file with the same bytes is to move as well, before or after the first one, but
+/// its extension is not its ROM's: it is not copied, so all stay.
+#[tokio::test]
+async fn test_equal_file_of_another_extension() {
+    for (rom_name, image_name) in [("c.rom", "a.iso"), ("a.rom", "c.iso")] {
+        // given
+        let mut env = TestEnv::new().await;
+        let games: [GameRoms; 3] = [
+            (ALPHA, &[("b.rom", b"same")]),
+            (BETA, &[(image_name, b"same")]),
+            (GAMMA, &[(rom_name, b"other")]),
+        ];
+        let directory = flat_library(&mut env, &games).await;
+        for (from, to) in [
+            (rom_name, "moving"),
+            ("b.rom", rom_name),
+            (image_name, "b.rom"),
+            ("moving", image_name),
+        ] {
+            misplace(&mut env, &directory, from, to).await;
+        }
+
+        // when, then
+        let expected = [(ALPHA, rom_name), (BETA, "b.rom"), (GAMMA, image_name)];
+        sort_into(&mut env, &[], &expected).await;
+    }
+}

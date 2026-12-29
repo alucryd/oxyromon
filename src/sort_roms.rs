@@ -1295,6 +1295,16 @@ async fn link_to_equal_file(
     let Some((romfile, other)) = find_equal_files(connection, progress_bar, rom_move).await? else {
         return Ok(false);
     };
+    // the other file can't stay and give its ROMs a copy: only one that is its ROM is
+    // copied
+    if groups
+        .iter()
+        .filter_map(|moves| moves.last())
+        .map(|other_move| (other_move.romfile, &other_move.rom_ids))
+        .any(|(row, rom_ids)| row.id == other.id && row.path == other.path && rom_ids.is_empty())
+    {
+        return Ok(false);
+    }
     for patch in patches {
         if is_taken(connection, progress_bar, patch).await? {
             return Ok(false);
@@ -1740,8 +1750,11 @@ async fn find_shared_file(
         romfile, rom_ids, ..
     } = romfile_move;
     let kept_at = get_stored_path(connection, romfile, kept_at).await?;
-    let rom = find_rom_by_id(connection, rom_ids[0]).await;
-    let row = find_romfiles_by_ids(connection, rom.romfile_id.as_slice())
+    let romfile_id = match rom_ids.first() {
+        Some(&rom_id) => find_rom_by_id(connection, rom_id).await.romfile_id,
+        None => None,
+    };
+    let row = find_romfiles_by_ids(connection, romfile_id.as_slice())
         .await
         .pop();
     match row {
