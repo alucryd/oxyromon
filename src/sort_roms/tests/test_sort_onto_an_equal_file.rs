@@ -1,6 +1,7 @@
 use super::*;
 use crate::test_support::snapshot;
 use itertools::Itertools;
+use sqlx::Connection;
 
 const ALPHA: &str = "Alpha (USA)";
 const BETA: &str = "Beta (Europe)";
@@ -485,6 +486,65 @@ async fn test_patch_already_moved() {
     assert_eq!(
         files(&mut env).await,
         ["1G1R/1.bps", "1G1R/1.rom", "Trash/1.rom"]
+    );
+}
+
+/// Another run moves the ROM's file while it is compared with the one at its place, as
+/// a conversion does, without its patch: the patch waits for the next run.
+#[tokio::test]
+async fn test_patch_of_a_file_moved_meanwhile() {
+    // given
+    let (mut env, _) = library(&[(ALPHA, "a", "Old/1.rom"), (GAMMA, "a", "1G1R/1.rom")]).await;
+    add_patches(&mut env, &[(ALPHA, "Old/1.ips")]).await;
+    let system = env.system().await;
+    let system_directory = env.system_directory(&system).await;
+    let database: String = sqlx::query_scalar("SELECT file FROM pragma_database_list")
+        .fetch_one(&mut *env.connection)
+        .await
+        .unwrap();
+    let (progress_bar, term) = RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+    let [from, to] = ["Old/1.rom", "Old/moved.rom"].map(|path| system_directory.join(path));
+    term.on_text("Computing sha1", move || {
+        std::fs::rename(from, to).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let store = async move {
+            let mut other = SqliteConnection::connect(&database).await.unwrap();
+            sqlx::query("UPDATE romfiles SET path = ? WHERE path = ?")
+                .bind("Test System/Old/moved.rom")
+                .bind("Test System/Old/1.rom")
+                .execute(&mut other)
+                .await
+                .unwrap();
+        };
+        std::thread::spawn(move || runtime.block_on(store))
+            .join()
+            .unwrap();
+    });
+
+    // when
+    let args = ["-o", "US", "JP"];
+    let error = env
+        .run(&[&["sort-roms", "-a", "-y"], &args[..]].concat())
+        .await
+        .unwrap_err();
+
+    // then
+    assert!(
+        error.to_string().contains("has already moved it"),
+        "{error}"
+    );
+    assert_eq!(
+        files(&mut env).await,
+        ["1G1R/1.rom", "Old/1.ips", "Old/moved.rom"]
+    );
+
+    // and when, then
+    let expected = [(ALPHA, "1G1R/1.rom"), (GAMMA, "1G1R/1.rom")];
+    sort_into(&mut env, &args, &expected).await;
+    assert_eq!(
+        files(&mut env).await,
+        ["1G1R/1.ips", "1G1R/1.rom", "Old/moved.rom"]
     );
 }
 

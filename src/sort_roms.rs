@@ -840,7 +840,12 @@ async fn sort_system(
 
     if !romfile_moves.is_empty() {
         // sort moves and print a summary
-        romfile_moves.sort_by_key(|m| (m.path.clone(), m.copy.is_some(), m.romfile.id));
+        romfile_moves.sort_by(|a, b| {
+            a.path
+                .cmp(&b.path)
+                .then_with(|| a.copy.is_some().cmp(&b.copy.is_some()))
+                .then_with(|| a.romfile.id.cmp(&b.romfile.id))
+        });
         // a romfile holding several ROMs is planned once a ROM
         romfile_moves.dedup_by(|a, b| {
             let same = a.romfile.id == b.romfile.id && a.path == b.path;
@@ -1311,6 +1316,10 @@ async fn link_to_equal_file(
         }
     }
 
+    // before a patch moves, as it would leave the ROM behind
+    if !are_unchanged(connection, [&romfile, &other]).await {
+        return Ok(false);
+    }
     for patch in patches {
         make_move(connection, progress_bar, directories, patch).await?;
     }
@@ -1366,6 +1375,12 @@ async fn find_equal_files(
     Ok(equal.then_some((romfile, other)))
 }
 
+/// Whether the database still has these files as they were read.
+async fn are_unchanged(connection: &mut SqliteConnection, romfiles: [&Romfile; 2]) -> bool {
+    let rows = find_romfiles_by_ids(connection, &romfiles.map(|romfile| romfile.id)).await;
+    romfiles.iter().all(|romfile| rows.contains(romfile))
+}
+
 /// Links the ROMs that `from` has among these to `to`: another run may have given
 /// one another file. Does nothing, and returns false, if it changed the two files.
 async fn link_roms(
@@ -1377,8 +1392,7 @@ async fn link_roms(
     let mut transaction = try_begin_immediate_transaction(connection)
         .await
         .context("Failed to begin immediate transaction")?;
-    let rows = find_romfiles_by_ids(&mut transaction, &[from.id, to.id]).await;
-    if !rows.contains(from) || !rows.contains(to) {
+    if !are_unchanged(&mut transaction, [from, to]).await {
         return Ok(false);
     }
     for &rom_id in rom_ids {
@@ -1426,6 +1440,10 @@ async fn stays(
             ),
         );
         return Ok(true);
+    }
+    // before a patch moves, as it would leave the ROM behind
+    for romfile_move in moves.iter().filter(|m| m.copy.is_none()) {
+        check_not_moved(connection, romfile_move).await?;
     }
     Ok(false)
 }
@@ -1568,6 +1586,10 @@ async fn read_shared_files(
                     shared_files.known.insert(romfile_id, SharedFile::Copied);
                     for rom in others {
                         let game = find_game_by_id(connection, rom.game_id).await;
+                        // another system may list the file with a header this one's leaves out
+                        if game.system_id != system.id {
+                            continue;
+                        }
                         print_warning(
                             progress_bar,
                             &format!(
