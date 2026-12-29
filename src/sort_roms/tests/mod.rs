@@ -1,7 +1,9 @@
 //! Per-file tests for this module. The re-export keeps each
 //! file's `use super::*;` pointing at the subcommand's namespace.
 pub use super::*;
-use crate::test_support::{GameRoms, RecordingTerm, TestEnv, dir_entry_names, rom_hashes};
+use crate::test_support::{
+    GameRoms, RecordingTerm, TestEnv, dir_entry_names, rom_hashes, snapshot,
+};
 use std::collections::BTreeMap;
 
 /// A library of games that each list one ROM, `1.rom`, of these bytes, its file
@@ -74,6 +76,122 @@ async fn assert_places(env: &mut TestEnv, expected: &[(&str, &str)]) {
     assert_eq!(places(env).await, expected);
 }
 
+/// Imports a DAT of `games`, and puts their files in the system's folder with
+/// [`put_flat`]. Returns that folder.
+async fn flat_library(env: &mut TestEnv, games: &[GameRoms<'_>]) -> PathBuf {
+    env.import_games_dat("Test System", "20260101", games).await;
+    put_flat(env, games).await
+}
+
+/// Puts the files of each of the `games` in the system's folder, one game after the
+/// other: a file replaces the one of its name, and takes its row. Returns that folder.
+async fn put_flat(env: &mut TestEnv, games: &[GameRoms<'_>]) -> PathBuf {
+    let system = env.system().await;
+    let system_directory = env.system_directory(&system).await;
+    std::fs::create_dir_all(&system_directory).unwrap();
+    let db_games = find_games_by_system_id(&mut env.connection, system.id).await;
+    for (game_name, files) in games {
+        let game = db_games
+            .iter()
+            .find(|game| game.name == *game_name)
+            .unwrap();
+        for rom in find_roms_by_game_id_no_parents(&mut env.connection, game.id).await {
+            let (_, data) = files.iter().find(|(name, _)| *name == rom.name).unwrap();
+            let path = system_directory.join(&rom.name);
+            std::fs::write(&path, data).unwrap();
+            create_or_update_romfile(
+                &mut env.connection,
+                &env.progress_bar,
+                &path,
+                &[&rom],
+                Some(system.id),
+            )
+            .await
+            .unwrap();
+        }
+    }
+    compute_system_completion(&mut env.connection, &env.progress_bar, &system)
+        .await
+        .unwrap();
+    system_directory
+}
+
+/// Moves the file of `rom_name`, and its row, to `path` in the system's folder.
+async fn misplace(env: &mut TestEnv, directory: &Path, rom_name: &str, path: &str) {
+    let new_path = directory.join(path);
+    std::fs::create_dir_all(new_path.parent().unwrap()).unwrap();
+    std::fs::rename(directory.join(rom_name), &new_path).unwrap();
+    let romfiles = env.romfiles().await;
+    let romfile = romfiles
+        .iter()
+        .find(|romfile| romfile.path == format!("Test System/{rom_name}"))
+        .unwrap();
+    let stored_path = env.stored_path(&new_path);
+    update_romfile(
+        &mut env.connection,
+        romfile.id,
+        &stored_path,
+        romfile.size as u64,
+        romfile.system_id,
+    )
+    .await
+    .unwrap();
+}
+
+/// Sorts the library, and checks that its files are `expected`, by their paths in
+/// the system's folder, that each row's file is there, and that sorting again
+/// changes nothing. Returns what the first run printed.
+async fn sort_into(
+    env: &mut TestEnv,
+    system_directory: &Path,
+    expected: &[(&str, &[u8])],
+) -> String {
+    let (progress_bar, term) = RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+    env.run(&["sort-roms", "-a", "-y", "-w"]).await.unwrap();
+    let output = term.contents();
+
+    let files = |directory: &Path| -> BTreeMap<String, Vec<u8>> {
+        snapshot(directory)
+            .into_iter()
+            .filter(|(path, ..)| path.is_file())
+            .map(|(path, ..)| {
+                let name = path.strip_prefix(directory).unwrap().to_str().unwrap();
+                (name.to_owned(), std::fs::read(&path).unwrap())
+            })
+            .collect()
+    };
+    let expected: BTreeMap<String, Vec<u8>> = expected
+        .iter()
+        .map(|(name, data)| ((*name).to_owned(), data.to_vec()))
+        .collect();
+    assert_eq!(files(system_directory), expected, "{output}");
+    for romfile in env.romfiles().await {
+        assert!(env.romfile_path(&romfile).is_file(), "{}", romfile.path);
+    }
+
+    let rows = env.rows().await;
+    env.run(&["sort-roms", "-a", "-y"]).await.unwrap();
+    assert_eq!(files(system_directory), expected);
+    assert_eq!(env.rows().await, rows);
+    output
+}
+
+/// Each ROM of `game_name` that has a file, with its path in the system's folder.
+async fn rom_paths(env: &mut TestEnv, game_name: &str) -> Vec<(String, String)> {
+    let system = env.system().await;
+    let games = find_games_by_system_id(&mut env.connection, system.id).await;
+    let game = games.iter().find(|game| game.name == game_name).unwrap();
+    let mut paths = vec![];
+    for rom in find_roms_with_romfile_by_game_id(&mut env.connection, game.id).await {
+        let romfile = find_romfile_by_id(&mut env.connection, rom.romfile_id.unwrap()).await;
+        let path = romfile.path.split_once('/').unwrap().1.to_owned();
+        paths.push((rom.name, path));
+    }
+    paths.sort();
+    paths
+}
+
 mod matrix;
 mod test_all_regions_from_db;
 mod test_all_regions_from_matches;
@@ -102,7 +220,9 @@ mod test_sort_1g1r_subfolders_alpha;
 mod test_sort_1g1r_without_roms;
 mod test_sort_archive_custom_extension;
 mod test_sort_by_name;
+mod test_sort_copies_of_a_shared_file;
 mod test_sort_custom_extension;
+mod test_sort_file_linked_by_another_run;
 mod test_sort_files_in_each_others_place;
 mod test_sort_games_by_weight;
 mod test_sort_move_failure_keeps_committed_moves;
@@ -111,6 +231,7 @@ mod test_sort_onto_another_file;
 mod test_sort_patched_rom_onto_another_file;
 mod test_sort_playlist_onto_another_file;
 mod test_sort_shared_file;
+mod test_sort_shared_file_wanted_in_several_places;
 mod test_sort_skips_a_missing_delta;
 mod test_sort_two_romfiles_onto_one_path;
 mod test_title;
