@@ -47,6 +47,7 @@
 
 ## Improvements
 
+- The quick start and the README create the library directory first, show what each step prints and end with one verified game. `config --set` names a directory that does not exist, suggests creating it and says that the setting was not changed (#672)
 - `server` prints the address to open in a browser and how to stop it, in logs as well, and warns when it listens beyond loopback, as it has no sign-in (#686)
 - The web UI and desktop app guide the first DAT import, show filtered game counts and missing ROMs, and let you collapse the library totals. Narrow windows have links between panels.
 - A refreshed controller logo, illustrated README and quick start follow one game from import to export. The comparison distinguishes the formats Igir reads from the ZIPs it creates.

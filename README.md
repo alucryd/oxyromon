@@ -18,13 +18,16 @@ Try it on copies if you want to keep the originals in place.
 ## Quick start
 
 Get a DAT from [No-Intro](https://datomatic.no-intro.org/) for cartridges or [Redump](https://redump.info/) for discs.
-Adjust the paths to your files.
+Adjust the paths to your files, and put a **copy** of one game in the inbox. On Linux or macOS:
 
 ```sh
-oxyromon config --set ROM_DIRECTORY "$HOME/Emulation"
-oxyromon import-dats "Nintendo - Game Boy (20260101-000000).dat"
+mkdir -p "$HOME/Emulation" &&
+oxyromon config --set ROM_DIRECTORY "$HOME/Emulation" &&
+oxyromon import-dats "Nintendo - Game Boy (20260101-000000).dat" &&
 oxyromon import-roms "$HOME/inbox"
 ```
+
+The [quick start](https://alucryd.github.io/oxyromon/quick-start.html#command-line) has the PowerShell commands and what each step should print. Already have a library? Leave out the first two lines to keep its directory.
 
 Choose [region preferences and one game per title (1G1R)](https://alucryd.github.io/oxyromon/sorting.html), then run `oxyromon sort-roms` to review the moves before accepting them.
 
