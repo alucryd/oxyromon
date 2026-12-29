@@ -271,6 +271,7 @@ mod test_sort_1g1r_playlist;
 mod test_sort_1g1r_subfolders_alpha;
 mod test_sort_1g1r_without_roms;
 mod test_sort_archive_custom_extension;
+mod test_sort_archive_of_a_kept_and_an_ignored_game;
 mod test_sort_by_name;
 mod test_sort_copies_of_a_shared_file;
 mod test_sort_custom_extension;

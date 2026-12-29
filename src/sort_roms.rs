@@ -894,12 +894,20 @@ async fn sort_system(
         // prompt user for confirmation
         if answer_yes || confirm(true)? {
             let mut groups = order_moves(romfile_moves);
+            let put_off = put_off_trash(connection, shared_files, &mut groups).await?;
             let directories = (system_directory.as_path(), rom_directory.as_path());
+            let mut staying = HashSet::new();
             for index in 0..groups.len() {
+                let romfile_id = groups[index].last().map(|rom_move| rom_move.romfile.id);
+                // the warning of the game that keeps it says that it stays
+                if index >= put_off && staying.contains(&romfile_id) {
+                    continue;
+                }
                 if link_to_equal_file(connection, progress_bar, directories, &mut groups, index)
                     .await?
                     || stays(connection, progress_bar, &groups[index]).await?
                 {
+                    staying.insert(romfile_id);
                     continue;
                 }
                 for romfile_move in &groups[index] {
@@ -1277,6 +1285,36 @@ fn order_moves(romfile_moves: Vec<RomfileMove<'_>>) -> Vec<Vec<RomfileMove<'_>>>
         .into_iter()
         .filter_map(|index| groups[index].take())
         .collect()
+}
+
+/// Puts last the moves of an archive or another container to the trash when another of its
+/// games wants it elsewhere: if it can't go there, it is to stay for that game, which would
+/// lose it to `purge-roms --trash`. Returns the index of the first of them.
+async fn put_off_trash(
+    connection: &mut SqliteConnection,
+    shared_files: &SharedFiles,
+    groups: &mut [Vec<RomfileMove<'_>>],
+) -> Result<usize> {
+    let (mut kept, mut trashed) = (HashSet::new(), HashSet::new());
+    for rom_move in groups.iter().filter_map(|moves| moves.last()) {
+        let romfile = rom_move.romfile;
+        if !rom_move.rom_ids.is_empty() || !shared_files.wanted.contains_key(&romfile.id) {
+            continue;
+        }
+        if is_in_trash(&get_stored_path(connection, romfile, &rom_move.path).await?) {
+            trashed.insert(rom_move.moves_with.clone());
+        } else {
+            kept.insert(romfile.id);
+        }
+    }
+    let is_put_off = |moves: &Vec<RomfileMove>| {
+        moves.last().is_some_and(|rom_move| {
+            trashed.contains(&rom_move.moves_with) && kept.contains(&rom_move.romfile.id)
+        })
+    };
+    // the others keep their order
+    groups.sort_by_key(is_put_off);
+    Ok(groups.partition_point(|moves| !is_put_off(moves)))
 }
 
 /// Links the ROMs of the file that `groups[index]` moves or copies to the one the
