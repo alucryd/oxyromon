@@ -259,6 +259,7 @@ fn tally(outcomes: impl Iterator<Item = Outcome> + Clone) -> String {
 }
 
 impl ImportSummary {
+    #[cfg(feature = "mcp")]
     pub(crate) fn count(&self, outcome: Outcome) -> usize {
         self.inputs
             .iter()
@@ -338,6 +339,7 @@ impl ImportSummary {
     /// The counts, the games and the files, those not added first. Files,
     /// members and games past `LISTED` are only counted: a folder can hold
     /// tens of thousands, and each open page is sent this.
+    #[cfg(feature = "mcp")]
     pub(crate) fn to_json(&self) -> serde_json::Value {
         const LISTED: usize = 100;
         let mut inputs: Vec<&Input> = self.inputs.iter().collect();
