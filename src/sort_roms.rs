@@ -2237,65 +2237,15 @@ async fn sort_game<'a>(
             let patches = find_patches_by_rom_id(connection, rom.id).await;
             for patch in patches {
                 let patch_romfile = romfiles_by_id.get(&patch.romfile_id).unwrap();
-                let patch_extension = Path::new(&patch_romfile.path)
-                    .extension()
-                    .unwrap()
-                    .to_str()
-                    .unwrap();
-                let new_patch_romfile_path = new_romfile_path.with_extension(patch_extension);
-                let patch_path = patch_romfile.as_common(connection).await?.path;
-                for child in find_romfiles_by_parent_id(connection, patch.romfile_id).await {
-                    if child.romfile_type != RomfileType::Patch as i64 {
-                        continue;
-                    }
-                    let Some(file) = romfiles_by_id.get(&child.id) else {
-                        continue;
-                    };
-                    let source = file.as_common(connection).await?.path;
-                    let target = if is_recipe(&patch_path) {
-                        let root = payload::folder(&new_patch_romfile_path);
-                        let old_root = payload::folder(&patch_path);
-                        let relative = source.strip_prefix(&old_root)?;
-                        payload::validate(&old_root, relative)?;
-                        payload::validate(&root, relative)?;
-                        let target = root.join(relative);
-                        if !source.is_file() {
-                            bail!(
-                                "Cannot move recipe payload {} to {}",
-                                source.display(),
-                                target.display()
-                            );
-                        }
-                        target
-                    } else {
-                        // A delta deleted by hand can be regenerated later.
-                        let Some(ext) = source.extension() else {
-                            continue;
-                        };
-                        if !source.is_file() {
-                            continue;
-                        }
-                        new_romfile_path.with_extension(ext)
-                    };
-                    romfile_moves.push(RomfileMove {
-                        game_ids: vec![game.id],
-                        romfile: file,
-                        source,
-                        path: target,
-                        moves_with: moves_with.clone(),
-                        rom_ids: vec![],
-                        copy: None,
-                    });
-                }
-                romfile_moves.push(RomfileMove {
-                    game_ids: vec![game.id],
-                    romfile: patch_romfile,
-                    source: patch_path,
-                    path: new_patch_romfile_path,
-                    moves_with: moves_with.clone(),
-                    rom_ids: vec![],
-                    copy: None,
-                });
+                let moves = plan_patch_moves(
+                    connection,
+                    game.id,
+                    romfiles_by_id,
+                    patch_romfile,
+                    &moves_with,
+                )
+                .await?;
+                romfile_moves.extend(moves);
             }
             let custom_extension = system.custom_extension.as_deref();
             let rom_ids = match is_rom_itself(&common_romfile.path, &rom.name, custom_extension) {
@@ -2332,6 +2282,79 @@ async fn sort_game<'a>(
         }
     }
 
+    Ok(romfile_moves)
+}
+
+/// The moves of a patch, with its delta or the files a recipe needs, that put it beside
+/// its ROM, whose file and place `moves_with` are.
+async fn plan_patch_moves<'a>(
+    connection: &mut SqliteConnection,
+    game_id: i64,
+    romfiles_by_id: &'a HashMap<i64, Romfile>,
+    patch_romfile: &'a Romfile,
+    moves_with: &(i64, PathBuf),
+) -> Result<Vec<RomfileMove<'a>>> {
+    let mut romfile_moves: Vec<RomfileMove> = vec![];
+    let (_, rom_path) = moves_with;
+    let patch_extension = Path::new(&patch_romfile.path)
+        .extension()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    let new_patch_romfile_path = rom_path.with_extension(patch_extension);
+    let patch_path = patch_romfile.as_common(connection).await?.path;
+    for child in find_romfiles_by_parent_id(connection, patch_romfile.id).await {
+        if child.romfile_type != RomfileType::Patch as i64 {
+            continue;
+        }
+        let Some(file) = romfiles_by_id.get(&child.id) else {
+            continue;
+        };
+        let source = file.as_common(connection).await?.path;
+        let target = if is_recipe(&patch_path) {
+            let root = payload::folder(&new_patch_romfile_path);
+            let old_root = payload::folder(&patch_path);
+            let relative = source.strip_prefix(&old_root)?;
+            payload::validate(&old_root, relative)?;
+            payload::validate(&root, relative)?;
+            let target = root.join(relative);
+            if !source.is_file() {
+                bail!(
+                    "Cannot move recipe payload {} to {}",
+                    source.display(),
+                    target.display()
+                );
+            }
+            target
+        } else {
+            // A delta deleted by hand can be regenerated later.
+            let Some(ext) = source.extension() else {
+                continue;
+            };
+            if !source.is_file() {
+                continue;
+            }
+            rom_path.with_extension(ext)
+        };
+        romfile_moves.push(RomfileMove {
+            game_ids: vec![game_id],
+            romfile: file,
+            source,
+            path: target,
+            moves_with: moves_with.clone(),
+            rom_ids: vec![],
+            copy: None,
+        });
+    }
+    romfile_moves.push(RomfileMove {
+        game_ids: vec![game_id],
+        romfile: patch_romfile,
+        source: patch_path,
+        path: new_patch_romfile_path,
+        moves_with: moves_with.clone(),
+        rom_ids: vec![],
+        copy: None,
+    });
     Ok(romfile_moves)
 }
 
