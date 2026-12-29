@@ -4,5 +4,5 @@ Usage: oxyromon purge-systems [OPTIONS]
 
 Options:
   -e, --empty            Only list empty systems for selection
-  -s, --system <SYSTEM>  Select systems by name
+  -s, --system <SYSTEM>  Select systems by their whole name, in any case; % stands for any part of it, as in "%Game Boy%"
   -h, --help             Print help

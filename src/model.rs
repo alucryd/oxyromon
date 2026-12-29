@@ -18,8 +18,8 @@ pub enum Merging {
     FullMerged = 4,
 }
 
-#[derive(FromRow)]
-#[cfg_attr(feature = "server", derive(Clone, SimpleObject))]
+#[derive(Clone, FromRow)]
+#[cfg_attr(feature = "server", derive(SimpleObject))]
 #[cfg_attr(feature = "server", graphql(complex))]
 // Some fields are only read by the GraphQL layer.
 #[cfg_attr(not(feature = "server"), allow(dead_code))]
@@ -77,8 +77,8 @@ pub enum Completion {
     Full = 2,
 }
 
-#[derive(FromRow)]
-#[cfg_attr(feature = "server", derive(Clone, SimpleObject))]
+#[derive(Clone, FromRow)]
+#[cfg_attr(feature = "server", derive(SimpleObject))]
 #[cfg_attr(feature = "server", graphql(complex))]
 #[cfg_attr(not(feature = "server"), allow(dead_code))]
 pub struct Game {
@@ -221,8 +221,9 @@ pub struct StoreInfo {
 /// The whole library at a glance, as the web's statistics card shows it.
 /// Games and their completion leave out the ones sorting ignored, as the
 /// systems' own counts do; `games_ignored` counts those.
-#[cfg(feature = "server")]
-#[derive(Clone, Default, SimpleObject)]
+#[derive(Clone, Default)]
+#[cfg_attr(feature = "server", derive(SimpleObject))]
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
 pub struct LibraryStats {
     pub systems: i64,
     pub games: i64,
@@ -263,8 +264,8 @@ pub struct GameSizes {
     pub ore_standalone: Option<i64>,
 }
 
-#[derive(FromRow)]
-#[cfg_attr(feature = "server", derive(Clone, SimpleObject))]
+#[derive(Clone, FromRow)]
+#[cfg_attr(feature = "server", derive(SimpleObject))]
 #[cfg_attr(feature = "server", graphql(complex))]
 #[cfg_attr(not(feature = "server"), allow(dead_code))]
 pub struct Rom {

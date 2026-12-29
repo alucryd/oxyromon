@@ -1,6 +1,9 @@
 # Web UI and desktop app
 
 [`oxyromon server`](commands/server.md) serves the web UI at `http://127.0.0.1:8000` by default, and the [desktop app](installation.md#desktop-app) shows the same UI in its own window.
+The server prints the address to open when it starts. Press Ctrl+C to stop it.
+If another program uses the port, pick another one with `oxyromon server --port 8001`.
+
 From there you can browse systems, games and ROM files, see each system's completion, download a ROM file, edit global and per-system settings, purge a system, import DAT files, uploaded or fetched from Redump, and import ROM files.
 
 ## Find a game
@@ -82,4 +85,5 @@ The server also serves the [MCP server](mcp.md) at `/mcp`.
 
 The server has no authentication.
 It can also import ROM files from a URL, which the server itself downloads, so it reaches anything the server can reach.
-Keep it on the default loopback address unless you trust your network.
+Keep it on the default loopback address unless you trust your network: with `--address 0.0.0.0`, anyone who can reach the computer can change or delete your library.
+The server warns when it listens beyond loopback.

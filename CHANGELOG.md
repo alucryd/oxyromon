@@ -34,7 +34,7 @@
 - The ORE cores workflow also builds the libretro cores' `.info` files with `ore` added, which RetroArch needs to offer a core an ORE
 - The ORE cores workflow builds the cores for Windows x86_64 as well; `ore_cores_windows.sh` cross-builds the MinGW ones locally
 - `convert-roms` and `export-roms` accept `--game-exact <NAME>` to select complete games by exact case-sensitive title without SQL `LIKE` wildcard matching (`%` and `_`), repeatable without prompting and mutually exclusive with `--game`
-- `convert-roms` converts Dreamcast GDI sets, loose or in a 7Z or ZIP, to CHD, their `.gdi` sheet staying loose, and back to their tracks with `ORIGINAL`
+- `convert-roms` converts Dreamcast GDI sets, loose or in a 7Z or ZIP, to CHD, their `.gdi` sheet staying loose, and back to their tracks with `ORIGINAL` or to an archive with `7Z` and `ZIP`
 - `export-roms --patch` applies the patches imported with `import-patches` when exporting to `ORIGINAL`, `ZIP` or `7Z`, discs included, in import order under the ROM's own name; a BPS made for the headerless ROM applies with the DAT-declared header off, a ROM whose patch fails is left out, with the rest of its game's archive, rather than exported unpatched, and a patch may write at most four times its ROM's size plus 256 MiB, so a malicious one cannot fill the disk (#451)
 - `export-roms --strip-header` strips a system's DAT-declared header when exporting to `ORIGINAL`, `ZIP` or `7Z`, verifying each ROM against the DAT's unheadered size and hashes while leaving already-headerless ROMs and your library untouched
 - NUP containers of decrypted Switch and Switch 2 dumps are read by nup-rs: `create-dats` lists each as one game, `<Name> [<title ID>] (v<version>)` after the game it bundles, the display version of its newest update that records one as the version, the title ID as the serial, and the updates and DLC it holds in the description, and `check-roms` also checks each file inside against its SHA-256 (#425)
@@ -47,6 +47,9 @@
 
 ## Improvements
 
+- `oxyromon` alone shows where the library is and what to do next, where it printed nothing. `--help` groups the commands by task, `info` starts with what you own against what the DATs list and with each system's name, completion and directory, and a system name that selects nothing gets the close ones listed (#675)
+- The quick start and the README create the library directory first, show what each step prints and end with one verified game. `config --set` names a directory that does not exist, suggests creating it and says that the setting was not changed (#672)
+- `server` prints the address to open in a browser and how to stop it, in logs as well, and warns when it listens beyond loopback, as it has no sign-in (#686)
 - The web UI and desktop app guide the first DAT import, show filtered game counts and missing ROMs, and let you collapse the library totals. Narrow windows have links between panels.
 - A refreshed controller logo, illustrated README and quick start follow one game from import to export. The comparison distinguishes the formats Igir reads from the ZIPs it creates.
 - Matching a file by MD5 no longer reads every ROM of the database when SQLite's statistics are out of date
@@ -66,6 +69,7 @@
 
 ## Changes
 
+- `download-dats --nointro` without `--update` fails and names the update check and the manual import, where it printed `Not supported` and succeeded. So does `--nointro` with `--force` or `--save`, which did nothing. The help says that No-Intro DATs are only checked for updates (#676)
 - `convert-roms -f ORIGINAL` skips a DVD, hard disk, LaserDisc or single-track CD CHD with a warning when the file it would write already exists, where it replaced that file
 - The web UI's statistics card is a compact Library card showing the whole library rather than the selection, in three columns of rows: systems, games, ROMs, files and patches; the games' completion, a progress bar over complete, incomplete, wanted and ignored; and the sizes, each as declared → on disk, what conversion saved, and the stores' dedup savings and parity cost once one exists; a system's own figures are in its info modal. The server keeps each ORE's sizes between refreshes until the ORE or its store's index changes, so a refresh with nothing changed reads no ORE
 - The web UI uses Web Awesome 3.16.0, and its free-form list settings take tags in a `wa-tag-input`
@@ -75,11 +79,13 @@
 - `sort-roms` and `purge-roms` commit each move and each delete the moment it lands, in a transaction of its own, so a full disk, a permission error or an interruption partway through no longer rolls the database back over the files it has already moved or deleted; `sort-roms` releases the write lock before its confirmation prompt and the moves, and declining the prompt now keeps the sorting states it had planned and the completion they bring (#471)
 - `convert-roms` commits a conversion before it deletes the files it replaced, so a failed deletion or an interruption leaves a stray file behind rather than a row pointing at a deleted one; a recompressed file, or an ORE taking the name of the file it replaces, replaces it in one rename. `import-roms` commits each file of a Wii U title the moment it is moved, as `sort-roms` does, and updates its game's completion when a later file fails (#471)
 - `convert-roms` and `export-roms` skip a game held in several CHDs with a warning, such as an arcade game of two disks in `export-roms`, where they stopped the run or took its first CHD for the whole game
-- `convert-roms` to 7Z, ZIP and ORE, and `export-roms` to `ORIGINAL`, GDI, ISO, 7Z and ZIP, skip a game with other loose ROMs beside its CHD, such as an `.sbi` file, with a warning that names one, where they left those ROMs out, reverted the conversion or stopped the run
+- `convert-roms` to 7Z, ZIP and ORE, and `export-roms` to `ORIGINAL`, GDI, ISO, 7Z and ZIP, skip a game with other loose ROMs beside its CHD, such as an `.sbi` file, with a warning that names one, where they left those ROMs out, reverted the conversion or stopped the run; a GDI set is the exception, which `convert-roms` packs whole in a 7Z or ZIP
 - `convert-roms -f ORIGINAL`, `convert-roms -f CHD --recompress` and `export-roms -f CHD` take the CHD of a game that also has other loose ROMs, such as an `.sbi` file, and leave those as they are, where they stopped the run; the last two skip the CHD of a Dreamcast GDI set with a warning
 
 ## Fixes
 
+- `import-roms` stops before it reads a file when there is no DAT to match against, where `--delete` deleted every file it was given. With `--system` matching several systems, `--trash` and `--delete` wait for all of them, where the first took what only the second lacked, and importing a single file no longer fails once the first system took it (#669)
+- `server` explains why it can't listen, with the address, the system's reason and another port to try when the port is taken, where it panicked (#686)
 - If a game or ROM list fails to load during patch import, the web UI and desktop app let you retry without selecting the patch file again
 - Filtering a long game list after scrolling down can no longer put the visible range past the end of the filtered list and freeze the web UI
 - A damaged CHD whose hunks refer to one another in a loop is reported as corrupt, where reading it crashed oxyromon, and so is one that refers to a place past its parent's end, which could read as another part of the parent; one whose header counts more hunks, or a larger map, than its file can hold is refused before memory is taken for them, up to 4 GiB

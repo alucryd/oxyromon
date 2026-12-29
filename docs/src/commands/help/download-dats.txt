@@ -1,12 +1,12 @@
-Download No-Intro and Redump DAT files and import them into oxyromon
+Download and import Redump DAT files, or check No-Intro systems for updates
 
 Usage: oxyromon download-dats [OPTIONS]
 
 Options:
-  -n, --nointro           Download No-Intro DAT files
-  -r, --redump            Download Redump DAT files
-  -u, --update            Check for system updates
-  -a, --all               Import all systems
-  -f, --force             Force import of outdated DAT files
-  -s, --save <DIRECTORY>  Save downloaded DAT files to the specified directory
+  -n, --nointro           Check imported No-Intro systems for updates, with --update; downloads nothing
+  -r, --redump            Download and import Redump DAT files
+  -u, --update            Redump: download and import newer DAT files of imported systems. No-Intro: only report them
+  -a, --all               Select all systems instead of prompting
+  -f, --force             Force import of outdated Redump DAT files
+  -s, --save <DIRECTORY>  Save downloaded Redump DAT files to the specified directory
   -h, --help              Print help

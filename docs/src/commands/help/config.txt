@@ -3,7 +3,7 @@ Query and modify the oxyromon settings
 Usage: oxyromon config [OPTIONS]
 
 Options:
-  -n, --system <NAME>         Select a system by name (supports % globs)
+  -n, --system <NAME>         Select systems by their whole name, in any case; % stands for any part of it, as in "%Game Boy%"
   -l, --list                  Print the whole configuration
   -g, --get <KEY>             Print a single setting
   -s, --set <KEY> <VALUE>     Set a single setting

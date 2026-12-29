@@ -9,7 +9,7 @@ use super::mutation::Mutation;
 use super::progress::*;
 use super::query::{GameLoader, QueryRoot, RomfileLoader, StoreIndexLoader, SystemLoader};
 use super::util::{create_tmp_directory, create_tmp_directory_in};
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use async_graphql::dataloader::DataLoader;
 use async_graphql::{EmptySubscription, Schema};
 use async_graphql_axum::GraphQL;
@@ -22,7 +22,7 @@ use axum::{
     routing::{get, post, post_service},
     serve,
 };
-use clap::{Arg, ArgMatches, Command};
+use clap::{Arg, ArgMatches, Command, value_parser};
 use futures::stream::Stream;
 use rust_embed::RustEmbed;
 use serde::Serialize;
@@ -31,6 +31,8 @@ use sqlx::sqlite::SqlitePool;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
+use std::io::ErrorKind;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
@@ -116,6 +118,7 @@ pub fn subcommand() -> Command {
                 .help("Specify the server port")
                 .required(false)
                 .num_args(1)
+                .value_parser(value_parser!(u16))
                 .default_value("8000"),
         )
 }
@@ -192,7 +195,64 @@ fn build_schema(
         .finish()
 }
 
+/// Listen on `address`, a host name or an IP address, IPv6 ones in brackets or not.
+async fn listen(address: &str, port: u16) -> Result<TcpListener> {
+    let host = address.trim_start_matches('[').trim_end_matches(']');
+    TcpListener::bind((host, port)).await.map_err(|error| {
+        let mut message = format!("Failed to listen on address {address}, port {port}");
+        if error.kind() == ErrorKind::AddrInUse
+            && let Some(next_port) = port.checked_add(1)
+        {
+            message.push_str(&format!(
+                ". Another program uses this port, try another one: \
+                 oxyromon server --port {next_port}"
+            ));
+        }
+        anyhow::Error::new(error).context(message)
+    })
+}
+
+/// Where a browser on this computer finds a server bound to `address`: a
+/// wildcard address is one to listen on, not to open.
+fn local_url(mut address: SocketAddr) -> String {
+    match address.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => address.set_ip(Ipv4Addr::LOCALHOST.into()),
+        IpAddr::V6(ip) if ip.is_unspecified() => address.set_ip(Ipv6Addr::LOCALHOST.into()),
+        _ => (),
+    }
+    format!("http://{address}")
+}
+
+/// Say where the web UI is and how to stop the server, on a terminal or in a
+/// log. Jobs report to the web UI, so plain output is only on for these lines.
+fn print_startup(address: SocketAddr) {
+    set_plain_output(get_multi_progress().is_hidden());
+    let progress_bar = get_progress_bar(0, get_none_progress_style());
+    print_success(
+        &progress_bar,
+        &format!("Web UI: {} (Ctrl+C to stop)", local_url(address)),
+    );
+    if !address.ip().is_loopback() {
+        print_warning(
+            &progress_bar,
+            &format!(
+                "Listening on {address}: other devices may reach the server, which has no sign-in. \
+                 Anyone who can open it can change your library"
+            ),
+        );
+    }
+    progress_bar.finish_and_clear();
+    set_plain_output(false);
+}
+
 pub async fn main(pool: SqlitePool, matches: &ArgMatches) -> Result<()> {
+    // before anything is started, so that a taken port leaves nothing running
+    let listener = listen(
+        matches.get_one::<String>("ADDRESS").unwrap(),
+        *matches.get_one::<u16>("PORT").unwrap(),
+    )
+    .await?;
+
     // Create broadcast channel for SSE
     let (sse_tx, _) = broadcast::channel::<SseMessage>(100);
     let cancel = CancellationToken::new();
@@ -248,18 +308,16 @@ pub async fn main(pool: SqlitePool, matches: &ArgMatches) -> Result<()> {
         app.layer(cors)
     };
 
-    let listener = TcpListener::bind(format!(
-        "{}:{}",
-        matches.get_one::<String>("ADDRESS").unwrap(),
-        matches.get_one::<String>("PORT").unwrap()
-    ))
-    .await
-    .unwrap();
+    print_startup(
+        listener
+            .local_addr()
+            .context("Failed to read the server's address")?,
+    );
 
     serve(listener, app.into_make_service())
         .with_graceful_shutdown(shutdown_signal(pool, cancel))
         .await
-        .unwrap();
+        .context("The server stopped unexpectedly")?;
 
     Ok(())
 }
