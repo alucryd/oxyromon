@@ -4,10 +4,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
-use crate::model::{Notification, NotificationKind};
+use crate::model::{ImportReport, Notification, NotificationKind};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -63,7 +64,7 @@ fn now_time() -> String {
 /// and the first notifications tend to be load failures raised while that fetch
 /// is still in flight — at which point `<wa-toast>` is in the DOM but is still
 /// an unknown element with no `create` on it.
-fn show_toast(message: String, kind: NotificationKind) {
+fn show_toast(message: String, kind: NotificationKind, action: Option<ToastAction>) {
     spawn_local(async move {
         if let Some(window) = web_sys::window()
             && let Ok(defined) = window.custom_elements().when_defined("wa-toast")
@@ -98,20 +99,57 @@ fn show_toast(message: String, kind: NotificationKind) {
         if let Ok(create) = js_sys::Reflect::get(&toast, &JsValue::from_str("create"))
             && let Some(create) = create.dyn_ref::<js_sys::Function>()
         {
-            let _ = create.call2(&toast, &JsValue::from_str(&message), &options);
+            let item = create.call2(&toast, &JsValue::from_str(&message), &options);
+            if let Some((label, run)) = action
+                && let Ok(item) = item
+                && let Ok(item) = JsFuture::from(js_sys::Promise::resolve(&item)).await
+            {
+                add_action(item.unchecked_ref(), label, run);
+            }
         }
     });
 }
 
+/// A button for a toast, by its label. The bell has it too, for longer.
+pub type ToastAction = (&'static str, Box<dyn Fn()>);
+
+fn add_action(item: &web_sys::Element, label: &str, run: Box<dyn Fn()>) {
+    let Some(button) = item
+        .owner_document()
+        .and_then(|document| document.create_element("wa-button").ok())
+    else {
+        return;
+    };
+    let _ = button.set_attribute("size", "small");
+    let _ = button.set_attribute("class", "toast-action");
+    button.set_text_content(Some(label));
+    // the browser's to free, with the button
+    let on_click = Closure::<dyn FnMut()>::new(run).into_js_value();
+    let _ = button.add_event_listener_with_callback("click", on_click.unchecked_ref());
+    let _ = item.append_child(&button);
+}
+
 /// Prepend a notification and surface it as a transient toast.
 pub fn push_notification(notifier: Notifier, message: String, kind: NotificationKind) {
+    push_import(notifier, message, kind, None, None);
+}
+
+/// [`push_notification`] with what an import did, and a button for the toast.
+pub fn push_import(
+    notifier: Notifier,
+    message: String,
+    kind: NotificationKind,
+    import: Option<ImportReport>,
+    action: Option<ToastAction>,
+) {
     let notification = Notification {
         id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
         message,
         kind,
         time: now_time(),
+        import,
     };
-    show_toast(notification.message.clone(), kind);
+    show_toast(notification.message.clone(), kind, action);
     notifier.notifications.update(|list| {
         list.insert(0, notification);
     });

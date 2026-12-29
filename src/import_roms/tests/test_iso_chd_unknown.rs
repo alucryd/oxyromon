@@ -31,9 +31,10 @@ async fn test() {
     );
     assert!(trashed_path.is_file());
     let output = term.contents();
+    // for the file, then in the summary
     assert_eq!(
         output.matches("No match").count(),
-        1,
+        2,
         "unexpected output:\n{output}"
     );
 }

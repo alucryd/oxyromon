@@ -643,6 +643,27 @@ fn GamesCard() -> impl IntoView {
         }
         window.reset();
     });
+    // After the effect above, which goes back to the top.
+    Effect::new(move |_| {
+        let Some(id) = state.revealed_game_id.get() else {
+            return;
+        };
+        let row = state.filtered_games.with(|indices| {
+            state
+                .games
+                .with(|games| indices.iter().position(|&index| games[index].id == id))
+        });
+        if let Some(row) = row
+            && let Some(element) = viewport.get_untracked()
+        {
+            state.revealed_game_id.set(None);
+            // the rows above it are drawn by the next frame, and give it its place
+            request_animation_frame(move || {
+                element.set_scroll_top((row as f64 * ROW_HEIGHT) as i32);
+                window.measure(&element);
+            });
+        }
+    });
 
     view! {
         <div class="panel" id="games">

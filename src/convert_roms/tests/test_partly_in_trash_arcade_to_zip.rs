@@ -30,8 +30,9 @@ async fn assert_trash_kept(trashed: &str) {
     let system = env.system().await;
     let system_directory = env.system_directory(&system).await;
     let folder = system_directory.join("alpha");
-    trash_good_file(&mut env, &folder.join(trashed)).await;
-    trash_good_file(&mut env, &system_directory.join("beta").join("3.rom")).await;
+    env.trash(&folder.join(trashed)).await;
+    env.trash(&system_directory.join("beta").join("3.rom"))
+        .await;
     std::fs::write(folder.join("notes.txt"), b"a file of the user's").unwrap();
 
     // when

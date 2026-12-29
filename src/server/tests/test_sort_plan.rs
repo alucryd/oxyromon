@@ -6,7 +6,7 @@ use crate::test_support::TestEnv;
 use serde_json::json;
 
 const PLAN: &str = "query SortPlan($systemId: Int) { sortPlan(systemId: $systemId) { \
-    fingerprint systems { name unchanged moves { release from to destination restored why } } } }";
+    fingerprint systems { name unchanged moves { release from to destination copy restored why } } } }";
 const SORT: &str = "mutation SortRoms($systemId: Int, $reviewed: String!) { \
     sortRoms(systemId: $systemId, reviewed: $reviewed) }";
 

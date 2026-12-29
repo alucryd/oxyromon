@@ -573,7 +573,7 @@ pub async fn fetch_sort_plan(system_id: Option<i64>) -> Result<SortPlan, String>
     let query = r#"query SortPlan($systemId: Int) {
         sortPlan(systemId: $systemId) {
             fingerprint
-            systems { name unchanged moves { release from to destination restored why } }
+            systems { name unchanged moves { release from to destination copy restored why } }
         }
     }"#;
     #[derive(Deserialize)]
@@ -693,10 +693,14 @@ pub async fn purge_roms(
     }"#;
     let mut variables = json!(selection);
     variables["reviewed"] = json!(reviewed);
+    state.purge_roms_error.set(None);
     state.purging_roms.set(true);
     request_action(state, "Purging ROM files", mutation, variables)
         .await
-        .inspect_err(|_| state.purging_roms.set(false))
+        .inspect_err(|e| {
+            state.purge_roms_error.set(Some(e.clone()));
+            state.purging_roms.set(false);
+        })
 }
 
 /// Ask the server to convert the ROM files of one system to a format.

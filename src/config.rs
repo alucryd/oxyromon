@@ -198,7 +198,7 @@ pub fn subcommand() -> Command {
             Arg::new("SYSTEM")
                 .short('n')
                 .long("system")
-                .help("Select a system by name (supports % globs)")
+                .help(super::SYSTEM_HELP)
                 .required(false)
                 .num_args(1)
                 .value_name("NAME"),
@@ -279,9 +279,6 @@ pub async fn main(
         Some(system_name) => {
             if is_editing {
                 let systems = prompt_for_systems_like(connection, system_name).await?;
-                if systems.is_empty() {
-                    bail!("No matching system found for \"{}\"", system_name);
-                }
                 systems.into_iter().map(|s| Some(s.id)).collect()
             } else {
                 vec![Some(
@@ -378,6 +375,12 @@ pub async fn set_setting(
     system_id: Option<i64>,
 ) -> Result<()> {
     if PATHS.contains(&key) {
+        if !Path::new(value).is_dir() {
+            bail!(
+                "\"{value}\" is not an existing directory. Create it first, then set {key} again. \
+                 {key} was not changed."
+            );
+        }
         let p = get_canonicalized_path(&value.to_owned()).await?;
         // the database stores text: the path must be valid UTF-8
         p.to_str()
@@ -678,8 +681,15 @@ pub fn get_data_directory() -> Result<PathBuf> {
 }
 
 pub async fn get_rom_directory(connection: &mut SqliteConnection) -> PathBuf {
-    match get_directory(connection, "ROM_DIRECTORY", None).await {
-        Some(rom_directory) => rom_directory,
+    let setting = get_setting(connection, "ROM_DIRECTORY", None)
+        .await
+        .and_then(|setting| setting.value);
+    match setting {
+        // a directory that is gone, as an unmounted disk's is, stays the setting:
+        // the library is there again once the disk is back
+        Some(setting) => get_canonicalized_path(&setting)
+            .await
+            .unwrap_or_else(|_| PathBuf::from(setting)),
         None => {
             let rom_directory = match env::var("OXYROMON_ROM_DIRECTORY") {
                 Ok(rom_directory) => PathBuf::from(rom_directory),
@@ -691,21 +701,31 @@ pub async fn get_rom_directory(connection: &mut SqliteConnection) -> PathBuf {
     }
 }
 
-/// The `ROM_DIRECTORY` of the system `system_id`, or the global one when it
-/// has none, or for no system.
-/// A system's own `ROM_DIRECTORY` when it is set but is not a directory, as
-/// an unmounted disk's is: its rows would resolve under the global directory,
-/// where its files are not.
+/// The `ROM_DIRECTORY` of the system `system_id`, its own or else the global one,
+/// or the global one for no system, when it is not a directory or is an empty one,
+/// as an unmounted disk's is: its files are away, not missing.
 pub async fn unreachable_rom_directory(
     connection: &mut SqliteConnection,
-    system_id: i64,
-) -> Option<String> {
-    find_setting_by_key(connection, "ROM_DIRECTORY", Some(system_id))
-        .await
-        .and_then(|setting| setting.value)
-        .filter(|directory| !Path::new(directory).is_dir())
+    system_id: Option<i64>,
+) -> Option<PathBuf> {
+    let setting = match system_id {
+        Some(_) => find_setting_by_key(connection, "ROM_DIRECTORY", system_id).await,
+        None => None,
+    };
+    let directory = match setting.and_then(|setting| setting.value) {
+        Some(directory) => PathBuf::from(directory),
+        None => get_rom_directory(connection).await,
+    };
+    // one that can't be read is no better than one that is gone
+    let has_entries = match tokio::fs::read_dir(&directory).await {
+        Ok(mut entries) => matches!(entries.next_entry().await, Ok(Some(_))),
+        Err(_) => false,
+    };
+    (!has_entries).then_some(directory)
 }
 
+/// The `ROM_DIRECTORY` of the system `system_id`, or the global one when it
+/// has none, or for no system.
 pub async fn get_system_rom_directory(
     connection: &mut SqliteConnection,
     system_id: Option<i64>,

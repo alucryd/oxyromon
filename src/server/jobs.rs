@@ -97,8 +97,9 @@ impl Job {
         };
         data["job_result"] = json!(true);
         let message = data["message"].as_str().unwrap_or_default().to_owned();
+        let import = data.get("import").cloned();
         self.send(event, data);
-        self.end(status, &message);
+        self.end(status, &message, import);
     }
 
     // One upload can report many per-DAT messages, or none.
@@ -113,10 +114,12 @@ impl Job {
         self.end(
             status,
             &format!("{filename}: {imported} imported, {skipped} skipped, {failed} failed"),
+            None,
         );
     }
 
-    fn end(&self, status: &str, message: &str) {
+    /// `import` is what became of each file, for a ROM import.
+    fn end(&self, status: &str, message: &str, import: Option<Value>) {
         self.jobs.active.send_if_modified(|active| {
             let Some(job) = active.remove(&self.id) else {
                 return false;
@@ -126,7 +129,7 @@ impl Job {
                 "job_finished",
                 json!({
                     "id": job.id, "kind": job.kind, "label": job.label,
-                    "status": status, "message": message,
+                    "status": status, "message": message, "import": import,
                 }),
             );
             true
@@ -136,6 +139,6 @@ impl Job {
 
 impl Drop for Job {
     fn drop(&mut self) {
-        self.end("failed", "Job interrupted before returning a result");
+        self.end("failed", "Job interrupted before returning a result", None);
     }
 }

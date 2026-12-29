@@ -3,6 +3,7 @@ use super::config::*;
 use super::crc32::*;
 use super::database::*;
 use super::generate_playlists::DISC_REGEX;
+use super::import_roms::outcome::{note_present, note_stored};
 use super::mimetype::*;
 use super::model::*;
 use super::progress::*;
@@ -1268,7 +1269,7 @@ pub(crate) async fn holds_another_file(
             && has_same_bytes(connection, progress_bar, romfile, path).await?))
 }
 
-async fn has_same_bytes(
+pub(crate) async fn has_same_bytes(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     romfile: &CommonRomfile,
@@ -1314,6 +1315,7 @@ pub(crate) async fn create_or_update_romfile<P: AsRef<Path>>(
     for rom in roms {
         update_rom_romfile(connection, rom.id, Some(romfile_id)).await;
     }
+    note_stored(roms.iter().copied());
     Ok(())
 }
 
@@ -1407,6 +1409,7 @@ pub(crate) async fn must_stay(
     let must_stay = is_any_romfile_at(connection, &romfiles, &romfile.path).await;
     if must_stay {
         print_skip(progress_bar, "In use by the library, leaving it");
+        note_present();
     }
     must_stay
 }

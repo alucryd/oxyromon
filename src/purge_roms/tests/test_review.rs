@@ -134,6 +134,89 @@ async fn test_stale_plan() {
     assert_eq!(env.romfiles().await.len(), rows);
 }
 
+/// A row whose file can't be looked for is neither reviewed nor forgotten: the
+/// file may well be there.
+#[cfg(unix)]
+#[tokio::test]
+async fn test_unreadable_directory_is_not_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut env = library().await;
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    let rows = env.romfiles().await.len();
+    let plan = review(&mut env).await;
+    let mut gone = find_missing_romfiles(&mut env.connection, &env.progress_bar)
+        .await
+        .unwrap();
+    let (romfile, missing) = gone.remove(0);
+    let id = Some(romfile.id);
+    let reviewed = plan.reviewed();
+    assert!(reviewed.allows(id, &missing));
+    std::fs::set_permissions(&directory, PermissionsExt::from_mode(0o000)).unwrap();
+    // root reads it all the same
+    if std::fs::read_dir(&directory).is_ok() {
+        return;
+    }
+
+    let is_allowed = reviewed.allows(id, &missing);
+    let found = find_missing_romfiles(&mut env.connection, &env.progress_bar).await;
+    let mut purge = Purge::new(true, Some(reviewed));
+    let purged = purge_missing_romfiles(&mut env.connection, &env.progress_bar, &mut purge).await;
+    std::fs::set_permissions(&directory, PermissionsExt::from_mode(0o755)).unwrap();
+
+    assert!(!is_allowed);
+    assert!(found.unwrap().is_empty());
+    purged.unwrap();
+    assert_eq!(env.romfiles().await.len(), rows);
+}
+
+/// A review is of a row and its file: another row of the same path is not in it.
+#[tokio::test]
+async fn test_another_row_of_the_same_path() {
+    let mut env = library().await;
+    let plan = review(&mut env).await;
+    let orphan = find_orphan_romfiles(&mut env.connection).await.remove(0);
+    let path = env.romfile_path(&orphan);
+    let reviewed = plan.reviewed();
+
+    assert!(reviewed.allows(Some(orphan.id), &path));
+    assert!(!reviewed.allows(Some(orphan.id + 1000), &path));
+    assert!(!reviewed.allows(None, &path));
+}
+
+/// Two names that aren't UTF-8 don't read alike.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn test_names_that_are_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let mut env = library().await;
+    for name in [b"a\xfe.sav", b"a\xff.sav"] {
+        let path = env.rom_directory.join(OsStr::from_bytes(name));
+        std::fs::write(path, "a save").unwrap();
+    }
+
+    let plan = review(&mut env).await;
+
+    let names = paths(&plan, Reason::Foreign);
+    assert_eq!(names.iter().collect::<HashSet<_>>().len(), 3, "{names:?}");
+    apply(&mut env, &plan).await.unwrap();
+    assert!(review(&mut env).await.candidates.is_empty());
+}
+
+/// A file merely named as an update partition store is not one.
+#[tokio::test]
+async fn test_file_named_as_the_update_store() {
+    let mut env = library().await;
+    let file = env.rom_directory.join(STORE_DIR);
+    std::fs::write(&file, "not a store").unwrap();
+
+    let plan = review(&mut env).await;
+
+    assert!(paths(&plan, Reason::UpdatePartition).is_empty());
+    assert!(paths(&plan, Reason::Foreign).contains(&file));
+}
+
 /// A file that changes once the purge has begun is kept, and only it.
 #[tokio::test]
 async fn test_changed_during_purge() {
@@ -212,4 +295,60 @@ async fn test_update_partitions_of_a_trashed_wua() {
 
     apply(&mut env, &plan).await.unwrap();
     assert!(!wua.exists() && !store.exists());
+}
+
+/// A store that goes with its last game is in the plan, and one that is not
+/// in it stays.
+#[tokio::test]
+async fn test_store_of_the_last_game() {
+    // given a store with one game, and a file oxyromon doesn't know using it
+    let mut env = TestEnv::with_dat("Test System (20261114) (Game Boy).dat").await;
+    let romfile_path = env.fixture("Test Game (USA, Europe).gb.7z").await;
+    env.import_roms(&[&romfile_path]).await;
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    let store = directory.join(ore_rs::STORE_DIR);
+    set_bool(&mut env.connection, "ORE_STORE", true, Some(system.id)).await;
+    env.run(&["convert-roms", "-f", "ORE", "-a"]).await.unwrap();
+    let game = directory.join("Test Game (USA, Europe).ore");
+    let copy = directory.join("copy.ore");
+    std::fs::copy(&game, &copy).unwrap();
+    std::fs::remove_file(&game).unwrap();
+    let missing = Selection {
+        missing: true,
+        orphan: false,
+        trash: false,
+        foreign: false,
+    };
+
+    // when only the game goes, the copy keeps the store
+    let used = plan(&mut env.connection, &env.progress_bar, missing)
+        .await
+        .unwrap();
+    assert!(paths(&used, Reason::Store).is_empty());
+
+    // when both go, so does the store
+    let last = review(&mut env).await;
+    assert_eq!(paths(&last, Reason::Store), std::slice::from_ref(&store));
+    let candidate = last.candidates.iter().find(|c| c.reason == Reason::Store);
+    assert_eq!(
+        candidate.unwrap().size as u64,
+        ore_rs::store_size(&store).unwrap()
+    );
+
+    // the copy gone since the review of the first plan, the store stays
+    let purge = Purge::new(true, Some(used.reviewed()));
+    let aside = env.tmp_directory.join("copy.ore");
+    std::fs::rename(&copy, &aside).unwrap();
+    let stores = HashSet::from([store.clone()]);
+    recount_stores(&env.progress_bar, &purge, stores)
+        .await
+        .unwrap();
+    assert!(store.is_dir());
+    std::fs::rename(&aside, &copy).unwrap();
+
+    let last = review(&mut env).await;
+    apply(&mut env, &last).await.unwrap();
+    assert!(!store.exists() && !copy.exists());
+    assert!(env.romfiles().await.is_empty());
 }

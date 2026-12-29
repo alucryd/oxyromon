@@ -88,6 +88,7 @@ fn setup_effects(state: AppState) {
     });
     Effect::new(move |_| {
         state.system_id.track();
-        state.game_id.set(-1);
+        let next = state.next_game_id.try_update_untracked(Option::take);
+        state.game_id.set(next.flatten().unwrap_or(-1));
     });
 }

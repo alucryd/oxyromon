@@ -85,6 +85,22 @@ pub fn ImportRomModal() -> impl IntoView {
 
     view! {
         <Modal open=open title=Signal::derive(|| "Import ROMs".to_string()) size="sm">
+            <Show when=move || !state.systems.with(Vec::is_empty)
+                fallback=move || view! {
+                    <div class="wa-stack wa-gap-m">
+                        <p>"There are no systems to match against yet. Import a DAT first: it lists the games and file hashes oxyROMon looks for."</p>
+                        <wa-button
+                            variant="brand"
+                            on:click=move |_| {
+                                open.set(false);
+                                state.import_dat_modal_open.set(true);
+                            }
+                        >
+                            Import a DAT
+                        </wa-button>
+                    </div>
+                }
+            >
             <div class="wa-stack wa-gap-m">
                 <Dropzone
                     icon="upload"
@@ -122,6 +138,7 @@ pub fn ImportRomModal() -> impl IntoView {
                     <wa-option value="skip">Skip the file</wa-option>
                 </wa-select>
             </div>
+            </Show>
 
             <wa-button slot="footer" appearance="plain" on:click=move |_| open.set(false)>
                 Cancel
@@ -130,7 +147,7 @@ pub fn ImportRomModal() -> impl IntoView {
                 slot="footer"
                 variant="brand"
                 appearance="filled"
-                prop:disabled=move || !ready() || importing.get()
+                prop:disabled=move || !ready() || importing.get() || state.systems.with(Vec::is_empty)
                 prop:loading=move || importing.get()
                 on:click=move |_| do_import()
             >

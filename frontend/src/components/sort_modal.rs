@@ -113,6 +113,15 @@ pub fn SortModal(edit_preferences: Callback<Option<i64>>) -> impl IntoView {
         let (one_region, system, trash, ..) = totals.get();
         one_region + system + trash
     };
+    let copying = move || {
+        ready.with(|plan| {
+            let systems = plan.iter().flat_map(|plan| &plan.systems);
+            systems
+                .flat_map(|system| &system.moves)
+                .filter(|file| file.copy)
+                .count()
+        })
+    };
     let scope = move || {
         ready.with(|plan| {
             let systems = plan.as_ref().map_or(&[][..], |plan| &plan.systems);
@@ -236,9 +245,11 @@ pub fn SortModal(edit_preferences: Callback<Option<i64>>) -> impl IntoView {
                 prop:loading=move || applying.get()
                 on:click=move |_| apply()
             >
-                {move || match moving() {
-                    0 => "Apply moves".to_owned(),
-                    count => format!("Move {}", files(count)),
+                {move || match (moving(), copying()) {
+                    (0, _) => "Apply moves".to_owned(),
+                    (count, 0) => format!("Move {}", files(count)),
+                    (count, copies) if count == copies => format!("Copy {}", files(copies)),
+                    (count, copies) => format!("Move {}, copy {copies}", files(count - copies)),
                 }}
             </wa-button>
         </Modal>
@@ -259,7 +270,7 @@ fn destination_view(
         .map(|release| {
             let system = several_systems.then_some(release.system);
             let moves = release.moves.into_iter().map(|file| {
-                view! { <li><code>{file.from}</code> " → " <code>{file.to}</code></li> }
+                view! { <li><code>{file.from}</code> " → " <code>{file.to}</code>{file.copy.then_some(" (copy)")}</li> }
             });
             view! {
                 <details class="sort-release">

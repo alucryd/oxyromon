@@ -1,7 +1,6 @@
 use super::*;
 
-/// Converts the entry with `trashed`, a good file of it, in `Trash`, where
-/// `check-roms` moves one it can't read at that moment.
+/// Converts the entry with `trashed`, a good file of it, in `Trash`.
 async fn assert_ore_outside_trash(trashed: &str) {
     // given
     let mut env = TestEnv::new().await;
@@ -11,12 +10,8 @@ async fn assert_ore_outside_trash(trashed: &str) {
     let system = env.system().await;
     let system_directory = env.system_directory(&system).await;
     let path = romfiles_by_rom(&mut env).await.remove(trashed).unwrap();
-    let data = std::fs::read(&path).unwrap();
-    env.corrupt(&path).await;
-    env.run(&["check-roms", "-a"]).await.unwrap();
-    let trashed_path = romfiles_by_rom(&mut env).await.remove(trashed).unwrap();
-    assert!(trashed_path.starts_with(system_directory.join("Trash")));
-    std::fs::write(&trashed_path, data).unwrap();
+    let trashed_path = env.trash(&path).await;
+    assert_eq!(romfiles_by_rom(&mut env).await[trashed], trashed_path);
 
     // when
     env.run(&["convert-roms", "-f", "ORE", "-a"]).await.unwrap();

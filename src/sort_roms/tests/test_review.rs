@@ -160,6 +160,74 @@ async fn test_missing_preferred_release() {
     );
 }
 
+/// The paths and whether each is a copy.
+fn placed(plan: &SortPlan) -> Vec<(&str, &str, bool)> {
+    let moves = plan.systems.iter().flat_map(|system| &system.moves);
+    moves
+        .map(|m| (m.from.as_str(), m.to.as_str(), m.copy))
+        .collect()
+}
+
+/// A file games share and want in two places is moved to one and copied to the other.
+#[tokio::test]
+async fn test_copy_of_a_shared_file() {
+    let mut env = TestEnv::new().await;
+    let games: [GameRoms; 2] = [
+        ("Alpha", &[("1.bin", b"same"), ("a.cue", b"a")]),
+        ("Beta", &[("1.bin", b"same"), ("b.cue", b"b")]),
+    ];
+    let directory = flat_library(&mut env, &games).await;
+    let id = env.system().await.id;
+    env.set_string("GAME_SUBFOLDERS", "always", id).await;
+
+    let plan = planned(&mut env).await;
+
+    assert_eq!(
+        placed(&plan),
+        [
+            ("Test System/1.bin", "Test System/Alpha/1.bin", false),
+            ("Test System/a.cue", "Test System/Alpha/a.cue", false),
+            ("Test System/Alpha/1.bin", "Test System/Beta/1.bin", true),
+            ("Test System/b.cue", "Test System/Beta/b.cue", false),
+        ]
+    );
+    assert_eq!(plan.systems[0].unchanged, 0);
+    let message = apply(&mut env, &plan.fingerprint).await.unwrap();
+    assert_eq!(message, "3 files moved, 1 file copied");
+    for path in ["Alpha/1.bin", "Beta/1.bin"] {
+        assert_eq!(std::fs::read(directory.join(path)).unwrap(), b"same");
+    }
+}
+
+/// A file that is another game's leaves this one incomplete: the plan counts on it,
+/// but only the sort writes it.
+#[tokio::test]
+async fn test_replaced_file() {
+    let mut env = TestEnv::new().await;
+    let games: [GameRoms; 2] = [
+        ("Alpha", &[("1.bin", b"alpha"), ("a.cue", b"a")]),
+        ("Beta", &[("1.bin", b"beta"), ("b.cue", b"b")]),
+    ];
+    flat_library(&mut env, &games).await;
+    let id = env.system().await.id;
+    env.set_string("GAME_SUBFOLDERS", "always", id).await;
+    let before = sortings(&mut env).await;
+
+    let plan = planned(&mut env).await;
+
+    assert_eq!(
+        placed(&plan),
+        [
+            ("Test System/a.cue", "Test System/Alpha/a.cue", false),
+            ("Test System/1.bin", "Test System/Beta/1.bin", false),
+            ("Test System/b.cue", "Test System/Beta/b.cue", false),
+        ]
+    );
+    assert_eq!(sortings(&mut env).await, before);
+    apply(&mut env, &plan.fingerprint).await.unwrap();
+    assert_ne!(sortings(&mut env).await, before);
+}
+
 /// With no region kept, a game of no preferred region goes to the Trash.
 #[tokio::test]
 async fn test_no_region_kept() {
@@ -216,6 +284,6 @@ async fn test_all_systems_and_left_file() {
 
     assert_eq!(
         message,
-        "no file moved, 1 left where they are as another file has their place"
+        "0 files moved, 1 skipped as another file has the place"
     );
 }

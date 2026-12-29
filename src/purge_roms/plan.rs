@@ -16,6 +16,8 @@ pub(crate) enum Reason {
     Orphan,
     /// A Wii U update partition that no WUA uses, or that only those purged do.
     UpdatePartition,
+    /// An ORE store that only the OREs purged use: a directory.
+    Store,
     Foreign,
 }
 
@@ -31,18 +33,22 @@ pub(crate) struct Candidate {
     pub path: String,
     /// Its size on disk, 0 when the file is gone.
     pub size: i64,
+    /// The row it is the file of, if any.
+    #[cfg_attr(feature = "server", graphql(skip))]
+    romfile_id: Option<i64>,
     #[cfg_attr(feature = "server", graphql(skip))]
     file: PathBuf,
     #[cfg_attr(feature = "server", graphql(skip))]
     state: State,
 }
 
-/// A file's size and time of modification, or nothing when it is gone.
-type State = Option<(u64, Option<SystemTime>)>;
+/// A file's size and time of modification, or why they can't be read: that it
+/// is gone is not the same as a directory that can't be searched.
+type State = Result<(u64, Option<SystemTime>), ErrorKind>;
 
 fn state(path: &Path) -> State {
-    let metadata = path.symlink_metadata().ok()?;
-    Some((metadata.len(), metadata.modified().ok()))
+    let metadata = path.symlink_metadata().map_err(|error| error.kind())?;
+    Ok((metadata.len(), metadata.modified().ok()))
 }
 
 #[derive(Debug)]
@@ -56,17 +62,56 @@ pub(crate) struct PurgePlan {
 impl PurgePlan {
     pub(super) fn reviewed(self) -> Reviewed {
         let states = self.candidates.into_iter();
-        Reviewed(states.map(|file| (file.file, file.state)).collect())
+        Reviewed(
+            states
+                .map(|file| ((file.romfile_id, file.file), file.state))
+                .collect(),
+        )
     }
 }
 
-/// The state each file was reviewed in.
-pub(super) struct Reviewed(HashMap<PathBuf, State>);
+/// The state each file was reviewed in, by its row, if any, and path: another
+/// row can come to name the same path.
+pub(super) struct Reviewed(HashMap<(Option<i64>, PathBuf), State>);
 
 impl Reviewed {
-    pub(super) fn allows(&self, path: &Path) -> bool {
-        self.0.get(path).is_some_and(|known| *known == state(path))
+    pub(super) fn allows(&self, romfile_id: Option<i64>, path: &Path) -> bool {
+        let known = self.0.get(&(romfile_id, path.to_path_buf()));
+        known.is_some_and(|known| *known == state(path))
     }
+
+    /// Whether `store` was to go. Purging its games changes it on the way.
+    pub(super) fn lists(&self, store: &Path) -> bool {
+        self.0.contains_key(&(None, store.to_path_buf()))
+    }
+}
+
+/// The ORE stores that no ORE uses but those `leaving`, each with its size. As
+/// in a recount, one that can't be read may use its store.
+fn find_unused_stores(leaving: &HashSet<PathBuf>) -> Result<HashMap<PathBuf, u64>> {
+    let stores: HashSet<PathBuf> = leaving
+        .iter()
+        .filter_map(|path| store_of_ore(path))
+        .collect();
+    let mut unused = HashMap::new();
+    for store in stores {
+        let is_used = WalkDir::new(store.parent().context("Failed to get parent directory")?)
+            .into_iter()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.into_path())
+            .filter(|path| has_extension(path, ORE_EXTENSION) && path.is_file())
+            .filter(|path| !leaving.contains(path))
+            .any(|path| match ore_rs::ore_weights(&[&path]).pop() {
+                Some(ore_rs::OreWeight::Thin { store: used, .. }) => used == store,
+                Some(ore_rs::OreWeight::Standalone) => false,
+                _ => true,
+            });
+        if !is_used {
+            let size = ore_rs::store_size(&store)?;
+            unused.insert(store, size);
+        }
+    }
+    Ok(unused)
 }
 
 /// What a purge of `selection` would do now.
@@ -75,12 +120,12 @@ pub(crate) async fn plan(
     progress_bar: &ProgressBar,
     selection: Selection,
 ) -> Result<PurgePlan> {
-    let mut found: Vec<(Reason, PathBuf)> = vec![];
+    let mut found: Vec<(Reason, PathBuf, Option<i64>)> = vec![];
     let mut leaving: HashSet<i64> = HashSet::new();
     if selection.missing {
         for (romfile, path) in find_missing_romfiles(connection, progress_bar).await? {
             leaving.insert(romfile.id);
-            found.push((Reason::Missing, path));
+            found.push((Reason::Missing, path, Some(romfile.id)));
         }
     }
     for (selected, reason) in [
@@ -98,7 +143,7 @@ pub(crate) async fn plan(
             let path = romfile.as_common(connection).await?.path;
             // a row whose file is gone stays, but for --missing
             if path.is_file() && leaving.insert(romfile.id) {
-                found.push((reason, path));
+                found.push((reason, path, Some(romfile.id)));
             }
         }
     }
@@ -106,13 +151,25 @@ pub(crate) async fn plan(
     if selection.foreign {
         let known = find_known_paths(connection, &rom_directory).await;
         let foreign = find_foreign_files(&rom_directory, &known);
-        found.extend(foreign.into_iter().map(|path| (Reason::Foreign, path)));
+        found.extend(
+            foreign
+                .into_iter()
+                .map(|path| (Reason::Foreign, path, None)),
+        );
     }
     let partitions = find_unused_update_partitions(connection, progress_bar, &leaving).await;
     found.extend(
         partitions
             .into_iter()
-            .map(|path| (Reason::UpdatePartition, path)),
+            .map(|path| (Reason::UpdatePartition, path, None)),
+    );
+
+    let leaving = found.iter().map(|(_, path, _)| path.clone()).collect();
+    let stores = run_blocking_count(progress_bar, move |_| find_unused_stores(&leaving)).await?;
+    found.extend(
+        stores
+            .keys()
+            .map(|store| (Reason::Store, store.clone(), None)),
     );
 
     let mut roots = vec![rom_directory];
@@ -123,9 +180,9 @@ pub(crate) async fn plan(
     let mut hasher = DefaultHasher::new();
     let candidates = found
         .into_iter()
-        .map(|(reason, path)| {
+        .map(|(reason, path, romfile_id)| {
             let state = state(&path);
-            (reason, &path, state).hash(&mut hasher);
+            (reason, romfile_id, &path, state).hash(&mut hasher);
             // the innermost: a system's directory can be inside the global one
             let root = roots
                 .iter()
@@ -134,8 +191,16 @@ pub(crate) async fn plan(
             Candidate {
                 reason,
                 root: root.map_or_else(String::new, |root| root.display().to_string()),
-                path: path.display().to_string(),
-                size: state.map_or(0, |(size, _)| size as i64),
+                // a name that isn't UTF-8 is escaped, for two never to read alike
+                path: path
+                    .to_str()
+                    .map_or_else(|| format!("{path:?}"), str::to_string),
+                size: stores
+                    .get(&path)
+                    .copied()
+                    .or(state.ok().map(|(size, _)| size))
+                    .map_or(0, |size| i64::try_from(size).unwrap_or(i64::MAX)),
+                romfile_id,
                 file: path,
                 state,
             }

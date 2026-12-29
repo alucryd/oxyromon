@@ -11,6 +11,7 @@ use super::common::*;
 use super::config::HashAlgorithm;
 use super::database::*;
 use super::import_keys::{PS3_KEYS_FILE, parse_key};
+use super::import_roms::outcome::{note_present, note_stored};
 use super::mimetype::ISO_EXTENSION;
 use super::model::*;
 use super::progress::*;
@@ -59,6 +60,7 @@ pub async fn place_update(
             for rom in &roms {
                 update_rom_romfile(connection, rom.id, Some(romfile_id)).await;
             }
+            note_stored(&roms);
             if !is_used_file(connection, progress_bar, &romfile, Some(md5)).await? {
                 romfile.delete(progress_bar, false).await?;
             }
@@ -126,6 +128,7 @@ pub async fn import_pup(
         .is_some()
         {
             print_skip(progress_bar, "Already imported");
+            note_present();
             return Ok(Some((HashSet::new(), HashSet::new())));
         }
         return Ok(None);

@@ -16,7 +16,7 @@ Options:
   -a, --all
           Sort all systems
   -s, --system <SYSTEM>
-          Select systems by name
+          Select systems by their whole name, in any case; % stands for any part of it, as in "%Game Boy%"
   -y, --yes
           Automatically say yes to prompts
   -h, --help

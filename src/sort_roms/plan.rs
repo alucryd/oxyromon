@@ -24,6 +24,8 @@ pub(crate) struct PlannedMove {
     pub from: String,
     pub to: String,
     pub destination: Destination,
+    /// Whether the file is copied there, for a game that shares it, rather than moved.
+    pub copy: bool,
     /// Whether it leaves the Trash.
     pub restored: bool,
     /// The rule that decided.
@@ -71,7 +73,13 @@ pub(super) struct Run {
     plans: Vec<SystemSortPlan>,
     reviewed: bool,
     moved: usize,
-    left: usize,
+    copied: usize,
+    skipped: usize,
+    /// When planning, what the sort would have written by now: the state of the
+    /// games, and the ROMs whose file is another game's, with their games.
+    sortings: HashMap<i64, i64>,
+    unlinked: HashSet<i64>,
+    lacking: HashSet<i64>,
 }
 
 tokio::task_local! {
@@ -112,9 +120,56 @@ pub(super) fn note_moved() {
     note(|run| run.moved += 1);
 }
 
-/// Files left where they are, as another has their place.
-pub(super) fn note_left(count: usize) {
-    note(|run| run.left += count);
+pub(super) fn note_copied() {
+    note(|run| run.copied += 1);
+}
+
+/// Files neither moved nor copied, as another has their place.
+pub(super) fn note_skipped(count: usize) {
+    note(|run| run.skipped += count);
+}
+
+pub(super) fn note_sorting(game_id: i64, sorting: i64) {
+    note(|run| {
+        run.sortings.insert(game_id, sorting);
+    });
+}
+
+/// The state of `game`, or the one the sort being planned gives it.
+pub(super) fn sorting(game: &Game) -> i64 {
+    RUN.try_with(|run| run.borrow().sortings.get(&game.id).copied())
+        .ok()
+        .flatten()
+        .unwrap_or(game.sorting)
+}
+
+pub(super) fn note_unlinked(
+    rom_ids: impl IntoIterator<Item = i64>,
+    game_ids: impl IntoIterator<Item = i64>,
+) {
+    note(|run| {
+        run.unlinked.extend(rom_ids);
+        run.lacking.extend(game_ids);
+    });
+}
+
+/// Whether the sort being planned unlinks this ROM from its file.
+pub(super) fn is_unlinked(rom_id: i64) -> bool {
+    RUN.try_with(|run| run.borrow().unlinked.contains(&rom_id))
+        .unwrap_or(false)
+}
+
+/// The games as the sort being planned leaves them: incomplete once it unlinks one
+/// of their ROMs.
+pub(super) fn without_unlinked(mut games: Vec<Game>) -> Vec<Game> {
+    note(|run| {
+        for game in &mut games {
+            if game.completion == Completion::Full as i64 && run.lacking.contains(&game.id) {
+                game.completion = Completion::Partial as i64;
+            }
+        }
+    });
+    games
 }
 
 /// What sorting the systems `matches` selects would do now.
@@ -155,20 +210,32 @@ pub(crate) async fn sort_reviewed(
     };
     RUN.scope(RefCell::new(run), async {
         let result = sort_systems(connection, matches, progress_bar).await;
-        let Run { moved, left, .. } = RUN.with(RefCell::take);
-        let mut message = match moved {
-            0 => "no file moved".to_owned(),
-            1 => "1 file moved".to_owned(),
-            moved => format!("{moved} files moved"),
+        let Run {
+            moved,
+            copied,
+            skipped,
+            ..
+        } = RUN.with(RefCell::take);
+        let files = |count, done| match count {
+            1 => format!("1 file {done}"),
+            count => format!("{count} files {done}"),
         };
-        if left > 0 {
-            message.push_str(&format!(
-                ", {left} left where they are as another file has their place"
-            ));
+        let mut done = vec![];
+        if moved > 0 || copied == 0 {
+            done.push(files(moved, "moved"));
         }
+        if copied > 0 {
+            done.push(files(copied, "copied"));
+        }
+        if skipped > 0 {
+            done.push(format!("{skipped} skipped as another file has the place"));
+        }
+        let message = done.join(", ");
         match result {
             Ok(()) => Ok(message),
-            Err(e) if moved + left > 0 => Err(e.context(format!("{message}, then one failed"))),
+            Err(e) if moved + copied + skipped > 0 => {
+                Err(e.context(format!("{message}, then one failed")))
+            }
             Err(e) => Err(e),
         }
     })
@@ -288,7 +355,11 @@ pub(super) fn system_plan(
         Some(Why::Everything) | None => "No region is set, so every game is kept".to_owned(),
     };
 
-    let moved: HashSet<i64> = moves.iter().map(|m| m.romfile.id).collect();
+    let moved: HashSet<i64> = moves
+        .iter()
+        .filter(|romfile_move| romfile_move.copy.is_none())
+        .map(|romfile_move| romfile_move.romfile.id)
+        .collect();
     let moves = moves
         .iter()
         .filter_map(|romfile_move| {
@@ -298,14 +369,14 @@ pub(super) fn system_plan(
                 Some(Sorting::Ignored) => Destination::Trash,
                 _ => Destination::System,
             };
-            let was_trashed = Path::new(&romfile_move.romfile.path)
-                .components()
-                .any(|component| component.as_os_str() == "Trash");
+            let was_trashed = is_in_trash(Path::new(&romfile_move.romfile.path));
             Some(PlannedMove {
                 release: game.name.clone(),
-                from: relative(&romfile_move.source),
+                // a copy is made once the file is where it stays
+                from: relative(romfile_move.copy.as_ref().unwrap_or(&romfile_move.source)),
                 to: relative(&romfile_move.path),
                 destination,
+                copy: romfile_move.copy.is_some(),
                 restored: was_trashed && destination != Destination::Trash,
                 why: explain(game),
             })
