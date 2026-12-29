@@ -233,6 +233,10 @@ pub async fn prompt_for_parent_romfile(
 }
 
 pub fn confirm(default: bool) -> Result<bool> {
+    // a test has no terminal: it answers as pressing Enter does
+    if cfg!(test) {
+        return Ok(default);
+    }
     Confirm::new()
         .with_prompt("Proceed?")
         .default(default)

@@ -35,7 +35,7 @@ oxyromon sort-roms --system "%Game Boy" --wanted
 ```sh
 oxyromon check-roms --all           # hash everything again
 oxyromon purge-roms --missing       # forget files you deleted by hand
-oxyromon purge-roms --trash         # delete what is in the Trash directories
+oxyromon purge-roms --trash         # permanently delete what is in the Trash directories
 oxyromon compact-roms --all         # reclaim space in ORE stores
 ```
 

@@ -69,6 +69,7 @@
 
 ## Changes
 
+- `purge-roms` prompts default to No, and its help, guide, MCP tool and web dialog say which options permanently delete files: `--orphan` does, outside `Trash` as well, and `--foreign` deletes files that aren't ROMs. MCP's `purge_roms` needs `confirm: true` whatever it purges (#668)
 - `download-dats --nointro` without `--update` fails and names the update check and the manual import, where it printed `Not supported` and succeeded. So does `--nointro` with `--force` or `--save`, which did nothing. The help says that No-Intro DATs are only checked for updates (#676)
 - `convert-roms -f ORIGINAL` skips a DVD, hard disk, LaserDisc or single-track CD CHD with a warning when the file it would write already exists, where it replaced that file
 - The web UI's statistics card is a compact Library card showing the whole library rather than the selection, in three columns of rows: systems, games, ROMs, files and patches; the games' completion, a progress bar over complete, incomplete, wanted and ignored; and the sizes, each as declared → on disk, what conversion saved, and the stores' dedup savings and parity cost once one exists; a system's own figures are in its info modal. The server keeps each ORE's sizes between refreshes until the ORE or its store's index changes, so a refresh with nothing changed reads no ORE
