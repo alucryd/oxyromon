@@ -442,7 +442,8 @@ async fn discard_unanimously(
             .position(|discard| discard.match_result.state == MatchState::Duplicate)
             .unwrap_or_default();
         let discard = discards.swap_remove(index);
-        let mut transaction = begin_transaction(connection).await;
+        // the row of a file in the Trash is written after its move
+        let mut transaction = begin_immediate_transaction(connection).await;
         match trash_or_delete_romfile(
             &mut transaction,
             progress_bar,
