@@ -3,6 +3,7 @@
 
 use super::*;
 use std::cell::RefCell;
+#[cfg(feature = "server")]
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Where a file would go.
