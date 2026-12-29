@@ -15,7 +15,7 @@ async fn test() {
         env.import_roms(&[&disks[0], &disks[1]]).await;
         let system = env.system().await;
         let system_directory = env.system_directory(&system).await;
-        trash_good_file(&mut env, &system_directory.join(trashed)).await;
+        env.trash(&system_directory.join(trashed)).await;
 
         // when
         env.run(&["convert-roms", "-a", "-f", "ORE"]).await.unwrap();

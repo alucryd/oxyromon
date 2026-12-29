@@ -28,10 +28,17 @@ async fn test() {
         assert_eq!(directory.join("Games.zip").is_file(), is_kept);
         let trashed = directory.join("Trash").join("Games.zip");
         assert_eq!(trashed.is_file(), !is_kept);
-        let kept = [
-            ("Game A", "a.iso", &b"rom a"[..]),
-            ("Game B", "b.iso", b"rom b"),
-        ];
-        assert_roms_kept(&mut env, &kept).await;
+        assert_roms_kept(&mut env, &[("Game A", "a.iso", b"rom a")]).await;
+        if is_kept {
+            assert_roms_kept(&mut env, &[("Game B", "b.iso", b"rom b")]).await;
+        } else {
+            // "Game B" is missing, until its ROM is imported again
+            let system = env.system().await;
+            assert_eq!(env.roms_with_romfiles(&system).await.len(), 1);
+            env.run(&["import-roms", "--force", trashed.to_str().unwrap()])
+                .await
+                .unwrap();
+            assert_eq!(env.roms_with_romfiles(&system).await.len(), 2);
+        }
     }
 }

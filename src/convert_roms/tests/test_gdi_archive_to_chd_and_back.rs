@@ -256,7 +256,7 @@ async fn test_trashed_game() {
     let sets = [("Game", gdi_files("", BIN_EXTENSION, 1))];
     let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
     convert_all(&mut env, &["ZIP"]).await;
-    trash_good_file(&mut env, &system_directory.join("Game.zip")).await;
+    env.trash(&system_directory.join("Game.zip")).await;
     let trash = system_directory.join("Trash");
 
     // when
