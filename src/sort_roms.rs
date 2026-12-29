@@ -402,6 +402,12 @@ async fn sort_system(
         .collect();
 
     let patch_romfiles = find_patch_romfiles_by_system_id(connection, system.id).await;
+    // those in the trash, or whose delta is
+    let trashed_patch_ids: HashSet<i64> = patch_romfiles
+        .iter()
+        .filter(|romfile| is_in_trash(Path::new(&romfile.path)))
+        .map(|romfile| romfile.parent_id.unwrap_or(romfile.id))
+        .collect();
     for romfile in patch_romfiles {
         romfiles_by_id.insert(romfile.id, romfile);
     }
@@ -762,6 +768,7 @@ async fn sort_system(
                 system,
                 game,
                 &romfiles_by_id,
+                &trashed_patch_ids,
                 merged_parents.as_ref(),
                 shared_files,
                 all_regions_subfolders,
@@ -781,6 +788,7 @@ async fn sort_system(
                 system,
                 game,
                 &romfiles_by_id,
+                &trashed_patch_ids,
                 merged_parents.as_ref(),
                 shared_files,
                 one_regions_subfolders,
@@ -800,6 +808,7 @@ async fn sort_system(
                 system,
                 game,
                 &romfiles_by_id,
+                &trashed_patch_ids,
                 merged_parents.as_ref(),
                 shared_files,
                 all_regions_subfolders,
@@ -817,6 +826,7 @@ async fn sort_system(
                 system,
                 game,
                 &romfiles_by_id,
+                &trashed_patch_ids,
                 merged_parents.as_ref(),
                 shared_files,
                 one_regions_subfolders,
@@ -836,6 +846,7 @@ async fn sort_system(
                 system,
                 game,
                 &romfiles_by_id,
+                &trashed_patch_ids,
                 merged_parents.as_ref(),
                 shared_files,
                 &None,
@@ -1544,7 +1555,8 @@ async fn link_roms(
 
 /// Whether `moves`, those of a ROM's file and its patches, are not to be made, as
 /// another file has the place of one of them, or two of them have one place. All stay
-/// then: a patch only moves along with its ROM, and one left behind would never follow.
+/// then: outside the trash a patch only moves along with its ROM, and one left behind
+/// would never follow.
 async fn stays(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -1553,6 +1565,10 @@ async fn stays(
     let Some(rom_move) = moves.last() else {
         return Ok(false);
     };
+    // the patches of a ROM that is at its place
+    if rom_move.romfile.id != rom_move.moves_with.0 {
+        return Ok(true);
+    }
     let path = &rom_move.romfile.path;
     let leaving = match (&rom_move.copy, moves.len() > 1) {
         (None, false) => format!("leaving \"{path}\" where it is"),
@@ -1595,23 +1611,27 @@ async fn stays(
 
 /// Moves the patches of `moves`, which are not made, from the trash to beside the file
 /// their ROM uses, unless that is in the trash or is to go there: `purge-roms --trash`
-/// would delete them. They move along once the ROM does.
+/// would delete them. They move along once the ROM does. If it is at its place, `moves`
+/// are those of its patches alone, and their deltas go too.
 async fn take_patches_out_of_trash(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     directories: (&Path, &Path),
     moves: &[RomfileMove<'_>],
 ) -> Result<()> {
-    let Some((rom_move, patches)) = moves.split_last() else {
+    let Some((last, others)) = moves.split_last() else {
         return Ok(());
     };
+    let (rom_romfile_id, rom_path) = &last.moves_with;
+    let in_place = last.romfile.id != *rom_romfile_id;
+    let patches = if in_place { moves } else { others };
     // some of these ROMs may have a copy elsewhere by now, or all be linked to an equal file
-    let roms = find_roms_by_romfile_id(connection, rom_move.romfile.id).await;
-    let romfile_id = match rom_move.rom_ids.first() {
-        Some(&rom_id) if !roms.iter().any(|rom| rom_move.rom_ids.contains(&rom.id)) => {
+    let roms = find_roms_by_romfile_id(connection, *rom_romfile_id).await;
+    let romfile_id = match last.rom_ids.first() {
+        Some(&rom_id) if !roms.iter().any(|rom| last.rom_ids.contains(&rom.id)) => {
             find_rom_by_id(connection, rom_id).await.romfile_id
         }
-        _ => Some(rom_move.romfile.id),
+        _ => Some(*rom_romfile_id),
     };
     let Some(romfile) = find_romfiles_by_ids(connection, romfile_id.as_slice())
         .await
@@ -1620,7 +1640,7 @@ async fn take_patches_out_of_trash(
         return Ok(());
     };
     if is_in_trash(Path::new(&romfile.path))
-        || is_in_trash(&get_stored_path(connection, &romfile, &rom_move.path).await?)
+        || is_in_trash(&get_stored_path(connection, &romfile, rom_path).await?)
     {
         return Ok(());
     }
@@ -1634,17 +1654,19 @@ async fn take_patches_out_of_trash(
         .filter(|patch| is_recipe(&patch.source) && is_trashed(patch))
         .map(|patch| patch.romfile.id)
         .collect();
-    let mut groups: BTreeMap<i64, Vec<RomfileMove>> = BTreeMap::new();
+    let mut groups: BTreeMap<(i64, bool), Vec<RomfileMove>> = BTreeMap::new();
     for patch in patches {
-        let id = match patch.romfile.parent_id {
-            Some(id) if recipe_ids.contains(&id) => id,
+        let key = match patch.romfile.parent_id {
+            Some(id) if recipe_ids.contains(&id) => (id, false),
+            // sorts after its patch
+            Some(id) if in_place => (id, true),
             // a delta stays: the purge keeps it as long as its patch is not in the trash
             Some(_) => continue,
-            None if is_trashed(patch) => patch.romfile.id,
+            None if is_trashed(patch) => (patch.romfile.id, false),
             None => continue,
         };
-        let relative = patch.path.strip_prefix(rom_move.path.parent().unwrap())?;
-        groups.entry(id).or_default().push(RomfileMove {
+        let relative = patch.path.strip_prefix(rom_path.parent().unwrap())?;
+        groups.entry(key).or_default().push(RomfileMove {
             game_ids: patch.game_ids.clone(),
             romfile: patch.romfile,
             source: patch.source.clone(),
@@ -1654,7 +1676,14 @@ async fn take_patches_out_of_trash(
             copy: None,
         });
     }
-    'groups: for moves in groups.values() {
+    'groups: for ((patch_id, is_delta), moves) in &groups {
+        // without its patch, which a purge may delete, its row would only hold its name
+        if *is_delta
+            && let [patch] = &find_romfiles_by_ids(connection, &[*patch_id]).await[..]
+            && is_in_trash(Path::new(&patch.path))
+        {
+            continue;
+        }
         // not one of its files, which can be named as a recipe is
         let recipe_folder = moves
             .iter()
@@ -2174,11 +2203,13 @@ async fn make_copy(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn sort_game<'a>(
     connection: &mut SqliteConnection,
     system: &System,
     game: &Game,
     romfiles_by_id: &'a HashMap<i64, Romfile>,
+    trashed_patch_ids: &HashSet<i64>,
     merged_parents: Option<&MergedParentIndex>,
     shared_files: &mut SharedFiles,
     subfolder_scheme: &Option<SubfolderScheme>,
@@ -2232,10 +2263,15 @@ async fn sort_game<'a>(
             .entry(new_romfile_path.clone())
             .or_default()
             .push(rom.id);
-        if common_romfile.path != new_romfile_path {
+        let in_place = common_romfile.path == new_romfile_path;
+        if !in_place || (!trashed_patch_ids.is_empty() && !is_in_trash(Path::new(&romfile.path))) {
             let moves_with = (romfile.id, new_romfile_path.clone());
             let patches = find_patches_by_rom_id(connection, rom.id).await;
             for patch in patches {
+                // without a move of the ROM to follow, only what is in the trash moves
+                if in_place && !trashed_patch_ids.contains(&patch.romfile_id) {
+                    continue;
+                }
                 let patch_romfile = romfiles_by_id.get(&patch.romfile_id).unwrap();
                 let moves = plan_patch_moves(
                     connection,
@@ -2243,9 +2279,26 @@ async fn sort_game<'a>(
                     romfiles_by_id,
                     patch_romfile,
                     &moves_with,
+                    in_place,
                 )
-                .await?;
-                romfile_moves.extend(moves);
+                .await;
+                if !in_place {
+                    romfile_moves.extend(moves?);
+                    continue;
+                }
+                let is_trashed = |patch: &RomfileMove| is_in_trash(Path::new(&patch.romfile.path));
+                // a patch that is gone, or a recipe that lacks a file it needs, stays, and must
+                // not stop the run. A recipe outside the trash can have a folder of that name
+                if let Ok(moves) = moves
+                    && let Some(patch) = moves.last()
+                    && patch.source.is_file()
+                    && (is_trashed(patch) || !is_recipe(&patch.source))
+                {
+                    romfile_moves.extend(moves.into_iter().filter(is_trashed));
+                }
+            }
+            if in_place {
+                continue;
             }
             let custom_extension = system.custom_extension.as_deref();
             let rom_ids = match is_rom_itself(&common_romfile.path, &rom.name, custom_extension) {
@@ -2293,6 +2346,7 @@ async fn plan_patch_moves<'a>(
     romfiles_by_id: &'a HashMap<i64, Romfile>,
     patch_romfile: &'a Romfile,
     moves_with: &(i64, PathBuf),
+    in_place: bool,
 ) -> Result<Vec<RomfileMove<'a>>> {
     let mut romfile_moves: Vec<RomfileMove> = vec![];
     let (_, rom_path) = moves_with;
@@ -2316,7 +2370,10 @@ async fn plan_patch_moves<'a>(
             let old_root = payload::folder(&patch_path);
             let relative = source.strip_prefix(&old_root)?;
             payload::validate(&old_root, relative)?;
-            payload::validate(&root, relative)?;
+            // a ROM that is in place stops no run: the folder is checked before the move
+            if !in_place {
+                payload::validate(&root, relative)?;
+            }
             let target = root.join(relative);
             if !source.is_file() {
                 bail!(

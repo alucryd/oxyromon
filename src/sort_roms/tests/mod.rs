@@ -379,6 +379,7 @@ mod test_sort_onto_an_equal_file;
 mod test_sort_onto_another_file;
 mod test_sort_patch_of_a_shared_archive;
 mod test_sort_patched_rom_onto_another_file;
+mod test_sort_patches_of_a_rom_in_place;
 mod test_sort_patches_of_an_archive;
 mod test_sort_patches_out_of_the_trash;
 mod test_sort_playlist_onto_another_file;

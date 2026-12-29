@@ -16,6 +16,7 @@ async fn test() {
         &system,
         &games[0],
         &files_read_before,
+        &HashSet::new(),
         None,
         &mut SharedFiles::default(),
         &None,
