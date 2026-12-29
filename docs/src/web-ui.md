@@ -8,9 +8,12 @@ From there you can browse systems, games and ROM files, see each system's comple
 
 ## Find a game
 
-Start with [a DAT and one ROM](quick-start.md#web-ui-or-desktop). Select a system and use the game filters to narrow the list.
-The Games header shows how many entries match. Choose **Reset** or, when nothing matches, **Clear filters** to see everything again.
-Use the arrow keys to browse games. On a small screen, use the panel links to jump between lists and scroll the filter bar sideways.
+Start with [a DAT and one ROM](quick-start.md#web-ui-or-desktop). Select a system, then choose **Incomplete** under **Games** to see games missing some ROMs. Choose **All** to include every completion state again, or **More filters** to combine states. The counts on these buttons cover the whole system.
+
+Search by game name in that system. **Releases** filters the results by [sorting](sorting.md), independently of completion. For example, choose **Complete** and **Ignored only** to find complete games set aside by sorting. **Preferred (1G1R)** shows the releases elected by the last sort.
+
+The Games header shows how many entries match. Choose **Reset** or, when nothing matches, **Clear filters** to clear the search and all filters.
+Use the arrow keys to browse games. On a small screen, use the panel links to jump between lists.
 
 ![Signal Lake selected in the Game Boy library. One expected ROM is stored in a ZIP.](images/library.png)
 

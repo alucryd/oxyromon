@@ -18,8 +18,8 @@ use crate::components::rom_info_modal::RomInfoModal;
 use crate::components::settings_modal::SettingsModal;
 use crate::components::system_info_modal::SystemInfoModal;
 use crate::model::{Game, LibraryStats, Rom, Romfile, System};
-use crate::state::{AppState, ROW_HEIGHT};
-use crate::ui::{DeleteDialog, control_number, use_media_query};
+use crate::state::{ALL_COMPLETIONS, AppState, ROW_HEIGHT, Releases};
+use crate::ui::{DeleteDialog, control_number, control_value, use_media_query};
 use crate::ui::{ScrollWindow, Spacer};
 
 fn row_title(name: &str, description: &str) -> String {
@@ -165,6 +165,12 @@ struct SystemModals {
 }
 
 impl SystemModals {
+    fn open_settings(self, id: i64, name: &str) {
+        self.settings_id.set(Some(id));
+        self.settings_title.set(format!("{name} Settings"));
+        self.settings_open.set(true);
+    }
+
     fn new() -> Self {
         Self {
             // Per-system settings modal state (distinct from the global one).
@@ -325,7 +331,7 @@ fn Panes(modals: SystemModals) -> impl IntoView {
                             <SystemsCard modals=modals />
                         </div>
                         <div class="pane">
-                            <GamesCard />
+                            <GamesCard modals=modals />
                         </div>
                         <div class="pane">
                             <RomsCard />
@@ -354,7 +360,7 @@ fn Panes(modals: SystemModals) -> impl IntoView {
                         }
                     >
                         <div slot="start" class="pane">
-                            <GamesCard />
+                            <GamesCard modals=modals />
                         </div>
                         <div slot="end" class="pane">
                             <RomsCard />
@@ -370,14 +376,12 @@ fn Panes(modals: SystemModals) -> impl IntoView {
 #[component]
 fn SystemsCard(modals: SystemModals) -> impl IntoView {
     let SystemModals {
-        settings_open: sys_settings_open,
-        settings_id: sys_settings_id,
-        settings_title: sys_settings_title,
         delete_open,
         delete_target,
         info_open,
         info_id,
         info_title,
+        ..
     } = modals;
     let state = expect_context::<AppState>();
     let rows = move || {
@@ -513,10 +517,7 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
                                                         None
                                                     }}
                                                     <wa-dropdown-item on:click=move |_| {
-                                                        sys_settings_id.set(Some(id));
-                                                        sys_settings_title
-                                                            .set(format!("{name_for_settings} Settings"));
-                                                        sys_settings_open.set(true);
+                                                        modals.open_settings(id, &name_for_settings);
                                                     }>
                                                         <wa-icon slot="icon" name="sliders"></wa-icon>
                                                         Settings
@@ -563,13 +564,96 @@ fn focus_row(game_id: i64) {
 }
 
 #[component]
-fn GamesCard() -> impl IntoView {
+fn GameFilters() -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let selected = state.completions;
+    let counts = Memo::new(move |_| {
+        state.games.with(|games| {
+            let mut counts = [0usize; 3];
+            for game in games {
+                counts[game.completion as usize] += 1;
+            }
+            counts
+        })
+    });
+    let statuses = [(2, "Complete"), (1, "Incomplete"), (0, "Wanted")];
+    view! {
+        <div class="game-filters wa-stack wa-gap-xs">
+            <div class="completion-views" role="group" aria-label="Completion">
+                <button
+                    class="plain-button"
+                    aria-pressed=move || (selected.get() == ALL_COMPLETIONS).to_string()
+                    on:click=move |_| selected.set(ALL_COMPLETIONS)
+                >
+                    "All "{move || state.games.with(Vec::len)}
+                </button>
+                {statuses.map(|(index, label)| view! {
+                    <button
+                        class="plain-button"
+                        aria-pressed=move || (selected.get() != ALL_COMPLETIONS && selected.get()[index]).to_string()
+                        on:click=move |_| selected.set(std::array::from_fn(|i| i == index))
+                    >
+                        {label}" "{move || counts.get()[index]}
+                    </button>
+                })}
+            </div>
+            <div class="wa-cluster wa-gap-xs">
+                <wa-input
+                    type="search"
+                    label="Game name in this system"
+                    size="small"
+                    prop:value=move || state.name_filter.get()
+                    on:input=move |ev| state.name_filter.set(control_value(&ev))
+                ></wa-input>
+                <label class="wa-stack wa-gap-2xs">
+                    Releases
+                    <select
+                        on:change=move |ev| state.releases.set(match event_target_value(&ev).as_str() {
+                            "preferred" => Releases::Preferred,
+                            "ignored" => Releases::Ignored,
+                            "not-ignored" => Releases::NotIgnored,
+                            _ => Releases::All,
+                        })
+                    >
+                        <option value="all" prop:selected=move || state.releases.get() == Releases::All>All releases</option>
+                        <option value="preferred" prop:selected=move || state.releases.get() == Releases::Preferred>"Preferred (1G1R)"</option>
+                        <option value="ignored" prop:selected=move || state.releases.get() == Releases::Ignored>Ignored only</option>
+                        <option value="not-ignored" prop:selected=move || state.releases.get() == Releases::NotIgnored>Hide ignored</option>
+                    </select>
+                </label>
+            </div>
+            <details>
+                <summary>More filters</summary>
+                <div class="wa-cluster wa-gap-s" role="group" aria-label="Include completion states">
+                    {statuses.map(|(index, label)| view! {
+                        <label>
+                            <input type="checkbox"
+                                prop:checked=move || selected.get()[index]
+                                disabled=move || selected.get() == std::array::from_fn(|i| i == index)
+                                on:change=move |ev| selected.update(|values| values[index] = event_target_checked(&ev))
+                            />
+                            " "{label}
+                        </label>
+                    })}
+                </div>
+            </details>
+        </div>
+    }
+}
+
+#[component]
+fn GamesCard(modals: SystemModals) -> impl IntoView {
     let state = expect_context::<AppState>();
     let window = ScrollWindow::new();
     let viewport = NodeRef::<html::Div>::new();
 
     let total = move || state.filtered_games.with(Vec::len);
-    let filtered = move || total() != 0 && total() < state.games.with(Vec::len);
+    let no_preferred = move || {
+        state.releases.get() == Releases::Preferred
+            && state
+                .games
+                .with(|games| !games.is_empty() && !games.iter().any(|game| game.sorting == 1))
+    };
     let range = Memo::new(move |_| window.range(total()));
 
     // Only the rows inside the window are cloned out of the resource; the rest
@@ -617,11 +701,8 @@ fn GamesCard() -> impl IntoView {
     // to the top rather than leaving the view stranded mid-way down.
     Effect::new(move |_| {
         state.system_id.track();
-        state.complete_filter.track();
-        state.incomplete_filter.track();
-        state.wanted_filter.track();
-        state.ignored_filter.track();
-        state.one_region_filter.track();
+        state.completions.track();
+        state.releases.track();
         state.name_filter.track();
         if let Some(element) = viewport.get_untracked() {
             element.set_scroll_top(0);
@@ -634,13 +715,14 @@ fn GamesCard() -> impl IntoView {
             <CardHeader title="Games" loading=state.loading_games>
                 <Show when=move || state.system_id.get() != -1>
                     <div class="wa-cluster wa-gap-xs">
-                        <span class="row-count">{move || format!("{} of {}", total(), state.games.with(Vec::len))}</span>
-                        <Show when=filtered>
-                            <wa-button size="small" appearance="plain" on:click=move |_| state.clear_filters()>Reset</wa-button>
-                        </Show>
+                        <span class="row-count" role="status">{move || format!("{} of {}", total(), state.games.with(Vec::len))}</span>
+                        <wa-button size="small" appearance="plain" on:click=move |_| state.clear_filters()>Reset</wa-button>
                     </div>
                 </Show>
             </CardHeader>
+            <Show when=move || state.system_id.get() != -1>
+                <GameFilters />
+            </Show>
             <Show when=move || !state.loading_games.get() && state.games_failed.get()>
                 <Retry label="Could not load all games." />
             </Show>
@@ -650,9 +732,21 @@ fn GamesCard() -> impl IntoView {
                         "Select a system to browse its games."
                     } else if state.games.with(Vec::is_empty) {
                         "This system has no games."
+                    } else if no_preferred() {
+                        "No preferred releases yet. Set 1G1R regions, then choose Sort from the system menu."
                     } else {
                         "No games match these filters."
                     }}
+                    <Show when=no_preferred>
+                        <wa-button size="small" on:click=move |_| {
+                            let id = state.system_id.get_untracked();
+                            state.systems.with_untracked(|systems| {
+                                if let Some(system) = systems.iter().find(|system| system.id == id) {
+                                    modals.open_settings(id, &system.name);
+                                }
+                            });
+                        }>Sorting settings</wa-button>
+                    </Show>
                     <Show when=move || state.games.with(|games| !games.is_empty())>
                         <wa-button size="small" on:click=move |_| state.clear_filters()>Clear filters</wa-button>
                     </Show>
