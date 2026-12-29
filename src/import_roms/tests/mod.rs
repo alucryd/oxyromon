@@ -154,6 +154,7 @@ mod test_original_delete;
 mod test_original_headered;
 mod test_original_shared;
 mod test_original_trash;
+mod test_outcomes;
 mod test_per_system_rom_directory;
 mod test_pick_rom;
 mod test_prefer_format;

@@ -15,7 +15,7 @@ The file's contents are in none of the DATs you imported. The usual reasons:
 - **It was modified,** trimmed, patched or converted by a tool that changes its contents.
 - **It is incomplete.** A CUE/BIN game needs every track.
 
-One "No match" line is printed for each checksum tried, so a file can show several.
+The last line of the import counts the files with and without a match, and the web UI's notification bell lists them.
 
 ## "Already in database"
 

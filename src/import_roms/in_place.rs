@@ -1,3 +1,4 @@
+use super::outcome::{note_failure, note_present, note_stored};
 use crate::archive::{
     ZipEntryHash, entry_matches, hash_zip_entries, parse_archive_entries, rom_matches_hashes,
 };
@@ -87,6 +88,7 @@ fn can_adopt_again(
     } else {
         if !force {
             print_skip(progress_bar, "Already in database");
+            note_present();
         }
         return force;
     };
@@ -94,6 +96,7 @@ fn can_adopt_again(
         progress_bar,
         &format!("Skipping \"{}\": {reason}", romfile.path.display()),
     );
+    note_failure(reason);
     false
 }
 
@@ -286,6 +289,7 @@ pub(super) async fn import_archive_in_place(
                 romfile.path.display()
             ),
         );
+        note_failure("it is outside ROM_DIRECTORY");
         return Ok((system_ids, game_ids));
     };
     if relative_path
@@ -299,6 +303,7 @@ pub(super) async fn import_archive_in_place(
                 romfile.path.display()
             ),
         );
+        note_failure("it is inside a Trash directory");
         return Ok((system_ids, game_ids));
     }
 
@@ -317,6 +322,7 @@ pub(super) async fn import_archive_in_place(
                 romfile.path.display()
             ),
         );
+        note_failure("its name is not valid text");
         return Ok((system_ids, game_ids));
     };
 
@@ -349,6 +355,7 @@ pub(super) async fn import_archive_in_place(
                 name
             ),
         );
+        note_failure(format!("unsafe archive member \"{name}\""));
         return Ok((system_ids, game_ids));
     }
     let entries = hash_zip_entries(
@@ -410,6 +417,7 @@ pub(super) async fn import_archive_in_place(
 
     let mut matched_rom_ids: HashSet<i64> = HashSet::with_capacity(matched_roms.len());
     let mut linked_clone_rom = false;
+    note_stored(matched_roms.iter().copied());
     for rom in matched_roms {
         update_rom_romfile(connection, rom.id, Some(romfile_id)).await;
         matched_rom_ids.insert(rom.id);
