@@ -1268,7 +1268,7 @@ pub(crate) async fn holds_another_file(
             && has_same_bytes(connection, progress_bar, romfile, path).await?))
 }
 
-async fn has_same_bytes(
+pub(crate) async fn has_same_bytes(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     romfile: &CommonRomfile,

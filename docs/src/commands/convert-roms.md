@@ -6,7 +6,7 @@ Converts ROM files between lossless formats and back to their originals.
 
 - Any original format to and from 7Z and ZIP.
 - CUE/BIN and ISO to and from CHD, with CHDs restored to their original split CUE/BIN.
-- Dreamcast GDI sets, loose or in a 7Z or ZIP, [to CHD and from CHD to loose files](../formats.md#notes-per-format), the `.gdi` sheet staying loose beside the CHD.
+- Dreamcast GDI sets, loose or in a 7Z or ZIP, [to and from CHD](../formats.md#notes-per-format), the `.gdi` sheet staying loose beside the CHD.
 - ISO to and from CSO, ZSO and RVZ.
 - GameCube, Wii, PlayStation 2, PlayStation 3, PSP, Xbox and Xbox 360 ISOs, CUE/BIN and CHD to and from [ORE](../ore.md), with OREs restored to their cue sheet and tracks; an ISO of another system is skipped, and so is a game with a cue sheet its ORE would leave out: any beside a DVD's CHD, or a second one of a CD.
 - Cartridge ROMs, loose or in an archive, to and from ORE, restored under their name: every ROM of a cartridge system ORE knows by its DAT's name, the Atari consoles, ColecoVision, Odyssey 2, PC Engine and SuperGrafx, the Nintendo handhelds and consoles from the NES to the 3DS, its cards but not its eShop's CIAs, the NeoGeo Pocket, the Sega consoles from the SG-1000 to the 32X, and the WonderSwan, headerless or not, BIOSes included; in any other system, Game Boy, Game Boy Advance, DS, 3DS, N64 and Mega Drive ROMs ORE recognises by their header, the rest skipped.
@@ -37,7 +37,7 @@ A CHD or an ORE is made from one CUE sheet, so a CUE/BIN game with a BIN that sh
 Dreamcast GDI sets are not converted to CSO, ZSO, RVZ or ORE, and one in a CHD is not recompressed; a loose one with `.iso` tracks gives a warning.
 A game held in several CHDs is not converted.
 A CD CHD whose DAT lists no CUE or GDI sheet is only recompressed.
-A game with other loose ROMs beside its CHD, such as an `.sbi` file, is skipped with a warning to `7Z`, `ZIP` and `ORE`, which would leave them out.
+A game with other loose ROMs beside its CHD, such as an `.sbi` file, is skipped with a warning to `7Z`, `ZIP` and `ORE`, which would leave them out, unless it is a GDI set, which `7Z` and `ZIP` take whole.
 To `ORIGINAL` and with `--recompress`, its CHD is converted and those ROMs stay as they are; a single track or image is extracted under the CHD's name, and [`sort-roms`](sort-roms.md) gives it its own.
 
 ## What happens to the original
@@ -45,7 +45,7 @@ To `ORIGINAL` and with `--recompress`, its CHD is converted and those ROMs stay 
 ![The original is converted to a new file, which is read back and checked. When it matches, the database is updated, and only then is the original deleted. When it does not, the new file is deleted and the original stays.](../diagrams/conversion.svg)
 
 After each conversion the converted file is integrity-checked, a ROM in a ZIP archive against each of the CRC32, MD5 and SHA1 its DAT lists unless that DAT declares a header, and the conversion reverted if the check fails; `--no-check` skips that check.
-The folder of an arcade game, or of a Wii U or 3DS title, is deleted with the game's files, unless another file is in it, such as the CHD of a game's disk or a file oxyROMon doesn't know: that file and the folder then stay.
+The folder of an arcade game, of a Wii U or 3DS title, or of the sheet of a GDI set converted from CHD to 7Z or ZIP, is deleted with the game's files, unless another file is in it, such as the CHD of a game's disk or a file oxyROMon doesn't know: that file and the folder then stay.
 A conversion is committed before the files it replaced are deleted: when a deletion fails, or the run is interrupted after the commit, the database already points at the converted file, the old file stays on disk as a stray, and `convert-roms` stops there.
 When several games share an archive, as a parent and its clones do in a [merged arcade set](../arcade.md#merging-strategies), `ORIGINAL` extracts each game's ROMs to a folder named after the game, so a file that two of them list ends up in both folders.
 The archive is deleted once no game has ROMs in it: until then, when a game was not selected, is incomplete, was skipped or failed its check, the whole archive stays as it is, the ROMs already extracted included.
