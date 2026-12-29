@@ -1294,7 +1294,7 @@ async fn link_to_equal_file(
     let Some((rom_move, patches)) = groups[index].split_last() else {
         return Ok(false);
     };
-    if rom_move.rom_ids.is_empty() {
+    if rom_move.rom_ids.is_empty() || find_common_place(&groups[index]).is_some() {
         return Ok(false);
     }
     let Some((romfile, other)) = find_equal_files(connection, progress_bar, rom_move).await? else {
@@ -1405,13 +1405,32 @@ async fn link_roms(
 }
 
 /// Whether `moves`, those of a ROM's file and its patches, are not to be made, as
-/// another file has the place of one of them. All stay then: a patch only moves
-/// along with its ROM, and one left behind would never follow.
+/// another file has the place of one of them, or two of them have one place. All stay
+/// then: a patch only moves along with its ROM, and one left behind would never follow.
 async fn stays(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     moves: &[RomfileMove<'_>],
 ) -> Result<bool> {
+    let Some(rom_move) = moves.last() else {
+        return Ok(false);
+    };
+    let path = &rom_move.romfile.path;
+    let leaving = match (&rom_move.copy, moves.len() > 1) {
+        (None, false) => format!("leaving \"{path}\" where it is"),
+        (None, true) => format!("leaving \"{path}\" and its patches where they are"),
+        (Some(_), _) => format!("not copying \"{path}\""),
+    };
+    if let Some(path) = find_common_place(moves) {
+        print_warning(
+            progress_bar,
+            &format!(
+                "Two files would be moved to \"{}\", {leaving}",
+                path.display()
+            ),
+        );
+        return Ok(true);
+    }
     for romfile_move in moves {
         if !is_taken(connection, progress_bar, romfile_move).await? {
             continue;
@@ -1419,19 +1438,6 @@ async fn stays(
         if romfile_move.copy.is_none() {
             check_not_moved(connection, romfile_move).await?;
         }
-        let (id, _) = romfile_move.moves_with;
-        let first = moves
-            .iter()
-            .find(|romfile_move| romfile_move.romfile.id == id)
-            .unwrap_or(romfile_move);
-        let leaving = match (&first.copy, moves.len() > 1) {
-            (None, false) => format!("leaving \"{}\" where it is", first.romfile.path),
-            (None, true) => format!(
-                "leaving \"{}\" and its patches where they are",
-                first.romfile.path
-            ),
-            (Some(_), _) => format!("not copying \"{}\"", first.romfile.path),
-        };
         print_warning(
             progress_bar,
             &format!(
@@ -1446,6 +1452,17 @@ async fn stays(
         check_not_moved(connection, romfile_move).await?;
     }
     Ok(false)
+}
+
+/// The place that two of `moves` have, if any: patches take the name of the file they
+/// belong to, so those of two ROMs in one archive, or of two games that share a file,
+/// can get the same.
+fn find_common_place<'a>(moves: &'a [RomfileMove<'_>]) -> Option<&'a Path> {
+    moves
+        .iter()
+        .map(|romfile_move| romfile_move.path.as_path())
+        .duplicates()
+        .next()
 }
 
 /// Fails when a file is no longer where it was when the moves were planned: two

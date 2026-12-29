@@ -562,6 +562,40 @@ async fn test_patches_in_each_others_place() {
     assert_eq!(files(&mut env).await, before);
 }
 
+/// Two games share a file, each with a patch that would be `1G1R/1.ips`: all stay,
+/// whether or not an equal file is there for the ROM.
+async fn check_two_patches_for_one_place(has_equal_file: &bool) {
+    // given
+    let mut games = vec![(ALPHA, "a", "Old/1.rom"), (BETA, "a", "Old/1.rom")];
+    if *has_equal_file {
+        games.push((GAMMA, "a", "1G1R/1.rom"));
+    }
+    let (mut env, term) = library(&games).await;
+    add_patches(&mut env, &[(ALPHA, "Old/1.ips"), (BETA, "1.ips")]).await;
+    let before = files(&mut env).await;
+
+    // when, then
+    let expected: Vec<(&str, &str)> = games.iter().map(|&(game, _, path)| (game, path)).collect();
+    sort_into(&mut env, &["-o", "US", "EU", "JP"], &expected).await;
+    assert_eq!(files(&mut env).await, before);
+    let system = env.system().await;
+    let system_directory = env.system_directory(&system).await;
+    for (game, path) in [(ALPHA, "Old/1.ips"), (BETA, "1.ips")] {
+        let patch = std::fs::read_to_string(system_directory.join(path)).unwrap();
+        assert_eq!(patch, game);
+    }
+    let output = term.contents();
+    assert!(
+        output.contains("leaving \"Test System/Old/1.rom\" and its patches where they are"),
+        "{output}"
+    );
+}
+
+crate::test_support::test_cases! { check_two_patches_for_one_place;
+    test_two_patches_for_one_place: false,
+    test_two_patches_beside_an_equal_file: true,
+}
+
 /// The file at the place of a copy is to move as well, once the copy's patch has left
 /// the place of its own: it stays for the game of the copy, and gives one instead.
 #[tokio::test]
