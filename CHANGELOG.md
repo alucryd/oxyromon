@@ -47,6 +47,7 @@
 
 ## Improvements
 
+- `server` prints the address to open in a browser and how to stop it, in logs as well, and warns when it listens beyond loopback, as it has no sign-in (#686)
 - The web UI and desktop app guide the first DAT import, show filtered game counts and missing ROMs, and let you collapse the library totals. Narrow windows have links between panels.
 - A refreshed controller logo, illustrated README and quick start follow one game from import to export. The comparison distinguishes the formats Igir reads from the ZIPs it creates.
 - Matching a file by MD5 no longer reads every ROM of the database when SQLite's statistics are out of date
@@ -80,6 +81,7 @@
 
 ## Fixes
 
+- `server` explains why it can't listen, with the address, the system's reason and another port to try when the port is taken, where it panicked (#686)
 - If a game or ROM list fails to load during patch import, the web UI and desktop app let you retry without selecting the patch file again
 - Filtering a long game list after scrolling down can no longer put the visible range past the end of the filtered list and freeze the web UI
 - A damaged CHD whose hunks refer to one another in a loop is reported as corrupt, where reading it crashed oxyromon, and so is one that refers to a place past its parent's end, which could read as another part of the parent; one whose header counts more hunks, or a larger map, than its file can hold is refused before memory is taken for them, up to 4 GiB
