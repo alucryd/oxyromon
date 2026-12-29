@@ -73,19 +73,6 @@ async fn loose_games(games: &[GameRoms<'_>]) -> (TestEnv, PathBuf) {
     (env, system_directory)
 }
 
-/// Has `check-roms` move the good file at `path` to `Trash`, as it does one it
-/// can't read at that moment.
-async fn trash_good_file(env: &mut TestEnv, path: &Path) {
-    let system = env.system().await;
-    let trash = env.system_directory(&system).await.join("Trash");
-    let data = std::fs::read(path).unwrap();
-    env.corrupt(path).await;
-    env.run(&["check-roms", "-a"]).await.unwrap();
-    let trashed_path = trash.join(path.file_name().unwrap());
-    assert!(trashed_path.is_file());
-    std::fs::write(trashed_path, data).unwrap();
-}
-
 /// Empties `Trash`, then checks that every ROM of the only game left whole is in
 /// the archive at `path`, which passes `check-roms`.
 async fn assert_archive_outlives_purge(env: &mut TestEnv, path: &Path, roms: usize) {

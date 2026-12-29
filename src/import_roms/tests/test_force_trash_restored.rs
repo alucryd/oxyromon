@@ -35,7 +35,7 @@ async fn test() {
 #[tokio::test]
 async fn trashed_with_another_rom_in_it() {
     // given an imported file whose bytes are now another ROM's, trashed by
-    // check-roms with its row
+    // check-roms
     let mut env = TestEnv::with_dat("Test System (20200721).dat").await;
     let path = env.fixture("Test Game (USA, Europe).rom").await;
     env.import_roms(&[&path]).await;
@@ -50,7 +50,7 @@ async fn trashed_with_another_rom_in_it() {
     env.run(&["check-roms", "-a"]).await.unwrap();
     let romfile = env.single_romfile().await;
     assert!(romfile.path.contains("Trash"), "{}", romfile.path);
-    assert_eq!(env.roms_with_romfiles(&system).await.len(), 1);
+    assert!(env.roms_with_romfiles(&system).await.is_empty());
     let trashed = env.romfile_path(&romfile);
 
     // when the trash is imported

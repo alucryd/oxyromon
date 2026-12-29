@@ -103,13 +103,11 @@ async fn test_track_count() {
     assert_eq!(contents(&system_directory), before);
 }
 
-/// The tracks would go to `Trash`, beside the damaged sheet.
+/// The tracks would go to `Trash`, beside the sheet.
 #[tokio::test]
 async fn test_sheet_in_trash() {
     let (mut env, system_directory) = sets_in_chds().await;
-    env.corrupt(&system_directory.join("Game A.gdi")).await;
-    env.run(&["check-roms", "-a"]).await.unwrap();
-    assert!(system_directory.join("Trash").join("Game A.gdi").is_file());
+    env.trash(&system_directory.join("Game A.gdi")).await;
 
     assert_skipped(
         &mut env,
