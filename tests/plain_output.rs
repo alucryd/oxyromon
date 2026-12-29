@@ -30,3 +30,21 @@ fn a_pipe_gets_the_lines_without_colors() {
     }
     assert!(!stderr.contains('\u{1b}'), "escape codes in:\n{stderr}");
 }
+
+/// Without a command there is something to read, and nothing on stdout, which
+/// a script may be reading.
+#[test]
+fn no_command_says_where_to_start() {
+    let directory = TempDir::new().expect("temp directory");
+    let output = Command::new(env!("CARGO_BIN_EXE_oxyromon"))
+        .env("OXYROMON_DATA_DIRECTORY", directory.path())
+        .env("OXYROMON_ROM_DIRECTORY", directory.path().join("roms"))
+        .env("OXYROMON_TMP_DIRECTORY", directory.path())
+        .output()
+        .expect("run oxyromon");
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8 on stderr");
+
+    assert!(output.status.success(), "{stderr}");
+    assert!(output.stdout.is_empty(), "stdout: {:?}", output.stdout);
+    assert!(stderr.contains("oxyromon import-dats"), "{stderr}");
+}

@@ -6,5 +6,5 @@ Options:
   -a, --all              Check all systems
   -g, --game <GAME>      Select games by name
       --size             Recalculate ROM file sizes
-  -s, --system <SYSTEM>  Select systems by name
+  -s, --system <SYSTEM>  Select systems by their whole name, in any case; % stands for any part of it, as in "%Game Boy%"
   -h, --help             Print help

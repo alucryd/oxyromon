@@ -84,7 +84,7 @@ pub fn subcommand() -> Command {
             Arg::new("SYSTEM")
                 .short('s')
                 .long("system")
-                .help("Select systems by name")
+                .help(super::SYSTEM_HELP)
                 .required(false)
                 .action(ArgAction::Append),
         )

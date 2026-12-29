@@ -75,7 +75,7 @@ pub async fn prompt_for_system_like(
 ) -> Result<System> {
     let mut systems = find_systems_by_name_like(connection, name).await;
     match systems.len() {
-        0 => bail!("No available system"),
+        0 => Err(no_matching_system(connection, name).await),
         1 => Ok(systems.remove(0)),
         _ => {
             let index = select(

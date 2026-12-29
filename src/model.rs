@@ -221,8 +221,9 @@ pub struct StoreInfo {
 /// The whole library at a glance, as the web's statistics card shows it.
 /// Games and their completion leave out the ones sorting ignored, as the
 /// systems' own counts do; `games_ignored` counts those.
-#[cfg(feature = "server")]
-#[derive(Clone, Default, SimpleObject)]
+#[derive(Clone, Default)]
+#[cfg_attr(feature = "server", derive(SimpleObject))]
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
 pub struct LibraryStats {
     pub systems: i64,
     pub games: i64,
