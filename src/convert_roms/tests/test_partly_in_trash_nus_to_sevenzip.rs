@@ -12,7 +12,7 @@ async fn test() {
     let system = env.system().await;
     let system_directory = env.system_directory(&system).await;
     let folder = system_directory.join(TITLE);
-    trash_good_file(&mut env, &folder.join("00000010")).await;
+    env.trash(&folder.join("00000010")).await;
 
     // when
     env.run(&["convert-roms", "-a", "-f", "7Z"]).await.unwrap();

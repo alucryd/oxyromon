@@ -1,4 +1,6 @@
-use super::outcome::{note_failure, note_present, note_stored};
+use super::outcome::{
+    note_failure, note_member, note_member_rom, note_needs_choice, note_present, note_stored,
+};
 use crate::archive::{
     ZipEntryHash, entry_matches, hash_zip_entries, parse_archive_entries, rom_matches_hashes,
 };
@@ -266,6 +268,54 @@ fn choose_roms<'a>(
     chosen
 }
 
+/// Whether `rom` already has the file `romfile_id`.
+fn is_linked(rom: &Rom, romfile_id: Option<i64>) -> bool {
+    rom.romfile_id.is_some() && rom.romfile_id == romfile_id
+}
+
+/// Tells of each member what its ROM's being `chosen`, or not, made of it. A
+/// ROM not chosen loses its link to the archive's `existing_romfile_id`.
+fn note_members(
+    entries: &[ZipEntryHash],
+    own_roms: &[Rom],
+    inherited_roms: &[Rom],
+    members: &[RomMembers],
+    chosen: &[&Rom],
+    existing_romfile_id: Option<i64>,
+) {
+    let is_elsewhere =
+        |rom: &Rom| rom.romfile_id.is_some() && rom.romfile_id != existing_romfile_id;
+    let chosen: HashSet<i64> = chosen.iter().map(|rom| rom.id).collect();
+    let mut roms_by_entry: Vec<Vec<&Rom>> = vec![vec![]; entries.len()];
+    for (rom, RomMembers { direct, fallback }) in own_roms.iter().zip(members) {
+        for index in direct.iter().chain(fallback) {
+            roms_by_entry[*index].push(rom);
+        }
+    }
+    for (entry, roms) in entries.iter().zip(roms_by_entry) {
+        note_member(&entry.path);
+        let is_new = |rom: &Rom| chosen.contains(&rom.id) && !is_linked(rom, existing_romfile_id);
+        if let Some(rom) = roms.iter().find(|rom| is_new(rom)) {
+            note_member_rom(rom);
+        } else if roms
+            .iter()
+            .any(|rom| chosen.contains(&rom.id) || is_elsewhere(rom))
+            || (roms.is_empty()
+                && inherited_roms.iter().any(|rom| {
+                    (!chosen.is_empty() || is_elsewhere(rom))
+                        && entry_matches(&entry.path, &rom.name)
+                        && is_rom(entry, rom)
+                }))
+        {
+            // a copy of a ROM of the parent or BIOS is in the library with its set
+            note_present();
+        } else if !roms.is_empty() {
+            // its members of that name differ
+            note_needs_choice();
+        }
+    }
+}
+
 /// Adopt an existing arcade ZIP archive where it sits inside `ROM_DIRECTORY`
 /// without extracting it. Once registered, it is an ordinary managed romfile
 /// that `sort-roms` or `rebuild-roms` can move, rename, or rebuild.
@@ -376,6 +426,14 @@ pub(super) async fn import_archive_in_place(
         existing.as_ref().map(|row| row.id),
         force,
     );
+    note_members(
+        &entries,
+        &own_roms,
+        &inherited_roms,
+        &members,
+        &matched_roms,
+        existing.as_ref().map(|row| row.id),
+    );
 
     if matched_roms.is_empty() {
         if force && let Some(existing_row) = existing {
@@ -417,7 +475,9 @@ pub(super) async fn import_archive_in_place(
 
     let mut matched_rom_ids: HashSet<i64> = HashSet::with_capacity(matched_roms.len());
     let mut linked_clone_rom = false;
-    note_stored(matched_roms.iter().copied());
+    // one adopted again without a change adds nothing
+    let new_roms = matched_roms.iter().copied();
+    note_stored(new_roms.filter(|rom| !is_linked(rom, Some(romfile_id))));
     for rom in matched_roms {
         update_rom_romfile(connection, rom.id, Some(romfile_id)).await;
         matched_rom_ids.insert(rom.id);

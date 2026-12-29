@@ -57,7 +57,7 @@ pub fn subcommand() -> Command {
             Arg::new("SYSTEM")
                 .short('s')
                 .long("system")
-                .help("Select systems by name")
+                .help(super::SYSTEM_HELP)
                 .required(false)
                 .action(ArgAction::Append),
         )
@@ -222,7 +222,8 @@ async fn check_system(
                     romfile_path.file_name().unwrap().to_string_lossy()
                 ),
             );
-            move_to_trash(&mut transaction, progress_bar, system, romfile).await?;
+            let game_ids = move_to_trash(&mut transaction, progress_bar, system, romfile).await?;
+            unlinked_game_ids.extend(game_ids);
         } else {
             print_success(
                 progress_bar,
@@ -753,12 +754,15 @@ async fn check_unheadered_archive(
     Ok(())
 }
 
+/// Moves a file that failed its check to Trash. Its ROMs let go of it: they are
+/// missing, so that a good copy can be imported, and a sort leaves this one
+/// there. Returns their games.
 async fn move_to_trash(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     system: &System,
     romfile: &Romfile,
-) -> Result<()> {
+) -> Result<HashSet<i64>> {
     let common_romfile = romfile.as_common(connection).await?;
     let new_path = get_trash_path(connection, Some(system), &common_romfile.path).await?;
     common_romfile
@@ -766,7 +770,12 @@ async fn move_to_trash(
         .await?
         .update(connection, progress_bar, romfile.id)
         .await?;
-    Ok(())
+    let mut game_ids = HashSet::new();
+    for rom in find_roms_by_romfile_id(connection, romfile.id).await {
+        update_rom_romfile(connection, rom.id, None).await;
+        game_ids.insert(rom.game_id);
+    }
+    Ok(game_ids)
 }
 
 #[cfg(test)]

@@ -21,7 +21,7 @@ async fn test_good_file() {
         for trashed in TRASHED {
             // given
             let (mut env, system_directory) = loose_games(&[GAME]).await;
-            trash_good_file(&mut env, &system_directory.join(trashed)).await;
+            env.trash(&system_directory.join(trashed)).await;
 
             // when
             env.run(&["convert-roms", "-a", "-f", format])
@@ -75,7 +75,7 @@ async fn test_missing_file() {
         for trashed in TRASHED {
             // given
             let (mut env, system_directory) = loose_games(&[GAME]).await;
-            trash_good_file(&mut env, &system_directory.join(trashed)).await;
+            env.trash(&system_directory.join(trashed)).await;
             std::fs::remove_file(system_directory.join("Trash").join(trashed)).unwrap();
             let files = snapshot(&system_directory);
             let rows = env.rows().await;
@@ -98,8 +98,8 @@ async fn test_damaged_file_unchecked() {
         for trashed in TRASHED {
             // given
             let (mut env, system_directory) = loose_games(&[GAME]).await;
-            env.corrupt(&system_directory.join(trashed)).await;
-            env.run(&["check-roms", "-a"]).await.unwrap();
+            let trashed_path = env.trash(&system_directory.join(trashed)).await;
+            env.corrupt(&trashed_path).await;
 
             // when
             env.run(&["convert-roms", "-a", "-f", format, "--no-check"])

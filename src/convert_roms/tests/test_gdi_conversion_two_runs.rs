@@ -139,3 +139,21 @@ async fn test_place_taken_from_archive() {
         assert_place_kept("ZIP", "CHD", name, false).await;
     }
 }
+
+#[tokio::test]
+async fn test_other_run_committed_to_archive() {
+    for format in ["ZIP", "7Z"] {
+        assert_converted_once("CHD", format).await;
+    }
+}
+
+#[tokio::test]
+async fn test_other_run_not_committed_to_archive() {
+    assert_place_kept("CHD", "ZIP", "Game.zip", true).await;
+}
+
+#[tokio::test]
+async fn test_place_taken_to_archive() {
+    assert_place_kept("CHD", "ZIP", "Game.zip", false).await;
+    assert_place_kept("CHD", "7Z", "Game.7z", false).await;
+}

@@ -13,7 +13,8 @@ async fn test() {
         ],
     )])
     .await;
-    trash_good_file(&mut env, &system_directory.join("Game (Track 1).bin")).await;
+    env.trash(&system_directory.join("Game (Track 1).bin"))
+        .await;
     std::fs::remove_file(system_directory.join("Game (Track 2).bin")).unwrap();
     env.run(&["purge-roms", "-m", "-y"]).await.unwrap();
     let system = env.system().await;

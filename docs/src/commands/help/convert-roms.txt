@@ -6,7 +6,7 @@ Options:
   -f, --format <FORMAT>    Set the destination format [possible values: ORIGINAL, 7Z, CHD, CSO, JB, NSZ, ORE, RVZ, WUX, ZIP, ZSO]
   -g, --game <PATTERN>     Select games by name (SQL LIKE pattern: % and _)
       --game-exact <NAME>  Select games by exact case-sensitive name
-  -s, --system <SYSTEM>    Select systems by name
+  -s, --system <SYSTEM>    Select systems by their whole name, in any case; % stands for any part of it, as in "%Game Boy%"
   -a, --all                Convert all systems/games
   -r, --recompress         Force conversion even if already in the selected format
   -d, --diff               Print size differences

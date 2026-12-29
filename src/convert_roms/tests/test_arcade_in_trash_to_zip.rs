@@ -4,23 +4,14 @@ use std::collections::HashSet;
 
 #[tokio::test]
 async fn test() {
-    // given good files of two games in Trash, where check-roms moves those it
-    // can't read at that moment
+    // given good files of two games in Trash
     let (mut env, staged) = TestEnv::with_staged_arcade_games(false).await;
     env.import_roms(&[&staged]).await;
     let system = env.system().await;
     let system_directory = env.system_directory(&system).await;
     let trash = system_directory.join("Trash");
-    let mut trashed = vec![];
     for (game, name) in [("game", "1.rom"), ("game", "2.rom"), ("other", "3.rom")] {
-        let path = system_directory.join(game).join(name);
-        trashed.push((trash.join(name), std::fs::read(&path).unwrap()));
-        env.corrupt(&path).await;
-    }
-    env.run(&["check-roms", "-a"]).await.unwrap();
-    for (path, data) in &trashed {
-        assert!(path.is_file());
-        std::fs::write(path, data).unwrap();
+        env.trash(&system_directory.join(game).join(name)).await;
     }
 
     // when

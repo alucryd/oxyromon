@@ -511,7 +511,7 @@ impl ImportAction {
                 system_id: game.system_id,
                 game_id: game.id,
             }),
-            [] if import.unmatched > 0 => Some(Self::CheckDat),
+            [] if import.is_missing_dat() => Some(Self::CheckDat),
             _ => None,
         }
     }
@@ -526,7 +526,7 @@ impl ImportAction {
     pub fn run(self, state: AppState) {
         match self {
             Self::ShowGame { system_id, game_id } => state.show_game(system_id, game_id),
-            Self::CheckDat => state.import_rom_modal_open.set(true),
+            Self::CheckDat => state.import_dat_modal_open.set(true),
         }
     }
 }
