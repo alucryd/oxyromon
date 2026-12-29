@@ -173,6 +173,10 @@ pub fn ImportRomModal() -> impl IntoView {
             }
         })
     };
+    let import_dat = move || {
+        open.set(false);
+        state.import_dat_modal_open.set(true);
+    };
     let system_value = move || {
         system_id
             .get()
@@ -193,10 +197,7 @@ pub fn ImportRomModal() -> impl IntoView {
                         <p>"There are no systems to match against yet. Import a DAT first: it lists the games and file hashes oxyROMon looks for."</p>
                         <wa-button
                             variant="brand"
-                            on:click=move |_| {
-                                open.set(false);
-                                state.import_dat_modal_open.set(true);
-                            }
+                            on:click=move |_| import_dat()
                         >
                             Import a DAT
                         </wa-button>
@@ -215,6 +216,9 @@ pub fn ImportRomModal() -> impl IntoView {
                         <wa-option value=system.id.to_string()>{system.name.clone()}</wa-option>
                     </For>
                 </wa-select>
+                <wa-button size="small" appearance="plain" on:click=move |_| import_dat()>
+                    "System not listed? Import its DAT"
+                </wa-button>
 
                 <FileTarget icon="upload" multiple=true choose=choose input_ref=input_ref>
                     <span>Click or drop files here</span>
