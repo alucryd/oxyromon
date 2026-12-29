@@ -681,6 +681,34 @@ impl TestEnv {
         file.sync_all().await.unwrap();
     }
 
+    /// Moves a file to its system's `Trash`, its ROMs still in it: what a sort does
+    /// to a file it discards, and what an older `check-roms` did to one that
+    /// failed its check. Returns its path there.
+    pub async fn trash(&mut self, path: &Path) -> PathBuf {
+        let stored_path = self.stored_path(path);
+        let romfile = find_romfiles(&mut self.connection)
+            .await
+            .into_iter()
+            .find(|romfile| romfile.path == stored_path)
+            .unwrap();
+        let system = self.system().await;
+        let trash = self.system_directory(&system).await.join("Trash");
+        std::fs::create_dir_all(&trash).unwrap();
+        let trashed_path = trash.join(path.file_name().unwrap());
+        std::fs::rename(path, &trashed_path).unwrap();
+        let stored_path = self.stored_path(&trashed_path);
+        update_romfile(
+            &mut self.connection,
+            romfile.id,
+            &stored_path,
+            u64::try_from(romfile.size).unwrap(),
+            romfile.system_id,
+        )
+        .await
+        .unwrap();
+        trashed_path
+    }
+
     /// Cuts a file to `size` bytes: what a size mismatch test does.
     pub async fn truncate(&self, path: &Path, size: u64) {
         let file = tokio::fs::OpenOptions::new()
