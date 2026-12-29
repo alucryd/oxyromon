@@ -1,4 +1,5 @@
 use super::*;
+use crate::alloy::tests::{alloy_env, payload_recipe, write_recipe};
 
 const ALPHA: &str = "Alpha (USA)";
 const BETA: &str = "Beta (Europe)";
@@ -362,4 +363,47 @@ async fn test_recipe_whose_payload_has_no_place() {
         "Trash/1.flux",
     ];
     assert_files(&mut env, &expected).await;
+}
+
+/// A recipe is where `import-patches` puts it, outside the trash, and has a folder of that
+/// name: its files stay with it.
+#[tokio::test]
+async fn test_recipe_with_a_folder_named_trash() {
+    // given
+    let (mut env, inputs, output) = alloy_env().await;
+    let system = env.system().await;
+    env.set_string("GAME_SUBFOLDERS", "always", system.id).await;
+    sort(&mut env, &[]).await;
+    let recipe = write_recipe(&env, &payload_recipe(&inputs, &output));
+    for (name, bytes) in [
+        ("sound/voice.bin", &[2; 900][..]),
+        ("Trash/extra", b"extra"),
+    ] {
+        let path = recipe.with_extension("").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+    }
+    env.run(&["import-patches", recipe.to_str().unwrap()])
+        .await
+        .unwrap();
+    let directory = env.system_directory(&system).await;
+    write_users(&directory.join("1G1R/Game (Europe)/Game (Europe).3ds"));
+
+    for _ in 0..2 {
+        // when
+        let output = sort(&mut env, &["-o", "EU", "-r", "JP"]).await;
+
+        // then
+        let expected = [
+            "1G1R/Game (Europe) (Undub)/Game (Europe) (Undub).3ds",
+            "1G1R/Game (Europe)/Game (Europe).3ds",
+            "Game (Europe).toml",
+            "Game (Europe)/Game (Europe).3ds",
+            "Game (Europe)/Trash/extra",
+            "Game (Europe)/sound/voice.bin",
+            "Game (Japan)/Game (Japan).3ds",
+        ];
+        assert_files(&mut env, &expected).await;
+        assert!(!output.contains("Trash/extra\" → "), "{output}");
+    }
 }

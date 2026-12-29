@@ -1584,22 +1584,22 @@ async fn take_patches_out_of_trash(
     }
     let used = romfile.as_common(connection).await?.path;
 
-    // a recipe goes with its files, or not at all: it can't be sorted without them
+    // a recipe goes with its files, or not at all: it can't be sorted without them. Only
+    // its own path tells whether they are in the trash, as it can have a folder of that name
+    let is_trashed = |patch: &RomfileMove| is_in_trash(Path::new(&patch.romfile.path));
     let recipe_ids: HashSet<i64> = patches
         .iter()
-        .filter(|patch| is_recipe(&patch.source))
+        .filter(|patch| is_recipe(&patch.source) && is_trashed(patch))
         .map(|patch| patch.romfile.id)
         .collect();
     let mut groups: BTreeMap<i64, Vec<RomfileMove>> = BTreeMap::new();
     for patch in patches {
-        if !is_in_trash(Path::new(&patch.romfile.path)) {
-            continue;
-        }
         let id = match patch.romfile.parent_id {
             Some(id) if recipe_ids.contains(&id) => id,
             // a delta stays: the purge keeps it as long as its patch is not in the trash
             Some(_) => continue,
-            None => patch.romfile.id,
+            None if is_trashed(patch) => patch.romfile.id,
+            None => continue,
         };
         let relative = patch.path.strip_prefix(rom_move.path.parent().unwrap())?;
         groups.entry(id).or_default().push(RomfileMove {
