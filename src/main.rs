@@ -172,7 +172,7 @@ fn help_by_task(subcommands: &[Command]) -> String {
     }
     help.push_str(
         "\nOptions:\n{options}\n\n\
-         Run `oxyromon` alone to see where to start, and `oxyromon <COMMAND> --help` for a command.\n",
+         Run `oxyromon` alone to see where to start, and `oxyromon help <COMMAND>` for a command.\n",
     );
     help
 }

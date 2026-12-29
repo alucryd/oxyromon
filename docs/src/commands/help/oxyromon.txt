@@ -49,4 +49,4 @@ Options:
   -h, --help     Print help
   -V, --version  Print version
 
-Run `oxyromon` alone to see where to start, and `oxyromon <COMMAND> --help` for a command.
+Run `oxyromon` alone to see where to start, and `oxyromon help <COMMAND>` for a command.

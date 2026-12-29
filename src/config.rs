@@ -198,7 +198,7 @@ pub fn subcommand() -> Command {
             Arg::new("SYSTEM")
                 .short('n')
                 .long("system")
-                .help("Select systems by their whole name, in any case; % stands for any part of it, as in \"%Game Boy%\"")
+                .help(super::SYSTEM_HELP)
                 .required(false)
                 .num_args(1)
                 .value_name("NAME"),
