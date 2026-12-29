@@ -47,6 +47,7 @@
 
 ## Improvements
 
+- The welcome screen of the web UI says which DAT cartridges, discs and arcade games need, and offers practice files to try an import offline. A system without files shows that its list is a catalog, and where the first ROM goes, and a DAT that was skipped says what to do next (#673)
 - The web UI's ROM import shows which system files are matched against, and lets you pick one, as headered dumps need. It takes several files at once, keeps those that failed to upload for another try, and says what happens to archives and to files that match several games (#674)
 - `import-roms` ends with a summary of what it did, the same in the CLI, the web UI and MCP: the games imported, whether they are complete, and the files added, already present, without a match, needing a choice or failed, with the files inside an archive counted apart. The web UI no longer says "Imported" for an upload that added nothing: it offers **Show game** after a match, **Check DAT and system** without one, and lists each file in the bell. A file nothing matches is reported once, where it was once per checksum (#670)
 - `server` prints the address to open in a browser and how to stop it, in logs as well, and warns when it listens beyond loopback, as it has no sign-in (#686)
