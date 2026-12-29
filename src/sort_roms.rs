@@ -1363,7 +1363,12 @@ async fn find_equal_files(
     let Some(romfile) = romfile else {
         return Ok(None);
     };
-    let Some(other) = find_other_romfile_at(connection, &romfile, path).await? else {
+    // another system's too: with two rows for one file, sorting one system takes it from
+    // the other
+    let Some(other) = find_romfile_by_file(connection, romfile.system_id, path)
+        .await?
+        .filter(|other| other.id != romfile.id)
+    else {
         return Ok(None);
     };
     let source = romfile.as_common(connection).await?;

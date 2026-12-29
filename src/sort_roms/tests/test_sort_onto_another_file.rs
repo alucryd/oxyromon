@@ -203,15 +203,47 @@ async fn test_another_systems_file() {
     }
 }
 
-/// The systems share the file.
+/// Where the files of all the games are, whatever their system.
+async fn linked_paths(env: &mut TestEnv) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT romfiles.path FROM roms JOIN romfiles ON romfiles.id = roms.romfile_id",
+    )
+    .fetch_all(&mut *env.connection)
+    .await
+    .unwrap()
+}
+
+/// The systems share the file, and sorting one never takes it from the other.
 #[tokio::test]
 async fn test_another_systems_file_with_the_same_bytes() {
-    let (env, paths) = sort_beside_another_system(b"a").await;
-    assert_eq!(paths, ["Test System/1G1R/1.rom"; 2]);
-    assert_eq!(
-        std::fs::read(env.rom_directory.join(&paths[0])).unwrap(),
-        b"a"
-    );
+    // given, when
+    let (mut env, paths) = sort_beside_another_system(b"a").await;
+
+    // then
+    assert_eq!(paths, ["Test System/1.rom", "Test System/1G1R/1.rom"]);
+    assert_eq!(linked_paths(&mut env).await, ["Test System/1G1R/1.rom"; 2]);
+
+    // and when only the other system's game is kept, then it has its file after a purge
+    for args in [
+        &[
+            "sort-roms",
+            "-s",
+            "Test System (Headerless)",
+            "-y",
+            "-r",
+            "JP",
+        ][..],
+        &["purge-roms", "-t", "-y"],
+    ] {
+        env.run(args).await.unwrap();
+    }
+    assert_eq!(linked_paths(&mut env).await, ["Test System/1G1R/1.rom"; 2]);
+    assert!(env.rom_directory.join("Test System/1G1R/1.rom").is_file());
+
+    // and when both games are to leave `1G1R`, then they do
+    env.run(&["sort-roms", "-a", "-y"]).await.unwrap();
+    assert_eq!(linked_paths(&mut env).await, ["Test System/1.rom"; 2]);
+    assert!(env.rom_directory.join("Test System/1.rom").is_file());
 }
 
 #[cfg(unix)]
