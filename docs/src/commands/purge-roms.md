@@ -12,6 +12,8 @@ Forgets missing files, and **permanently deletes** the files you no longer want.
 Each prompt lists what is about to be deleted. Its default answer is No, so pressing Enter keeps the files. `--yes` skips the prompts.
 
 A file in a `Trash` directory is never an orphan: only `--trash` deletes it, or `--foreign` if the database doesn't list it.
+`--missing` keeps the files of a `ROM_DIRECTORY` that is missing or empty, as when its disk is not mounted, and warns about it.
+When the global one is, it also keeps those of systems with their own: some of their files may still be in the global directory. If you no longer use it, set the global `ROM_DIRECTORY` to a directory you do.
 Directories left empty are deleted, except the ROM, system and `Trash` directories.
 An ORE store's files are never foreign; the chunks of games purged stay in it until `compact-roms`, and the store is deleted once its last game is purged.
 Every option also deletes legacy `.update-partitions` entries once no WUA in the database references them, keeping them all if any WUA cannot be read.

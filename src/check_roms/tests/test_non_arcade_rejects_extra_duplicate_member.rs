@@ -1,4 +1,3 @@
-use crate::database::find_romfiles_by_system_id;
 use crate::test_support::{TestEnv, write_zip};
 use zip::CompressionMethod;
 
@@ -24,7 +23,7 @@ async fn test() {
     );
 
     env.run(&["check-roms", "-s", &system.name]).await.unwrap();
-    let romfiles_after = find_romfiles_by_system_id(&mut env.connection, system.id).await;
+    let romfiles_after = env.romfiles().await;
     assert_eq!(romfiles_after.len(), 1);
     assert!(
         romfiles_after[0].path.contains("Trash"),

@@ -88,6 +88,8 @@
 
 ## Fixes
 
+- `purge-roms --missing` keeps the files of a `ROM_DIRECTORY` that is missing or empty, as when its disk is not mounted, where it forgot the whole library, and `check-roms` skips its systems. The `ROM_DIRECTORY` setting stays too, where any command replaced it with the default (#701)
+- `check-roms` takes a file it moves to `Trash` away from its game, which is incomplete until a good copy is imported. The game kept the damaged file: `import-roms` skipped a good copy, or deleted it with `--delete`, and `sort-roms` moved the damaged file back (#698, #699, #700)
 - `import-roms` stops before it reads a file when there is no DAT to match against, where `--delete` deleted every file it was given. With `--system` matching several systems, `--trash` and `--delete` wait for all of them, where the first took what only the second lacked, and importing a single file no longer fails once the first system took it (#669)
 - `server` explains why it can't listen, with the address, the system's reason and another port to try when the port is taken, where it panicked (#686)
 - If a game or ROM list fails to load during patch import, the web UI and desktop app let you retry without selecting the patch file again

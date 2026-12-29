@@ -244,33 +244,40 @@ async fn find_missing_romfiles(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
 ) -> Result<Vec<(Romfile, PathBuf)>> {
-    // a system whose own ROM_DIRECTORY is gone, as an unmounted disk is,
-    // resolves its rows under the global directory, where its files are not:
-    // they are kept until the directory is back
-    let mut unreachable_systems = HashSet::new();
-    for system in find_systems(connection).await {
-        if let Some(directory) = unreachable_rom_directory(connection, system.id).await {
-            print_warning(
-                progress_bar,
-                &format!(
-                    "\"{}\" is not a directory, keeping the ROM files of \"{}\"",
-                    directory, system.name
-                ),
-            );
-            unreachable_systems.insert(system.id);
+    let romfiles = find_romfiles(connection).await;
+    let mut unreachable_directories = HashMap::new();
+    let system_ids: HashSet<_> = romfiles.iter().map(|romfile| romfile.system_id).collect();
+    for system_id in system_ids {
+        let mut directory = unreachable_rom_directory(connection, system_id).await;
+        // a system with a directory of its own can have files left under the global one
+        if directory.is_none() && system_id.is_some() {
+            directory = unreachable_rom_directory(connection, None).await;
+        }
+        if let Some(directory) = directory {
+            unreachable_directories.insert(system_id, directory);
         }
     }
+    let mut warned_directories = HashSet::new();
     let mut missing = vec![];
-    for romfile in find_romfiles(connection).await {
-        if romfile
-            .system_id
-            .is_some_and(|system_id| unreachable_systems.contains(&system_id))
-        {
-            continue;
-        }
+    for romfile in romfiles {
         let path = romfile.as_common(connection).await?.path;
         match is_gone(&path) {
-            Ok(true) => missing.push((romfile, path)),
+            Ok(true) => {
+                // its file is away, not missing: its row waits for it
+                let Some(directory) = unreachable_directories.get(&romfile.system_id) else {
+                    missing.push((romfile, path));
+                    continue;
+                };
+                if warned_directories.insert(directory) {
+                    print_warning(
+                        progress_bar,
+                        &format!(
+                            "\"{}\" is missing or empty, as when its disk is not mounted, keeping its ROM files",
+                            directory.display()
+                        ),
+                    );
+                }
+            }
             Ok(false) => {}
             Err(error) => print_warning(
                 progress_bar,

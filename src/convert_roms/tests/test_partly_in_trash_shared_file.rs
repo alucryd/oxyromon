@@ -23,7 +23,7 @@ async fn assert_kept_game_whole(format: &str, shared: &str, sorted: bool) {
     ])
     .await;
     for name in [shared, "Beta (Japan).cue"] {
-        trash_good_file(&mut env, &system_directory.join(name)).await;
+        env.trash(&system_directory.join(name)).await;
     }
     let trashed_path = system_directory.join("Trash").join(shared);
     assert!(trashed_path.is_file());
