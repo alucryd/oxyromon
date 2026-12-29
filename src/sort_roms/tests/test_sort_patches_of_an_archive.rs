@@ -18,35 +18,6 @@ async fn import(env: &mut TestEnv, games: &[GameRoms<'_>]) {
     }
 }
 
-/// Imports an IPS patch that sets the first byte of the ROM to `byte`.
-async fn import_patch(env: &mut TestEnv, game: &str, rom_name: &str, byte: u8) {
-    let system = env.system().await;
-    let games = find_games_by_system_id(&mut env.connection, system.id).await;
-    let game = games.iter().find(|other| other.name == game).unwrap();
-    let roms = find_roms_by_game_id_no_parents(&mut env.connection, game.id).await;
-    let rom = roms.iter().find(|rom| rom.name == rom_name).unwrap();
-    let path = env.tmp_directory.join("patch.ips");
-    std::fs::write(&path, [b"PATCH\0\0\0\0\x01", &[byte][..], b"EOF"].concat()).unwrap();
-    let path = path.to_str().unwrap();
-    env.run(&["import-patches", path, "--rom", &rom.id.to_string()])
-        .await
-        .unwrap();
-}
-
-/// The system's files, by their path in its folder, with their contents.
-async fn files(env: &mut TestEnv) -> BTreeMap<String, Vec<u8>> {
-    let system = env.system().await;
-    let directory = env.system_directory(&system).await;
-    snapshot(&directory)
-        .into_iter()
-        .filter(|(path, ..)| path.is_file())
-        .map(|(path, ..)| {
-            let name = path.strip_prefix(&directory).unwrap().to_str().unwrap();
-            (name.to_owned(), std::fs::read(&path).unwrap())
-        })
-        .collect()
-}
-
 /// Both would take the archive's name, so one would replace the other: they stay with
 /// the archive, and the other games are sorted.
 #[tokio::test]
@@ -63,7 +34,9 @@ async fn test_two_for_one_place() {
     import_patch(&mut env, ALPHA, "a.rom", b'1').await;
     import_patch(&mut env, ALPHA, "b.rom", b'2').await;
     env.run(&["convert-roms", "-a", "-f", "ZIP"]).await.unwrap();
-    let mut expected = files(&mut env).await;
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    let mut expected = files(&directory);
     for name in ["Alpha (USA).zip", "a.ips", "b.ips"] {
         assert!(expected.contains_key(name), "{name}: {:?}", expected.keys());
     }
@@ -79,7 +52,7 @@ async fn test_two_for_one_place() {
             .unwrap();
 
         // then
-        assert_eq!(files(&mut env).await, expected);
+        assert_eq!(files(&directory), expected);
         for romfile in env.romfiles().await {
             assert!(env.romfile_path(&romfile).is_file(), "{}", romfile.path);
         }
