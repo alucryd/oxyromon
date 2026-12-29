@@ -21,7 +21,7 @@ Commands:
   export-roms         Export ROM files to common formats
   rebuild-roms        Rebuild arcade ROM sets according to the selected strategy
   check-roms          Check ROM files' integrity
-  purge-roms          Purge trashed, missing, and orphan ROM files
+  purge-roms          Forget missing ROM files, and permanently delete trashed, orphan and untracked files
   compact-roms        Compact ORE stores, dropping what no game uses
   purge-systems       Purge systems
   generate-playlists  Generate M3U playlists for multi-disc games

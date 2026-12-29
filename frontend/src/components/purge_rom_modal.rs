@@ -3,8 +3,8 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::api::purge_roms;
-use crate::state::AppState;
+use crate::api::{get_raw_settings, purge_roms, report_error};
+use crate::state::{AppState, ROM_DIRECTORY_KEY};
 use crate::ui::{Modal, control_checked};
 
 #[component]
@@ -17,8 +17,33 @@ pub fn PurgeRomModal() -> impl IntoView {
     let trash = RwSignal::new(false);
     let foreign = RwSignal::new(false);
     let purging = RwSignal::new(false);
+    let rom_directory = RwSignal::new(String::new());
 
     let none_selected = move || !missing.get() && !orphan.get() && !trash.get() && !foreign.get();
+
+    let deletes_files = move || orphan.get() || trash.get() || foreign.get();
+
+    // Every opening starts with nothing selected, however the last one ended.
+    Effect::new(move |_| {
+        if !open.get() {
+            return;
+        }
+        for choice in [missing, orphan, trash, foreign] {
+            choice.set(false);
+        }
+        spawn_local(async move {
+            match get_raw_settings(None).await {
+                Ok(settings) => rom_directory.set(
+                    settings
+                        .into_iter()
+                        .find(|setting| setting.key == ROM_DIRECTORY_KEY)
+                        .and_then(|setting| setting.value)
+                        .unwrap_or_default(),
+                ),
+                Err(e) => report_error(state.notifier, "Loading the ROM directory", &e),
+            }
+        });
+    });
 
     let do_purge = move || {
         let missing_value = missing.get_untracked();
@@ -37,10 +62,6 @@ pub fn PurgeRomModal() -> impl IntoView {
             .await;
             purging.set(false);
             if outcome.is_ok() {
-                missing.set(false);
-                orphan.set(false);
-                trash.set(false);
-                foreign.set(false);
                 open.set(false);
             }
             // On failure the helper already reported the error, and the
@@ -52,35 +73,44 @@ pub fn PurgeRomModal() -> impl IntoView {
         <Modal open=open title=Signal::derive(|| "Purge ROM files".to_string()) size="sm">
             <div class="wa-stack wa-gap-m">
                 <div class="wa-stack wa-gap-s">
-                    <div class="purge-group-heading">Remove from database</div>
+                    <div class="purge-group-heading">Database only</div>
                     <wa-checkbox
                         prop:checked=move || missing.get()
                         on:change=move |ev| missing.set(control_checked(&ev))
                     >
-                        Delete missing ROM files
+                        Forget files that are gone from disk
                     </wa-checkbox>
+                </div>
+                <div class="wa-stack wa-gap-s purge-danger">
+                    <div class="purge-group-heading">Permanently delete from disk</div>
                     <wa-checkbox
                         prop:checked=move || orphan.get()
                         on:change=move |ev| orphan.set(control_checked(&ev))
                     >
-                        Delete ROM files without an associated ROM
+                        Files no game uses, including files outside Trash
                     </wa-checkbox>
-                </div>
-                <div class="wa-stack wa-gap-s purge-danger">
-                    <div class="purge-group-heading">Delete files from disk</div>
                     <wa-checkbox
                         prop:checked=move || trash.get()
                         on:change=move |ev| trash.set(control_checked(&ev))
                     >
-                        Delete ROM files in the trash
+                        Files in the Trash folders
                     </wa-checkbox>
                     <wa-checkbox
                         prop:checked=move || foreign.get()
                         on:change=move |ev| foreign.set(control_checked(&ev))
                     >
-                        Delete ROM files unknown to the database
+                        "Every file oxyROMon doesn't track"
+                        <span slot="hint">
+                            "Searches all of "
+                            <code class="purge-root">{move || rom_directory.get()}</code>
+                            ", and deletes saves, manuals and any other non-ROM file it finds there."
+                        </span>
                     </wa-checkbox>
                 </div>
+                <small class="wa-color-text-quiet">
+                    "Any of these also deletes the Wii U update partitions no game uses any more. "
+                    "Deleted files can't be restored."
+                </small>
             </div>
 
             <wa-button slot="footer" appearance="plain" on:click=move |_| open.set(false)>
@@ -88,13 +118,13 @@ pub fn PurgeRomModal() -> impl IntoView {
             </wa-button>
             <wa-button
                 slot="footer"
-                variant="brand"
+                variant=move || if deletes_files() { "danger" } else { "brand" }
                 appearance="filled"
                 prop:disabled=move || none_selected() || purging.get()
                 prop:loading=move || purging.get()
                 on:click=move |_| do_purge()
             >
-                Purge
+                {move || if deletes_files() { "Permanently delete" } else { "Forget missing files" }}
             </wa-button>
         </Modal>
     }
