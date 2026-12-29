@@ -6,8 +6,9 @@ const OTHER: &str = "Other System";
 
 async fn upload(env: &TestEnv, fixture: &str, fields: &[(&str, &str)]) -> Value {
     let data = std::fs::read(env.fixture_source(fixture)).unwrap();
-    let name = "upload.rom";
-    upload_rom_to(&app_state(env), name, &data, fields).await.1
+    upload_rom_to(&app_state(env), fixture, &data, fields)
+        .await
+        .1
 }
 
 /// The same ROM in two systems is a choice, which naming one makes.
@@ -71,8 +72,8 @@ async fn test_headered() {
     assert_eq!(scoped["import"]["added"], 1, "{scoped}");
 }
 
-/// The files of a disc can be uploaded one by one: the game is incomplete until
-/// the last one.
+/// The files of a disc can be uploaded one by one, in any order: the game is
+/// incomplete until the last one.
 #[tokio::test]
 async fn test_missing_track() {
     let mut env = TestEnv::with_dat("Test System (20200721).dat").await;
@@ -80,9 +81,9 @@ async fn test_missing_track() {
     let fields = [("system", system.name.as_str())];
 
     for (fixture, complete) in [
+        ("Test Game (USA, Europe) (CUE BIN) (Track 02).bin", false),
         ("Test Game (USA, Europe) (Multiple Tracks).cue", false),
-        ("Test Game (USA, Europe) (CUE BIN) (Track 01).bin", false),
-        ("Test Game (USA, Europe) (CUE BIN) (Track 02).bin", true),
+        ("Test Game (USA, Europe) (CUE BIN) (Track 01).bin", true),
     ] {
         let finished = upload(&env, fixture, &fields).await;
         assert_eq!(finished["import"]["added"], 1, "{fixture}: {finished}");
