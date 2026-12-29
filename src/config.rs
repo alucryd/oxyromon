@@ -378,6 +378,12 @@ pub async fn set_setting(
     system_id: Option<i64>,
 ) -> Result<()> {
     if PATHS.contains(&key) {
+        if !Path::new(value).is_dir() {
+            bail!(
+                "\"{value}\" is not an existing directory. Create it first, then set {key} again. \
+                 {key} was not changed."
+            );
+        }
         let p = get_canonicalized_path(&value.to_owned()).await?;
         // the database stores text: the path must be valid UTF-8
         p.to_str()

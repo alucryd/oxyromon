@@ -11,6 +11,7 @@ mod test_directory;
 mod test_list;
 mod test_remove_from_list;
 mod test_remove_from_list_does_not_exist;
+mod test_set_missing_directory;
 mod test_set_new_directory_when_old_is_missing;
 mod test_system_bool_fallback;
 mod test_system_bool_override;
