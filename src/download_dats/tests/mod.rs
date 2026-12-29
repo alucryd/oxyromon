@@ -4,5 +4,6 @@ pub use super::*;
 
 mod test_nointro;
 mod test_nointro_failures;
+mod test_nointro_unsupported;
 mod test_redump;
 mod test_redump_failures;
