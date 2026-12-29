@@ -50,7 +50,7 @@ fn groups(plan: &PurgePlan, needle: &str) -> Vec<Group> {
         });
         let group = &mut groups[index];
         group.count += 1;
-        group.size += file.size;
+        group.size = group.size.saturating_add(file.size);
         if group.files.len() < DRAWN {
             group.files.push(file.clone());
         }
@@ -68,6 +68,10 @@ pub fn PurgeRomModal() -> impl IntoView {
     let search = RwSignal::new(String::new());
     let foreign_checked = RwSignal::new(false);
     let busy = RwSignal::new(false);
+    // Whether the purge confirmed here is under way: until the server says it
+    // ended, not only that it queued it.
+    let purging = RwSignal::new(false);
+    let error = RwSignal::new(Option::<String>::None);
     let rom_directory = RwSignal::new(String::new());
 
     // The setting has no value until the server first needs the directory.
@@ -86,6 +90,8 @@ pub fn PurgeRomModal() -> impl IntoView {
         selection.set(PurgeSelection::default());
         plan.set(None);
         busy.set(false);
+        purging.set(false);
+        error.set(None);
         rom_directory.set(String::new());
         opening.update_value(|n| *n = n.wrapping_add(1));
         let current = opening.get_value();
@@ -105,6 +111,22 @@ pub fn PurgeRomModal() -> impl IntoView {
                 Err(e) => report_error(state.notifier, "Loading the ROM directory", &e),
             }
         });
+    });
+
+    Effect::new(move |_| {
+        if state.purging_roms.get() || !purging.get_untracked() {
+            return;
+        }
+        purging.set(false);
+        busy.set(false);
+        match state.purge_roms_error.get_untracked() {
+            // What was reviewed is out of date, whatever went before the failure.
+            Some(e) => {
+                plan.set(None);
+                error.set(Some(e));
+            }
+            None => open.set(false),
+        }
     });
 
     // The files that go, the records that do, and whether some are untracked.
@@ -140,6 +162,7 @@ pub fn PurgeRomModal() -> impl IntoView {
 
     let review = move || {
         busy.set(true);
+        error.set(None);
         let current = opening.get_value();
         spawn_local(async move {
             let found = fetch_purge_plan(selection.get_untracked()).await;
@@ -165,18 +188,12 @@ pub fn PurgeRomModal() -> impl IntoView {
             return;
         };
         busy.set(true);
-        let current = opening.get_value();
+        purging.set(true);
         spawn_local(async move {
-            let outcome = purge_roms(state, selection.get_untracked(), fingerprint).await;
-            if opening.get_value() != current {
-                return;
-            }
-            busy.set(false);
-            if outcome.is_ok() {
-                open.set(false);
-            }
-            // On failure the helper already reported the error, and the review
-            // is left as it is so the attempt can be retried.
+            // The effect above takes the outcome, a request that fails included.
+            purge_roms(state, selection.get_untracked(), fingerprint)
+                .await
+                .ok();
         });
     };
 
@@ -198,6 +215,11 @@ pub fn PurgeRomModal() -> impl IntoView {
         <Modal open=open title=Signal::derive(move || {
             if plan.with(Option::is_some) { "Review cleanup" } else { "Purge ROM files" }.to_string()
         })>
+            <Show when=move || error.with(Option::is_some)>
+                <wa-callout variant="danger" role="alert" style="margin-block-end: var(--wa-space-m)">
+                    {move || error.get()}
+                </wa-callout>
+            </Show>
             <Show
                 when=move || plan.with(Option::is_some)
                 fallback=move || view! {
@@ -268,25 +290,35 @@ pub fn PurgeRomModal() -> impl IntoView {
                             <wa-checkbox
                                 class="purge-danger"
                                 prop:checked=move || foreign_checked.get()
+                                prop:disabled=move || busy.get()
                                 on:change=move |ev| foreign_checked.set(control_checked(&ev))
                             >
                                 {move || format!("Also delete {} oxyROMon doesn't track", count(totals.get().2, "file"))}
                             </wa-checkbox>
                         </Show>
                         <small class="wa-color-text-quiet">
-                            "Deleted files can't be restored. If any of them changes before you confirm, nothing is purged."
+                            {move || if purging.get() {
+                                "Purging. You can close this: it goes on, and a notification tells how it ended."
+                            } else {
+                                "Deleted files can't be restored. If any of them changes before you confirm, nothing is purged."
+                            }}
                         </small>
                     </Show>
                 </div>
             </Show>
 
             <Show when=move || plan.with(Option::is_some)>
-                <wa-button slot="footer" appearance="plain" on:click=move |_| plan.set(None)>
+                <wa-button
+                    slot="footer"
+                    appearance="plain"
+                    prop:disabled=move || purging.get()
+                    on:click=move |_| plan.set(None)
+                >
                     Back
                 </wa-button>
             </Show>
             <wa-button slot="footer" appearance="plain" on:click=move |_| open.set(false)>
-                Cancel
+                {move || if purging.get() { "Close" } else { "Cancel" }}
             </wa-button>
             <Show
                 when=move || plan.with(Option::is_some)

@@ -134,6 +134,89 @@ async fn test_stale_plan() {
     assert_eq!(env.romfiles().await.len(), rows);
 }
 
+/// A row whose file can't be looked for is neither reviewed nor forgotten: the
+/// file may well be there.
+#[cfg(unix)]
+#[tokio::test]
+async fn test_unreadable_directory_is_not_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut env = library().await;
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    let rows = env.romfiles().await.len();
+    let plan = review(&mut env).await;
+    let mut gone = find_missing_romfiles(&mut env.connection, &env.progress_bar)
+        .await
+        .unwrap();
+    let (romfile, missing) = gone.remove(0);
+    let id = Some(romfile.id);
+    let reviewed = plan.reviewed();
+    assert!(reviewed.allows(id, &missing));
+    std::fs::set_permissions(&directory, PermissionsExt::from_mode(0o000)).unwrap();
+    // root reads it all the same
+    if std::fs::read_dir(&directory).is_ok() {
+        return;
+    }
+
+    let is_allowed = reviewed.allows(id, &missing);
+    let found = find_missing_romfiles(&mut env.connection, &env.progress_bar).await;
+    let mut purge = Purge::new(true, Some(reviewed));
+    let purged = purge_missing_romfiles(&mut env.connection, &env.progress_bar, &mut purge).await;
+    std::fs::set_permissions(&directory, PermissionsExt::from_mode(0o755)).unwrap();
+
+    assert!(!is_allowed);
+    assert!(found.unwrap().is_empty());
+    purged.unwrap();
+    assert_eq!(env.romfiles().await.len(), rows);
+}
+
+/// A review is of a row and its file: another row of the same path is not in it.
+#[tokio::test]
+async fn test_another_row_of_the_same_path() {
+    let mut env = library().await;
+    let plan = review(&mut env).await;
+    let orphan = find_orphan_romfiles(&mut env.connection).await.remove(0);
+    let path = env.romfile_path(&orphan);
+    let reviewed = plan.reviewed();
+
+    assert!(reviewed.allows(Some(orphan.id), &path));
+    assert!(!reviewed.allows(Some(orphan.id + 1000), &path));
+    assert!(!reviewed.allows(None, &path));
+}
+
+/// Two names that aren't UTF-8 don't read alike.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn test_names_that_are_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let mut env = library().await;
+    for name in [b"a\xfe.sav", b"a\xff.sav"] {
+        let path = env.rom_directory.join(OsStr::from_bytes(name));
+        std::fs::write(path, "a save").unwrap();
+    }
+
+    let plan = review(&mut env).await;
+
+    let names = paths(&plan, Reason::Foreign);
+    assert_eq!(names.iter().collect::<HashSet<_>>().len(), 3, "{names:?}");
+    apply(&mut env, &plan).await.unwrap();
+    assert!(review(&mut env).await.candidates.is_empty());
+}
+
+/// A file merely named as an update partition store is not one.
+#[tokio::test]
+async fn test_file_named_as_the_update_store() {
+    let mut env = library().await;
+    let file = env.rom_directory.join(STORE_DIR);
+    std::fs::write(&file, "not a store").unwrap();
+
+    let plan = review(&mut env).await;
+
+    assert!(paths(&plan, Reason::UpdatePartition).is_empty());
+    assert!(paths(&plan, Reason::Foreign).contains(&file));
+}
+
 /// A file that changes once the purge has begun is kept, and only it.
 #[tokio::test]
 async fn test_changed_during_purge() {

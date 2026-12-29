@@ -175,6 +175,10 @@ pub fn connect_sse(state: AppState) {
 
     on_event(&source, "purge_roms_started", state, NotificationKind::Info);
     on_event(&source, "purge_roms_error", state, NotificationKind::Error);
+    // before `on_finished` clears the flag, for the dialog to say why
+    listen(&source, "purge_roms_error", move |data: Value| {
+        state.purge_roms_error.set(Some(message_field(&data)));
+    });
     on_complete(&source, "purge_roms_complete", state);
 
     on_event(

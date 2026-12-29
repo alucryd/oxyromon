@@ -37,7 +37,7 @@ The choices under **Permanently delete** can't be undone. They include files out
 [`purge-roms`](commands/purge-roms.md) describes each one. The choices are cleared each time you open the dialog.
 
 **Review cleanup** then lists every file and record that would go, by reason and ROM directory, with its full path and size, and changes nothing. Search it by path, and tick the box for the untracked files if there are any.
-The button that confirms says how many files it deletes. When any file was added, moved or changed since the list was made, nothing is purged and you review it again. When some files can't be deleted, the others still go, and the notification names those that remain.
+The button that confirms says how many files it deletes. When any file was added, moved or changed since the list was made, nothing is purged and you review it again. When some files can't be deleted, the others still go, and those that remain are named. The dialog stays open until the purge ends, and says why when it fails; you can close it meanwhile, and a notification tells how the purge ended.
 
 ## Library totals
 

@@ -43,3 +43,4 @@ mod test_trashed_moved_meanwhile;
 mod test_trashed_rom_directory;
 mod test_unused_update_partitions;
 mod test_unused_update_partitions_per_system_rom_directory;
+mod test_update_partition_used_meanwhile;
