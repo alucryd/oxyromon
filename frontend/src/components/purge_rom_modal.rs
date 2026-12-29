@@ -70,6 +70,12 @@ pub fn PurgeRomModal() -> impl IntoView {
     let busy = RwSignal::new(false);
     let rom_directory = RwSignal::new(String::new());
 
+    // The setting has no value until the server first needs the directory.
+    let searched = move || match rom_directory.get() {
+        directory if directory.is_empty() => "the ROM directory".into_any(),
+        directory => view! { <code class="purge-root">{directory}</code> }.into_any(),
+    };
+
     // Every opening starts with nothing selected, however the last one ended.
     Effect::new(move |_| {
         if !open.get() {
@@ -178,7 +184,7 @@ pub fn PurgeRomModal() -> impl IntoView {
                 fallback=move || view! {
                     <div class="wa-stack wa-gap-m">
                         <div class="wa-stack wa-gap-s">
-                            <div class="purge-group-heading">Database only</div>
+                            <div class="purge-group-heading">Clean up the database</div>
                             {choice(
                                 "Forget files that are gone from disk",
                                 |selection| selection.missing,
@@ -207,7 +213,7 @@ pub fn PurgeRomModal() -> impl IntoView {
                             )}
                             <small>
                                 "Searches all of "
-                                <code class="purge-root">{move || rom_directory.get()}</code>
+                                {searched}
                                 ", and finds saves, manuals and any other non-ROM file there."
                             </small>
                         </div>

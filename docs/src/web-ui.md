@@ -32,7 +32,7 @@ If the game or ROM list fails to load, choose **Retry**. The dialog keeps your p
 ## Clean up files
 
 Open **Purge ROM files** from the menu of all systems.
-**Forget files that are gone from disk** only changes the database.
+**Forget files that are gone from disk** cleans up the database. Like the other choices, it also deletes the Wii U update partitions no game uses any more.
 The choices under **Permanently delete** can't be undone. They include files outside `Trash`, and with the untracked choice, files that aren't ROMs.
 [`purge-roms`](commands/purge-roms.md) describes each one. The choices are cleared each time you open the dialog.
 
