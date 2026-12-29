@@ -487,6 +487,34 @@ async fn test_in_place_member_that_lost_its_rom() {
     assert_eq!(members, [Outcome::NeedsChoice, Outcome::NeedsChoice]);
 }
 
+/// A set adopted again with nothing new to link adds nothing.
+#[tokio::test]
+async fn test_in_place_set_adopted_again() {
+    let mut env = TestEnv::new().await;
+    let dat_path = write_merged_arcade_dat(&env.tmp_directory, "FBNeo Test");
+    env.run(&["import-dats", "--arcade", dat_path.to_str().unwrap()])
+        .await
+        .unwrap();
+    let system = env.system().await;
+    let directory = env.rom_directory.join(&system.name);
+    std::fs::create_dir_all(&directory).unwrap();
+    let zip = directory.join("parent.zip");
+    write_zstd_zip(&zip, &[("shared.rom", SHARED_ROM)]);
+    let mut args = vec!["import-roms", "--in-place", "--force", "--system"];
+    args.extend([system.name.as_str(), zip.to_str().unwrap()]);
+
+    for (outcome, roms) in [(Outcome::Added, 1), (Outcome::Present, 0)] {
+        let matches = subcommand().get_matches_from(&args);
+        let summary = import(&mut env.connection, &matches, &env.progress_bar)
+            .await
+            .unwrap();
+
+        assert_eq!(summary.roms, roms);
+        assert_eq!(summary.inputs[0].outcome, outcome);
+        assert_eq!(summary.inputs[0].members[0].outcome, outcome);
+    }
+}
+
 /// The members of a set adopted in place are told of too.
 #[tokio::test]
 async fn test_in_place_members() {

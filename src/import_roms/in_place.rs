@@ -268,6 +268,11 @@ fn choose_roms<'a>(
     chosen
 }
 
+/// Whether `rom` already has the file `romfile_id`.
+fn is_linked(rom: &Rom, romfile_id: Option<i64>) -> bool {
+    rom.romfile_id.is_some() && rom.romfile_id == romfile_id
+}
+
 /// Tells of each member what its ROM's being `chosen`, or not, made of it. A
 /// ROM not chosen loses its link to the archive's `existing_romfile_id`.
 fn note_members(
@@ -289,9 +294,12 @@ fn note_members(
     }
     for (entry, roms) in entries.iter().zip(roms_by_entry) {
         note_member(&entry.path);
-        if let Some(rom) = roms.iter().find(|rom| chosen.contains(&rom.id)) {
+        let is_new = |rom: &Rom| chosen.contains(&rom.id) && !is_linked(rom, existing_romfile_id);
+        if let Some(rom) = roms.iter().find(|rom| is_new(rom)) {
             note_member_rom(rom);
-        } else if roms.iter().any(|rom| is_elsewhere(rom))
+        } else if roms
+            .iter()
+            .any(|rom| chosen.contains(&rom.id) || is_elsewhere(rom))
             || (roms.is_empty()
                 && inherited_roms.iter().any(|rom| {
                     (!chosen.is_empty() || is_elsewhere(rom))
@@ -467,7 +475,9 @@ pub(super) async fn import_archive_in_place(
 
     let mut matched_rom_ids: HashSet<i64> = HashSet::with_capacity(matched_roms.len());
     let mut linked_clone_rom = false;
-    note_stored(matched_roms.iter().copied());
+    // one adopted again without a change adds nothing
+    let new_roms = matched_roms.iter().copied();
+    note_stored(new_roms.filter(|rom| !is_linked(rom, Some(romfile_id))));
     for rom in matched_roms {
         update_rom_romfile(connection, rom.id, Some(romfile_id)).await;
         matched_rom_ids.insert(rom.id);
