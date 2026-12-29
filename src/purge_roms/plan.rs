@@ -16,6 +16,8 @@ pub(crate) enum Reason {
     Orphan,
     /// A Wii U update partition that no WUA uses, or that only those purged do.
     UpdatePartition,
+    /// An ORE store that only the OREs purged use: a directory.
+    Store,
     Foreign,
 }
 
@@ -77,6 +79,39 @@ impl Reviewed {
         let known = self.0.get(&(romfile_id, path.to_path_buf()));
         known.is_some_and(|known| *known == state(path))
     }
+
+    /// Whether `store` was to go. Purging its games changes it on the way.
+    pub(super) fn lists(&self, store: &Path) -> bool {
+        self.0.contains_key(&(None, store.to_path_buf()))
+    }
+}
+
+/// The ORE stores that no ORE uses but those `leaving`, each with its size. As
+/// in a recount, one that can't be read may use its store.
+fn find_unused_stores(leaving: &HashSet<PathBuf>) -> Result<HashMap<PathBuf, u64>> {
+    let stores: HashSet<PathBuf> = leaving
+        .iter()
+        .filter_map(|path| store_of_ore(path))
+        .collect();
+    let mut unused = HashMap::new();
+    for store in stores {
+        let is_used = WalkDir::new(store.parent().context("Failed to get parent directory")?)
+            .into_iter()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.into_path())
+            .filter(|path| has_extension(path, ORE_EXTENSION) && path.is_file())
+            .filter(|path| !leaving.contains(path))
+            .any(|path| match ore_rs::ore_weights(&[&path]).pop() {
+                Some(ore_rs::OreWeight::Thin { store: used, .. }) => used == store,
+                Some(ore_rs::OreWeight::Standalone) => false,
+                _ => true,
+            });
+        if !is_used {
+            let size = ore_rs::store_size(&store)?;
+            unused.insert(store, size);
+        }
+    }
+    Ok(unused)
 }
 
 /// What a purge of `selection` would do now.
@@ -129,6 +164,14 @@ pub(crate) async fn plan(
             .map(|path| (Reason::UpdatePartition, path, None)),
     );
 
+    let leaving = found.iter().map(|(_, path, _)| path.clone()).collect();
+    let stores = run_blocking_count(progress_bar, move |_| find_unused_stores(&leaving)).await?;
+    found.extend(
+        stores
+            .keys()
+            .map(|store| (Reason::Store, store.clone(), None)),
+    );
+
     let mut roots = vec![rom_directory];
     for system in find_systems(connection).await {
         roots.push(get_system_rom_directory(connection, Some(system.id)).await);
@@ -152,7 +195,11 @@ pub(crate) async fn plan(
                 path: path
                     .to_str()
                     .map_or_else(|| format!("{path:?}"), str::to_string),
-                size: state.map_or(0, |(size, _)| i64::try_from(size).unwrap_or(i64::MAX)),
+                size: stores
+                    .get(&path)
+                    .copied()
+                    .or(state.ok().map(|(size, _)| size))
+                    .map_or(0, |size| i64::try_from(size).unwrap_or(i64::MAX)),
                 romfile_id,
                 file: path,
                 state,

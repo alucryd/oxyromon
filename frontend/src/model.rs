@@ -231,6 +231,7 @@ pub enum PurgeReason {
     Trashed,
     Orphan,
     UpdatePartition,
+    Store,
     Foreign,
 }
 
@@ -241,6 +242,7 @@ impl PurgeReason {
             PurgeReason::Trashed => "In a Trash folder",
             PurgeReason::Orphan => "Used by no game",
             PurgeReason::UpdatePartition => "Wii U update partitions no game will use",
+            PurgeReason::Store => "ORE stores no game will use, with all they hold",
             PurgeReason::Foreign => "Not tracked by oxyROMon",
         }
     }

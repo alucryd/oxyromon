@@ -4,7 +4,7 @@ use super::config::*;
 use super::database::*;
 use super::mimetype::{ORE_EXTENSION, WUA_EXTENSION, has_extension};
 use super::model::{Romfile, RomfileType};
-use super::ore::recount_store;
+use super::ore::{recount_games, recount_store};
 use super::progress::*;
 use super::prompt::*;
 use super::util::*;
@@ -304,15 +304,21 @@ async fn purge_missing_romfiles(
     let mut count = 0;
 
     for (romfile, path) in find_missing_romfiles(connection, progress_bar).await? {
-        if !is_gone(&path).unwrap_or(false) || !purge.allows(progress_bar, Some(romfile.id), &path)
+        // looked at again under the write lock, as in purge_romfiles
+        let mut transaction = try_begin_immediate_transaction(connection).await?;
+        let rows = find_romfiles_by_path(&mut transaction, &romfile.path).await;
+        if !rows.iter().any(|row| row.id == romfile.id)
+            || !is_gone(&path).unwrap_or(false)
+            || !purge.allows(progress_bar, Some(romfile.id), &path)
         {
             continue;
         }
         if let Some(store) = store_of_ore(&path) {
             stores.insert(store);
         }
-        warn_unbuildable(connection, progress_bar, &recipes, romfile.id).await;
-        delete_romfile_by_id(connection, romfile.id).await;
+        warn_unbuildable(&mut transaction, progress_bar, &recipes, romfile.id).await;
+        delete_romfile_by_id(&mut transaction, romfile.id).await;
+        commit_transaction(transaction).await;
         if let Some(directory) = path.parent() {
             remove_empty_directories(directory, &kept_directories).await?;
         }
@@ -326,7 +332,7 @@ async fn purge_missing_romfiles(
         );
     }
 
-    recount_stores(progress_bar, stores).await
+    recount_stores(progress_bar, purge, stores).await
 }
 
 /// `romfiles`, trashed or orphan, with the payload files of the recipes among
@@ -429,7 +435,7 @@ async fn purge_romfiles(
                 );
             }
 
-            return recount_stores(progress_bar, stores).await;
+            return recount_stores(progress_bar, purge, stores).await;
         }
     }
 
@@ -535,7 +541,7 @@ async fn purge_foreign_romfiles(
             ),
         );
     }
-    recount_stores(progress_bar, stores).await
+    recount_stores(progress_bar, purge, stores).await
 }
 
 /// Every file some row could refer to, whether it exists or not: each row's
@@ -703,12 +709,23 @@ fn store_of_ore(path: &Path) -> Option<PathBuf> {
 /// Count the games of every store in `stores` again: a game purged never
 /// gave its chunks back, and the sizes the store reports divide by the
 /// references it still holds. One recount per store, however many of its
-/// games left.
-async fn recount_stores(progress_bar: &ProgressBar, stores: HashSet<PathBuf>) -> Result<()> {
+/// games left. A store no game uses goes, but for one the review didn't list.
+async fn recount_stores(
+    progress_bar: &ProgressBar,
+    purge: &Purge,
+    stores: HashSet<PathBuf>,
+) -> Result<()> {
     for store in stores {
         let name = store.display().to_string();
         print_action(progress_bar, &format!("Recounting \"{name}\""));
-        recount_store(progress_bar, &store).await?;
+        match &purge.reviewed {
+            Some(reviewed) if !reviewed.lists(&store) => {
+                recount_games(progress_bar, &store).await?;
+            }
+            _ => {
+                recount_store(progress_bar, &store).await?;
+            }
+        }
         stop_action(progress_bar);
     }
     Ok(())

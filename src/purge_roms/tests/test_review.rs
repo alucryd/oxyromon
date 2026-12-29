@@ -296,3 +296,59 @@ async fn test_update_partitions_of_a_trashed_wua() {
     apply(&mut env, &plan).await.unwrap();
     assert!(!wua.exists() && !store.exists());
 }
+
+/// A store that goes with its last game is in the plan, and one that is not
+/// in it stays.
+#[tokio::test]
+async fn test_store_of_the_last_game() {
+    // given a store with one game, and a file oxyromon doesn't know using it
+    let mut env = TestEnv::with_dat("Test System (20261114) (Game Boy).dat").await;
+    let romfile_path = env.fixture("Test Game (USA, Europe).gb.7z").await;
+    env.import_roms(&[&romfile_path]).await;
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    let store = directory.join(ore_rs::STORE_DIR);
+    set_bool(&mut env.connection, "ORE_STORE", true, Some(system.id)).await;
+    env.run(&["convert-roms", "-f", "ORE", "-a"]).await.unwrap();
+    let game = directory.join("Test Game (USA, Europe).ore");
+    let copy = directory.join("copy.ore");
+    std::fs::copy(&game, &copy).unwrap();
+    std::fs::remove_file(&game).unwrap();
+    let missing = Selection {
+        missing: true,
+        orphan: false,
+        trash: false,
+        foreign: false,
+    };
+
+    // when only the game goes, the copy keeps the store
+    let used = plan(&mut env.connection, &env.progress_bar, missing)
+        .await
+        .unwrap();
+    assert!(paths(&used, Reason::Store).is_empty());
+
+    // when both go, so does the store
+    let last = review(&mut env).await;
+    assert_eq!(paths(&last, Reason::Store), std::slice::from_ref(&store));
+    let candidate = last.candidates.iter().find(|c| c.reason == Reason::Store);
+    assert_eq!(
+        candidate.unwrap().size as u64,
+        ore_rs::store_size(&store).unwrap()
+    );
+
+    // the copy gone since the review of the first plan, the store stays
+    let purge = Purge::new(true, Some(used.reviewed()));
+    let aside = env.tmp_directory.join("copy.ore");
+    std::fs::rename(&copy, &aside).unwrap();
+    let stores = HashSet::from([store.clone()]);
+    recount_stores(&env.progress_bar, &purge, stores)
+        .await
+        .unwrap();
+    assert!(store.is_dir());
+    std::fs::rename(&aside, &copy).unwrap();
+
+    let last = review(&mut env).await;
+    apply(&mut env, &last).await.unwrap();
+    assert!(!store.exists() && !copy.exists());
+    assert!(env.romfiles().await.is_empty());
+}
