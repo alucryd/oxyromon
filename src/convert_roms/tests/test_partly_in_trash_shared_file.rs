@@ -1,8 +1,8 @@
 use super::*;
 
-/// Converts a kept game and one that `sort-roms` ignores, which took the track
-/// `shared` that both list to `Trash`, and checks that the kept one outlives a
-/// purge, whether or not the library is `sorted` again first.
+/// Converts a kept game and one that `sort-roms` ignores, whose files are in `Trash`,
+/// the track `shared` that both list included, and checks that the kept one outlives
+/// a purge, whether or not the library is `sorted` before it.
 async fn assert_kept_game_whole(format: &str, shared: &str, sorted: bool) {
     // given
     let (mut env, system_directory) = loose_games(&[
@@ -22,8 +22,9 @@ async fn assert_kept_game_whole(format: &str, shared: &str, sorted: bool) {
         ),
     ])
     .await;
-    let sort = ["sort-roms", "-y", "-a", "-r", "US"];
-    env.run(&sort).await.unwrap();
+    for name in [shared, "Beta (Japan).cue"] {
+        trash_good_file(&mut env, &system_directory.join(name)).await;
+    }
     let trashed_path = system_directory.join("Trash").join(shared);
     assert!(trashed_path.is_file());
 
@@ -37,7 +38,9 @@ async fn assert_kept_game_whole(format: &str, shared: &str, sorted: bool) {
         "{error:#}"
     );
     if sorted {
-        env.run(&sort).await.unwrap();
+        env.run(&["sort-roms", "-y", "-a", "-r", "US"])
+            .await
+            .unwrap();
     }
 
     // then
