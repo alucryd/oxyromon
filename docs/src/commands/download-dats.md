@@ -2,6 +2,8 @@
 
 What it does depends on where the DATs come from.
 
+Importing an update moves files as [`import-dats`](import-dats.md) does.
+
 | Command | Effect |
 | --- | --- |
 | `download-dats --redump` | Downloads and imports the Redump systems you pick |

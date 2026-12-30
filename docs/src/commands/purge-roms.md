@@ -9,6 +9,13 @@ Forgets missing files, and **permanently deletes** the files you no longer want.
 | `--trash` | Tracked files in every `Trash` directory, the ROM directory's own included | Deleted from disk and forgotten |
 | `--foreign` | Every file under the global `ROM_DIRECTORY` that oxyROMon doesn't track, **including files that aren't ROMs**, such as saves, manuals and notes | Deleted from disk |
 
+```sh
+oxyromon purge-roms --missing    # deletes nothing from disk
+oxyromon purge-roms --trash      # lists the files, then asks
+```
+
+Go through [Before emptying Trash](../maintenance.md#before-emptying-trash) first.
+
 Each prompt lists what is about to be deleted. Its default answer is No, so pressing Enter keeps the files. `--yes` skips the prompts.
 
 A file in a `Trash` directory is never an orphan: only `--trash` deletes it, or `--foreign` if the database doesn't list it.

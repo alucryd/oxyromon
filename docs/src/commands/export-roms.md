@@ -1,6 +1,14 @@
 # export-roms
 
 Like `convert-roms`, but writes copies to another directory and leaves your library untouched, so lossy formats are allowed.
+
+| | Your files |
+| --- | --- |
+| **Reads** | The files of the games you pick |
+| **Moves** | Nothing |
+| **Replaces** | Files of the same name in the output directory, never your library's |
+| **Deletes** | Nothing |
+
 It is meant for real hardware, through an EverDrive or an optical drive emulator.
 
 ```sh

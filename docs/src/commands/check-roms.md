@@ -2,10 +2,17 @@
 
 Hashes every ROM file of the selected systems again and compares it with its DAT.
 
-**It changes your library:** a corrupt file moves to `Trash`, and a damaged [ORE store](#ore-stores) is repaired in place.
-Their games then miss those ROMs: import a good copy to replace them. The corrupt files stay in `Trash`, where [`sort-roms`](sort-roms.md) leaves them, until you [empty it](purge-roms.md).
+| | Your files |
+| --- | --- |
+| **Reads** | Every file of the systems you pick |
+| **Moves** | A corrupt file, to `Trash` |
+| **Replaces** | Damaged blocks of an [ORE store](#ore-stores), rebuilt from its parity |
+| **Deletes** | An ORE store no game uses any more |
+
+The games of a corrupt file then miss its ROMs: import a good copy to replace them. The corrupt file stays in `Trash`, where [`sort-roms`](sort-roms.md) leaves it, until you [empty it](../maintenance.md#before-emptying-trash).
 An archive goes there whole, with the good ROMs in it: `import-roms --force` on it takes them back.
-Add `--report-only` to leave files, stores and the database as they are and only list what is wrong.
+
+`--report-only` leaves files, stores and the database as they are, and only lists what is wrong.
 `--size` also recomputes stored file sizes.
 
 ```sh

@@ -2,18 +2,23 @@
 
 Import a [DAT](import-dats.md) first: without one there is nothing to match against, and the import stops before it touches a file.
 
-Hashes files and directories and moves those that match the database into their system's directory.
-A plain file, or a zip or 7z, whose name is not valid UTF-8 does not stop the import: it is still matched by its hash and moved to the name in the DAT. A path that cannot be stored as text is skipped with a warning.
-The system is usually detected, but you can narrow the search with `--system`, by a case-insensitive name, `%` standing for any part of it: `--system "%Game Boy"`.
-`--system` is also needed to match headered ROMs, for the Nintendo Entertainment System (Headerless), Famicom Disk System, Atari 7800 and Atari Lynx.
-
-## Examples
+| | Your files |
+| --- | --- |
+| **Reads** | The files you give it |
+| **Moves** | **The files that match**, out of where they were and into your library. An archive of several games is extracted, and stays where it is |
+| **Replaces** | Nothing: a file whose place is taken stays where it is |
+| **Deletes** | Empty files. With `--delete`, also the files nothing matches and copies of those you have |
 
 ```sh
 oxyromon import-roms /path/to/dumps                        # every system you have a DAT for
 oxyromon import-roms --system "%Game Boy" /path/to/dumps    # one system
 oxyromon import-roms --trash --unattended skip /path/to/dumps  # without asking, unmatched files to Trash
 ```
+
+Hashes files and directories and moves those that match the database into their system's directory.
+A plain file, or a zip or 7z, whose name is not valid UTF-8 does not stop the import: it is still matched by its hash and moved to the name in the DAT. A path that cannot be stored as text is skipped with a warning.
+The system is usually detected, but you can narrow the search with `--system`, by a case-insensitive name, `%` standing for any part of it: `--system "%Game Boy"`.
+`--system` is also needed to match headered ROMs, for the Nintendo Entertainment System (Headerless), Famicom Disk System, Atari 7800 and Atari Lynx.
 
 ## What happens to each file
 

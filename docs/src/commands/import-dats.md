@@ -1,6 +1,18 @@
 # import-dats
 
 Imports Logiqx DAT files from No-Intro, Redump or MAME, including Parent-Clone DATs.
+
+| | Your files |
+| --- | --- |
+| **Reads** | The DAT |
+| **Moves** | Files of renamed games, and to `Trash` those the new DAT dropped |
+| **Replaces** | A cue sheet whose tracks were renamed |
+| **Deletes** | Only directories left empty |
+
+```sh
+oxyromon import-dats --update no-intro-daily-pack.zip
+```
+
 ZIP files such as No-Intro's daily packs are read directly, including DATs in nested directories.
 With `-u`, only systems already in the database are updated, which keeps a collection in sync with those packs.
 
