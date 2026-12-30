@@ -148,6 +148,7 @@ pub fn follow_links(state: AppState) {
         let id = state.game_id.get();
         if id >= 0
             && !state.loading_games.get()
+            && !state.refreshing_games.get()
             && !state.games_failed.get()
             && state.games_system_id.get() == state.system_id.get()
             && !state
