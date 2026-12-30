@@ -36,6 +36,17 @@ pub fn control_number(event: &web_sys::Event, property: &str) -> Option<f64> {
         .and_then(|value| value.as_f64())
 }
 
+/// As [`control_value`], for the tags of a tag input. None when the value is
+/// not a list of tags: read as an empty one, it would remove every tag.
+pub fn control_tags(event: &web_sys::Event) -> Option<Vec<String>> {
+    let value = event
+        .target()
+        .and_then(|target| js_sys::Reflect::get(&target, &JsValue::from_str("value")).ok())
+        .filter(js_sys::Array::is_array)?;
+    let tags = js_sys::Array::from(&value);
+    Some(tags.iter().filter_map(|tag| tag.as_string()).collect())
+}
+
 /// A reactive `matchMedia` query.
 ///
 /// Media queries belong in the stylesheet; this exists for the one case CSS

@@ -56,9 +56,12 @@ pub struct Rom {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Setting {
     pub key: String,
     pub value: Option<String>,
+    /// The system whose own value it is, none for the global one.
+    pub system_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -319,6 +322,36 @@ pub struct SystemSortPlan {
 pub struct SortPlan {
     pub fingerprint: String,
     pub systems: Vec<SystemSortPlan>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ExampleRelease {
+    pub id: i64,
+    pub name: String,
+    pub owned: bool,
+    pub destination: SortDestination,
+    pub why: String,
+}
+
+/// Where the preferences file each release of one title.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SortExample {
+    pub system: String,
+    pub releases: Vec<ExampleRelease>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SortPreview {
+    pub example: Option<SortExample>,
+    /// The systems whose releases 1G1R has nothing to group by.
+    pub ungrouped: Vec<String>,
+}
+
+/// The regions 1G1R picks from, best first, and those kept whole.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SortRegions {
+    pub one: Vec<String>,
+    pub all: Vec<String>,
 }
 
 /// Notification shown in the bell dropdown / toast.

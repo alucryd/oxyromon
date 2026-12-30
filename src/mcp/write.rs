@@ -520,7 +520,7 @@ impl OxyromonMcp {
     }
 
     #[tool(
-        description = "Set or unset an oxyromon setting (same keys and values as `oxyromon config`). Omit value to unset a nullable setting. For list settings, value is the full desired comma-separated list — it replaces the current one, in the order given where the order matters.",
+        description = "Set or unset an oxyromon setting (same keys and values as `oxyromon config`). Omit value to unset a nullable setting, or set inherit to have a system follow the global value again. For list settings, value is the full desired comma-separated list — it replaces the current one, in the order given where the order matters.",
         annotations(read_only_hint = false, idempotent_hint = true)
     )]
     async fn set_setting(
@@ -539,7 +539,11 @@ impl OxyromonMcp {
             return Ok(result);
         }
 
-        if let Err(message) = check_setting(&key, params.value.as_deref()) {
+        let inherit = params.inherit;
+        if inherit && (system_id.is_none() || params.value.is_some()) {
+            return Ok(tool_error("inherit takes a system_id and no value"));
+        }
+        if !inherit && let Err(message) = check_setting(&key, params.value.as_deref()) {
             return Ok(tool_error(message));
         }
         if key == "PREFER_FORMAT"
@@ -568,6 +572,9 @@ impl OxyromonMcp {
                 move |connection, progress_bar| {
                     Box::pin(async move {
                         match &closure_value {
+                            _ if inherit => {
+                                config::inherit_setting(connection, &closure_key, system_id).await?
+                            }
                             Some(value) if config::is_list(&closure_key) => {
                                 let values: Vec<&str> = value
                                     .split(',')
@@ -601,6 +608,7 @@ impl OxyromonMcp {
         }
         Ok(match params.value {
             Some(value) => ok_text(format!("\"{key}\" is now \"{value}\"")),
+            None if inherit => ok_text(format!("\"{key}\" follows the global setting again")),
             None => ok_text(format!("\"{key}\" was unset")),
         })
     }

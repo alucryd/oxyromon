@@ -2,6 +2,7 @@
 
 ## Features
 
+- The settings start with what to do with a title's releases: **Keep all releases**, **Pick one and keep alternatives** or **Move unwanted releases to Trash**, shown on a title of your library, each release with where it goes and why, before you apply it. They warn when a DAT doesn't group releases and `INFER_CLONES` is off, and a system's settings tell its own values from the global ones, with a way back to those: `config --system <NAME> --inherit <KEY>` on the command line, `inherit` in MCP's `set_setting` (#680)
 - The web UI shows what a sort would do before it does it: **Review sort…** lists the files going to 1G1R, the system folder and Trash, or coming back from it, with their paths and the setting that decided. Only the reviewed sort is applied: when files or settings changed since, nothing moves (#677)
 - `check-roms --report-only` lists corrupt, missing and unreadable files and damaged ORE stores without moving, repairing or recording anything, and `--strict` exits with an error unless every file is verified. The CLI, the web UI and MCP all end with the files that passed, failed, moved to Trash, were repaired or were skipped, with their paths and what to do next. The web UI says what a check does before it starts (#678)
 - The web UI tells converting the library from exporting a copy: **Convert library files…** names the system, its current formats, how many games each format converts or skips, and what happens to the originals, and ends with the games converted, skipped and failed and the space saved, as MCP does. **Export a copy…** gives the `export-roms` command for a system or a game, quoted for your terminal. `convert-roms` also ends with these counts (#679)
@@ -95,6 +96,7 @@
 
 ## Fixes
 
+- `ZZ` in `REGIONS_ALL` keeps every release when `REGIONS_ONE` is empty too, as documented: they went to `Trash` (#680)
 - A system whose name has a `_` or a `%` is selected alone when its whole name is given, in every command and in the web UI: these stood for any text, so that another system could be selected with it (#674)
 - `purge-roms --missing` keeps the files of a `ROM_DIRECTORY` that is missing or empty, as when its disk is not mounted, where it forgot the whole library, and `check-roms` skips its systems. The `ROM_DIRECTORY` setting stays too, where any command replaced it with the default (#701)
 - `check-roms` takes a file it moves to `Trash` away from its game, which is incomplete until a good copy is imported. The game kept the damaged file: `import-roms` skipped a good copy, or deleted it with `--delete`, and `sort-roms` moved the damaged file back (#698, #699, #700)

@@ -746,6 +746,31 @@ impl QueryRoot {
         Ok(crate::sort_roms::plan(&mut connection, &matches, &progress_bar).await?)
     }
 
+    /// What the sort preferences of a system, or the global ones, do to one
+    /// title: the one of the game `gameId`, or the most telling. `proposed`
+    /// regions stand in for the ones set.
+    async fn sort_preview(
+        &self,
+        ctx: &Context<'_>,
+        system_id: Option<i64>,
+        game_id: Option<i64>,
+        proposed: Option<crate::sort_roms::SortRegions>,
+    ) -> Result<crate::sort_roms::SortPreview> {
+        log::debug!("query::sort_preview({system_id:?}, {game_id:?}, {proposed:?})");
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let mut connection = pool.acquire().await?;
+        let system = match system_id {
+            Some(id) => match find_system_by_id_opt(&mut connection, id).await {
+                Some(system) => Some(system),
+                None => return Err(Error::new(format!("System {id} not found"))),
+            },
+            None => None,
+        };
+        let preview =
+            crate::sort_roms::preview(&mut connection, system.as_ref(), game_id, proposed).await?;
+        Ok(preview)
+    }
+
     /// What `purgeRoms` would delete now: every file and record, those no
     /// selection names but that go with it included.
     async fn purge_plan(

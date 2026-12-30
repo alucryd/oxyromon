@@ -489,6 +489,25 @@ pub async fn no_matching_system(connection: &mut SqliteConnection, name: &str) -
     )
 }
 
+/// Every system but the arcade ones.
+#[cfg(feature = "server")]
+pub async fn find_sortable_systems(connection: &mut SqliteConnection) -> Vec<SortableSystem> {
+    sqlx::query_as!(
+        SortableSystem,
+        r#"
+        SELECT id, name,
+            EXISTS (SELECT 1 FROM games WHERE games.system_id = systems.id AND games.completion = 2) AS "owned!: bool",
+            EXISTS (SELECT 1 FROM games WHERE games.system_id = systems.id AND games.parent_id IS NOT NULL) AS "grouped!: bool"
+        FROM systems
+        WHERE arcade = false
+        ORDER BY name
+        "#,
+    )
+    .fetch_all(connection)
+    .await
+    .expect("Error while finding sortable systems")
+}
+
 pub async fn find_system_by_id(connection: &mut SqliteConnection, id: i64) -> System {
     sqlx::query_as!(
         System,
@@ -3791,6 +3810,19 @@ pub async fn update_setting(connection: &mut SqliteConnection, id: i64, value: O
     .execute(connection)
     .await
     .unwrap_or_else(|_| panic!("Error while updating setting with id {}", id));
+}
+
+pub async fn delete_setting(connection: &mut SqliteConnection, id: i64) {
+    sqlx::query!(
+        "
+        DELETE FROM settings
+        WHERE id = ?
+        ",
+        id,
+    )
+    .execute(connection)
+    .await
+    .unwrap_or_else(|_| panic!("Error while deleting setting with id {}", id));
 }
 
 pub async fn find_settings(

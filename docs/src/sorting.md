@@ -13,6 +13,21 @@ With `REGIONS_ALL` empty, 1G1R mode discards every release but the winners.
 With both lists empty, every game the discard rules leave stays in the system directory.
 Regions use TOSEC's [two-letter codes](https://www.tosecdev.org/tosec-naming-convention), and `ZZ`, the unknown region, works as a catch-all in `REGIONS_ALL`.
 
+## Choosing a goal
+
+The web UI's settings start with three goals, which set these two lists for you:
+
+| Goal                                | `REGIONS_ONE`                 | `REGIONS_ALL` |
+| ----------------------------------- | ----------------------------- | ------------- |
+| **Keep all releases**               | Empty                         | Empty         |
+| **Pick one and keep alternatives**  | Your regions, best first      | `ZZ`          |
+| **Move unwanted releases to Trash** | Your regions, best first      | Empty         |
+
+Choosing one changes nothing yet. It shows a title of your library, where each of its releases would go and why, and which lists it would replace: **Use these preferences** saves them, and **Keep the current ones** goes back.
+Any other combination shows as **Custom rules**, and stays as it is until you replace it.
+
+A warning names the systems whose DAT doesn't say which releases belong together: 1G1R then takes each release for a title of its own and picks them all, until you turn on [`INFER_CLONES`](#without-parent-clone-data).
+
 ## An example
 
 You own four releases of one game, and prefer European releases to American ones:

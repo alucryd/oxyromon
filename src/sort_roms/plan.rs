@@ -2,6 +2,8 @@
 //! decided by [`super::sort_system`] itself, stopped before it writes anything.
 
 use super::*;
+#[cfg(feature = "server")]
+use indexmap::IndexMap;
 use std::cell::RefCell;
 #[cfg(feature = "server")]
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -85,9 +87,61 @@ impl SortPlan {
     }
 }
 
+#[cfg(feature = "server")]
+/// The regions of the settings, or those proposed in their place.
+#[derive(Clone, Debug, async_graphql::InputObject)]
+pub(crate) struct SortRegions {
+    /// `REGIONS_ONE`, best first.
+    pub one: Vec<String>,
+    /// `REGIONS_ALL`.
+    pub all: Vec<String>,
+}
+
+/// A release of the title a preview shows.
+#[cfg(feature = "server")]
+#[derive(Clone, Debug, PartialEq, Eq, async_graphql::SimpleObject)]
+pub(crate) struct ExampleRelease {
+    /// The game's.
+    pub id: i64,
+    pub name: String,
+    /// Whether the library has all its files.
+    pub owned: bool,
+    pub destination: Destination,
+    pub why: String,
+}
+
+/// One title of a system, and where a sort files each of its releases.
+#[cfg(feature = "server")]
+#[derive(Clone, Debug, PartialEq, Eq, async_graphql::SimpleObject)]
+pub(crate) struct SortExample {
+    pub system: String,
+    pub releases: Vec<ExampleRelease>,
+}
+
+/// What the sort preferences do.
+#[cfg(feature = "server")]
+#[derive(Debug, async_graphql::SimpleObject)]
+pub(crate) struct SortPreview {
+    /// Null when no system can show one.
+    pub example: Option<SortExample>,
+    /// The systems whose releases 1G1R can't compare: their DATs don't group
+    /// them, and `INFER_CLONES` is off.
+    pub ungrouped: Vec<String>,
+}
+
 /// The sort under way, over all its systems.
 #[derive(Default)]
 pub(super) struct Run {
+    /// Only an example is asked for.
+    #[cfg(feature = "server")]
+    exemplifying: bool,
+    /// The game whose title is to be the example, or none to pick one.
+    #[cfg(feature = "server")]
+    example_of: Option<i64>,
+    #[cfg(feature = "server")]
+    example: Option<SortExample>,
+    #[cfg(feature = "server")]
+    proposed: Option<SortRegions>,
     /// Nothing is to be written, only planned.
     planning: bool,
     /// The systems' plans when planning, or when a reviewed one is to be kept to.
@@ -122,6 +176,23 @@ pub(super) fn is_planning() -> bool {
 pub(super) fn is_plan_needed() -> bool {
     RUN.try_with(|run| run.borrow().planning || run.borrow().reviewed)
         .unwrap_or(false)
+}
+
+#[cfg(feature = "server")]
+pub(super) fn is_exemplifying() -> bool {
+    RUN.try_with(|run| run.borrow().exemplifying)
+        .unwrap_or(false)
+}
+
+#[cfg(feature = "server")]
+/// The regions proposed in the place of the setting `key`'s.
+pub(super) fn proposed_regions(key: &str) -> Option<Vec<String>> {
+    let proposed = RUN.try_with(|run| run.borrow().proposed.clone()).ok()??;
+    match key {
+        "REGIONS_ONE" => Some(proposed.one),
+        "REGIONS_ALL" => Some(proposed.all),
+        _ => None,
+    }
 }
 
 /// Keeps the plan when planning. Fails when it is not the one reviewed.
@@ -268,6 +339,147 @@ pub(crate) async fn sort_reviewed(
     .await
 }
 
+/// What the settings of a system, or the global ones, do to a title, with
+/// `proposed` regions if any. The title is the one of the game `example_of`, or
+/// one that shows the most of them.
+#[cfg(feature = "server")]
+pub(crate) async fn preview(
+    connection: &mut SqliteConnection,
+    system: Option<&System>,
+    example_of: Option<i64>,
+    proposed: Option<SortRegions>,
+) -> Result<SortPreview> {
+    let mut systems = find_sortable_systems(connection).await;
+    match system {
+        Some(system) => systems.retain(|sorted| sorted.id == system.id),
+        // one with regions of its own says nothing of the global ones
+        None => {
+            let mut followers = vec![];
+            for system in systems {
+                let own = find_settings(connection, Some(system.id)).await;
+                if !own
+                    .iter()
+                    .any(|setting| ["REGIONS_ONE", "REGIONS_ALL"].contains(&setting.key.as_str()))
+                {
+                    followers.push(system);
+                }
+            }
+            systems = followers;
+        }
+    }
+
+    let mut ungrouped = vec![];
+    for system in systems.iter().filter(|system| !system.grouped) {
+        let one_regions = match &proposed {
+            Some(proposed) => proposed.one.clone(),
+            None => get_list(connection, "REGIONS_ONE", Some(system.id)).await,
+        };
+        if !one_regions.is_empty() && !get_bool(connection, "INFER_CLONES", Some(system.id)).await {
+            ungrouped.push(system.name.clone());
+        }
+    }
+
+    if let Some(id) = example_of
+        && let Some(game) = find_game_by_id_opt(connection, id).await?
+        && systems.iter().any(|system| system.id == game.system_id)
+    {
+        systems.retain(|system| system.id == game.system_id);
+    }
+    // a library's own files make the example, if it has any
+    systems.sort_by_key(|system| !system.owned);
+    let mut example = None;
+    for system in systems {
+        let run = Run {
+            planning: true,
+            exemplifying: true,
+            example_of,
+            proposed: proposed.clone(),
+            ..Default::default()
+        };
+        let system = find_system_by_id(connection, system.id).await;
+        example = RUN
+            .scope(RefCell::new(run), async {
+                let matches = subcommand().try_get_matches_from(["sort-roms", "--all", "--yes"])?;
+                let progress_bar = ProgressBar::hidden();
+                sort_one_system(connection, &matches, &progress_bar, &system).await?;
+                anyhow::Ok(RUN.with(RefCell::take).example)
+            })
+            .await?;
+        // none when it has no game
+        if example.is_some() {
+            break;
+        }
+    }
+    Ok(SortPreview { example, ungrouped })
+}
+
+/// Keeps the title a preview shows, out of the `games` going to each place.
+#[cfg(feature = "server")]
+pub(super) fn submit_example(
+    system: &System,
+    games: &[(Destination, &[Game])],
+    whys: &HashMap<i64, Why>,
+    rules: &DiscardRules<'_>,
+    clone_list_titles: &[CloneListTitle],
+) {
+    let by_id = games_by_id(games.iter().map(|(_, games)| *games));
+    let grouped = by_id.values().any(|game| game.parent_id.is_some());
+    let destinations: HashMap<i64, Destination> = games
+        .iter()
+        .flat_map(|(destination, games)| games.iter().map(|game| (game.id, *destination)))
+        .collect();
+    let games = by_id
+        .values()
+        .copied()
+        .sorted_by_key(|game| (&game.name, game.id));
+    // by title when nothing else groups them, even if the sort doesn't: what
+    // it then does to each is the point
+    let titles: Vec<Vec<Game>> = match grouped {
+        true => {
+            let mut titles: IndexMap<i64, Vec<Game>> = IndexMap::new();
+            for game in games {
+                let parent_id = game.parent_id.unwrap_or(game.id);
+                titles.entry(parent_id).or_default().push(game.clone());
+            }
+            titles.into_values().collect()
+        }
+        false => group_games_by_title(games.cloned().collect(), clone_list_titles).0,
+    };
+    let owned = |game: &Game| game.completion == Completion::Full as i64;
+    let example_of = RUN.with(|run| run.borrow().example_of);
+    let shown = titles
+        .iter()
+        .find(|releases| releases.iter().any(|game| Some(game.id) == example_of))
+        .or_else(|| {
+            titles.iter().max_by_key(|releases| {
+                let places: HashSet<Destination> =
+                    releases.iter().map(|game| destinations[&game.id]).collect();
+                (
+                    releases.iter().any(owned),
+                    // enough to compare, few enough to read
+                    (2..=6).contains(&releases.len()),
+                    places.len(),
+                    releases.iter().filter(|game| owned(game)).count(),
+                )
+            })
+        });
+    let example = shown.map(|releases| SortExample {
+        system: system.name.clone(),
+        releases: releases
+            .iter()
+            .sorted_by_key(|game| (destinations[&game.id] as u8, &game.name))
+            .map(|game| ExampleRelease {
+                id: game.id,
+                name: game.name.clone(),
+                owned: owned(game),
+                destination: destinations[&game.id],
+                why: explain(system, &by_id, whys, rules, game),
+            })
+            .collect(),
+    });
+    note(|run| run.example = example);
+}
+
 /// What decided where a game goes, noted as each is.
 pub(super) enum Why {
     /// 1G1R: elected, although a release ranked above it is missing.
@@ -317,37 +529,25 @@ impl DiscardRules<'_> {
     }
 }
 
-/// The plan of `system`: the `moves` its `games` are to make, and the `changes` of
-/// their states.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn system_plan(
+fn games_by_id<'a>(games: impl Iterator<Item = &'a [Game]>) -> HashMap<i64, &'a Game> {
+    games.flatten().map(|game| (game.id, game)).collect()
+}
+
+/// Why `game`, one of the `games` of `system`, goes where it does.
+fn explain(
     system: &System,
-    games: &[&[Game]],
+    games: &HashMap<i64, &Game>,
     whys: &HashMap<i64, Why>,
     rules: &DiscardRules<'_>,
-    moves: &[RomfileMove<'_>],
-    file_count: usize,
-    rom_directory: &Path,
-    changes: Vec<(i64, i64)>,
-    replaced: Vec<(i64, i64)>,
-    clone_stubs: bool,
-) -> SystemSortPlan {
-    let games: HashMap<i64, &Game> = games
-        .iter()
-        .flat_map(|games| games.iter())
-        .map(|game| (game.id, game))
-        .collect();
+    game: &Game,
+) -> String {
     let name = |id: &i64| games.get(id).map_or("", |game| game.name.as_str());
     let missing = |id: &i64| {
         games
             .get(id)
             .is_some_and(|game| game.completion != Completion::Full as i64)
     };
-    let relative = |path: &Path| {
-        let path = path.strip_prefix(rom_directory).unwrap_or(path);
-        path.display().to_string()
-    };
-    let explain = |game: &Game| match whys.get(&game.id) {
+    match whys.get(&game.id) {
         Some(Why::Elected { above: Some(id) }) => format!(
             "Picked for 1G1R. \"{}\" ranks higher, but you don't have it",
             name(id)
@@ -384,8 +584,29 @@ pub(super) fn system_plan(
             }
         }
         Some(Why::Everything) | None => "No region is set, so every game is kept".to_owned(),
-    };
+    }
+}
 
+/// The plan of `system`: the `moves` its `games` are to make, and the `changes` of
+/// their states.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn system_plan(
+    system: &System,
+    games: &[&[Game]],
+    whys: &HashMap<i64, Why>,
+    rules: &DiscardRules<'_>,
+    moves: &[RomfileMove<'_>],
+    file_count: usize,
+    rom_directory: &Path,
+    changes: Vec<(i64, i64)>,
+    replaced: Vec<(i64, i64)>,
+    clone_stubs: bool,
+) -> SystemSortPlan {
+    let games = games_by_id(games.iter().copied());
+    let relative = |path: &Path| {
+        let path = path.strip_prefix(rom_directory).unwrap_or(path);
+        path.display().to_string()
+    };
     let moved: HashSet<i64> = moves
         .iter()
         .filter(|romfile_move| romfile_move.copy.is_none())
@@ -414,11 +635,11 @@ pub(super) fn system_plan(
                 destination,
                 copy: romfile_move.copy.is_some(),
                 restored: was_trashed && destination != Destination::Trash,
-                why: explain(game),
+                why: explain(system, &games, whys, rules, game),
                 shared_with: sharing
                     .map(|game| SharedRelease {
                         name: game.name.clone(),
-                        why: explain(game),
+                        why: explain(system, &games, whys, rules, game),
                     })
                     .collect(),
             })

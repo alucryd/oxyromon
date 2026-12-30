@@ -8,6 +8,7 @@ mod test_bool;
 mod test_chd_settings;
 mod test_cli;
 mod test_directory;
+mod test_inherit_setting;
 mod test_list;
 mod test_remove_from_list;
 mod test_remove_from_list_does_not_exist;

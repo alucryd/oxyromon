@@ -1,7 +1,8 @@
 use super::check_roms;
 use super::compact_roms;
 use super::config::{
-    add_to_list, remove_from_list, set_bool, set_directory, set_integer, set_string,
+    add_to_list, inherit_setting, remove_from_list, replace_list, set_bool, set_directory,
+    set_integer, set_string,
 };
 use super::convert_roms;
 use super::database::*;
@@ -188,6 +189,40 @@ impl Mutation {
         let mut connection = acquire_connection(pool).await?;
         let system_id = settings_system_id(&mut connection, &key, system_id).await?;
         set_bool(&mut connection, &key, value, system_id).await;
+        Ok(true)
+    }
+
+    /// Replaces `REGIONS_ONE` and `REGIONS_ALL` together.
+    async fn set_sort_regions(
+        &self,
+        ctx: &Context<'_>,
+        regions: sort_roms::SortRegions,
+        system_id: Option<i64>,
+    ) -> Result<bool> {
+        log::debug!("mutation::set_sort_regions({regions:?}, {system_id:?})");
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let mut connection = acquire_connection(pool).await?;
+        let mut transaction = begin_immediate_transaction(&mut connection).await;
+        for (key, values) in [("REGIONS_ONE", &regions.one), ("REGIONS_ALL", &regions.all)] {
+            let values: Vec<&str> = values.iter().map(String::as_str).collect();
+            replace_list(&mut transaction, key, &values, system_id).await?;
+        }
+        commit_transaction(transaction).await;
+        Ok(true)
+    }
+
+    /// Drops a system's own value of a setting: the global one applies again.
+    async fn inherit_setting(
+        &self,
+        ctx: &Context<'_>,
+        key: String,
+        system_id: i64,
+    ) -> Result<bool> {
+        log::debug!("mutation::inherit_setting({key}, {system_id})");
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let mut connection = acquire_connection(pool).await?;
+        let system_id = settings_system_id(&mut connection, &key, Some(system_id)).await?;
+        inherit_setting(&mut connection, &key, system_id).await?;
         Ok(true)
     }
 

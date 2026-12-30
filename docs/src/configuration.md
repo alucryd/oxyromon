@@ -11,7 +11,7 @@ oxyromon config --system "%PlayStation" --set PREFER_FORMAT CHD  # for one syste
 ```
 
 Settings are global by default.
-Pass `-n/--system` to override one for a single system, which then falls back to the global value when unset.
+Pass `-n/--system` to override one for a single system, which then falls back to the global value when unset. Lists set empty for a system stay empty: `--inherit <KEY>` drops its own value instead, so that it follows the global one again.
 The [web UI](web-ui.md) edits global and per-system settings too.
 
 ## Lists

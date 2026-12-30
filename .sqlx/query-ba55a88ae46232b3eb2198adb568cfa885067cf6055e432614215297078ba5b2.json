@@ -1,0 +1,52 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT id, name,\n            EXISTS (SELECT 1 FROM games WHERE games.system_id = systems.id AND games.completion = 2) AS \"owned!: bool\",\n            EXISTS (SELECT 1 FROM games WHERE games.system_id = systems.id AND games.parent_id IS NOT NULL) AS \"grouped!: bool\"\n        FROM systems\n        WHERE arcade = false\n        ORDER BY name\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "systems",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "systems",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "owned!: bool",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "grouped!: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ba55a88ae46232b3eb2198adb568cfa885067cf6055e432614215297078ba5b2"
+}

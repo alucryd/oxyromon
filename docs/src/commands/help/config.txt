@@ -10,4 +10,5 @@ Options:
   -u, --unset <KEY>           Unset a single setting
   -a, --add <KEY> <VALUE>     Add an entry to a list
   -r, --remove <KEY> <VALUE>  Remove an entry from a list
+  -i, --inherit <KEY>         Make a system follow the global value of a setting again
   -h, --help                  Print help
