@@ -5,16 +5,13 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::api::{fetch_sort_plan, sort_roms};
-use crate::model::{PlannedMove, SortDestination, SortPlan};
+use crate::components::purge_rom_modal::count;
+use crate::model::{PlannedMove, SharedRelease, SortDestination, SortPlan};
 use crate::state::AppState;
 use crate::ui::{Modal, control_value};
 
 /// How many releases a destination draws. The filter reaches the others.
 const DRAWN: usize = 100;
-
-fn files(count: usize) -> String {
-    format!("{count} file{}", if count == 1 { "" } else { "s" })
-}
 
 /// The files of one release that go to one destination for one reason.
 #[derive(Clone, PartialEq)]
@@ -23,6 +20,8 @@ struct Release {
     name: String,
     why: String,
     restored: bool,
+    /// The other releases some of them are of.
+    shared_with: Vec<SharedRelease>,
     moves: Vec<PlannedMove>,
 }
 
@@ -35,7 +34,11 @@ fn releases(plan: &SortPlan, destination: SortDestination, needle: &str) -> Vec<
         // of their paths
         let mut indices = std::collections::HashMap::new();
         for file in &system.moves {
-            if file.destination != destination || !file.release.to_lowercase().contains(&needle) {
+            let mut names = std::iter::once(&file.release)
+                .chain(file.shared_with.iter().map(|shared| &shared.name));
+            if file.destination != destination
+                || !names.any(|name| name.to_lowercase().contains(&needle))
+            {
                 continue;
             }
             let index = *indices.entry(&file.release).or_insert(releases.len());
@@ -45,10 +48,17 @@ fn releases(plan: &SortPlan, destination: SortDestination, needle: &str) -> Vec<
                     name: file.release.clone(),
                     why: file.why.clone(),
                     restored: file.restored,
+                    shared_with: vec![],
                     moves: vec![],
                 });
             }
-            releases[index].moves.push(file.clone());
+            let release = &mut releases[index];
+            for shared in &file.shared_with {
+                if !release.shared_with.contains(shared) {
+                    release.shared_with.push(shared.clone());
+                }
+            }
+            release.moves.push(file.clone());
         }
     }
     releases
@@ -133,6 +143,20 @@ pub fn SortModal(edit_preferences: Callback<Option<i64>>) -> impl IntoView {
         })
     };
     let to_trash = move || totals.get().2 > 0;
+    // what applying changes besides files
+    let changed_games = move || {
+        ready.with(|plan| {
+            let systems = plan.iter().flat_map(|plan| &plan.systems);
+            systems.map(|system| system.changed_games).sum::<usize>()
+        })
+    };
+    let clone_stubs = move || {
+        ready.with(|plan| {
+            let mut systems = plan.iter().flat_map(|plan| &plan.systems);
+            systems.any(|system| system.clone_stubs)
+        })
+    };
+    let nothing = move || moving() == 0 && changed_games() == 0 && !clone_stubs();
 
     let apply = move || {
         let Some(fingerprint) =
@@ -180,6 +204,22 @@ pub fn SortModal(edit_preferences: Callback<Option<i64>>) -> impl IntoView {
                         <Show when=to_trash>
                             <p>
                                 "Files in Trash stay on disk until you empty it with Purge ROM files. To bring one back before that, change the preference that sent it there and sort again."
+                            </p>
+                        </Show>
+                        <Show when=move || { changed_games() > 0 }>
+                            <p>
+                                {move || format!(
+                                    "Applying changes whether {} kept, wanted or ignored.",
+                                    match changed_games() {
+                                        1 => "1 game is".to_owned(),
+                                        games => format!("{} are", count(games, "game")),
+                                    },
+                                )}
+                            </p>
+                        </Show>
+                        <Show when=clone_stubs>
+                            <p>
+                                "The empty ZIPs that list the clones of merged arcade sets are written or removed to match."
                             </p>
                         </Show>
                         <Show
@@ -241,15 +281,15 @@ pub fn SortModal(edit_preferences: Callback<Option<i64>>) -> impl IntoView {
                 slot="footer"
                 variant="brand"
                 appearance="filled"
-                prop:disabled=move || moving() == 0 || applying.get()
+                prop:disabled=move || nothing() || applying.get()
                 prop:loading=move || applying.get()
                 on:click=move |_| apply()
             >
                 {move || match (moving(), copying()) {
-                    (0, _) => "Apply moves".to_owned(),
-                    (count, 0) => format!("Move {}", files(count)),
-                    (count, copies) if count == copies => format!("Copy {}", files(copies)),
-                    (count, copies) => format!("Move {}, copy {copies}", files(count - copies)),
+                    (0, _) => "Apply".to_owned(),
+                    (files, 0) => format!("Move {}", count(files, "file")),
+                    (files, copies) if files == copies => format!("Copy {}", count(copies, "file")),
+                    (files, copies) => format!("Move {}, copy {copies}", count(files - copies, "file")),
                 }}
             </wa-button>
         </Modal>
@@ -262,7 +302,7 @@ fn destination_view(
     releases: Vec<Release>,
     several_systems: bool,
 ) -> impl IntoView {
-    let count: usize = releases.iter().map(|release| release.moves.len()).sum();
+    let files: usize = releases.iter().map(|release| release.moves.len()).sum();
     let hidden = releases.len().saturating_sub(DRAWN);
     let releases = releases
         .into_iter()
@@ -282,6 +322,15 @@ fn destination_view(
                     <dl>
                         <dt>"Why"</dt>
                         <dd>{release.why}</dd>
+                        {(!release.shared_with.is_empty()).then(|| {
+                            let shared = release.shared_with.into_iter().map(|shared| {
+                                view! { <li>{shared.name} ": " {shared.why}</li> }
+                            });
+                            view! {
+                                <dt>"Shared with"</dt>
+                                <dd><ul>{shared.collect_view()}</ul></dd>
+                            }
+                        })}
                         <dt>"Destination"</dt>
                         <dd><ul>{moves.collect_view()}</ul></dd>
                     </dl>
@@ -291,7 +340,7 @@ fn destination_view(
         .collect_view();
     view! {
         <section class="wa-stack wa-gap-2xs">
-            <div class="purge-group-heading">{format!("{} · {}", destination.label(), files(count))}</div>
+            <div class="purge-group-heading">{format!("{} · {}", destination.label(), count(files, "file"))}</div>
             {releases}
             {(hidden > 0).then(|| format!("and {hidden} more titles: search to list them"))}
         </section>

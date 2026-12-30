@@ -1,4 +1,5 @@
 use super::*;
+use crate::rebuild_roms::merged_set::*;
 use crate::sort_roms::plan::{Destination, plan, sort_reviewed};
 use crate::test_support::snapshot;
 
@@ -286,4 +287,102 @@ async fn test_all_systems_and_left_file() {
         message,
         "0 files moved, 1 skipped as another file has the place"
     );
+}
+
+/// A file two games share and want in one place is one move, with the reason of each.
+#[tokio::test]
+async fn test_shared_file_names_every_game() {
+    let mut env = TestEnv::new().await;
+    let games: [GameRoms; 2] = [
+        ("Alpha (USA)", &[("1.bin", b"same")]),
+        ("Beta (Europe)", &[("1.bin", b"same")]),
+    ];
+    flat_library(&mut env, &games).await;
+    let id = env.system().await.id;
+    for region in ["US", "EU"] {
+        env.add_to_list("REGIONS_ONE", region, id).await;
+    }
+
+    let plan = planned(&mut env).await;
+
+    let [shared] = plan.systems[0].moves.as_slice() else {
+        panic!("{:?}", plan.systems);
+    };
+    assert_eq!(shared.release, "Alpha (USA)");
+    let [other] = shared.shared_with.as_slice() else {
+        panic!("{shared:?}");
+    };
+    assert_eq!(other.name, "Beta (Europe)");
+    assert_eq!(
+        other.why,
+        "Picked for 1G1R: the best release by your preferences"
+    );
+}
+
+/// The state of a game whose files are missing is part of the review, with files to
+/// move or not.
+#[tokio::test]
+async fn test_state_of_a_missing_game() {
+    let mut env = releases(&[USA, JAPAN]).await;
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    std::fs::remove_file(directory.join("Game (Japan).rom")).unwrap();
+    env.run(&["purge-roms", "-m", "-y"]).await.unwrap();
+    let before = planned(&mut env).await;
+    assert_eq!(before.systems[0].moves.len(), 1);
+    assert_eq!(before.systems[0].changed_games, 2);
+
+    env.add_to_list("REGIONS_ALL", "JP", system.id).await;
+
+    let after = planned(&mut env).await;
+    assert_eq!(after.systems[0].moves, before.systems[0].moves);
+    assert_ne!(after.fingerprint, before.fingerprint);
+    assert!(apply(&mut env, &before.fingerprint).await.is_err());
+
+    // once the files are in place, the state alone is applied
+    apply(&mut env, &after.fingerprint).await.unwrap();
+    env.run(&[
+        "config",
+        "--system",
+        "Test System",
+        "--remove",
+        "REGIONS_ALL",
+        "JP",
+    ])
+    .await
+    .unwrap();
+    let plan = planned(&mut env).await;
+    assert_eq!(plan.systems[0].moves, []);
+    assert_eq!(plan.systems[0].changed_games, 1);
+    apply(&mut env, &plan.fingerprint).await.unwrap();
+    assert_eq!(planned(&mut env).await.systems[0].changed_games, 0);
+}
+
+/// Turning clone stubs on or off is part of the review, even with no file to move.
+#[tokio::test]
+async fn test_clone_stubs() {
+    let mut env = TestEnv::new().await;
+    import_split_set(&mut env).await;
+    let system = rebuild(&mut env.connection, &env.progress_bar, "MERGED").await;
+    env.run(&["sort-roms", "-a", "-y"]).await.unwrap();
+    let stub = env.system_directory(&system).await.join("Test Clone 1.zip");
+    let without = planned(&mut env).await;
+    assert!(!without.systems[0].clone_stubs);
+
+    env.set_bool("ARCADE_CLONE_STUBS", true, system.id).await;
+    let with = planned(&mut env).await;
+    assert_eq!(with.systems[0].moves, []);
+    assert!(with.systems[0].clone_stubs);
+    assert!(apply(&mut env, &without.fingerprint).await.is_err());
+    assert!(!stub.exists());
+    apply(&mut env, &with.fingerprint).await.unwrap();
+    assert!(stub.is_file());
+
+    // those there are to go once it is off
+    env.set_bool("ARCADE_CLONE_STUBS", false, system.id).await;
+    let plan = planned(&mut env).await;
+    assert!(plan.systems[0].clone_stubs);
+    apply(&mut env, &plan.fingerprint).await.unwrap();
+    assert!(!stub.exists());
+    assert!(!planned(&mut env).await.systems[0].clone_stubs);
 }

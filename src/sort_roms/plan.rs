@@ -15,6 +15,15 @@ pub(crate) enum Destination {
     Trash,
 }
 
+/// Another release a planned file is of.
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+#[cfg_attr(feature = "server", derive(async_graphql::SimpleObject))]
+pub(crate) struct SharedRelease {
+    pub name: String,
+    /// The rule that decided for it.
+    pub why: String,
+}
+
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 #[cfg_attr(feature = "server", derive(async_graphql::SimpleObject))]
 pub(crate) struct PlannedMove {
@@ -30,6 +39,8 @@ pub(crate) struct PlannedMove {
     pub restored: bool,
     /// The rule that decided.
     pub why: String,
+    /// The other releases that share the file and its new place.
+    pub shared_with: Vec<SharedRelease>,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -40,14 +51,20 @@ pub(crate) struct SystemSortPlan {
     /// The files that are already where they belong.
     pub unchanged: i64,
     pub moves: Vec<PlannedMove>,
+    /// The games to be kept, wanted or ignored that were not, or no longer.
+    pub changed_games: i64,
+    /// Which those are, and what each becomes.
+    #[cfg_attr(feature = "server", graphql(skip))]
+    pub changes: Vec<(i64, i64)>,
+    /// Whether the empty ZIPs that list its clones are to be written, or removed,
+    /// where their parents' archives go.
+    pub clone_stubs: bool,
 }
 
-#[derive(Debug)]
-#[cfg_attr(feature = "server", derive(async_graphql::SimpleObject))]
-// Only the GraphQL layer reads them all.
-#[cfg_attr(not(feature = "server"), allow(dead_code))]
+#[cfg(feature = "server")]
+#[derive(Debug, async_graphql::SimpleObject)]
 pub(crate) struct SortPlan {
-    /// Of every system's moves and their reasons.
+    /// Of all the systems' plans hold.
     pub fingerprint: String,
     pub systems: Vec<SystemSortPlan>,
 }
@@ -291,7 +308,9 @@ impl DiscardRules<'_> {
     }
 }
 
-/// The plan of `system`: the `moves` its `games` are to make.
+/// The plan of `system`: the `moves` its `games` are to make, and the `changes` of
+/// their states.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn system_plan(
     system: &System,
     games: &[&[Game]],
@@ -300,6 +319,8 @@ pub(super) fn system_plan(
     moves: &[RomfileMove<'_>],
     file_count: usize,
     rom_directory: &Path,
+    changes: Vec<(i64, i64)>,
+    clone_stubs: bool,
 ) -> SystemSortPlan {
     let games: HashMap<i64, &Game> = games
         .iter()
@@ -363,7 +384,12 @@ pub(super) fn system_plan(
     let moves = moves
         .iter()
         .filter_map(|romfile_move| {
-            let game = games.get(&romfile_move.game_id)?;
+            let mut sharing = romfile_move
+                .game_ids
+                .iter()
+                .unique()
+                .filter_map(|id| games.get(id));
+            let game = sharing.next()?;
             let destination = match Sorting::from_i64(game.sorting) {
                 Some(Sorting::OneRegion) => Destination::OneRegion,
                 Some(Sorting::Ignored) => Destination::Trash,
@@ -379,6 +405,12 @@ pub(super) fn system_plan(
                 copy: romfile_move.copy.is_some(),
                 restored: was_trashed && destination != Destination::Trash,
                 why: explain(game),
+                shared_with: sharing
+                    .map(|game| SharedRelease {
+                        name: game.name.clone(),
+                        why: explain(game),
+                    })
+                    .collect(),
             })
         })
         .collect();
@@ -387,5 +419,8 @@ pub(super) fn system_plan(
         name: system.name.clone(),
         unchanged: (file_count - moved.len()) as i64,
         moves,
+        changed_games: changes.len() as i64,
+        changes,
+        clone_stubs,
     }
 }

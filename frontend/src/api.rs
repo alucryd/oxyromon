@@ -586,7 +586,10 @@ pub async fn fetch_sort_plan(system_id: Option<i64>) -> Result<SortPlan, String>
     let query = r#"query SortPlan($systemId: Int) {
         sortPlan(systemId: $systemId) {
             fingerprint
-            systems { name unchanged moves { release from to destination copy restored why } }
+            systems {
+                name unchanged changedGames cloneStubs
+                moves { release from to destination copy restored why sharedWith { name why } }
+            }
         }
     }"#;
     #[derive(Deserialize)]

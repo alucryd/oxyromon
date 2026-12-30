@@ -714,12 +714,13 @@ async fn sort_system(
         None
     };
 
-    let mut changes = 0;
+    // the games whose state changes, and to what
+    let mut changes: Vec<(i64, i64)> = vec![];
 
     // process all region games
     for game in all_regions_games.iter_mut() {
         if set_sorting(&mut transaction, game, Sorting::AllRegions).await {
-            changes += 1;
+            changes.push((game.id, game.sorting));
         }
         romfile_moves.append(
             &mut sort_game(
@@ -738,7 +739,7 @@ async fn sort_system(
     // process one region games
     for game in one_region_games.iter_mut() {
         if set_sorting(&mut transaction, game, Sorting::OneRegion).await {
-            changes += 1;
+            changes.push((game.id, game.sorting));
         }
         romfile_moves.append(
             &mut sort_game(
@@ -757,7 +758,7 @@ async fn sort_system(
     // process incomplete games
     for game in incomplete_all_regions_games.iter_mut() {
         if set_sorting(&mut transaction, game, Sorting::AllRegions).await {
-            changes += 1;
+            changes.push((game.id, game.sorting));
         }
         romfile_moves.append(
             &mut sort_game(
@@ -774,7 +775,7 @@ async fn sort_system(
     }
     for game in incomplete_one_region_games.iter_mut() {
         if set_sorting(&mut transaction, game, Sorting::OneRegion).await {
-            changes += 1;
+            changes.push((game.id, game.sorting));
         }
         romfile_moves.append(
             &mut sort_game(
@@ -793,7 +794,7 @@ async fn sort_system(
     // process ignored games
     for game in ignored_games.iter_mut() {
         if set_sorting(&mut transaction, game, Sorting::Ignored).await {
-            changes += 1;
+            changes.push((game.id, game.sorting));
         }
         romfile_moves.append(
             &mut sort_game(
@@ -875,11 +876,17 @@ async fn sort_system(
         let same = a.romfile.id == b.romfile.id && a.path == b.path;
         if same {
             b.rom_ids.append(&mut a.rom_ids);
+            b.game_ids.append(&mut a.game_ids);
         }
         same
     });
 
     if plan::is_plan_needed() {
+        let clone_stubs = has_clone_stubs(&mut transaction, system).await
+            || find_romfiles_owned_by_system_id(&mut transaction, system.id)
+                .await
+                .iter()
+                .any(|romfile| romfile.romfile_type == RomfileType::Stub as i64);
         let plan = plan::system_plan(
             system,
             &[
@@ -898,6 +905,8 @@ async fn sort_system(
             &romfile_moves,
             romfiles_by_id.len(),
             &rom_directory,
+            changes.clone(),
+            clone_stubs,
         );
         plan::submit(plan)?;
         if plan::is_planning() {
@@ -939,7 +948,7 @@ async fn sort_system(
         // system wrongly complete or incomplete (#478). The system row alone:
         // the full completion also creates missing empty files, which must
         // wait for the user's answer.
-        if changes > 0 {
+        if !changes.is_empty() {
             update_system_completion(connection, system.id).await;
         }
 
@@ -978,7 +987,7 @@ async fn sort_system(
 
     // update games and systems completion: after the prompt, since this also
     // creates missing empty files, which a declined sort must not leave behind
-    if changes > 0 {
+    if !changes.is_empty() {
         compute_system_completion(connection, progress_bar, system).await?;
     }
 
@@ -1058,6 +1067,16 @@ const EMPTY_ZIP: [u8; 22] = [
     0x50, 0x4B, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 
+/// Whether the clones of `system` get stubs.
+async fn has_clone_stubs(connection: &mut SqliteConnection, system: &System) -> bool {
+    system.arcade
+        && matches!(
+            Merging::from_i64(system.merging),
+            Some(Merging::Merged | Merging::FullMerged)
+        )
+        && get_bool(connection, "ARCADE_CLONE_STUBS", Some(system.id)).await
+}
+
 /// With `ARCADE_CLONE_STUBS` on, writes an empty ZIP named after each complete
 /// clone of a merged arcade set beside its parent's archive, where MAME and
 /// FBNeo cores find the clone's files, so that a frontend listing a game per
@@ -1071,14 +1090,7 @@ pub(crate) async fn sync_clone_stubs(
     keep: bool,
 ) -> Result<()> {
     let mut wanted: BTreeSet<PathBuf> = BTreeSet::new();
-    if keep
-        && system.arcade
-        && matches!(
-            Merging::from_i64(system.merging),
-            Some(Merging::Merged | Merging::FullMerged)
-        )
-        && get_bool(connection, "ARCADE_CLONE_STUBS", Some(system.id)).await
-    {
+    if keep && has_clone_stubs(connection, system).await {
         let games = find_games_by_system_id(connection, system.id).await;
         let games_by_id: HashMap<i64, &Game> = games.iter().map(|game| (game.id, game)).collect();
         let clones: Vec<&Game> = games
@@ -1273,8 +1285,8 @@ impl MergedParentIndex {
 
 /// A file to move, and where.
 struct RomfileMove<'a> {
-    /// The game it was planned for.
-    game_id: i64,
+    /// The games it was planned for: several when they share the file.
+    game_ids: Vec<i64>,
     romfile: &'a Romfile,
     source: PathBuf,
     path: PathBuf,
@@ -1790,8 +1802,12 @@ async fn plan_copies(
             continue;
         }
         if let Some(rom_ids) = rom_ids_by_path.get(source) {
+            let mut game_ids = vec![];
+            for rom_id in rom_ids {
+                game_ids.push(find_rom_by_id(connection, *rom_id).await.game_id);
+            }
             copies_to_source.push(RomfileMove {
-                game_id: find_rom_by_id(connection, rom_ids[0]).await.game_id,
+                game_ids,
                 romfile,
                 source: source.clone(),
                 path: source.clone(),
@@ -2092,7 +2108,7 @@ async fn sort_game<'a>(
                         new_romfile_path.with_extension(ext)
                     };
                     romfile_moves.push(RomfileMove {
-                        game_id: game.id,
+                        game_ids: vec![game.id],
                         romfile: file,
                         source,
                         path: target,
@@ -2102,7 +2118,7 @@ async fn sort_game<'a>(
                     });
                 }
                 romfile_moves.push(RomfileMove {
-                    game_id: game.id,
+                    game_ids: vec![game.id],
                     romfile: patch_romfile,
                     source: patch_path,
                     path: new_patch_romfile_path,
@@ -2117,7 +2133,7 @@ async fn sort_game<'a>(
                 false => vec![],
             };
             romfile_moves.push(RomfileMove {
-                game_id: game.id,
+                game_ids: vec![game.id],
                 romfile,
                 source: common_romfile.path,
                 path: new_romfile_path,
@@ -2135,7 +2151,7 @@ async fn sort_game<'a>(
         let source = playlist_romfile.as_common(connection).await?.path;
         if source != new_playlist_romfile_path {
             romfile_moves.push(RomfileMove {
-                game_id: game.id,
+                game_ids: vec![game.id],
                 romfile: playlist_romfile,
                 source,
                 path: new_playlist_romfile_path.clone(),

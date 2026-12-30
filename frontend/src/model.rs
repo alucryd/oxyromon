@@ -284,7 +284,15 @@ impl SortDestination {
     }
 }
 
+/// Another release a planned file is of.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SharedRelease {
+    pub name: String,
+    pub why: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PlannedMove {
     pub release: String,
     pub from: String,
@@ -293,12 +301,16 @@ pub struct PlannedMove {
     pub copy: bool,
     pub restored: bool,
     pub why: String,
+    pub shared_with: Vec<SharedRelease>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SystemSortPlan {
     pub name: String,
     pub unchanged: i64,
+    pub changed_games: usize,
+    pub clone_stubs: bool,
     pub moves: Vec<PlannedMove>,
 }
 

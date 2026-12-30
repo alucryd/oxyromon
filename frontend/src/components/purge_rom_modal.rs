@@ -13,7 +13,7 @@ use crate::ui::{Modal, control_checked, control_value};
 const DRAWN: usize = 200;
 
 /// "1 file", "14 files"
-fn count(number: usize, noun: &str) -> String {
+pub(crate) fn count(number: usize, noun: &str) -> String {
     format!("{number} {noun}{}", if number == 1 { "" } else { "s" })
 }
 
