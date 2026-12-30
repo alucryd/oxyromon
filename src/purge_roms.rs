@@ -725,8 +725,9 @@ async fn recount_stores(
             _ => recount_store(progress_bar, &store).await.map(|_| ()),
         };
         stop_action(progress_bar);
-        // another run may delete it at any time, even as it is read
-        if store.is_dir() {
+        // another run may delete it at any time, even as it is read. One that can't be
+        // looked at is not known to be gone
+        if !matches!(store.try_exists(), Ok(false)) {
             recounted?;
         }
     }
