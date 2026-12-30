@@ -221,6 +221,11 @@ pub(super) fn note_skipped(count: usize) {
     note(|run| run.skipped += count);
 }
 
+/// One of those files moved after all.
+pub(super) fn note_unskipped() {
+    note(|run| run.skipped -= 1);
+}
+
 pub(super) fn note_sorting(game_id: i64, sorting: i64) {
     note(|run| {
         run.sortings.insert(game_id, sorting);

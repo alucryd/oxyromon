@@ -289,6 +289,25 @@ async fn test_all_systems_and_left_file() {
     );
 }
 
+/// When a move fails, the error still counts the file left before it.
+#[tokio::test]
+async fn test_failed_move_after_a_left_file() {
+    let mut env = releases(&[USA, JAPAN]).await;
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    let plan = planned(&mut env).await;
+    std::fs::create_dir_all(directory.join("1G1R")).unwrap();
+    std::fs::write(directory.join("1G1R/Game (USA).rom"), b"another file").unwrap();
+    std::fs::remove_file(directory.join("Game (Japan).rom")).unwrap();
+
+    let error = apply(&mut env, &plan.fingerprint).await.unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "0 files moved, 1 skipped as another file has the place, then one failed"
+    );
+}
+
 /// A file two games share and want in one place is one move, with the reason of each.
 #[tokio::test]
 async fn test_shared_file_names_every_game() {

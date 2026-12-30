@@ -987,12 +987,17 @@ async fn sort_system(
         if answer_yes || confirm(true)? {
             let mut groups = order_moves(romfile_moves);
             let directories = (system_directory.as_path(), rom_directory.as_path());
+            let mut staying = vec![];
             for index in 0..groups.len() {
                 if link_to_equal_file(connection, progress_bar, directories, &mut groups, index)
                     .await?
-                    || stays(connection, progress_bar, &groups[index]).await?
                 {
                     plan::note_skipped(groups[index].len());
+                    continue;
+                }
+                if stays(connection, progress_bar, &groups[index]).await? {
+                    plan::note_skipped(groups[index].len());
+                    staying.push(index);
                     continue;
                 }
                 for romfile_move in &groups[index] {
@@ -1005,6 +1010,11 @@ async fn sort_system(
                         }
                     }
                 }
+            }
+            // last, so that they take no place that a move needs
+            for index in staying {
+                take_patches_out_of_trash(connection, progress_bar, directories, &groups[index])
+                    .await?;
             }
         } else {
             return Ok(true);
@@ -1581,6 +1591,123 @@ async fn stays(
         check_not_moved(connection, rom_move).await?;
     }
     Ok(false)
+}
+
+/// Moves the patches of `moves`, which are not made, from the trash to beside the file
+/// their ROM uses, unless that is in the trash or is to go there: `purge-roms --trash`
+/// would delete them. They move along once the ROM does.
+async fn take_patches_out_of_trash(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    directories: (&Path, &Path),
+    moves: &[RomfileMove<'_>],
+) -> Result<()> {
+    let Some((rom_move, patches)) = moves.split_last() else {
+        return Ok(());
+    };
+    // some of these ROMs may have a copy elsewhere by now, or all be linked to an equal file
+    let roms = find_roms_by_romfile_id(connection, rom_move.romfile.id).await;
+    let romfile_id = match rom_move.rom_ids.first() {
+        Some(&rom_id) if !roms.iter().any(|rom| rom_move.rom_ids.contains(&rom.id)) => {
+            find_rom_by_id(connection, rom_id).await.romfile_id
+        }
+        _ => Some(rom_move.romfile.id),
+    };
+    let Some(romfile) = find_romfiles_by_ids(connection, romfile_id.as_slice())
+        .await
+        .pop()
+    else {
+        return Ok(());
+    };
+    if is_in_trash(Path::new(&romfile.path))
+        || is_in_trash(&get_stored_path(connection, &romfile, &rom_move.path).await?)
+    {
+        return Ok(());
+    }
+    let used = romfile.as_common(connection).await?.path;
+
+    // a recipe goes with its files, or not at all: it can't be sorted without them. Only
+    // its own path tells whether they are in the trash, as it can have a folder of that name
+    let is_trashed = |patch: &RomfileMove| is_in_trash(Path::new(&patch.romfile.path));
+    let recipe_ids: HashSet<i64> = patches
+        .iter()
+        .filter(|patch| is_recipe(&patch.source) && is_trashed(patch))
+        .map(|patch| patch.romfile.id)
+        .collect();
+    let mut groups: BTreeMap<i64, Vec<RomfileMove>> = BTreeMap::new();
+    for patch in patches {
+        let id = match patch.romfile.parent_id {
+            Some(id) if recipe_ids.contains(&id) => id,
+            // a delta stays: the purge keeps it as long as its patch is not in the trash
+            Some(_) => continue,
+            None if is_trashed(patch) => patch.romfile.id,
+            None => continue,
+        };
+        let relative = patch.path.strip_prefix(rom_move.path.parent().unwrap())?;
+        groups.entry(id).or_default().push(RomfileMove {
+            game_ids: patch.game_ids.clone(),
+            romfile: patch.romfile,
+            source: patch.source.clone(),
+            path: used.with_file_name(relative),
+            moves_with: patch.moves_with.clone(),
+            rom_ids: vec![],
+            copy: None,
+        });
+    }
+    'groups: for moves in groups.values() {
+        // not one of its files, which can be named as a recipe is
+        let recipe_folder = moves
+            .iter()
+            .find(|romfile_move| {
+                romfile_move.romfile.parent_id.is_none() && is_recipe(&romfile_move.source)
+            })
+            .map(|recipe| payload::folder(&recipe.path));
+        for romfile_move in moves {
+            // one deleted by hand can't move
+            if !romfile_move.source.is_file() {
+                continue 'groups;
+            }
+            // a recipe with a link in its folder stops every later sort
+            if let Some(folder) = &recipe_folder
+                && let Ok(relative) = romfile_move.path.strip_prefix(folder)
+                && let Err(error) = payload::validate(folder, relative)
+            {
+                print_warning(
+                    progress_bar,
+                    &format!(
+                        "Can't move a recipe's file to \"{}\" ({error:#}), leaving \"{}\" in Trash",
+                        romfile_move.path.display(),
+                        romfile_move.romfile.path
+                    ),
+                );
+                continue 'groups;
+            }
+            if is_taken(connection, progress_bar, romfile_move).await? {
+                print_warning(
+                    progress_bar,
+                    &format!(
+                        "\"{}\" is already taken, leaving \"{}\" in Trash",
+                        romfile_move.path.display(),
+                        romfile_move.romfile.path
+                    ),
+                );
+                continue 'groups;
+            }
+        }
+        for romfile_move in moves {
+            print_action(
+                progress_bar,
+                &format!(
+                    "\"{}\" → \"{}\"",
+                    romfile_move.romfile.path,
+                    romfile_move.path.display()
+                ),
+            );
+            make_move(connection, progress_bar, directories, romfile_move).await?;
+            plan::note_unskipped();
+        }
+    }
+    Ok(())
 }
 
 /// The place that two of `moves` have, if any: patches take the name of the file they

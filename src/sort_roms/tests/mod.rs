@@ -90,6 +90,33 @@ async fn store_patch(env: &mut TestEnv, path: &str, rom_name: &str) {
     create_patch(&mut env.connection, rom_name, 0, rom.id, romfile_id).await;
 }
 
+/// Imports an IPS patch that sets the first byte of the ROM to `byte`.
+async fn import_patch(env: &mut TestEnv, game: &str, rom_name: &str, byte: u8) {
+    let system = env.system().await;
+    let games = find_games_by_system_id(&mut env.connection, system.id).await;
+    let game = games.iter().find(|other| other.name == game).unwrap();
+    let roms = find_roms_by_game_id_no_parents(&mut env.connection, game.id).await;
+    let rom = roms.iter().find(|rom| rom.name == rom_name).unwrap();
+    let path = env.tmp_directory.join("patch.ips");
+    std::fs::write(&path, [b"PATCH\0\0\0\0\x01", &[byte][..], b"EOF"].concat()).unwrap();
+    let path = path.to_str().unwrap();
+    env.run(&["import-patches", path, "--rom", &rom.id.to_string()])
+        .await
+        .unwrap();
+}
+
+/// The files in `directory`, by their path in it, with their contents.
+fn files(directory: &Path) -> BTreeMap<String, Vec<u8>> {
+    snapshot(directory)
+        .into_iter()
+        .filter(|(path, ..)| path.is_file())
+        .map(|(path, ..)| {
+            let name = path.strip_prefix(directory).unwrap().to_str().unwrap();
+            (name.to_owned(), std::fs::read(&path).unwrap())
+        })
+        .collect()
+}
+
 /// The one ROM of this name.
 async fn find_rom(env: &mut TestEnv, name: &str) -> Rom {
     let system = env.system().await;
@@ -203,16 +230,6 @@ async fn sort_into(
     env.run(&["sort-roms", "-a", "-y", "-w"]).await.unwrap();
     let output = term.contents();
 
-    let files = |directory: &Path| -> BTreeMap<String, Vec<u8>> {
-        snapshot(directory)
-            .into_iter()
-            .filter(|(path, ..)| path.is_file())
-            .map(|(path, ..)| {
-                let name = path.strip_prefix(directory).unwrap().to_str().unwrap();
-                (name.to_owned(), std::fs::read(&path).unwrap())
-            })
-            .collect()
-    };
     let expected: BTreeMap<String, Vec<u8>> = expected
         .iter()
         .map(|(name, data)| ((*name).to_owned(), data.to_vec()))
@@ -289,6 +306,7 @@ mod test_sort_onto_another_file;
 mod test_sort_patch_of_a_shared_archive;
 mod test_sort_patched_rom_onto_another_file;
 mod test_sort_patches_of_an_archive;
+mod test_sort_patches_out_of_the_trash;
 mod test_sort_playlist_onto_another_file;
 mod test_sort_shared_file;
 mod test_sort_shared_file_wanted_in_several_places;
