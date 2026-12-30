@@ -17,18 +17,6 @@ fn archives(directory: &Path, games: &[GameRoms<'_>], extension: &str) -> Vec<Pa
     paths
 }
 
-/// Imports the files of `game`, in a folder.
-async fn import_game(env: &mut TestEnv, (game, roms): GameRoms<'_>) {
-    let folder = env.tmp_directory.join(game);
-    std::fs::create_dir(&folder).unwrap();
-    for (name, data) in roms {
-        std::fs::write(folder.join(name), data).unwrap();
-    }
-    env.run(&["import-roms", "-u", "first", folder.to_str().unwrap()])
-        .await
-        .unwrap();
-}
-
 /// Checks that each ROM of `games` is in the archive of its game, which `check-roms`
 /// passes, and that nothing else is in `directory`.
 async fn assert_all_archived(
@@ -223,33 +211,11 @@ async fn test_converted_meanwhile() {
     }
 }
 
-/// Two CDs in CHDs whose equal CUE sheets are one file.
 #[tokio::test]
 async fn test_sheet_of_two_chds() {
-    const SHEET: &[u8] = b"FILE \"1.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n\
-        FILE \"2.bin\" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n";
     for (format, extension) in FORMATS {
         // given
-        let tracks = [1, 2].map(|seed| [1, 2].map(|n| synthetic_bytes(20 * 2352, seed, n)));
-        let roms = tracks
-            .each_ref()
-            .map(|[one, two]| [("disc.cue", SHEET), ("1.bin", &**one), ("2.bin", &**two)]);
-        let games: [GameRoms; 2] = [("Alpha", &roms[0]), ("Beta", &roms[1])];
-        let mut env = TestEnv::new().await;
-        env.import_games_dat("Test System", "1", &games).await;
-        for game in games {
-            import_game(&mut env, game).await;
-            convert_all(&mut env, &["CHD"]).await;
-            env.run(&["sort-roms", "-a", "-y"]).await.unwrap();
-        }
-        let system = env.system().await;
-        let directory = env.system_directory(&system).await;
-        assert_eq!(
-            dir_entry_names(&directory),
-            ["Alpha.chd", "Beta.chd", "disc.cue"]
-                .map(str::to_owned)
-                .into()
-        );
+        let (mut env, directory) = chds_of_one_sheet().await;
 
         // when
         convert_all(&mut env, &[format, "--game-exact", "Alpha"]).await;
@@ -262,6 +228,7 @@ async fn test_sheet_of_two_chds() {
         convert_all(&mut env, &[format]).await;
 
         // then
+        let games: [GameRoms; 2] = [("Alpha", &[]), ("Beta", &[])];
         assert_all_archived(&mut env, &directory, &games, extension).await;
     }
 }

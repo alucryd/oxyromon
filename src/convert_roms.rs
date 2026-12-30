@@ -2296,15 +2296,15 @@ async fn to_chd(
             parent_chd_romfile.as_ref().map(|romfile| romfile.id),
         )
         .await;
+        let mut bin_romfiles = vec![];
         for bin_rom in bin_roms {
-            let bin_romfile = romfiles_by_id.get(&bin_rom.romfile_id.unwrap()).unwrap();
             update_rom_romfile(&mut transaction, bin_rom.id, Some(chd_romfile_id)).await;
-            delete_romfile_by_id(&mut transaction, bin_romfile.id).await;
-            leftovers
-                .files
-                .push(bin_romfile.as_common(&mut transaction).await?);
+            bin_romfiles.push(&romfiles_by_id[&bin_rom.romfile_id.unwrap()]);
         }
 
+        leftovers.files = release_romfiles(&mut transaction, progress_bar, bin_romfiles)
+            .await?
+            .files;
         leftovers
             .commit_then_delete(transaction, progress_bar)
             .await?;
