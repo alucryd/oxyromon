@@ -20,18 +20,18 @@ pub fn ExportModal() -> impl IntoView {
     let shell = RwSignal::new("POSIX".to_string());
     let command = RwSignal::new(Option::<Result<String, String>>::None);
 
+    let formats_generation = StoredValue::new(0u64);
     Effect::new(move |_| {
         let Some((system_id, _)) = target.get().filter(|_| open.get()) else {
             return;
         };
         format.set("ORIGINAL".to_string());
         formats.set(Ok(Vec::new()));
+        formats_generation.update_value(|generation| *generation += 1);
+        let current = formats_generation.get_value();
         spawn_local(async move {
             let found = fetch_export_formats(system_id).await;
-            if target
-                .get_untracked()
-                .is_some_and(|(id, _)| id == system_id)
-            {
+            if formats_generation.get_value() == current {
                 formats.set(found);
             }
         });

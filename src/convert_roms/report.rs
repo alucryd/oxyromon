@@ -327,9 +327,9 @@ pub(crate) async fn plan(connection: &mut SqliteConnection, system: &System) -> 
     let games = find_full_games_by_system_id(connection, system.id).await;
     let game_ids: Vec<i64> = games.iter().map(|game| game.id).collect();
     let files = files_by_game_id(connection, &game_ids).await;
-    let mut roms: HashMap<i64, Vec<String>> = HashMap::new();
+    let mut roms: HashMap<i64, Vec<Rom>> = HashMap::new();
     for rom in find_original_roms_with_romfile_by_game_ids(connection, &game_ids).await {
-        roms.entry(rom.game_id).or_default().push(rom.name);
+        roms.entry(rom.game_id).or_default().push(rom);
     }
     let mut current_counts: std::collections::BTreeMap<String, i64> = Default::default();
     for files in files.values() {
@@ -349,10 +349,10 @@ pub(crate) async fn plan(connection: &mut SqliteConnection, system: &System) -> 
                 let Some(files) = files.get(&game.id) else {
                     continue;
                 };
-                let names = roms.get(&game.id).map_or(&[][..], Vec::as_slice);
+                let roms = roms.get(&game.id).map_or(&[][..], Vec::as_slice);
                 if is_in(format, game.jbfolder, files) {
                     target.already += 1;
-                } else if takes(format, game, files, names) {
+                } else if takes(format, game, files, roms) {
                     target.convertible += 1;
                 } else {
                     target.unsupported += 1;
@@ -385,14 +385,14 @@ pub(crate) async fn plan(connection: &mut SqliteConnection, system: &System) -> 
     })
 }
 
-/// Whether the conversion to `format` handles a game of these files, whose ROMs
-/// have these names. What needs a file read to tell counts as handled.
+/// Whether the conversion to `format` handles a game of these files and ROMs. What needs a file read to tell counts as handled.
 #[cfg(feature = "server")]
-fn takes(format: &str, game: &Game, files: &Files, roms: &[String]) -> bool {
+fn takes(format: &str, game: &Game, files: &Files, roms: &[Rom]) -> bool {
     let has = |wanted: &[&str]| extensions(files).any(|e| wanted.contains(&e.as_str()));
+    // as the conversions do, which take no upper case extension in an archive
     let holds = |wanted: &[&str]| {
         roms.iter().any(|rom| {
-            let extension = Path::new(rom).extension().and_then(|e| e.to_str());
+            let extension = Path::new(&rom.name).extension().and_then(|e| e.to_str());
             extension.is_some_and(|extension| wanted.contains(&extension))
         })
     };
@@ -411,7 +411,7 @@ fn takes(format: &str, game: &Game, files: &Files, roms: &[String]) -> bool {
         "JB" => game.jbfolder && has(&[ISO_EXTENSION]),
         "NSZ" => has(&[NSP_EXTENSION]) || archives_one(&[NSP_EXTENSION]),
         "RVZ" => has(&[ISO_EXTENSION]) || archives_one(&[ISO_EXTENSION]),
-        "WUX" => has(WUD_EXTENSIONS) || has(&[WUA_EXTENSION]) || archives_one(WUD_EXTENSIONS),
+        "WUX" => has(WUD_EXTENSIONS) || has(&[WUA_EXTENSION]) || (archived && holds_one_wud(roms)),
         _ => true,
     }
 }

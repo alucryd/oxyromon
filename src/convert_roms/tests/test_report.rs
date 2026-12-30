@@ -150,3 +150,26 @@ async fn test_damaged_source() {
         "One of its files does not match the DAT"
     );
 }
+
+/// Of the conversions of an archived image, only that to WUX takes an upper
+/// case extension: the plan says as much of each.
+#[tokio::test]
+async fn test_upper_case_image_in_an_archive() {
+    let mut env = TestEnv::new().await;
+    let games: [GameRoms<'_>; 1] = [("Image", &[("Image.ISO", b"image")])];
+    env.import_games_dat("Test System", "1", &games).await;
+    let path = env.tmp_directory.join("Image.ISO");
+    std::fs::write(&path, b"image").unwrap();
+    env.import_roms(&[&path]).await;
+    env.run(&["convert-roms", "-a", "-f", "ZIP"]).await.unwrap();
+    let system = env.system().await;
+
+    let plan = plan(&mut env.connection, &system).await.unwrap();
+
+    for (format, convertible) in [("WUX", 1), ("CSO", 0), ("RVZ", 0)] {
+        let target = plan.targets.iter().find(|t| t.format == format).unwrap();
+        assert_eq!(target.convertible, convertible, "{format}");
+    }
+    let report = converted(&mut env, "CSO").await.to_json();
+    assert_eq!(report["converted"], 0, "{report}");
+}
