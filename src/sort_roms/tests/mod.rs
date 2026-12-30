@@ -6,6 +6,10 @@ use crate::test_support::{
 };
 use std::collections::BTreeMap;
 
+const ALPHA: &str = "Alpha (USA)";
+const BETA: &str = "Beta (Europe)";
+const USERS: &[u8] = b"mine";
+
 /// A library of games that each list one ROM, `1.rom`, of these bytes, its file
 /// at this path in the system's folder: `(name, bytes, path)`.
 async fn library(games: &[(&str, &str, &str)]) -> (TestEnv, RecordingTerm) {
@@ -115,6 +119,76 @@ fn files(directory: &Path) -> BTreeMap<String, Vec<u8>> {
             (name.to_owned(), std::fs::read(&path).unwrap())
         })
         .collect()
+}
+
+/// Alpha and Beta share a file, in `Trash` with Alpha's patch and its delta, and a file
+/// of the user's is at the place of the one elected.
+async fn library_in_trash() -> (TestEnv, PathBuf) {
+    let (mut env, _) = library(&[(ALPHA, "a", "1.rom"), (BETA, "a", "1.rom")]).await;
+    import_patch(&mut env, ALPHA, "1.rom", b'b').await;
+    sort(&mut env, &["-r", "JP"]).await;
+    assert_files(&mut env, &["Trash/1.flux", "Trash/1.ips", "Trash/1.rom"]).await;
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    write_users(&directory.join("1G1R/1.rom"));
+    (env, directory)
+}
+
+fn write_users(path: &Path) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, USERS).unwrap();
+}
+
+/// The row of this file in the trash.
+async fn find_trashed(env: &mut TestEnv, name: &str) -> Romfile {
+    let path = format!("Test System/Trash/{name}");
+    let romfiles = find_romfiles_by_path(&mut env.connection, &path).await;
+    romfiles.into_iter().next().unwrap()
+}
+
+/// Puts a recipe of the ROM and a file it needs in the trash.
+async fn store_recipe(env: &mut TestEnv, directory: &Path) {
+    store_patch(env, "Trash/1.toml", "1.rom").await;
+    store_payload(env, directory, "a.bin").await;
+}
+
+/// Puts a file of that recipe in its folder in the trash.
+async fn store_payload(env: &mut TestEnv, directory: &Path, name: &str) {
+    let recipe = find_trashed(env, "1.toml").await;
+    let path = directory.join("Trash/1").join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"payload").unwrap();
+    let payload = CommonRomfile::from_path(&path)
+        .unwrap()
+        .create(
+            &mut env.connection,
+            &env.progress_bar,
+            RomfileType::Patch,
+            recipe.system_id,
+        )
+        .await
+        .unwrap();
+    update_romfile_parent(&mut env.connection, payload, Some(recipe.id)).await;
+}
+
+/// Sorts with these options, and returns what it printed.
+async fn sort(env: &mut TestEnv, options: &[&str]) -> String {
+    let (progress_bar, term) = RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+    env.run(&[&["sort-roms", "-a", "-y"], options].concat())
+        .await
+        .unwrap();
+    term.contents()
+}
+
+/// Checks which files the system's folder has, and that each row's is there.
+async fn assert_files(env: &mut TestEnv, expected: &[&str]) {
+    let system = env.system().await;
+    let files = files(&env.system_directory(&system).await);
+    assert_eq!(files.keys().collect_vec(), expected);
+    for romfile in env.romfiles().await {
+        assert!(env.romfile_path(&romfile).is_file(), "{}", romfile.path);
+    }
 }
 
 /// The one ROM of this name.
@@ -305,6 +379,7 @@ mod test_sort_onto_an_equal_file;
 mod test_sort_onto_another_file;
 mod test_sort_patch_of_a_shared_archive;
 mod test_sort_patched_rom_onto_another_file;
+mod test_sort_patches_of_a_rom_in_place;
 mod test_sort_patches_of_an_archive;
 mod test_sort_patches_out_of_the_trash;
 mod test_sort_playlist_onto_another_file;
