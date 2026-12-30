@@ -601,6 +601,8 @@ impl AppState {
             Total::Wanted => [true, false, false],
             Total::Ignored => ALL_COMPLETIONS,
         });
+        // the total may leave the selected game out
+        self.game_id.set(-1);
         self.open_system(system_id);
     }
 
