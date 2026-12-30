@@ -162,7 +162,10 @@ async fn test() -> Result<()> {
 
         // actions refuse what they cannot run before queuing anything
         for (query, error) in [
-            (r#"sortRoms(systemId: 999)"#, "System 999 not found"),
+            (
+                r#"sortRoms(systemId: 999, reviewed: \"0\")"#,
+                "System 999 not found",
+            ),
             (r#"purgeIrds(systemId: 999)"#, "System 999 not found"),
             (
                 r#"convertRoms(systemId: 999, format: \"CHD\")"#,

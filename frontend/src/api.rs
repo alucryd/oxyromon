@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::model::{
     Game, GameSizes, Info, LibraryStats, NotificationKind, OreDetails, PurgePlan, PurgeSelection,
-    Rom, Setting, System, SystemDetails,
+    Rom, Setting, SortPlan, System, SystemDetails,
 };
 use crate::notify::{Notifier, push_notification};
 use crate::state::AppState;
@@ -581,22 +581,41 @@ pub async fn purge_system(state: AppState, system_id: i64) {
     }
 }
 
-/// Ask the server to sort the ROMs of one system, or of all systems when the
-/// id is negative.
-pub async fn sort_roms(state: AppState, system_id: i64) {
-    state
-        .sorting_system_id
-        .set(if system_id > 0 { system_id } else { -2 });
-    let mutation = r#"mutation SortRoms($systemId: Int) {
-        sortRoms(systemId: $systemId)
+/// Where sorting one system, or all of them, would move files now.
+pub async fn fetch_sort_plan(system_id: Option<i64>) -> Result<SortPlan, String> {
+    let query = r#"query SortPlan($systemId: Int) {
+        sortPlan(systemId: $systemId) {
+            fingerprint
+            systems {
+                name unchanged changedGames cloneStubs
+                moves { release from to destination copy restored why sharedWith { name why } }
+            }
+        }
     }"#;
-    let variables = json!({ "systemId": (system_id > 0).then_some(system_id) });
-    if request_action(state, "Sorting ROMs", mutation, variables)
-        .await
-        .is_err()
-    {
-        state.sorting_system_id.set(-1);
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        sort_plan: SortPlan,
     }
+    let data: Data = graphql(query, json!({ "systemId": system_id })).await?;
+    Ok(data.sort_plan)
+}
+
+/// Ask the server to sort the ROMs of one system, or of all, as the plan
+/// `reviewed` is the fingerprint of says.
+pub async fn sort_roms(
+    state: AppState,
+    system_id: Option<i64>,
+    reviewed: String,
+) -> Result<(), String> {
+    state.sorting_system_id.set(system_id.unwrap_or(-2));
+    let mutation = r#"mutation SortRoms($systemId: Int, $reviewed: String!) {
+        sortRoms(systemId: $systemId, reviewed: $reviewed)
+    }"#;
+    let variables = json!({ "systemId": system_id, "reviewed": reviewed });
+    request_action(state, "Sorting ROMs", mutation, variables)
+        .await
+        .inspect_err(|_| state.sorting_system_id.set(-1))
 }
 
 /// Ask the server to check the integrity of one system's ROMs, or of all

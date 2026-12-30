@@ -59,8 +59,8 @@ pub struct Rule {
     pub header_id: i64,
 }
 
-#[derive(FromPrimitive, Type)]
-#[cfg_attr(feature = "server", derive(Clone, Copy, Enum, Eq, PartialEq))]
+#[derive(FromPrimitive, Type, Clone, Copy)]
+#[cfg_attr(feature = "server", derive(Enum, Eq, PartialEq))]
 #[repr(i8)]
 pub enum Sorting {
     AllRegions = 0,

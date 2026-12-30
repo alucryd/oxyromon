@@ -56,6 +56,10 @@ The choices under **Permanently delete** can't be undone. They include files out
 **Review cleanup** then lists every file and record that would go, by reason and ROM directory, with its full path and size, and changes nothing. An [ORE store](ore.md#stores) that goes with its last game is listed too. Search it by path, and tick the box for the untracked files if there are any.
 The button that confirms says how many files it deletes. When any file was added, moved or changed since the list was made, nothing is purged and you review it again. When some files can't be deleted, the others still go, and those that remain are named. The dialog stays open until the purge ends, and says why when it fails; you can close it meanwhile, and a notification tells how the purge ended.
 
+## Sorting
+
+**Review sort…** shows where a system's files would go, and why, before anything moves: see [Reviewing a sort](sorting.md#reviewing-a-sort).
+
 ## Library totals
 
 Select **Library** to collapse or expand the totals.

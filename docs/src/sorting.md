@@ -34,6 +34,26 @@ oxyromon config --add DISCARD_RELEASES Beta
 Without `Game (Europe)`, `Game (USA)` would have been elected.
 This assumes the DAT groups the four releases, as a Parent-Clone DAT does.
 
+## Reviewing a sort
+
+In the web UI, **Review sort…** in a system's menu, or **Review sort of all systems…** in the one above the list, works out the sort without moving anything.
+It counts the files going to `1G1R`, to the system folder and to `Trash`, those coming back from `Trash`, and those that stay. Each title shows its files' current and new paths, and the setting that decided.
+A file that games share and want in different places is moved to one of them and copied to the others, and the review marks the copies. One they share and want in one place is listed once, with the reason of each.
+The review also counts the games that become kept, wanted or ignored, those you don't have included and those whose file turns out to be another game's, and says when [clone stubs](arcade.md#clone-stubs) are written or removed.
+
+**Edit preferences** opens the settings behind the decision; review again once you've changed them.
+**Move files**, or **Apply** when only the games' states change, applies what you reviewed. If your files or settings changed in between, nothing moves and you review again.
+
+Like an import or a check, a sort also creates the empty files that some games list.
+
+On the command line, `sort-roms` lists the moves and asks before making them.
+
+### Bringing a file back from Trash
+
+Files in `Trash` stay on disk until [`purge-roms --trash`](commands/purge-roms.md) empties it.
+Until then, change the setting that sent a file there and sort again: it returns to its place, shown as **Restored** in the review.
+In the example above, adding `US` to `REGIONS_ALL` brings `Game (USA)` back.
+
 ## The 1G1R election
 
 By default, the election only considers games you own.

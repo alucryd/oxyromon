@@ -2,6 +2,7 @@
 
 ## Features
 
+- The web UI shows what a sort would do before it does it: **Review sort…** lists the files going to 1G1R, the system folder and Trash, or coming back from it, with their paths and the setting that decided. Only the reviewed sort is applied: when files or settings changed since, nothing moves (#677)
 - The web UI shows what **Purge ROM files** would do before it does it: every file and record by folder and reason, with its full path and size, the Wii U update partitions that go with them included. Only what was reviewed goes: when a file was added, moved or changed since, nothing is purged (#671)
 - The web UI and desktop app show queued and running jobs across windows and reconnects. Each DAT upload reports one final summary, including all-skipped uploads (#664)
 - The web UI's ROM info modal shows what the ORE holding a ROM records about itself: its writer, profile, codec, store, file index, how its areas are stored, the writer's steps and the hashes it recorded. It also says when rebuilding it today would change it: a store, profile or codec setting changed since, keys imported that would decrypt it, or a file index a newer writer may add. MCP clients get the same from `get_ore_details`

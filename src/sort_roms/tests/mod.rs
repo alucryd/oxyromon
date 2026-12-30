@@ -260,6 +260,8 @@ mod test_one_region_from_db;
 mod test_one_region_from_matches;
 mod test_per_system_rom_directory_inside;
 mod test_per_system_rom_directory_outside;
+#[cfg(feature = "server")]
+mod test_review;
 mod test_search_term_title;
 mod test_sort_1g1r_catch_all;
 mod test_sort_1g1r_cia;
