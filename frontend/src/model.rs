@@ -336,7 +336,33 @@ pub struct Notification {
     pub report: Option<FileReport>,
 }
 
-/// What a check found, the files that did not simply pass by what became of
+/// What converting a system would find.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ConversionPlan {
+    pub directory: String,
+    /// Games left out as they miss files.
+    pub incomplete: i64,
+    /// The size of the largest game's files.
+    pub largest: i64,
+    pub current: Vec<FormatCount>,
+    pub targets: Vec<ConversionTarget>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct FormatCount {
+    pub format: String,
+    pub games: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ConversionTarget {
+    pub format: String,
+    pub convertible: i64,
+    pub already: i64,
+    pub unsupported: i64,
+}
+
+/// What a check or a conversion found, the files that did not simply pass by what became of
 /// them. The server lists at most 100 of each, and counts them all.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct FileReport {

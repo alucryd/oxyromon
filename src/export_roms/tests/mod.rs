@@ -209,3 +209,5 @@ async fn assert_game_a_not_exported(roms: &[(&str, bool)], format: &str, warning
     assert!(output.contains(warning), "{output}");
     assert_eq!(exported, exported_game_b(format));
 }
+#[cfg(feature = "server")]
+mod test_command;

@@ -52,7 +52,9 @@ async fn test_upload_dat() -> Result<()> {
                 .await
             {
                 v = serde_json::from_str(&response.text().await.unwrap()).unwrap();
-                if v["data"]["systemCount"] == json!(1) {
+                if v["data"]["systemCount"] == json!(1)
+                    && v["data"]["systems"][0]["name"] == json!("Test System")
+                {
                     break;
                 }
             }
@@ -116,7 +118,9 @@ async fn test_upload_dat_zip() -> Result<()> {
                 .await
             {
                 v = serde_json::from_str(&response.text().await.unwrap()).unwrap();
-                if v["data"]["systemCount"] == json!(1) {
+                if v["data"]["systemCount"] == json!(1)
+                    && v["data"]["systems"][0]["name"] == json!("Test System")
+                {
                     break;
                 }
             }

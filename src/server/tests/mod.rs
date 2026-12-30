@@ -98,6 +98,7 @@ pub async fn upload_rom_to(
 }
 
 mod test_check_report;
+mod test_convert_unsupported;
 mod test_dat_job;
 mod test_download_per_system_rom_directory;
 mod test_download_unknown_romfile;

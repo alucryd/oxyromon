@@ -36,10 +36,7 @@ pub fn VerifyModal() -> impl IntoView {
     });
 
     let scope = move || match system_id.get() {
-        Some(id) => state.systems.with(|systems| {
-            let system = systems.iter().find(|system| system.id == id);
-            system.map(|system| system.name.clone()).unwrap_or_default()
-        }),
+        Some(id) => state.system_name(id),
         None => format!("All {} systems", state.systems.with(Vec::len)),
     };
     let size = move || match system_id.get() {

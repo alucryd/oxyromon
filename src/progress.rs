@@ -192,9 +192,28 @@ pub fn print_success(progress_bar: &ProgressBar, message: &str) {
     );
 }
 
+tokio::task_local! {
+    static WARNINGS: std::cell::RefCell<Vec<String>>;
+}
+
+/// Runs `work`, and gives what it warned about, skipped or failed at.
+pub async fn with_warnings<F: Future>(work: F) -> (F::Output, Vec<String>) {
+    WARNINGS
+        .scope(Default::default(), async {
+            let output = work.await;
+            (output, WARNINGS.with(std::cell::RefCell::take))
+        })
+        .await
+}
+
+fn note_warning(message: &str) {
+    let _ = WARNINGS.try_with(|warnings| warnings.borrow_mut().push(message.to_owned()));
+}
+
 /// Print a warning message.
 /// Example: "  ⚠ Converted file doesn't match the original"
 pub fn print_warning(progress_bar: &ProgressBar, message: &str) {
+    note_warning(message);
     print_line(
         progress_bar,
         format!(
@@ -208,6 +227,7 @@ pub fn print_warning(progress_bar: &ProgressBar, message: &str) {
 /// Print an error message.
 /// Example: "  ✖ Failed to parse DAT file"
 pub fn print_error(progress_bar: &ProgressBar, message: &str) {
+    note_warning(message);
     print_line(
         progress_bar,
         format!(
@@ -221,6 +241,7 @@ pub fn print_error(progress_bar: &ProgressBar, message: &str) {
 /// Print a skip/dim message.
 /// Example: "  ↪ Already at version \"20200721\""
 pub fn print_skip(progress_bar: &ProgressBar, message: &str) {
+    note_warning(message);
     print_line(
         progress_bar,
         format!(

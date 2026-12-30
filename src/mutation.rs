@@ -882,9 +882,8 @@ impl Mutation {
         let sse_tx = ctx.data_unchecked::<Jobs>().clone();
         let mut connection = acquire_connection(&pool).await?;
 
-        let system_name = match find_system_by_id_opt(&mut connection, system_id).await {
-            Some(system) => system.name,
-            None => return Err(system_not_found(system_id)),
+        let Some(system) = find_system_by_id_opt(&mut connection, system_id).await else {
+            return Err(system_not_found(system_id));
         };
         if !convert_roms::ALL_FORMATS.contains(&format.as_str()) {
             return Err(async_graphql::Error::new(format!(
@@ -893,10 +892,18 @@ impl Mutation {
                 convert_roms::ALL_FORMATS.join(", ")
             )));
         }
+        if !convert_roms::format_supported_for_system(&system, &format) {
+            return Err(async_graphql::Error::new(format!(
+                "Arcade systems only convert to {}",
+                convert_roms::ARCADE_FORMATS.join(" or ")
+            )));
+        }
+        let system_name = system.name;
 
         let message = format!("Converting the ROMs of '{}' to {}", system_name, format);
         let complete_message = format!("Converted the ROMs of '{}' to {}", system_name, format);
 
+        let converted = complete_message.clone();
         spawn_cli_action(
             pool,
             sse_tx,
@@ -918,9 +925,9 @@ impl Mutation {
                         arguments.push("--no-check".to_string());
                     }
                     let matches = convert_roms::subcommand().try_get_matches_from(arguments)?;
-                    convert_roms::main(connection, &matches, &progress_bar)
-                        .await
-                        .map(|()| None)
+                    let mut report = convert_roms::report::Report::weighing();
+                    convert_roms::convert(connection, &matches, &progress_bar, &mut report).await?;
+                    Ok(Some(report.event(&converted)))
                 })
             },
         );

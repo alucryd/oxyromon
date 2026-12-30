@@ -118,6 +118,9 @@ impl GameFilter {
 /// from those sources on demand. Nothing writes a derived field; adding a new
 /// view of the data means adding a memo, not another effect that has to
 /// remember to fire.
+/// A system, and the id and name of one of its games, or all.
+pub type ExportTarget = (i64, Option<(i64, String)>);
+
 #[derive(Clone, Copy)]
 pub struct AppState {
     // === Sources ===
@@ -172,6 +175,10 @@ pub struct AppState {
     /// The ROM the info dialog is about, picked from its row. Every field
     /// it shows is already in the row, so this carries the whole ROM.
     pub rom_info_target: RwSignal<Option<Rom>>,
+    pub export_modal_open: RwSignal<bool>,
+    /// The system the export dialog is about, and one of its games, by id and
+    /// name, or all.
+    pub export_modal_target: RwSignal<Option<ExportTarget>>,
     pub convert_rom_modal_open: RwSignal<bool>,
     pub convert_rom_system_id: RwSignal<i64>,
     pub import_patch_modal_open: RwSignal<bool>,
@@ -227,6 +234,12 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Open the export dialog for a system, or one of its games.
+    pub fn open_export(&self, system_id: i64, game: Option<(i64, String)>) {
+        self.export_modal_target.set(Some((system_id, game)));
+        self.export_modal_open.set(true);
+    }
+
     /// Must be called inside a reactive owner (i.e. from a component), since it
     /// creates the resources and derived memos.
     pub fn new() -> Self {
@@ -445,6 +458,8 @@ impl AppState {
             game_info_target: RwSignal::new(None),
             rom_info_open: RwSignal::new(false),
             rom_info_target: RwSignal::new(None),
+            export_modal_open: RwSignal::new(false),
+            export_modal_target: RwSignal::new(None),
             convert_rom_modal_open: RwSignal::new(false),
             convert_rom_system_id: RwSignal::new(-1),
             import_patch_modal_open: RwSignal::new(false),
@@ -481,6 +496,14 @@ impl AppState {
         self.name_filter.set(String::new());
         self.completions.set(ALL_COMPLETIONS);
         self.releases.set(Releases::All);
+    }
+
+    /// The name of a system in the list.
+    pub fn system_name(&self, id: i64) -> String {
+        self.systems.with(|systems| {
+            let system = systems.iter().find(|system| system.id == id);
+            system.map(|system| system.name.clone()).unwrap_or_default()
+        })
     }
 
     /// Select a game of any system, whatever the filters, and scroll to it.

@@ -13,8 +13,8 @@ async fn test() {
     let report = checked(&mut env, &[]).await;
 
     assert_eq!(report.message(), "1 passed, 1 failed");
-    assert_eq!(report.findings[0].status, Status::Failed);
-    assert!(report.findings[0].reason.contains("could not be moved"));
+    assert_eq!(report.findings[0].0, Status::Failed);
+    assert!(report.findings[0].1.reason.contains("could not be moved"));
     assert!(bad.is_file());
     assert_eq!(path_of(&mut env, "Bad").await, bad);
 

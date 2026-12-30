@@ -48,6 +48,7 @@ mod purge_systems;
 #[cfg(feature = "server")]
 mod query;
 mod rebuild_roms;
+mod report;
 mod rvz;
 #[cfg(feature = "server")]
 mod server;

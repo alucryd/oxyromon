@@ -718,6 +718,14 @@
   .sort-release dd { margin: 0 0 var(--wa-space-2xs); }
   .sort-release li { display: block; }
 
+  .command {
+    display: flex;
+    align-items: start;
+    gap: var(--wa-space-xs);
+  }
+
+  .command code { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+
   /* === Delete confirmations === */
 
   /* The thing about to go, marked by a round danger badge, then one line per

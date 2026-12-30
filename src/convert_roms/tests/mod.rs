@@ -695,3 +695,5 @@ async fn assert_loose_gdi_game_not_converted(format: &str, gdi_name: &str) {
     let env = crate::test_support::TestEnv::with_loose_gdi_game_and_disc(gdi_name).await;
     assert_gdi_game_not_converted(env, format).await;
 }
+#[cfg(feature = "server")]
+mod test_report;

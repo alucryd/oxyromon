@@ -46,6 +46,9 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use tempfile::TempDir;
 
+#[cfg(feature = "server")]
+pub(crate) mod command;
+
 const ALL_FORMATS: &[&str] = &[
     "ORIGINAL", "7Z", "CHD", "CIA", "CSO", "GDI", "ISO", "NONPDRM", "NSZ", "NUS", "ORE", "PSV",
     "RVZ", "WBFS", "WUA", "WUX", "ZIP", "ZSO",
@@ -124,6 +127,16 @@ pub fn subcommand() -> Command {
                 .required(false)
                 .action(ArgAction::SetTrue),
         )
+}
+
+/// The formats a system's ROMs can be exported to.
+#[cfg(feature = "server")]
+pub(crate) fn formats(system: &System) -> &'static [&'static str] {
+    if system.arcade {
+        ARCADE_FORMATS
+    } else {
+        ALL_FORMATS
+    }
 }
 
 /// The format asked for, or chosen from those that ROMs can be written to with

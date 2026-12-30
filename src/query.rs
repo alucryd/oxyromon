@@ -774,6 +774,63 @@ impl QueryRoot {
         Ok(find_settings(&mut *pool.acquire().await?, None).await)
     }
 
+    /// What converting a system would find, by target format.
+    async fn conversion_plan(
+        &self,
+        ctx: &Context<'_>,
+        system_id: i64,
+    ) -> Result<crate::convert_roms::report::Plan> {
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let mut connection = pool.acquire().await?;
+        let Some(system) = find_system_by_id_opt(&mut connection, system_id).await else {
+            return Err(Error::new(format!("System {system_id} not found")));
+        };
+        Ok(crate::convert_roms::report::plan(&mut connection, &system).await?)
+    }
+
+    /// The command line that exports a system, or one of its games, to
+    /// `directory`, quoted for `shell`.
+    async fn export_command(
+        &self,
+        ctx: &Context<'_>,
+        system_id: i64,
+        game_id: Option<i64>,
+        format: String,
+        directory: String,
+        shell: crate::export_roms::command::Shell,
+    ) -> Result<String> {
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let mut connection = pool.acquire().await?;
+        let Some(system) = find_system_by_id_opt(&mut connection, system_id).await else {
+            return Err(Error::new(format!("System {system_id} not found")));
+        };
+        let game = match game_id {
+            Some(id) => match find_game_by_id_opt(&mut connection, id).await? {
+                Some(game) if game.system_id == system_id => Some(game.name),
+                _ => return Err(Error::new(format!("Game {id} not found"))),
+            },
+            None => None,
+        };
+        let command = crate::export_roms::command::command;
+        Ok(command(
+            &system.name,
+            game.as_deref(),
+            &format,
+            &directory,
+            shell,
+        )?)
+    }
+
+    /// The formats `export-roms` takes for a system.
+    async fn export_formats(&self, ctx: &Context<'_>, system_id: i64) -> Result<Vec<&'static str>> {
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let mut connection = pool.acquire().await?;
+        let Some(system) = find_system_by_id_opt(&mut connection, system_id).await else {
+            return Err(Error::new(format!("System {system_id} not found")));
+        };
+        Ok(crate::export_roms::formats(&system).to_vec())
+    }
+
     /// Where a system's files go, whether it has any yet.
     async fn system_directory(&self, ctx: &Context<'_>, system_id: i64) -> Result<Option<String>> {
         let pool = ctx.data_unchecked::<SqlitePool>();
