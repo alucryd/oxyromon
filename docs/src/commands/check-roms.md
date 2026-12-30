@@ -1,14 +1,39 @@
 # check-roms
 
-Hashes every ROM file of the selected systems again and moves corrupt ones to `Trash`.
+Hashes every ROM file of the selected systems again and compares it with its DAT.
+
+**It changes your library:** a corrupt file moves to `Trash`, and a damaged [ORE store](#ore-stores) is repaired in place.
 Their games then miss those ROMs: import a good copy to replace them. The corrupt files stay in `Trash`, where [`sort-roms`](sort-roms.md) leaves them, until you [empty it](purge-roms.md).
 An archive goes there whole, with the good ROMs in it: `import-roms --force` on it takes them back.
+Add `--report-only` to leave files, stores and the database as they are and only list what is wrong.
 `--size` also recomputes stored file sizes.
 
 ```sh
-oxyromon check-roms --all
-oxyromon check-roms --system "%PlayStation 2"
+oxyromon check-roms --all --report-only                    # look, change nothing
+oxyromon check-roms --all                                  # move corrupt files to Trash
+oxyromon check-roms --system "%PlayStation 2" --strict     # and fail unless everything is good
 ```
+
+## Reading the summary
+
+| Result           | What happened                                          | What to do                                             |
+| ---------------- | ------------------------------------------------------ | ------------------------------------------------------ |
+| Passed           | It was read whole and matches its DAT                  | Nothing                                                |
+| Failed           | It doesn't match                                       | Check again without `--report-only`, which moves it to `Trash`, then import a good copy |
+| Moved to Trash   | It failed and is now in `Trash`, still on disk         | Import a good copy, then empty `Trash`                 |
+| Repaired         | A store's damaged blocks were rebuilt from its parity  | Check the health of the disk                           |
+| Skipped          | It is missing or couldn't be read: **not verified**    | Restore it, or forget it with [`purge-roms -m`](purge-roms.md) |
+| Needs attention  | A store or an alloy recipe is past repair, or the check itself failed | Restore a backup, or import the games again |
+
+A file that failed but couldn't be moved, as when `Trash` can't be written to, stays in place and is listed as failed.
+With `--report-only`, a damaged store is also listed as failed, whether or not its parity can repair it: only a check that repairs can tell.
+Each move is recorded before the next file is read, so you can stop a check at any time and run it again.
+
+## Exit status
+
+`check-roms` exits with 0 even when it moved corrupt files or skipped some.
+It exits with 1 when something needs attention, or when a corrupt file couldn't be moved to `Trash`.
+With `--strict`, it also exits with 1 when a file failed or was skipped, or when there was no file to check. A repaired store doesn't count as a failure.
 
 ## Archives and containers
 
@@ -30,8 +55,7 @@ A CHD linked to several disks, as an earlier `import-roms` left two disks of one
 Any CHD whose file is read and does not open as a CHD, cut short or with a damaged header or map, fails too.
 The CHD of a CD whose DAT lists its tracks is checked track by track, and fails too when it holds more or fewer than the DAT lists.
 That of a Dreamcast GDI set must hold its tracks in the order of its loose `.gdi` sheet, or in any order when the sheet is archived or damaged: a damaged sheet goes to `Trash` alone.
-A CHD whose file is not there, deleted or behind a symlink that leads nowhere, is neither checked nor moved: it is skipped with a warning, and [`purge-roms -m`](purge-roms.md) forgets it.
-Nor is one whose file the operating system will not open, for want of a permission or through a symlink that loops: nothing was read that shows it corrupt, and it is skipped with a warning that gives the error.
+Like any other file, a CHD that is not there, deleted or behind a symlink that leads nowhere, or that the operating system will not open, for want of a permission or through a symlink that loops, is skipped with a warning: nothing was read that shows it corrupt.
 A delta CHD whose parent's CHD is not in the collection cannot be verified: it is skipped with a warning, neither failed nor moved.
 Nor can one whose parent's CHD is missing, cannot be read or fails its own check: the parent is skipped or fails in its own turn, and the delta is skipped with a warning.
 Either still fails when the SHA-1 its own header records is not the DAT's, as after a DAT update that lists a new dump.

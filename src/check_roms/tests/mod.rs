@@ -1,13 +1,53 @@
+use super::*;
 use crate::create_dats::create_dat;
 use crate::database::{
     find_games_by_system_id, find_roms_with_romfile_by_system_id,
     find_roms_without_romfile_by_size_and_sha1, update_rom_romfile,
 };
 use crate::model::Completion;
-use crate::test_support::{GdiGameInChd, SyntheticGdiSpec, TestEnv, chd_sha1};
+use crate::test_support::{GameRoms, GdiGameInChd, SyntheticGdiSpec, TestEnv, chd_sha1};
 use crate::util::compute_system_completion;
 use ::test_support::switch;
 use std::path::{Path, PathBuf};
+
+/// A library of one loose file a game, named `<name>.rom`.
+async fn library(names: &[&str]) -> TestEnv {
+    let mut env = TestEnv::new().await;
+    let files: Vec<String> = names.iter().map(|name| format!("{name}.rom")).collect();
+    let roms: Vec<[(&str, &[u8]); 1]> = files
+        .iter()
+        .map(|file| [(file.as_str(), file.as_bytes())])
+        .collect();
+    let games: Vec<GameRoms<'_>> = names
+        .iter()
+        .zip(&roms)
+        .map(|(name, roms)| (*name, roms.as_slice()))
+        .collect();
+    env.import_games_dat("Test System", "1", &games).await;
+    for file in &files {
+        let path = env.tmp_directory.join(file);
+        std::fs::write(&path, file).unwrap();
+        env.import_roms(&[&path]).await;
+    }
+    env
+}
+
+/// Where the file of the game `name` is by its row.
+async fn path_of(env: &mut TestEnv, name: &str) -> PathBuf {
+    let romfiles = env.romfiles().await;
+    let file = format!("{name}.rom");
+    let romfile = romfiles
+        .iter()
+        .find(|romfile| romfile.path.ends_with(&file));
+    env.romfile_path(romfile.unwrap())
+}
+
+async fn checked(env: &mut TestEnv, args: &[&str]) -> report::Report {
+    let matches = subcommand().get_matches_from([&["check-roms", "-a"], args].concat());
+    check(&mut env.connection, &matches, &env.progress_bar)
+        .await
+        .unwrap()
+}
 
 mod test_arcade_unsafe_unclaimed_member_fails;
 mod test_arcade_warns_unregistered_member;
@@ -456,3 +496,10 @@ pub async fn assert_only_sheet_trashed(env: &mut TestEnv, game: &GdiGameInChd) {
     );
     assert!(game.chd_path.is_file());
 }
+mod test_failed_move;
+#[cfg(feature = "mcp")]
+mod test_interrupted;
+#[cfg(unix)]
+mod test_missing_loose_files;
+mod test_report_only;
+mod test_strict;

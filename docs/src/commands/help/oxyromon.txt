@@ -32,7 +32,7 @@ Change or copy them:
   export-roms         Export ROM files to common formats
 
 Look after them:
-  check-roms          Check ROM files' integrity
+  check-roms          Check ROM files' integrity, moving corrupt ones to Trash and repairing ORE stores
   compact-roms        Compact ORE stores, dropping what no game uses
 
 Remove things:

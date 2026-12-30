@@ -31,7 +31,8 @@ use tokio::sync::broadcast;
 /// Spawn a background task that runs a CLI subcommand's `main()` and reports the
 /// outcome over SSE as `{prefix}_started` / `{prefix}_complete` / `{prefix}_error`.
 ///
-/// `run` can return what it did, to follow `complete_message`.
+/// `run` can return the outcome event to send instead of `complete_message`: an
+/// error when its `success` is false.
 ///
 /// The connection is acquired *inside* the task and a failure to acquire is
 /// reported as an SSE error rather than a panic, so the UI never hangs waiting
@@ -46,7 +47,9 @@ fn spawn_cli_action(
     start_message: String,
     complete_message: String,
     fail_prefix: &'static str,
-    run: impl for<'a> FnOnce(&'a mut SqliteConnection) -> BoxFuture<'a, anyhow::Result<Option<String>>>
+    run: impl for<'a> FnOnce(
+        &'a mut SqliteConnection,
+    ) -> BoxFuture<'a, anyhow::Result<Option<serde_json::Value>>>
     + Send
     + 'static,
 ) {
@@ -90,15 +93,15 @@ fn spawn_cli_action(
             });
         match outcome {
             Ok(result) => {
-                let complete_message = match result {
-                    Some(result) => format!("{complete_message}: {result}"),
-                    None => complete_message,
+                let data = result
+                    .unwrap_or_else(|| json!({ "success": true, "message": complete_message }));
+                let outcome = if data["success"] == false {
+                    "error"
+                } else {
+                    "complete"
                 };
-                log::info!("{complete_message}");
-                task.finish(
-                    &format!("{prefix}_complete"),
-                    json!({ "success": true, "message": complete_message }),
-                );
+                log::info!("{}", data["message"].as_str().unwrap_or_default());
+                task.finish(&format!("{prefix}_{outcome}"), data);
             }
             Err(e) => {
                 let message = format!("{fail_prefix}: {e:#}");
@@ -609,6 +612,7 @@ impl Mutation {
             None => "Sorted the ROMs of all systems".to_string(),
         };
 
+        let sorted = complete_message.clone();
         spawn_cli_action(
             pool,
             sse_tx,
@@ -620,9 +624,11 @@ impl Mutation {
                 Box::pin(async move {
                     let progress_bar = ProgressBar::hidden();
                     let matches = sort_matches(system_name)?;
-                    sort_roms::sort_reviewed(connection, &matches, &progress_bar, &reviewed)
-                        .await
-                        .map(Some)
+                    let moved =
+                        sort_roms::sort_reviewed(connection, &matches, &progress_bar, &reviewed)
+                            .await?;
+                    let message = format!("{sorted}: {moved}");
+                    Ok(Some(json!({ "success": true, "message": message })))
                 })
             },
         );
@@ -632,9 +638,14 @@ impl Mutation {
 
     /// Check the integrity of the ROMs of the given system, or of every system
     /// when none is given, by re-hashing them; corrupt files are moved to the
-    /// Trash directory.
-    async fn check_roms(&self, ctx: &Context<'_>, system_id: Option<i64>) -> Result<bool> {
-        log::debug!("mutation::check_roms({:?})", system_id);
+    /// Trash directory and ORE stores repaired, unless `report_only` is true.
+    async fn check_roms(
+        &self,
+        ctx: &Context<'_>,
+        system_id: Option<i64>,
+        #[graphql(default = false)] report_only: bool,
+    ) -> Result<bool> {
+        log::debug!("mutation::check_roms({system_id:?}, report_only={report_only})");
         let pool = ctx.data_unchecked::<SqlitePool>().clone();
         let sse_tx = ctx.data_unchecked::<Jobs>().clone();
         let mut connection = acquire_connection(&pool).await?;
@@ -656,6 +667,7 @@ impl Mutation {
             None => "Checked the ROMs of all systems".to_string(),
         };
 
+        let checked = complete_message.clone();
         spawn_cli_action(
             pool,
             sse_tx,
@@ -674,10 +686,12 @@ impl Mutation {
                         }
                         None => arguments.push("-a".to_string()),
                     }
+                    if report_only {
+                        arguments.push("--report-only".to_string());
+                    }
                     let matches = check_roms::subcommand().try_get_matches_from(arguments)?;
-                    check_roms::main(connection, &matches, &progress_bar)
-                        .await
-                        .map(|()| None)
+                    let report = check_roms::check(connection, &matches, &progress_bar).await?;
+                    Ok(Some(report.event(&checked)))
                 })
             },
         );

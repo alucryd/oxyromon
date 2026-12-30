@@ -1,4 +1,5 @@
 use super::*;
+use crate::database::update_rom_romfile;
 use crate::database::{create_romfile, find_games_by_system_id};
 use crate::test_support::SyntheticGdiGame;
 

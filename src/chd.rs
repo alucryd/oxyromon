@@ -1,6 +1,6 @@
 use super::common::*;
 use super::config::*;
-use super::database::{find_romfile_by_id, find_roms_by_game_id_no_parents, update_rom_romfile};
+use super::database::{find_romfile_by_id, find_roms_by_game_id_no_parents};
 use super::gdi::{GdiRomfile, order_gdi_track_roms};
 use super::mimetype::*;
 use super::model::*;
@@ -456,34 +456,6 @@ impl ChdRomfile {
             .copied()
             .filter(|rom| compare_hash_and_size(rom, &chd_sha1, 0, &HashAlgorithm::Sha1).is_err())
             .collect())
-    }
-
-    /// Lets go of the disks the CHD does not hold, which then read as missing.
-    /// Returns their games, which may be other systems'.
-    pub async fn unlink_disks(
-        &self,
-        connection: &mut SqliteConnection,
-        progress_bar: &ProgressBar,
-        roms: &[&Rom],
-    ) -> Vec<i64> {
-        let mut game_ids = Vec::with_capacity(roms.len());
-        for rom in roms {
-            print_warning(
-                progress_bar,
-                &format!(
-                    "\"{}\" does not hold \"{}\", which is now missing",
-                    self.romfile
-                        .path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy(),
-                    rom.name
-                ),
-            );
-            update_rom_romfile(connection, rom.id, None).await;
-            game_ids.push(rom.game_id);
-        }
-        game_ids
     }
 
     /// Verifies every hunk against the header's SHA-1s, and returns the overall one.

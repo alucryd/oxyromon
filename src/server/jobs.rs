@@ -97,9 +97,12 @@ impl Job {
         };
         data["job_result"] = json!(true);
         let message = data["message"].as_str().unwrap_or_default().to_owned();
-        let import = data.get("import").cloned();
+        // what became of each file of an import or a check
+        let details = json!({
+            "import": data["import"], "report": data["report"], "warning": data["warning"],
+        });
         self.send(event, data);
-        self.end(status, &message, import);
+        self.end(status, &message, details);
     }
 
     // One upload can report many per-DAT messages, or none.
@@ -128,23 +131,21 @@ impl Job {
         } else {
             "completed"
         };
-        self.end(status, &message, None);
+        self.end(status, &message, json!({}));
     }
 
-    /// `import` is what became of each file, for a ROM import.
-    fn end(&self, status: &str, message: &str, import: Option<Value>) {
+    /// The keys of `details` join the event's own.
+    fn end(&self, status: &str, message: &str, mut details: Value) {
         self.jobs.active.send_if_modified(|active| {
             let Some(job) = active.remove(&self.id) else {
                 return false;
             };
-            sse_send(
-                &self.jobs.events,
-                "job_finished",
-                json!({
-                    "id": job.id, "kind": job.kind, "label": job.label,
-                    "status": status, "message": message, "import": import,
-                }),
-            );
+            details["id"] = json!(job.id);
+            details["kind"] = json!(job.kind);
+            details["label"] = json!(job.label);
+            details["status"] = json!(status);
+            details["message"] = json!(message);
+            sse_send(&self.jobs.events, "job_finished", details.take());
             true
         });
     }
@@ -152,6 +153,10 @@ impl Job {
 
 impl Drop for Job {
     fn drop(&mut self) {
-        self.end("failed", "Job interrupted before returning a result", None);
+        self.end(
+            "failed",
+            "Job interrupted before returning a result",
+            json!({}),
+        );
     }
 }

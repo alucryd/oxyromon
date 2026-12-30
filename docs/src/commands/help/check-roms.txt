@@ -1,10 +1,12 @@
-Check ROM files' integrity
+Check ROM files' integrity, moving corrupt ones to Trash and repairing ORE stores
 
 Usage: oxyromon check-roms [OPTIONS]
 
 Options:
   -a, --all              Check all systems
   -g, --game <GAME>      Select games by name
+  -r, --report-only      Only report: leave files, stores and the database as they are
       --size             Recalculate ROM file sizes
+      --strict           Exit with an error unless every file is verified: none corrupt, missing or skipped
   -s, --system <SYSTEM>  Select systems by their whole name, in any case; % stands for any part of it, as in "%Game Boy%"
   -h, --help             Print help

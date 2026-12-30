@@ -7,8 +7,8 @@ use web_sys::{EventSource, MessageEvent};
 
 use leptos::prelude::*;
 
-use crate::model::{ImportReport, NotificationKind};
-use crate::notify::{ToastAction, push_import, push_notification};
+use crate::model::{FileReport, ImportReport, NotificationKind};
+use crate::notify::{ToastAction, push_notification, push_result};
 use crate::state::{AppState, ImportAction};
 
 /// Endpoint used by the Import DAT modal to POST multipart uploads.
@@ -44,6 +44,8 @@ fn on_jobs(source: &EventSource, state: AppState) {
     });
     listen(source, "job_finished", move |data: Value| {
         let kind = match data["status"].as_str() {
+            // done, with files that need a look
+            Some("completed") if data["warning"] == true => NotificationKind::Warning,
             Some("completed") => NotificationKind::Success,
             Some("skipped") => NotificationKind::Warning,
             _ => NotificationKind::Error,
@@ -54,11 +56,13 @@ fn on_jobs(source: &EventSource, state: AppState) {
             .as_ref()
             .and_then(ImportAction::of)
             .map(|action| -> ToastAction { (action.label(), Box::new(move || action.run(state))) });
-        push_import(
+        let report: Option<FileReport> = serde_json::from_value(data["report"].clone()).ok();
+        push_result(
             state.notifier,
             format!("#{id} · {}", message_field(&data)),
             kind,
             import,
+            report,
             action,
         );
     });

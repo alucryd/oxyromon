@@ -22,13 +22,13 @@ async fn test() {
     std::fs::create_dir(&trash).unwrap();
     std::fs::write(trash.join("Test Game (USA, Europe).ore"), &bytes).unwrap();
     std::fs::remove_file(&ore).unwrap();
-    check_store(&env.progress_bar, &store).await.unwrap();
+    check_store(&env.progress_bar, &store, true).await.unwrap();
 
     // then the store is kept: the ORE may still need its chunks
     assert!(store.is_dir());
 
     // and once nothing beneath it is left that may use it, it is deleted
     std::fs::remove_dir_all(&trash).unwrap();
-    check_store(&env.progress_bar, &store).await.unwrap();
+    check_store(&env.progress_bar, &store, true).await.unwrap();
     assert!(!store.exists());
 }

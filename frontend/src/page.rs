@@ -6,7 +6,6 @@ use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::api::check_roms;
 use crate::api::fetch_system_directory;
 use crate::api::generate_playlists;
 use crate::api::purge_game;
@@ -19,6 +18,7 @@ use crate::components::rom_info_modal::RomInfoModal;
 use crate::components::settings_modal::SettingsModal;
 use crate::components::sort_modal::SortModal;
 use crate::components::system_info_modal::SystemInfoModal;
+use crate::components::verify_modal::VerifyModal;
 use crate::model::{Game, LibraryStats, Rom, Romfile, System};
 use crate::state::{ALL_COMPLETIONS, AppState, ROW_HEIGHT, Releases, completion_counts};
 use crate::ui::{DeleteDialog, control_number, control_value, use_media_query};
@@ -121,10 +121,11 @@ fn AllSystemsMenu() -> impl IntoView {
                     <wa-icon name="ellipsis-vertical"></wa-icon>
                 </button>
                 <wa-dropdown-item on:click=move |_| {
-                    spawn_local(async move { check_roms(state, -1).await });
+                    state.verify_modal_system_id.set(None);
+                    state.verify_modal_open.set(true);
                 }>
                     <wa-icon slot="icon" name="circle-check"></wa-icon>
-                    Check all systems
+                    "Verify files of all systems…"
                 </wa-dropdown-item>
                 <wa-dropdown-item on:click=move |_| {
                     state.sort_modal_system_id.set(None);
@@ -265,6 +266,8 @@ pub fn Page() -> impl IntoView {
         />
 
         <DeleteModal open=modals.delete_open target=modals.delete_target />
+
+        <VerifyModal />
 
         <SortModal edit_preferences=edit_preferences />
 
@@ -531,13 +534,12 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
                                                     </wa-dropdown-item>
                                                     <wa-dropdown-item on:click=move |_| {
                                                         if state.checking_system_id.get() == -1 {
-                                                            spawn_local(async move {
-                                                                check_roms(state, id).await;
-                                                            });
+                                                            state.verify_modal_system_id.set(Some(id));
+                                                            state.verify_modal_open.set(true);
                                                         }
                                                     }>
                                                         <wa-icon slot="icon" name="circle-check"></wa-icon>
-                                                        Check
+                                                        "Verify files…"
                                                     </wa-dropdown-item>
                                                     <wa-dropdown-item on:click=move |_| {
                                                         if state.sorting_system_id.get() == -1 {
