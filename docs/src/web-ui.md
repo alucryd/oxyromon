@@ -24,7 +24,7 @@ The web UI comes back to the last system and game you selected. The page's addre
 ![Signal Lake selected in the Game Boy library. One expected ROM is stored in a ZIP.](images/library.png)
 
 **Expected ROMs** lists what the DAT says the game is made of. **Files on disk** shows what is stored, and one file can hold several ROMs, as a ZIP does.
-Select a file to see its whole path on the server and the ROMs it holds. **Copy path** copies that path, and **Download stored file** saves a copy on your own device. Browsers only copy over HTTPS or on the server's own computer: elsewhere, select the path yourself.
+Select a file to see its whole path on the server and the ROMs of the selected game it holds. **Copy path** copies that path, and **Download stored file** saves a copy on your own device. Browsers only copy over HTTPS or on the server's own computer: elsewhere, select the path yourself.
 Open the information button next to a ROM to check its hashes.
 
 ![Glass Harbor is incomplete. Its audio file is missing and the main ROM is present.](images/missing.png)

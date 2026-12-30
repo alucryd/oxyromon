@@ -1280,7 +1280,7 @@ fn RomfileRow(position: usize, romfile: Romfile) -> impl IntoView {
                 <code>{path.clone()}</code>
             </div>
             <div>
-                <small>"Holds"</small>
+                <small>"ROMs of this game it holds"</small>
                 <ul>{move || holds().into_iter().map(|name| view! { <li>{name}</li> }).collect_view()}</ul>
             </div>
             <div class="wa-cluster wa-gap-xs">

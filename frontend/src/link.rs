@@ -97,6 +97,9 @@ pub fn follow_links(state: AppState) {
             system.map(|system| system.id)
         });
         let Some(system_id) = found else {
+            // which deselects the game too
+            state.system_id.set(-1);
+            state.opened_pane.set(Pane::Systems);
             missing(format!("{} is not in this library", link.system));
             return;
         };
@@ -130,6 +133,7 @@ pub fn follow_links(state: AppState) {
             state.revealed_game_id.set(Some(id));
             state.open_game(id);
         } else if !state.loading_games.get() && !state.games_failed.get() {
+            state.game_id.set(-1);
             state.opened_pane.set(Pane::Games);
             missing(format!("{name} is not in {system}"));
         }
@@ -156,13 +160,19 @@ pub fn follow_links(state: AppState) {
         }
         let system = state.system_name(state.system_id.get());
         let id = state.game_id.get();
-        let game = state.games.with(|games| {
-            let game = games.iter().find(|game| game.id == id);
-            game.map(|game| game.name.clone())
-        });
-        // not listed yet
-        if id >= 0 && game.is_none() {
-            return;
+        let mut game = None;
+        if id >= 0 {
+            // once, rather than as each part of the list comes in
+            if state.loading_games.get() {
+                return;
+            }
+            game = state.games.with(|games| {
+                let game = games.iter().find(|game| game.id == id);
+                game.map(|game| game.name.clone())
+            });
+            if game.is_none() {
+                return;
+            }
         }
         remember((!system.is_empty()).then_some(Link { system, game }));
     });
