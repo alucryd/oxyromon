@@ -8,7 +8,9 @@ use super::import_roms::outcome::ImportSummary;
 use super::mcp::WRITE_LOCK;
 use super::mutation::Mutation;
 use super::progress::*;
-use super::query::{GameLoader, QueryRoot, RomfileLoader, StoreIndexLoader, SystemLoader};
+use super::query::{
+    GameLoader, QueryRoot, RomfileLoader, ServerPathLoader, StoreIndexLoader, SystemLoader,
+};
 use super::util::{create_tmp_directory, create_tmp_directory_in};
 use anyhow::{Context, Result, bail};
 use async_graphql::dataloader::DataLoader;
@@ -188,6 +190,10 @@ fn build_schema(
         ))
         .data(DataLoader::new(
             RomfileLoader::new(pool.clone()),
+            tokio::task::spawn,
+        ))
+        .data(DataLoader::new(
+            ServerPathLoader { pool: pool.clone() },
             tokio::task::spawn,
         ))
         .data(DataLoader::new(store_index_loader, tokio::task::spawn))

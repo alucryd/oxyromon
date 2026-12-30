@@ -104,6 +104,8 @@ pub fn start(app: &AppHandle) -> Result<u16, String> {
 
     // the sender goes with the server when it stops
     ready.recv_timeout(READY_TIMEOUT).map_err(|_| {
+        // no window will close and stop it
+        app.state::<Server>().shutdown();
         format!(
             "the oxyromon server stopped, or did not start listening on port {port} within {}s",
             READY_TIMEOUT.as_secs()

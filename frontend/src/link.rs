@@ -125,8 +125,7 @@ pub fn follow_links(state: AppState) {
         if state.games_system_id.get() != system_id || state.system_name(system_id) != system {
             return;
         }
-        // a refresh keeps the old rows until it has them all
-        if state.fetching_games.get() && !state.loading_games.get() {
+        if state.refreshing_games.get() {
             return;
         }
         let found = state.games.with(|games| {
