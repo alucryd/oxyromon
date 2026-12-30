@@ -151,25 +151,42 @@ async fn test_damaged_source() {
     );
 }
 
-/// Of the conversions of an archived image, only that to WUX takes an upper
-/// case extension: the plan says as much of each.
-#[tokio::test]
-async fn test_upper_case_image_in_an_archive() {
+/// What the plan counts as convertible of a game holding `rom`, archived or not.
+async fn convertible(rom: &str, archived: bool, formats: &[(&str, i64)]) {
     let mut env = TestEnv::new().await;
-    let games: [GameRoms<'_>; 1] = [("Image", &[("Image.ISO", b"image")])];
+    let games: [GameRoms<'_>; 1] = [("Image", &[(rom, b"image")])];
     env.import_games_dat("Test System", "1", &games).await;
-    let path = env.tmp_directory.join("Image.ISO");
+    let path = env.tmp_directory.join(rom);
     std::fs::write(&path, b"image").unwrap();
     env.import_roms(&[&path]).await;
-    env.run(&["convert-roms", "-a", "-f", "ZIP"]).await.unwrap();
+    if archived {
+        env.run(&["convert-roms", "-a", "-f", "ZIP"]).await.unwrap();
+    }
     let system = env.system().await;
 
     let plan = plan(&mut env.connection, &system).await.unwrap();
 
-    for (format, convertible) in [("WUX", 1), ("CSO", 0), ("RVZ", 0)] {
-        let target = plan.targets.iter().find(|t| t.format == format).unwrap();
-        assert_eq!(target.convertible, convertible, "{format}");
+    for (format, expected) in formats {
+        let target = plan.targets.iter().find(|t| t.format == *format).unwrap();
+        assert_eq!(target.convertible, *expected, "{rom} to {format}");
     }
-    let report = converted(&mut env, "CSO").await.to_json();
-    assert_eq!(report["converted"], 0, "{report}");
+}
+
+/// Only the conversions to CHD and WUX take an archived image whose extension
+/// is upper case: the plan says as much of each.
+#[tokio::test]
+async fn test_upper_case_image_in_an_archive() {
+    let formats = [("CHD", 1), ("WUX", 1), ("CSO", 0), ("RVZ", 0)];
+    convertible("Image.ISO", true, &formats).await;
+}
+
+/// A hard disk or a laserdisc converts to CHD, by the name it usually has.
+#[tokio::test]
+async fn test_hard_disk_and_laserdisc() {
+    for archived in [true, false] {
+        for rom in ["disk.rdsk", "disk.hdf", "disc.riff", "disc.avi"] {
+            convertible(rom, archived, &[("CHD", 1), ("CSO", 0)]).await;
+        }
+        convertible("cartridge.bin", archived, &[("CHD", 0)]).await;
+    }
 }

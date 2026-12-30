@@ -385,32 +385,52 @@ pub(crate) async fn plan(connection: &mut SqliteConnection, system: &System) -> 
     })
 }
 
-/// Whether the conversion to `format` handles a game of these files and ROMs. What needs a file read to tell counts as handled.
+/// Whether the conversion to `format` handles a game of these files and ROMs.
+/// What needs a file read to tell counts as handled.
 #[cfg(feature = "server")]
 fn takes(format: &str, game: &Game, files: &Files, roms: &[Rom]) -> bool {
+    // the raw images CHD takes, whatever their case: a hard disk or a laserdisc
+    // is told by its content, so these are their usual names
+    const IMAGES: [&str; 6] = [
+        ISO_EXTENSION,
+        RDSK_EXTENSION,
+        RIFF_EXTENSION,
+        "avi",
+        "hdf",
+        "img",
+    ];
     let has = |wanted: &[&str]| extensions(files).any(|e| wanted.contains(&e.as_str()));
-    // as the conversions do, which take no upper case extension in an archive
-    let holds = |wanted: &[&str]| {
+    // some conversions take no upper case extension in an archive
+    let holds = |extension: &str| {
+        roms.iter()
+            .any(|rom| rom.name.ends_with(&format!(".{extension}")))
+    };
+    let holds_any_case = |wanted: &[&str]| {
         roms.iter().any(|rom| {
-            let extension = Path::new(&rom.name).extension().and_then(|e| e.to_str());
-            extension.is_some_and(|extension| wanted.contains(&extension))
+            wanted
+                .iter()
+                .any(|extension| has_extension(Path::new(&rom.name), extension))
         })
     };
     let archived = has(&ARCHIVE_EXTENSIONS);
-    let archives_one = |wanted: &[&str]| archived && roms.len() == 1 && holds(wanted);
+    let archives_one = |extension: &str| archived && roms.len() == 1 && holds(extension);
     match format {
         "7Z" | "ZIP" => !has(&[PSV_EXTENSION, VCI_EXTENSION]),
         "CHD" => {
-            let discs = [CUE_EXTENSION, GDI_EXTENSION, ISO_EXTENSION];
-            has(&discs) || has(&[CSO_EXTENSION, ZSO_EXTENSION]) || (archived && holds(&discs))
+            has(&[CUE_EXTENSION, GDI_EXTENSION, CSO_EXTENSION, ZSO_EXTENSION])
+                || has(&IMAGES)
+                || archived
+                    && (holds(CUE_EXTENSION)
+                        || holds_any_case(&[GDI_EXTENSION])
+                        || roms.len() == 1 && holds_any_case(&IMAGES))
         }
         "CSO" | "ZSO" => {
             has(&[ISO_EXTENSION, CHD_EXTENSION, CSO_EXTENSION, ZSO_EXTENSION])
-                || archives_one(&[ISO_EXTENSION])
+                || archives_one(ISO_EXTENSION)
         }
         "JB" => game.jbfolder && has(&[ISO_EXTENSION]),
-        "NSZ" => has(&[NSP_EXTENSION]) || archives_one(&[NSP_EXTENSION]),
-        "RVZ" => has(&[ISO_EXTENSION]) || archives_one(&[ISO_EXTENSION]),
+        "NSZ" => has(&[NSP_EXTENSION]) || archives_one(NSP_EXTENSION),
+        "RVZ" => has(&[ISO_EXTENSION]) || archives_one(ISO_EXTENSION),
         "WUX" => has(WUD_EXTENSIONS) || has(&[WUA_EXTENSION]) || (archived && holds_one_wud(roms)),
         _ => true,
     }
