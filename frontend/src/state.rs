@@ -274,6 +274,9 @@ pub struct AppState {
     pub games: RwSignal<Vec<Game>>,
     /// The system those are of, which follows the selected one.
     pub games_system_id: RwSignal<i64>,
+    /// Whether games are being fetched, a refresh that leaves the current rows
+    /// on screen included.
+    pub fetching_games: RwSignal<bool>,
 
     // === Derived ===
     /// Lists rendered in full; these are bounded by one system or one game.
@@ -357,6 +360,7 @@ impl AppState {
         let loading_games = RwSignal::new(true);
         let games = RwSignal::new(Vec::<Game>::new());
         let games_system_id = RwSignal::new(-1);
+        let fetching_games = RwSignal::new(true);
         let games_failed = RwSignal::new(false);
         let games_generation = RwSignal::new(0u64);
         //
@@ -369,6 +373,7 @@ impl AppState {
             let refreshing = previous == Some(system_id);
             let generation = games_generation.get_untracked().wrapping_add(1);
             games_generation.set(generation);
+            fetching_games.set(true);
             if !refreshing {
                 games.set(Vec::new());
                 loading_games.set(true);
@@ -394,6 +399,7 @@ impl AppState {
                         games.set(fresh);
                     }
                     loading_games.set(false);
+                    fetching_games.set(false);
                 }
             });
             system_id
@@ -558,6 +564,7 @@ impl AppState {
             roms_failed,
             games,
             games_system_id,
+            fetching_games,
 
             systems,
             roms,

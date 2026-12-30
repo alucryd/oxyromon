@@ -132,7 +132,7 @@ pub fn follow_links(state: AppState) {
             state.clear_filters();
             state.revealed_game_id.set(Some(id));
             state.open_game(id);
-        } else if !state.loading_games.get() && !state.games_failed.get() {
+        } else if !state.fetching_games.get() && !state.games_failed.get() {
             state.game_id.set(-1);
             state.opened_pane.set(Pane::Games);
             missing(format!("{name} is not in {system}"));
