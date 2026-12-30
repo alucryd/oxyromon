@@ -101,6 +101,17 @@ pub struct LibraryStats {
     pub store_parity_cost: Option<i64>,
 }
 
+/// A system's games as [`LibraryStats`] counts them.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemGameCounts {
+    pub system_id: i64,
+    pub complete: i64,
+    pub incomplete: i64,
+    pub wanted: i64,
+    pub ignored: i64,
+}
+
 /// One system, with the figures its info modal shows and no other list
 /// needs: the DAT it was imported from, and the four sizes. Mirrors the
 /// response shape of `fetch_system_details`: the system's own facts are

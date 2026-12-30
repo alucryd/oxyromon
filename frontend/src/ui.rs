@@ -99,10 +99,26 @@ impl ScrollWindow {
     }
 
     /// Record the geometry of the scroll container. Call from `on:scroll`, and
-    /// once the element exists so the first render is not an empty window.
+    /// once the element exists so the first render is not an empty window. A
+    /// hidden container measures nothing, and keeps its place.
     pub fn measure(&self, element: &web_sys::Element) {
+        if element.client_height() == 0 {
+            return;
+        }
         self.scroll_top.set(element.scroll_top() as f64);
         self.viewport.set(element.client_height() as f64);
+    }
+
+    /// Scroll to a row. A hidden container gets there by [`Self::restore`].
+    pub fn scroll_to(&self, element: &web_sys::Element, row: usize) {
+        self.scroll_top.set(row as f64 * ROW_HEIGHT);
+        self.restore(element);
+    }
+
+    /// Put the container back where it was scrolled, once it is shown again.
+    pub fn restore(&self, element: &web_sys::Element) {
+        element.set_scroll_top(self.scroll_top.get_untracked() as i32);
+        self.measure(element);
     }
 
     /// Forget how far we were scrolled. The caller resets the element itself,

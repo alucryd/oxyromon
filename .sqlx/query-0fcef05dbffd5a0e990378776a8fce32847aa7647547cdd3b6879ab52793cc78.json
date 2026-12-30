@@ -1,0 +1,54 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT\n            system_id,\n            SUM(sorting != 2 AND completion = 2) AS \"complete!: i64\",\n            SUM(sorting != 2 AND completion = 1) AS \"incomplete!: i64\",\n            SUM(sorting != 2 AND completion = 0) AS \"wanted!: i64\",\n            SUM(sorting = 2) AS \"ignored!: i64\"\n        FROM games\n        GROUP BY system_id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "system_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "system_id"
+          }
+        }
+      },
+      {
+        "name": "complete!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "incomplete!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "wanted!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "ignored!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0fcef05dbffd5a0e990378776a8fce32847aa7647547cdd3b6879ab52793cc78"
+}

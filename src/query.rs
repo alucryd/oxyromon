@@ -994,6 +994,12 @@ impl QueryRoot {
         system_size(ctx, system_id, true, true).await
     }
 
+    /// The games `libraryStats` counts, system by system.
+    async fn game_counts(&self, ctx: &Context<'_>) -> Result<Vec<SystemGameCounts>> {
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        Ok(count_games_by_system(&mut *pool.acquire().await?).await)
+    }
+
     /// The statistics card's figures for the whole library. The sizes and
     /// the store figures add up the systems' own: a shared store's figures
     /// are split between its systems, so their sum counts it once.

@@ -19,9 +19,10 @@ use crate::components::rom_info_modal::RomInfoModal;
 use crate::components::settings_modal::SettingsModal;
 use crate::components::sort_modal::SortModal;
 use crate::components::system_info_modal::SystemInfoModal;
+use crate::components::total_modal::TotalModal;
 use crate::components::verify_modal::VerifyModal;
 use crate::model::{Game, LibraryStats, Rom, Romfile, System};
-use crate::state::{ALL_COMPLETIONS, AppState, ROW_HEIGHT, Releases, completion_counts};
+use crate::state::{ALL_COMPLETIONS, AppState, Pane, Releases, Total, completion_counts};
 use crate::ui::{DeleteDialog, control_number, control_value, use_media_query};
 use crate::ui::{ScrollWindow, Spacer};
 
@@ -197,12 +198,16 @@ impl SystemModals {
 const OUTER_POSITION: (&str, f64) = ("panes-outer", 29.0);
 const INNER_POSITION: (&str, f64) = ("panes-inner", 49.0);
 
+fn local_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok().flatten()
+}
+
+fn stored<T: std::str::FromStr>(key: &str) -> Option<T> {
+    local_storage()?.get_item(key).ok().flatten()?.parse().ok()
+}
+
 fn stored_position((key, default): (&str, f64)) -> f64 {
-    web_sys::window()
-        .and_then(|window| window.local_storage().ok().flatten())
-        .and_then(|storage| storage.get_item(key).ok().flatten())
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(default)
+    stored(key).unwrap_or(default)
 }
 
 /// Remember where a divider was dropped.
@@ -217,9 +222,7 @@ fn remember_position(event: &web_sys::Event, key: &str) {
     let Some(position) = control_number(event, "position") else {
         return;
     };
-    if let Some(storage) =
-        web_sys::window().and_then(|window| window.local_storage().ok().flatten())
-    {
+    if let Some(storage) = local_storage() {
         let _ = storage.set_item(key, &position.to_string());
     }
 }
@@ -243,7 +246,7 @@ pub fn Page() -> impl IntoView {
     });
 
     view! {
-        <div class="page">
+        <div class="page" data-pane=move || state.pane.get().name()>
             <Show when=move || state.systems.with(|systems| !systems.is_empty()) fallback=FirstImport>
                 <Panes modals=modals />
                 <StatsCard />
@@ -275,6 +278,8 @@ pub fn Page() -> impl IntoView {
         <SortModal edit_preferences=edit_preferences />
 
         <PurgeGameModal />
+
+        <TotalModal />
 
         <GameInfoModal open=state.game_info_open target=state.game_info_target />
 
@@ -384,10 +389,11 @@ fn FirstRom() -> impl IntoView {
 
 /// The three lists.
 ///
-/// Wide enough and they are columns the user can resize; narrower and they
-/// stack, because a draggable divider is meaningless once everything is the
-/// full width of the window. That is a different tree rather than different
-/// rules, which is why it is a `Show` and not a media query in the stylesheet.
+/// Wide enough and they are columns the user can resize, a different tree
+/// rather than different rules, which is why it is a `Show` and not a media
+/// query in the stylesheet. Narrower, the stylesheet shows the pane last opened
+/// and, on a tablet, the one before it: hidden rather than left out, so that
+/// going back finds the list as it was.
 #[component]
 fn Panes(modals: SystemModals) -> impl IntoView {
     let wide = use_media_query("(min-width: 1100px)");
@@ -397,19 +403,15 @@ fn Panes(modals: SystemModals) -> impl IntoView {
             when=move || wide.get()
             fallback=move || {
                 view! {
+                    <Back />
                     <div class="panes">
-                        <nav class="pane-links" aria-label="Library panels">
-                            <a href="#systems">Systems</a>
-                            <a href="#games">Games</a>
-                            <a href="#roms">ROMs</a>
-                        </nav>
-                        <div class="pane">
+                        <div class="pane" id="systems-pane" role="region" aria-label="Systems" tabindex="-1">
                             <SystemsCard modals=modals />
                         </div>
-                        <div class="pane">
+                        <div class="pane" id="games-pane" role="region" aria-label="Games" tabindex="-1">
                             <GamesCard modals=modals />
                         </div>
-                        <div class="pane">
+                        <div class="pane" id="details-pane" role="region" aria-label="Game files" tabindex="-1">
                             <RomsCard />
                             <RomfilesCard />
                         </div>
@@ -447,6 +449,76 @@ fn Panes(modals: SystemModals) -> impl IntoView {
             </wa-split-panel>
         </Show>
     }
+}
+
+/// The way back from the pane a narrow window shows, and where the focus goes
+/// as panes change: to the row selected when going back, and to the pane opened
+/// when it took the place of the one that had the focus.
+#[component]
+fn Back() -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let phone = use_media_query("(max-width: 699px)");
+    // a tablet shows the games beside the systems
+    let previous = move || match state.pane.get() {
+        Pane::Details if phone.get() => Pane::Games,
+        _ => Pane::Systems,
+    };
+    Effect::new(move |last: Option<Pane>| {
+        let pane = state.pane.get();
+        if let Some(last) = last
+            && last != pane
+        {
+            // once the panes are shown and hidden
+            request_animation_frame(move || match pane < last {
+                true => focus_selected(state, pane),
+                false if focus_is_lost() => {
+                    focus(&format!("{}-pane", pane.name()));
+                }
+                false => {}
+            });
+        }
+        pane
+    });
+    view! {
+        <Show when=move || state.pane.get() != Pane::Systems>
+            <nav class="back" aria-label="Back">
+                <wa-button size="small" appearance="outlined" on:click=move |_| state.opened_pane.set(previous())>
+                    <wa-icon slot="start" name="arrow-left"></wa-icon>
+                    {move || format!("Back to {}", previous().name())}
+                </wa-button>
+                <strong>{move || state.system_name(state.system_id.get())}</strong>
+            </nav>
+        </Show>
+    }
+}
+
+/// Whether the focused element is gone or hidden.
+fn focus_is_lost() -> bool {
+    let document = web_sys::window().and_then(|window| window.document());
+    match document.and_then(|document| document.active_element()) {
+        Some(element) => element.tag_name() == "BODY" || element.client_height() == 0,
+        None => true,
+    }
+}
+
+/// Focus the row selected in a pane, or the pane when that row is not drawn.
+fn focus_selected(state: AppState, pane: Pane) {
+    let row = match pane {
+        Pane::Systems => format!("system-{}", state.system_id.get_untracked()),
+        _ => format!("game-{}", state.game_id.get_untracked()),
+    };
+    if !focus(&row) {
+        focus(&format!("{}-pane", pane.name()));
+    }
+}
+
+/// Focus an element by its id, or tell that there is none.
+fn focus(id: &str) -> bool {
+    let document = web_sys::window().and_then(|window| window.document());
+    let element = document.and_then(|document| document.get_element_by_id(id));
+    let element = element
+        .and_then(|element| wasm_bindgen::JsCast::dyn_into::<web_sys::HtmlElement>(element).ok());
+    element.is_some_and(|element| element.focus().is_ok())
 }
 
 #[component]
@@ -488,10 +560,11 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
                         view! {
                             <div class=move || row_class(position, selected())>
                                 <button
+                                        id=format!("system-{id}")
                                     class=format!("plain-button row-label {color}")
                                     title=description
                                     aria-current=move || selected().then_some("true")
-                                    on:click=move |_| state.system_id.set(id)
+                                        on:click=move |_| state.open_system(id)
                                 >
                                     {name.clone()}
                                 </button>
@@ -626,21 +699,6 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
     }
 }
 
-/// Focus a games row by its DOM id. Called after a keyboard selection, which
-/// has already scrolled the row into the drawn window; the row is looked up
-/// live, so a row that is still unmounted (past the overscan) simply does not
-/// take focus yet.
-fn focus_row(game_id: i64) {
-    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
-        return;
-    };
-    if let Some(element) = document.get_element_by_id(&format!("game-{game_id}"))
-        && let Some(row) = wasm_bindgen::JsCast::dyn_ref::<web_sys::HtmlElement>(&element)
-    {
-        let _ = row.focus();
-    }
-}
-
 const COMPLETION_VIEWS: [(usize, &str); 3] = [(2, "Complete"), (1, "Incomplete"), (0, "Wanted")];
 
 impl Releases {
@@ -690,6 +748,11 @@ fn GameFilters() -> impl IntoView {
             .name_filter
             .with(|name| active_filters(selected.get(), state.releases.get(), name))
     };
+    // Those the disclosure holds, for when it is closed.
+    let hidden_filters = move || {
+        usize::from(selected.get() != ALL_COMPLETIONS)
+            + usize::from(state.releases.get() != Releases::All)
+    };
     view! {
         <div class="game-filters wa-stack wa-gap-xs">
             <div class="active-filters">{summary}</div>
@@ -722,6 +785,15 @@ fn GameFilters() -> impl IntoView {
                     prop:value=move || state.name_filter.get()
                     on:input=move |ev| state.name_filter.set(control_value(&ev))
                 ></wa-input>
+            </div>
+            <details>
+                <summary>
+                    {move || match hidden_filters() {
+                        0 => "Filters".to_owned(),
+                        count => format!("Filters ({count})"),
+                    }}
+                </summary>
+                <div class="wa-stack wa-gap-s">
                 <label class="wa-stack wa-gap-2xs">
                     Releases
                     <select
@@ -739,9 +811,6 @@ fn GameFilters() -> impl IntoView {
                             })}
                     </select>
                 </label>
-            </div>
-            <details>
-                <summary>More filters</summary>
                 <div class="wa-cluster wa-gap-s" role="group" aria-label="Include completion states">
                     {COMPLETION_VIEWS.map(|(index, label)| view! {
                         <label>
@@ -753,6 +822,7 @@ fn GameFilters() -> impl IntoView {
                             " "{label}
                         </label>
                     })}
+                </div>
                 </div>
             </details>
         </div>
@@ -809,11 +879,13 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
             window.measure(&element);
         }
     });
-    window_event_listener(leptos::ev::resize, move |_| {
+    let on_resize = window_event_listener(leptos::ev::resize, move |_| {
         if let Some(element) = viewport.get_untracked() {
             window.measure(&element);
         }
     });
+    // the list is drawn anew when the layout changes
+    on_cleanup(move || on_resize.remove());
 
     // A different system, or different filters, means a different list: go back
     // to the top rather than leaving the view stranded mid-way down.
@@ -827,7 +899,22 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
         }
         window.reset();
     });
-    // After the effect above, which goes back to the top.
+    // A list drawn anew, as when the window crosses the width that changes the
+    // layout, starts at the selected game.
+    let selected = Some(state.game_id.get_untracked()).filter(|id| *id >= 0);
+    if selected.is_some() {
+        state.revealed_game_id.set(selected);
+    }
+    // Shown again, the list is where it was left.
+    Effect::new(move |_| {
+        state.pane.track();
+        request_animation_frame(move || {
+            if let Some(element) = viewport.try_get_untracked().flatten() {
+                window.restore(&element);
+            }
+        });
+    });
+    // After the effects above, which go back to the top or to an older place.
     Effect::new(move |_| {
         let Some(id) = state.revealed_game_id.get() else {
             return;
@@ -842,10 +929,7 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
         {
             state.revealed_game_id.set(None);
             // the rows above it are drawn by the next frame, and give it its place
-            request_animation_frame(move || {
-                element.set_scroll_top((row as f64 * ROW_HEIGHT) as i32);
-                window.measure(&element);
-            });
+            request_animation_frame(move || window.scroll_to(&element, row));
         }
     });
 
@@ -932,12 +1016,15 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
                     let new_id = state.filtered_games.with(|indices| {
                         state.games.with(|games| games[indices[target]].id)
                     });
-                    state.game_id.set(new_id);
                     if let Some(element) = viewport.get_untracked() {
-                        element.set_scroll_top((target as f64 * ROW_HEIGHT) as i32);
-                        window.measure(&element);
+                        window.scroll_to(&element, target);
                     }
-                    focus_row(new_id);
+                    // Already in the drawn window, unless past the overscan.
+                    focus(&format!("game-{new_id}"));
+                    match ev.key().as_str() {
+                        "Enter" | " " => state.open_game(new_id),
+                        _ => state.game_id.set(new_id),
+                    }
                 }
             >
                 <Spacer rows=Signal::derive(move || range.get().0) />
@@ -966,7 +1053,7 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
                                             "-1"
                                         }
                                     }
-                                    on:click=move |_| state.game_id.set(id)
+                                    on:click=move |_| state.open_game(id)
                                 >
                                     {name.clone()}
                                 </button>
@@ -1199,15 +1286,47 @@ fn StatsCard() -> impl IntoView {
         view! { {bytes(original)} " → " {bytes(actual)} }
     };
 
+    // Open where there is room for it, unless it was opened or closed by hand.
+    const OPEN: &str = "library-open";
+    let roomy = use_media_query("(min-width: 700px) and (min-height: 850px)");
+    let choice = RwSignal::new(stored::<bool>(OPEN));
+    let open = Memo::new(move |_| choice.get().unwrap_or(roomy.get()));
+    let toggle = move |ev: web_sys::MouseEvent| {
+        ev.prevent_default();
+        let open = !open.get_untracked();
+        choice.set(Some(open));
+        if let Some(storage) = local_storage() {
+            let _ = storage.set_item(OPEN, &open.to_string());
+        }
+    };
+    // A total that leads to its games, whichever system they are of.
+    let total = move |total: Total, value: fn(&LibraryStats) -> i64| {
+        view! {
+            <InfoRow label=total.label()>
+                <button
+                    class="plain-button total"
+                    aria-label=move || format!("{}: {}, by system", total.label(), stat(value)())
+                    title="List by system"
+                    on:click=move |_| {
+                        state.total.set(total);
+                        state.total_modal_open.set(true);
+                    }
+                >
+                    {number(value)}
+                </button>
+            </InfoRow>
+        }
+    };
+
     view! {
-        <div class="panel" style="flex: none;">
-            <details open>
-                <summary class="panel-header">
+        <div class="panel library" style="flex: none;">
+            <details prop:open=move || open.get()>
+                <summary class="panel-header" on:click=toggle>
                     <span>Library</span>
                     <span class="library-summary">
                         {number(|s| s.games_complete)} " complete · " {bytes(|s| s.total_actual_size)} " on disk"
                         <Show when=move || !loading.get() && saved().is_some_and(|s| s > 0.0)>
-                            " · " <wa-format-number prop:value=move || saved().unwrap_or_default() type="percent" maximum-fraction-digits="1"></wa-format-number> " saved"
+                            <span class="library-saved">" · " <wa-format-number prop:value=move || saved().unwrap_or_default() type="percent" maximum-fraction-digits="1"></wa-format-number> " saved"</span>
                         </Show>
                     </span>
                 </summary>
@@ -1225,12 +1344,13 @@ fn StatsCard() -> impl IntoView {
                         <div class="wa-cluster library-completion">
                             <wa-progress-bar prop:value=complete label="Complete games"></wa-progress-bar>
                         </div>
-                        <InfoRow label="Complete">{number(|stats| stats.games_complete)}</InfoRow>
-                        <InfoRow label="Incomplete">{number(|stats| stats.games_incomplete)}</InfoRow>
-                        <InfoRow label="Wanted">
-                            {number(|stats| stats.games - stats.games_complete - stats.games_incomplete)}
-                        </InfoRow>
-                        <InfoRow label="Ignored">{number(|stats| stats.games_ignored)}</InfoRow>
+                        {total(Total::Complete, |stats| stats.games_complete)}
+                        {total(Total::Incomplete, |stats| stats.games_incomplete)}
+                        {total(
+                            Total::Wanted,
+                            |stats| stats.games - stats.games_complete - stats.games_incomplete,
+                        )}
+                        {total(Total::Ignored, |stats| stats.games_ignored)}
                     </div>
                     <div class="wa-stack wa-gap-3xs">
                         <InfoRow label="Total">

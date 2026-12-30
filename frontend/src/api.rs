@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::model::{
     ConversionPlan, Game, GameSizes, Info, LibraryStats, NotificationKind, OreDetails, PurgePlan,
     PurgeSelection, Rom, Setting, SortPlan, SortPreview, SortRegions, System, SystemDetails,
+    SystemGameCounts,
 };
 use crate::notify::{Notifier, push_notification};
 use crate::state::AppState;
@@ -261,6 +262,18 @@ pub async fn fetch_library_stats(notifier: Notifier) -> LibraryStats {
             LibraryStats::default()
         }
     }
+}
+
+/// How many games of each system are complete, incomplete, wanted and ignored.
+pub async fn fetch_game_counts() -> Result<Vec<SystemGameCounts>, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        game_counts: Vec<SystemGameCounts>,
+    }
+    let query = "{ gameCounts { systemId complete incomplete wanted ignored } }";
+    let data: Data = graphql(query, Value::Null).await?;
+    Ok(data.game_counts)
 }
 
 /// Everything the system info modal shows, in one request: the counts the
