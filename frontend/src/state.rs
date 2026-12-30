@@ -65,23 +65,27 @@ pub const ORE_PROFILE_CHOICES: [&str; 2] = ["stream", "archive"];
 /// match the CSS (`--row-height` in `styles.css`) exactly.
 pub const ROW_HEIGHT: f64 = 40.0;
 
-/// Indexed by the API's completion values: wanted, incomplete, complete.
-pub const ALL_COMPLETIONS: [bool; 3] = [true; 3];
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum Releases {
-    All,
-    Preferred,
-    Ignored,
-    NotIgnored,
-}
-
 impl Game {
-    // Unknown API values stay visible but don't belong to a named count.
+    // Wanted, incomplete or complete. Unknown API values stay visible but don't
+    // belong to a named count.
     fn completion_index(&self) -> Option<usize> {
         usize::try_from(self.completion)
             .ok()
-            .filter(|&index| index < ALL_COMPLETIONS.len())
+            .filter(|&index| index < 3)
+    }
+
+    /// Picked by a 1G1R sort.
+    pub fn is_one_region(&self) -> bool {
+        self.sorting == 1
+    }
+
+    /// Discarded by a sort.
+    pub fn is_ignored(&self) -> bool {
+        self.sorting == 2
+    }
+
+    fn is_listed(&self, one_region: bool) -> bool {
+        !self.is_ignored() && (!one_region || self.is_one_region())
     }
 }
 
@@ -134,32 +138,42 @@ impl Total {
     }
 }
 
-pub fn completion_counts(games: &[Game]) -> [usize; 3] {
+/// Every game the list may hold, then those of each completion.
+pub fn completion_counts(games: &[Game], one_region: bool) -> (usize, [usize; 3]) {
+    let mut total = 0;
     let mut counts = [0; 3];
-    for index in games.iter().filter_map(Game::completion_index) {
-        counts[index] += 1;
+    for game in games.iter().filter(|game| game.is_listed(one_region)) {
+        total += 1;
+        if let Some(index) = game.completion_index() {
+            counts[index] += 1;
+        }
     }
-    counts
+    (total, counts)
 }
 
 #[derive(Clone, PartialEq)]
-struct GameFilter {
-    completions: [bool; 3],
-    releases: Releases,
+pub struct GameFilter {
+    completion: Option<usize>,
+    one_region: bool,
     needle: String,
 }
 
 impl GameFilter {
-    fn keep(&self, game: &Game) -> bool {
-        let included = match self.releases {
-            Releases::All => true,
-            Releases::Preferred => game.sorting == 1,
-            Releases::Ignored => game.sorting == 2,
-            Releases::NotIgnored => game.sorting != 2,
-        };
-        included
-            && game.completion_index().is_none_or(|i| self.completions[i])
-            && (self.needle.is_empty() || game.name_lower.contains(&self.needle))
+    pub fn keep(&self, game: &Game) -> bool {
+        game.is_listed(self.one_region)
+            && (self.completion.is_none()
+                || game.completion_index().is_none()
+                || game.completion_index() == self.completion)
+            && self.is_named(game)
+    }
+
+    /// The ignored games are listed apart, whatever their completion.
+    pub fn keep_ignored(&self, game: &Game) -> bool {
+        game.is_ignored() && self.is_named(game)
+    }
+
+    fn is_named(&self, game: &Game) -> bool {
+        self.needle.is_empty() || game.name_lower.contains(&self.needle)
     }
 }
 
@@ -207,8 +221,10 @@ pub struct AppState {
     pub pane: Memo<Pane>,
 
     // Filters.
-    pub completions: RwSignal<[bool; 3]>,
-    pub releases: RwSignal<Releases>,
+    /// One completion, or all of them.
+    pub completion: RwSignal<Option<usize>>,
+    /// Only the games a 1G1R sort picked.
+    pub one_region: RwSignal<bool>,
     pub name_filter: RwSignal<String>,
 
     // Modals.
@@ -248,6 +264,7 @@ pub struct AppState {
     pub settings_modal_open: RwSignal<bool>,
     pub about_modal_open: RwSignal<bool>,
     pub total_modal_open: RwSignal<bool>,
+    pub ignored_modal_open: RwSignal<bool>,
     /// The total whose games are listed system by system.
     pub total: RwSignal<Total>,
 
@@ -290,6 +307,8 @@ pub struct AppState {
     /// order. A system can hold tens of thousands of games, so the list is
     /// kept as indices and the visible window is cloned out at draw time.
     pub filtered_games: Memo<Vec<usize>>,
+    /// The ignored games the search lets through, as indices too.
+    pub ignored_games: Memo<Vec<usize>>,
 
     /// The whole library's figures, for the statistics card.
     pub library: Memo<LibraryStats>,
@@ -331,8 +350,8 @@ impl AppState {
             pane => pane,
         });
 
-        let completions = RwSignal::new(ALL_COMPLETIONS);
-        let releases = RwSignal::new(Releases::All);
+        let completion = RwSignal::new(None);
+        let one_region = RwSignal::new(false);
         let name_filter = RwSignal::new(String::new());
 
         // Built before the resources, which report their failures through it.
@@ -455,8 +474,8 @@ impl AppState {
         });
 
         let game_filter = Memo::new(move |_| GameFilter {
-            completions: completions.get(),
-            releases: releases.get(),
+            completion: completion.get(),
+            one_region: one_region.get(),
             needle: name_filter.get().to_lowercase(),
         });
         // Indices rather than games: this recomputes on every keystroke in the
@@ -472,6 +491,16 @@ impl AppState {
                         .filter(|(_, game)| filter.keep(game))
                         .map(|(index, _)| index)
                         .collect()
+                })
+            })
+        });
+
+        let ignored_games = Memo::new(move |_| {
+            game_filter.with(|filter| {
+                games.with(|games| {
+                    let kept =
+                        |(index, game): (usize, &Game)| filter.keep_ignored(game).then_some(index);
+                    games.iter().enumerate().filter_map(kept).collect()
                 })
             })
         });
@@ -523,8 +552,8 @@ impl AppState {
             opened_pane,
             pane,
 
-            completions,
-            releases,
+            completion,
+            one_region,
             name_filter,
 
             download_dat_modal_open: RwSignal::new(false),
@@ -553,6 +582,7 @@ impl AppState {
             settings_modal_open: RwSignal::new(false),
             about_modal_open: RwSignal::new(false),
             total_modal_open: RwSignal::new(false),
+            ignored_modal_open: RwSignal::new(false),
             total: RwSignal::new(Total::Complete),
 
             notifier,
@@ -570,6 +600,7 @@ impl AppState {
             roms,
             romfiles,
             filtered_games,
+            ignored_games,
 
             library,
 
@@ -582,8 +613,8 @@ impl AppState {
 
     pub fn clear_filters(&self) {
         self.name_filter.set(String::new());
-        self.completions.set(ALL_COMPLETIONS);
-        self.releases.set(Releases::All);
+        self.completion.set(None);
+        self.one_region.set(false);
     }
 
     /// Whether the systems were fetched, be there none.
@@ -615,17 +646,12 @@ impl AppState {
     /// Show the games of a system one of the library's totals counts.
     pub fn show_total(&self, system_id: i64, total: Total) {
         self.clear_filters();
-        // the other totals leave the ignored games out
-        self.releases.set(match total {
-            Total::Ignored => Releases::Ignored,
-            _ => Releases::NotIgnored,
-        });
-        self.completions.set(match total {
-            Total::Complete => [false, false, true],
-            Total::Incomplete => [false, true, false],
-            Total::Wanted => [true, false, false],
-            Total::Ignored => ALL_COMPLETIONS,
-        });
+        match total {
+            Total::Complete => self.completion.set(Some(2)),
+            Total::Incomplete => self.completion.set(Some(1)),
+            Total::Wanted => self.completion.set(Some(0)),
+            Total::Ignored => self.ignored_modal_open.set(true),
+        }
         // the total may leave the selected game out
         self.game_id.set(-1);
         self.open_system(system_id);

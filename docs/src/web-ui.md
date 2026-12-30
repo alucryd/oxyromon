@@ -10,11 +10,11 @@ From there you can browse systems, games and ROM files, see each system's comple
 
 Start with [a DAT and one ROM](quick-start.md#web-ui-or-desktop). Until a system has a file, its Games panel says how many games the DAT lists, that you own none, and where files will be stored.
 
-Select a system, then choose **Incomplete** under **Games** to see games missing some ROMs. Choose **All** to include every completion state again, or **Filters** to combine states. The counts on these buttons cover the whole system.
+Select a system, then choose **Incomplete** under **Games** to see the games missing some ROMs, or **All** to see every game again. Search by name below. The Games header shows how many entries match, and **Reset** clears the filters.
 
-Search by game name in that system. **Releases**, under **Filters**, filters the results by [sorting](sorting.md), independently of completion. For example, choose **Complete** and **Ignored only** to find complete games set aside by sorting. **Preferred (1G1R)** shows the releases elected by the last sort.
+After a 1G1R [sort](sorting.md), tick **1G1R only** to see just the releases it picked: the counts on the buttons follow.
 
-The Games header shows how many entries match. Active filters appear just below it, and **Filters** says how many it holds, even when closed. Choose **Reset** or, when nothing matches, **Clear filters** to clear the search and all filters.
+The list leaves out the games your sorting preferences ignore. To check that they don't discard too many, choose the number of **ignored** games beside the search: it lists those games, or the ones the search finds, and choosing one opens it.
 
 ### With the keyboard
 
@@ -103,7 +103,7 @@ The web UI doesn't run an export itself: copy the command, quoted for your termi
 ## Library totals
 
 Select **Library** to collapse the totals to one line, or to expand them. They start collapsed on a short screen, and stay as you last left them. On a phone they are under the list of systems.
-Select the number of complete, incomplete, wanted or ignored games to see how many each system has, then a system to list them.
+Select the number of complete, incomplete, wanted or ignored games to see how many each system has, then a system to list them. The ignored games open in a dialog, as the list leaves them out.
 The Library card sums up the whole collection in three columns: how many systems, games, ROMs, ROM files and patches it holds; how many games are complete, incomplete, wanted and ignored, with a progress bar; and its sizes, each as the DATs declare it → as it weighs on disk, what conversion saved, and, once an [ORE store](ore.md) exists, its dedup savings and its parity cost.
 A system's own figures are in its info dialog, opened from its row's menu.
 
