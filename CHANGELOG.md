@@ -105,7 +105,7 @@
 ## Fixes
 
 - A crafted request to the server's `/mcp` address no longer stops the server: `serde_json` is updated past three advisories (#726)
-- `convert-roms`, and `import-roms` with a `PREFER_FORMAT`, skip a game with a warning when a file that is not its own is where the new CHD, ORE or original file goes, as when the CUE sheets of two discs have the same name, or a loose track has the name of one restored to `ORIGINAL`. They replaced the other game's CHD, ORE or original file, then stopped at `Failed to store`, and `check-roms` moved the file to `Trash`
+- `convert-roms`, and `import-roms` with a `PREFER_FORMAT`, skip a game with a warning when a file that is not its own is where the new one goes, except to `7Z` and `ZIP`, as when the CUE sheets of two discs have the same name, or a loose track has the name of one restored to `ORIGINAL`. They replaced the other game's CHD, ORE, CSO, ZSO, RVZ, NSZ, WUX or original file, then stopped at `Failed to store`, and `check-roms` moved the file to `Trash`
 - Resizing the web UI's window between its wide and narrow layouts no longer raises errors (#682)
 - The web UI declares its text as English whatever the browser's language, so that screen readers read it as such. Sizes and numbers still follow that language (#684)
 - Choosing an action in a menu of the web UI with Enter or Space runs it (#684)

@@ -130,6 +130,36 @@ async fn test_cue_bin_to_ore() {
 }
 
 #[tokio::test]
+async fn test_iso_to_cso() {
+    let iso = "Test Game (USA, Europe).iso";
+    assert_place_kept(DAT, &[iso], &["CSO"]).await;
+    assert_place_kept(DAT, &[iso], &["CSO", "ZSO"]).await;
+    assert_place_kept(DAT, &[iso], &["CHD", "ZSO"]).await;
+    assert_place_kept(DAT, &[iso], &["ZIP", "CSO"]).await;
+}
+
+#[tokio::test]
+async fn test_iso_to_rvz() {
+    let iso = "Test Game (USA).iso";
+    assert_place_kept(RVZ_DAT, &[iso], &["RVZ"]).await;
+    assert_place_kept(RVZ_DAT, &[iso], &["ZIP", "RVZ"]).await;
+}
+
+#[tokio::test]
+async fn test_nsp_to_nsz() {
+    let nsp = "Test Game (USA).nsp";
+    assert_place_kept(NSP_DAT, &[nsp], &["NSZ"]).await;
+    assert_place_kept(NSP_DAT, &[nsp], &["ZIP", "NSZ"]).await;
+}
+
+#[tokio::test]
+async fn test_wud_to_wux() {
+    let wud = "Test Game (USA).wud";
+    assert_place_kept(WUD_DAT, &[wud], &["WUX"]).await;
+    assert_place_kept(WUD_DAT, &[wud], &["ZIP", "WUX"]).await;
+}
+
+#[tokio::test]
 async fn test_other_images_to_ore() {
     assert_place_kept(RVZ_DAT, &["Test Game (USA).rvz"], &["ORE"]).await;
     assert_place_kept(WUD_DAT, &["Test Game (USA).wux"], &["ORE"]).await;
@@ -434,6 +464,27 @@ async fn test_own_file() {
     }
 }
 
+/// A CD's CHD is not converted to CSO or ZSO: nothing is said of a file by its name.
+#[tokio::test]
+async fn test_game_not_converted() {
+    for format in ["CSO", "ZSO"] {
+        // given
+        let (mut env, system_directory) = library(DAT, &CUE_BIN, &["CHD"]).await;
+        let mut paths = contents(&system_directory).into_keys();
+        let chd = paths.find(|path| has_extension(path, CHD_EXTENSION));
+        let path = chd.unwrap().with_extension(format.to_lowercase());
+        std::fs::write(&path, b"other").unwrap();
+        let files = contents(&system_directory);
+
+        // when
+        let output = convert_all(&mut env, &[format]).await;
+
+        // then
+        assert!(!output.contains("already exists"), "{output}");
+        assert!(contents(&system_directory) == files);
+    }
+}
+
 /// The file of a game of several disks and the CHD of a GDI set have the game's name: a
 /// file named after one of theirs is not in the way.
 #[tokio::test]
@@ -474,5 +525,43 @@ async fn test_file_by_another_name() {
             assert_eq!(std::fs::read(path).unwrap(), b"other");
         }
         assert_all_complete(&mut env).await;
+    }
+}
+
+/// The CHD of a clone, read with its parent's, has its place taken: the parent's stays too,
+/// though only the CHDs tell that the one is read with the other.
+#[tokio::test]
+async fn test_chd_children() {
+    for format in ["ORE", "CSO"] {
+        // given
+        let mut env = TestEnv::with_dat("Test System (20261115) (CHD Clone).dat").await;
+        let system = env.system().await;
+        let system_directory = env.system_directory(&system).await;
+        let parent_iso = env.fixture("Test Game (USA).iso").await;
+        let mut clone = std::fs::read(&parent_iso).unwrap();
+        clone[0xc0000] = 0xff;
+        let clone_iso = env.tmp_directory.join("Test Game (USA) (Rev 1).iso");
+        std::fs::write(&clone_iso, &clone).unwrap();
+        let mut parent = None;
+        for iso in [parent_iso, clone_iso] {
+            let iso = CommonRomfile::from_path(&iso).unwrap().as_iso().unwrap();
+            let chd = iso.to_chd(&env.progress_bar, &env.tmp_directory, &[], &None, parent);
+            let chd = chd.await.unwrap().romfile;
+            env.import_roms(&[&chd.path]).await;
+            let name = chd.path.file_name().unwrap();
+            parent = Some(CommonRomfile::from_path(&system_directory.join(name)).unwrap());
+        }
+        let place = parent.unwrap().path.with_extension(format.to_lowercase());
+        std::fs::write(&place, b"other").unwrap();
+        let files = contents(&system_directory);
+        assert_eq!(files.len(), 3);
+
+        // when
+        let output = convert_all(&mut env, &[format]).await;
+
+        // then
+        assert!(output.contains("already exists, skipping"), "{output}");
+        assert!(output.contains("CHD has children, skipping"), "{output}");
+        assert!(contents(&system_directory) == files);
     }
 }

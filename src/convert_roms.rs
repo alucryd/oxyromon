@@ -3415,14 +3415,11 @@ async fn to_xso(
         else {
             continue;
         };
+        let output = create_tmp_directory_in(decoded.source.path.parent().unwrap()).await?;
         let xso_romfile = decoded
             .inner
             .as_iso()?
-            .to_xso(
-                progress_bar,
-                &decoded.source.path.parent().unwrap(),
-                xso_type,
-            )
+            .to_xso(progress_bar, &output.path(), xso_type)
             .await?;
         check_and_persist(
             connection,
@@ -3439,7 +3436,8 @@ async fn to_xso(
         .await?;
     }
 
-    let format = xso_type.extension().to_uppercase();
+    let extension = xso_type.extension();
+    let format = extension.to_uppercase();
     for roms in isos.values() {
         if skip_gdi_game(connection, progress_bar, roms, &format).await {
             continue;
@@ -3447,14 +3445,13 @@ async fn to_xso(
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let decoded = common_as_source(connection, romfile).await?;
+        let Some(output) = output_for(progress_bar, &decoded.source, extension).await? else {
+            continue;
+        };
         let xso_romfile = decoded
             .inner
             .as_iso()?
-            .to_xso(
-                progress_bar,
-                &decoded.source.path.parent().unwrap(),
-                xso_type,
-            )
+            .to_xso(progress_bar, &output.path(), xso_type)
             .await?;
         check_and_persist(
             connection,
@@ -3486,17 +3483,20 @@ async fn to_xso(
             print_skip(progress_bar, "CHD has children, skipping");
             continue;
         }
+        if romfile_as_chd(connection, romfile).await?.chd_type != ChdType::Dvd {
+            continue;
+        }
+        let source = romfile.as_common(connection).await?;
+        let Some(output) = output_for(progress_bar, &source, extension).await? else {
+            continue;
+        };
         let Some(decoded) = chd_to_iso(connection, progress_bar, romfile, &tmp_directory).await?
         else {
             continue;
         };
         let xso_romfile = decoded
             .inner
-            .to_xso(
-                progress_bar,
-                &decoded.source.path.parent().unwrap(),
-                xso_type,
-            )
+            .to_xso(progress_bar, &output.path(), xso_type)
             .await?;
         check_and_persist(
             connection,
@@ -3518,14 +3518,14 @@ async fn to_xso(
         let tmp_directory = create_tmp_directory(connection).await?;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+        let source = romfile.as_common(connection).await?;
+        let Some(output) = output_for(progress_bar, &source, extension).await? else {
+            continue;
+        };
         let decoded = xso_to_iso(connection, progress_bar, romfile, &tmp_directory).await?;
         let xso_romfile = decoded
             .inner
-            .to_xso(
-                progress_bar,
-                &decoded.source.path.parent().unwrap(),
-                xso_type,
-            )
+            .to_xso(progress_bar, &output.path(), xso_type)
             .await?;
         check_and_persist(
             connection,
@@ -3607,10 +3607,11 @@ async fn to_nsz(
         else {
             continue;
         };
+        let output = create_tmp_directory_in(decoded.source.path.parent().unwrap()).await?;
         let nsz_romfile = decoded
             .inner
             .as_nsp()?
-            .to_nsz(progress_bar, &decoded.source.path.parent().unwrap())
+            .to_nsz(progress_bar, &output.path())
             .await?;
         check_and_persist(
             connection,
@@ -3631,10 +3632,13 @@ async fn to_nsz(
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let decoded = common_as_source(connection, romfile).await?;
+        let Some(output) = output_for(progress_bar, &decoded.source, NSZ_EXTENSION).await? else {
+            continue;
+        };
         let nsz_romfile = decoded
             .inner
             .as_nsp()?
-            .to_nsz(progress_bar, &decoded.source.path.parent().unwrap())
+            .to_nsz(progress_bar, &output.path())
             .await?;
         check_and_persist(
             connection,
@@ -3734,9 +3738,8 @@ async fn to_wux(
         let Ok(wud_romfile) = decoded.inner.as_wud() else {
             continue;
         };
-        let wux_romfile = wud_romfile
-            .to_wux(progress_bar, &decoded.source.path.parent().unwrap())
-            .await?;
+        let output = create_tmp_directory_in(decoded.source.path.parent().unwrap()).await?;
+        let wux_romfile = wud_romfile.to_wux(progress_bar, &output.path()).await?;
         check_and_persist(
             connection,
             progress_bar,
@@ -3756,7 +3759,9 @@ async fn to_wux(
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let source = romfile.as_common(connection).await?;
-        let directory = source.path.parent().unwrap().to_path_buf();
+        let Some(directory) = output_for(progress_bar, &source, WUX_EXTENSION).await? else {
+            continue;
+        };
         let wux_romfile = match has_extension(&source.path, WUA_EXTENSION) {
             true => {
                 source
@@ -3873,12 +3878,13 @@ async fn to_rvz(
         else {
             continue;
         };
+        let output = create_tmp_directory_in(decoded.source.path.parent().unwrap()).await?;
         let rvz_romfile = decoded
             .inner
             .as_iso()?
             .to_rvz(
                 progress_bar,
-                &decoded.source.path.parent().unwrap(),
+                &output.path(),
                 compression_algorithm,
                 compression_level,
                 block_size,
@@ -3906,12 +3912,15 @@ async fn to_rvz(
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let decoded = common_as_source(connection, romfile).await?;
+        let Some(output) = output_for(progress_bar, &decoded.source, RVZ_EXTENSION).await? else {
+            continue;
+        };
         let rvz_romfile = decoded
             .inner
             .as_iso()?
             .to_rvz(
                 progress_bar,
-                &decoded.source.path.parent().unwrap(),
+                &output.path(),
                 compression_algorithm,
                 compression_level,
                 block_size,
