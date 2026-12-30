@@ -89,7 +89,8 @@ pub fn follow_links(state: AppState) {
         let Some(link) = state.link.get() else {
             return;
         };
-        if !state.systems_loaded() {
+        // fetched again, the list is the old one until then
+        if !state.systems_loaded() || state.loading_systems.get() {
             return;
         }
         let found = state.systems.with(|systems| {
@@ -124,6 +125,10 @@ pub fn follow_links(state: AppState) {
         if state.games_system_id.get() != system_id || state.system_name(system_id) != system {
             return;
         }
+        // a refresh keeps the old rows until it has them all
+        if state.fetching_games.get() && !state.loading_games.get() {
+            return;
+        }
         let found = state.games.with(|games| {
             let game = games.iter().find(|game| game.name == name);
             game.map(|game| game.id)
@@ -132,7 +137,7 @@ pub fn follow_links(state: AppState) {
             state.clear_filters();
             state.revealed_game_id.set(Some(id));
             state.open_game(id);
-        } else if !state.fetching_games.get() && !state.games_failed.get() {
+        } else if !state.loading_games.get() && !state.games_failed.get() {
             state.game_id.set(-1);
             state.opened_pane.set(Pane::Games);
             missing(format!("{name} is not in {system}"));
