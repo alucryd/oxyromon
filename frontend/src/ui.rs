@@ -205,7 +205,8 @@ pub fn choose_menu_item(event: &web_sys::KeyboardEvent) {
 }
 
 /// The room the scrollbar of `element` takes, in pixels: none while everything
-/// fits, or where scrollbars lie over the content.
+/// fits, or where scrollbars lie over the content. `element` must have no
+/// border, which would be counted too.
 pub fn use_scrollbar_width(element: NodeRef<leptos::html::Div>) -> RwSignal<i32> {
     let width = RwSignal::new(0);
     Effect::new(move |_| {

@@ -253,7 +253,7 @@
 
   /* A button is taller than the title: let it overlap the padding, so that
      every header has the same height. */
-  .panel-header wa-button {
+  .panel > .panel-header wa-button {
     margin-block: calc(-1 * var(--wa-space-xs));
   }
 
