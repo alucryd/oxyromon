@@ -3,6 +3,7 @@ use super::database::*;
 use super::download_dats::find_redump_systems;
 use super::mimetype::{ORE_EXTENSION, has_extension};
 use super::model::*;
+use super::util::get_system_directory;
 use async_graphql::dataloader::{DataLoader, Loader};
 use async_graphql::{ComplexObject, Context, Error, Object, Result};
 use futures::stream::TryStreamExt;
@@ -771,6 +772,17 @@ impl QueryRoot {
         log::debug!("query::get settings()");
         let pool = ctx.data_unchecked::<SqlitePool>();
         Ok(find_settings(&mut *pool.acquire().await?, None).await)
+    }
+
+    /// Where a system's files go, whether it has any yet.
+    async fn system_directory(&self, ctx: &Context<'_>, system_id: i64) -> Result<Option<String>> {
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let mut connection = pool.acquire().await?;
+        let Some(system) = find_system_by_id_opt(&mut connection, system_id).await else {
+            return Ok(None);
+        };
+        let directory = get_system_directory(&mut connection, &system).await?;
+        Ok(Some(directory.display().to_string()))
     }
 
     async fn system_settings(&self, ctx: &Context<'_>, system_id: i64) -> Result<Vec<Setting>> {

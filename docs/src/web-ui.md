@@ -8,7 +8,7 @@ From there you can browse systems, games and ROM files, see each system's comple
 
 ## Find a game
 
-Start with [a DAT and one ROM](quick-start.md#web-ui-or-desktop). Select a system and use the game filters to narrow the list.
+Start with [a DAT and one ROM](quick-start.md#web-ui-or-desktop). Until a system has a file, its Games panel says how many games the DAT lists, that you own none, and where files will be stored. Select a system and use the game filters to narrow the list.
 The Games header shows how many entries match. Choose **Reset** or, when nothing matches, **Clear filters** to see everything again.
 Use the arrow keys to browse games. On a small screen, use the panel links to jump between lists and scroll the filter bar sideways.
 
