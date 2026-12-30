@@ -1346,8 +1346,10 @@ async fn to_archive(
             continue;
         }
         let game = &games_by_id[&game_id];
+        // the DAT tells, as an import converts a set before all its files are there
+        let is_gdi_set = find_gdi_rom(connection, game_id).await.is_some();
         // the row of a single file goes to its archive, unless another game uses the file
-        let keeps_row = roms.len() == 1 && !system.arcade && !is_shared;
+        let keeps_row = roms.len() == 1 && !system.arcade && !is_shared && !is_gdi_set;
         let first_romfile = first_outside_trash(&roms, &romfiles_by_id);
         let directory = first_romfile
             .as_common(connection)
@@ -1356,17 +1358,22 @@ async fn to_archive(
             .parent()
             .unwrap()
             .to_path_buf();
-        // an arcade game's or a NUS title's folder becomes its archive
+        // an arcade game's, a NUS title's or a GDI set's folder becomes its archive
         let nus_title = roms.iter().any(|rom| is_tmd_name(&rom.name));
-        let in_folder = !keeps_row && (system.arcade || nus_title);
-        let archive_directory = match in_folder {
-            true => directory.parent().unwrap(),
-            false => directory.as_path(),
+        let archive_directory = if is_gdi_set {
+            converted_gdi_directory(connection, game, &roms[0], &directory, true).await?
+        } else if !keeps_row && (system.arcade || nus_title) {
+            directory.parent().unwrap().to_path_buf()
+        } else {
+            directory.clone()
         };
 
+        let archive_path = archive_directory.join(format!("{}.{archive_type}", game.name));
+        if is_folder_taken(progress_bar, &archive_path) {
+            continue;
+        }
         // adding a file to a ZIP that has one of its name fails, and ends the run; a 7Z
         // would have both, and lose both, another game's included, when the check fails
-        let archive_path = archive_directory.join(format!("{}.{archive_type}", game.name));
         if archive_path.is_file()
             && archive::parse_archive_entries(&archive_path)
                 .await?
@@ -1449,6 +1456,12 @@ async fn to_archive(
                     continue;
                 }
             }
+            let mut new_folders = vec![];
+            if is_gdi_set {
+                let folder = archive_path.parent().unwrap();
+                new_folders = missing_folders(folder);
+                create_directory(progress_bar, &folder, true).await?;
+            }
             let mut archive_romfiles: Vec<ArchiveRomfile> = vec![];
             for romfile in &romfiles {
                 let common_romfile = romfile.as_common(connection).await?;
@@ -1483,6 +1496,7 @@ async fn to_archive(
                     // not the whole archive: one that was there before, as a merged arcade
                     // set's, holds other games' files
                     archive::delete_files(&archive_romfiles, progress_bar).await?;
+                    remove_empty_folders(&new_folders);
                     continue;
                 }
             }
@@ -1543,7 +1557,7 @@ async fn to_archive(
             Leftovers {
                 // only once no file is left in it: it may be Trash or the system's
                 // folder, and the CHD of an arcade game's disk stays in it
-                folder: in_folder.then_some(directory),
+                folder: (archive_directory != directory).then_some(directory),
                 ..release_romfiles(&mut transaction, progress_bar, romfiles).await?
             }
             .commit_then_delete(transaction, progress_bar)
@@ -2013,7 +2027,6 @@ async fn to_chd(
     };
 
     // convert archives
-    let mut shared_archive_ids: HashSet<i64> = HashSet::new();
     for roms in archives.values() {
         let game = games_by_id.get(&roms.first().unwrap().game_id).unwrap();
         // the DAT tells, as the sheet may be missing
@@ -2024,7 +2037,6 @@ async fn to_chd(
                 game,
                 roms,
                 &romfiles_by_id,
-                &mut shared_archive_ids,
                 &gdi_options,
             )
             .await?;
@@ -2576,16 +2588,14 @@ struct GdiChdOptions<'a> {
     diff: bool,
 }
 
-/// Converts a GDI set in an archive to a CHD. Its other files go where `ORIGINAL`
-/// would put them, and the CHD with them. The archive is kept as long as another
-/// game has ROMs in it.
+/// Converts a GDI set in an archive to a CHD beside it. The set's other files go where
+/// `ORIGINAL` would put them. The archive is kept as long as another game has ROMs in it.
 async fn gdi_archive_to_chd(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     game: &Game,
     roms: &[Rom],
     romfiles_by_id: &HashMap<i64, Romfile>,
-    shared_archive_ids: &mut HashSet<i64>,
     options: &GdiChdOptions<'_>,
 ) -> Result<()> {
     if skip_gdi_game_with_cue(connection, progress_bar, roms, "CHD").await {
@@ -2638,31 +2648,26 @@ async fn gdi_archive_to_chd(
         return Ok(());
     };
 
-    let mut directory = archive.path.parent().unwrap().to_path_buf();
-    let entries = archive_romfiles.len();
-    if is_shared_archive(connection, romfile, entries, roms.len(), shared_archive_ids).await {
-        directory.push(&game.name);
-    }
     gdi_to_chd(
         connection,
         progress_bar,
         game,
         set,
-        Some((archive, directory)),
+        Some(archive),
         romfiles_by_id,
         options,
     )
     .await
 }
 
-/// Puts the tracks of a GDI set in a CHD beside its sheet, which stays loose with the
-/// set's other files. A set extracted from an `archive` goes to the directory after it.
+/// Puts the tracks of a GDI set in a CHD, beside its `archive` if it comes from one, or
+/// beside its folder. The sheet and the set's other files stay loose in that folder.
 async fn gdi_to_chd(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     game: &Game,
     set: AssembledGdi<'_>,
-    archive: Option<(CommonRomfile, PathBuf)>,
+    archive: Option<CommonRomfile>,
     romfiles_by_id: &HashMap<i64, Romfile>,
     options: &GdiChdOptions<'_>,
 ) -> Result<()> {
@@ -2673,9 +2678,25 @@ async fn gdi_to_chd(
         companions,
     } = set;
     let header = options.header;
-    let directory = match &archive {
-        Some((_, directory)) => directory,
-        None => gdi.gdi_romfile.path.parent().unwrap(),
+    let source = archive.as_ref().unwrap_or(&gdi.gdi_romfile);
+    let source_directory = source.path.parent().unwrap();
+    let converted_directory = converted_gdi_directory(
+        connection,
+        game,
+        gdi_rom,
+        source_directory,
+        archive.is_none(),
+    )
+    .await?;
+    // named after the game: sheets of the same name are common
+    let chd_name = PathBuf::from(format!("{}.{CHD_EXTENSION}", game.name));
+    let (directory, chd_path) = match archive {
+        // beside the archive, which is in the folder that a name with a "/" begins with
+        Some(_) => (
+            converted_directory.as_path(),
+            source_directory.join(chd_name.file_name().unwrap()),
+        ),
+        None => (source_directory, converted_directory.join(chd_name)),
     };
     // loose already, or out of the archive with the CHD
     let new_files: Vec<(&Rom, &CommonRomfile)> = match &archive {
@@ -2684,8 +2705,6 @@ async fn gdi_to_chd(
             .collect(),
         None => vec![],
     };
-    // named after the game: sheets of the same name are common
-    let chd_path = directory.join(format!("{}.{CHD_EXTENSION}", game.name));
     let new_places = new_files.iter().map(|(rom, _)| directory.join(&rom.name));
     if std::iter::once(chd_path.clone())
         .chain(new_places)
@@ -2736,7 +2755,7 @@ async fn gdi_to_chd(
         new_romfiles.extend(companions.iter().map(|(_, file)| file));
         let mut old_romfiles = new_romfiles.clone();
         old_romfiles.extend(&gdi.track_romfiles);
-        if let Some((archive, _)) = &archive {
+        if let Some(archive) = &archive {
             old_romfiles = vec![archive];
         }
         new_romfiles.push(&chd_romfile.romfile);
@@ -2773,7 +2792,7 @@ async fn gdi_to_chd(
         roms.push(vec![rom]);
     }
     let parent_id = parent_chd_romfile.as_ref().map(|parent| parent.id);
-    let is_new_directory = !directory.exists();
+    let new_folders = missing_folders(&converted_directory);
     let stored = match stage_files(progress_bar, &files).await {
         Ok(staged_files) => {
             store_gdi_set(
@@ -2791,11 +2810,24 @@ async fn gdi_to_chd(
         }
         Err(error) => Err(error),
     };
-    if is_new_directory {
-        // made for a set that was not stored; one with files in it stays
-        let _ = std::fs::remove_dir(directory);
-    }
+    remove_empty_folders(&new_folders);
     stored
+}
+
+/// The folders that making `directory` creates, deepest first.
+fn missing_folders(directory: &Path) -> Vec<PathBuf> {
+    directory
+        .ancestors()
+        .take_while(|folder| !folder.exists())
+        .map(Path::to_path_buf)
+        .collect()
+}
+
+/// Removes the `folders` made for a game that was not stored. One with files in it stays.
+fn remove_empty_folders(folders: &[PathBuf]) {
+    for folder in folders {
+        let _ = std::fs::remove_dir(folder);
+    }
 }
 
 /// Puts the staged files made from a GDI set in their places, stores them, `roms`
@@ -4020,30 +4052,29 @@ async fn to_original(
         )
         .await;
         // an arcade game's or a NUS title's files go in a folder of their own, as do those of
-        // games that share an archive, which can have the same names
-        let in_folder = system.arcade || is_nus_title || is_shared;
+        // games that share an archive, which can have the same names, and those of a GDI set
+        let is_gdi_set = find_gdi_rom(connection, game.id).await.is_some();
+        let in_folder = system.arcade || is_nus_title || is_shared || is_gdi_set;
 
-        let destination_directory = match in_folder {
-            true => {
-                let romfile_path = &archive_romfiles.first().unwrap().romfile.path;
-                // the archive may have the name of another game, whose files are in that folder
-                romfile_path.parent().unwrap().join(&game.name)
-            }
-            false => archive_romfiles
-                .first()
-                .unwrap()
-                .romfile
-                .path
-                .parent()
-                .unwrap()
-                .to_path_buf(),
+        let directory = archive.path.parent().unwrap();
+        let destination_directory = if is_gdi_set {
+            converted_gdi_directory(connection, &game, roms[0], directory, false).await?
+        } else if in_folder {
+            // the archive may have the name of another game, whose files are in that folder
+            directory.join(&game.name)
+        } else {
+            directory.to_path_buf()
         };
-        if roms
-            .iter()
-            .any(|rom| is_taken(progress_bar, &destination_directory.join(&rom.name)))
-        {
+        if roms.iter().any(|rom| {
+            let path = destination_directory.join(&rom.name);
+            is_taken(progress_bar, &path) || is_gdi_set && is_folder_taken(progress_bar, &path)
+        }) {
             continue;
         }
+        let new_folders = match is_gdi_set {
+            true => missing_folders(&destination_directory),
+            false => vec![],
+        };
         if in_folder {
             create_directory(progress_bar, &destination_directory, false).await?;
         }
@@ -4150,6 +4181,7 @@ async fn to_original(
         }
         .await;
         delete_unstored(connection, progress_bar, &new_paths).await;
+        remove_empty_folders(&new_folders);
         match converted {
             // `sort-roms` moved the archive, or another run converted the game
             Err(error) if is_not_found(&error) && is_gone(progress_bar, &archive.path) => {}

@@ -22,6 +22,8 @@ A file with the same bytes that the database already has at the new place is use
 
 Whose file a shared one is, is only checked when its games want it in different places. One that can't be read, or that matches none of the ROMs that share it, stays where it is for all of them, with a warning. A game whose own file was replaced there by another game's is listed as missing it, even when you decline the confirmation. Its patches then stay where they are, and [`purge-roms --trash`](purge-roms.md) deletes those in `Trash`. A shared archive is not copied: it goes to the place of one of its games, and the run can stop with an error at another's. It never goes to `Trash` while a game you keep uses it: a line in the output names that game. If that is a game of another system in the same folder, it counts as kept or not as when that system was last sorted. A merged set's archive that is already in `Trash` stays there while its parent is discarded, and [`purge-roms --trash`](purge-roms.md) deletes its clones' ROMs, even if you keep them: add `parent` to `REGIONS_ALL_ARCADE` for one sort to take it out.
 
+The loose files of a Dreamcast GDI set move to [a folder of their own](../directory-layout.md), whatever `GAME_SUBFOLDERS` says.
+
 Every move is committed the moment it lands: when one fails, the files that moved before it keep their new paths in the database and on disk, only the failing file is reported, and running `sort-roms` again resumes with the files that have yet to move.
 
 ```sh

@@ -403,6 +403,7 @@ mod test_sort_custom_extension;
 mod test_sort_file_linked_by_another_run;
 mod test_sort_files_in_each_others_place;
 mod test_sort_games_by_weight;
+mod test_sort_gdi_sets;
 mod test_sort_keeps_a_file_moved_into_an_emptied_directory;
 mod test_sort_move_failure_keeps_committed_moves;
 mod test_sort_moves_patches_with_their_extension;

@@ -1908,8 +1908,12 @@ async fn extract_archive_member(
 
     let system_directory = get_system_directory(connection, system).await?;
 
-    // put arcade roms and JB folders in subdirectories
-    let new_path = if system.arcade || (game.jbfolder && rom.parent_id.is_some()) {
+    // put arcade roms, JB folders and GDI sets in subdirectories
+    let new_path = if find_gdi_rom(connection, game.id).await.is_some() {
+        original_romfile
+            .get_sorted_path(connection, system, game, rom, &None, &None)
+            .await?
+    } else if system.arcade || (game.jbfolder && rom.parent_id.is_some()) {
         let game = find_game_by_id(connection, rom.game_id).await;
         system_directory.join(game.name).join(&rom.name)
     } else {

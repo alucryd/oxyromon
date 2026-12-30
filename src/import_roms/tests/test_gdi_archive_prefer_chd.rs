@@ -19,7 +19,7 @@ async fn test() {
         rom_names_at(&mut env, &directory.join("Game A.chd")).await,
         ["track01.iso", "track02.raw", "track03.iso"]
     );
-    assert!(std::fs::read(directory.join("disc.gdi")).unwrap() == set[0].1);
+    assert!(std::fs::read(directory.join("Game A/disc.gdi")).unwrap() == set[0].1);
     assert_eq!(romfiles_on_disk(&mut env).await, 2);
     assert!(!directory.join("Game A.zip").exists());
 }

@@ -27,7 +27,7 @@ async fn test() {
             .join("Game A")
             .with_extension(format.to_lowercase());
         assert!(directory.join("Game A.chd").is_file());
-        assert!(directory.join("disc.gdi").is_file());
+        assert!(directory.join("Game A/disc.gdi").is_file());
         assert!(!archive_path.exists());
 
         // when

@@ -24,7 +24,12 @@ async fn assert_tracks_not_converted(format: &str) {
     paths.sort();
     assert_eq!(
         paths,
-        ["track01.iso", "track03.iso", "z disc.iso"].map(|name| format!("Test System/{name}"))
+        [
+            "Dreamcast Game (USA)/track01.iso",
+            "Dreamcast Game (USA)/track03.iso",
+            "z disc.iso"
+        ]
+        .map(|name| format!("Test System/{name}"))
     );
     let output = term.contents();
     assert!(

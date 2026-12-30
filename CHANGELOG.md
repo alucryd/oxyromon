@@ -87,6 +87,7 @@
 
 - GraphQL's `purgeRoms` requires `reviewed`, the fingerprint of the `purgePlan` it applies (#671)
 - `purge-roms` goes on when a file can't be deleted, then fails and names the files that remain, where it stopped at the first one (#671)
+- The loose files of a Dreamcast GDI set are in a folder named after their game, whatever `GAME_SUBFOLDERS` says, so that two games or discs can each have their `disc.gdi` and `track01.bin`: `import-roms` and `convert-roms` put them there, and `sort-roms` moves those already in a library
 - `purge-roms` prompts default to No, and its help, guide, MCP tool and web dialog say which options permanently delete files: `--orphan` does, outside `Trash` as well, and `--foreign` deletes files that aren't ROMs. MCP's `purge_roms` needs `confirm: true` whatever it purges (#668)
 - `download-dats --nointro` without `--update` fails and names the update check and the manual import, where it printed `Not supported` and succeeded. So does `--nointro` with `--force` or `--save`, which did nothing. The help says that No-Intro DATs are only checked for updates (#676)
 - `convert-roms -f ORIGINAL` skips a DVD, hard disk, LaserDisc or single-track CD CHD with a warning when the file it would write already exists, where it replaced that file

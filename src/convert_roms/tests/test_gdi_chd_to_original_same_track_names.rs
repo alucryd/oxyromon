@@ -1,7 +1,8 @@
 use super::*;
 
-/// Of two sets whose tracks have the same names, in one directory, one stays in its
-/// CHD until its sheet has a folder of its own.
+/// Of two sets whose tracks have the same names, with their sheets in the system's
+/// directory, as older versions put them, one stays in its CHD until `sort-roms` gives
+/// its sheet a folder of its own.
 #[tokio::test]
 async fn test() {
     // given
@@ -11,12 +12,10 @@ async fn test() {
         files.retain(|(name, _)| name != "IP.BIN");
         (game, files)
     });
-    let (mut env, system_directory) = loose_gdi_sets("multiple", &sets).await;
+    let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
     let before = contents(&system_directory);
-    let system = env.system().await;
     convert_all(&mut env, &["CHD"]).await;
-    env.set_string("GAME_SUBFOLDERS", "never", system.id).await;
-    env.run(&["sort-roms", "-a", "-y"]).await.unwrap();
+    env.move_out_of_folders().await;
 
     // when
     let output = convert_all(&mut env, &["ORIGINAL"]).await;
@@ -31,8 +30,6 @@ async fn test() {
     assert_all_complete(&mut env).await;
 
     // when
-    env.set_string("GAME_SUBFOLDERS", "multiple", system.id)
-        .await;
     env.run(&["sort-roms", "-a", "-y"]).await.unwrap();
     convert_all(&mut env, &["ORIGINAL"]).await;
 
