@@ -221,7 +221,7 @@ pub(super) fn note_skipped(count: usize) {
     note(|run| run.skipped += count);
 }
 
-/// One of those files moved after all.
+/// One of those files is to move after all.
 pub(super) fn note_unskipped() {
     note(|run| run.skipped -= 1);
 }

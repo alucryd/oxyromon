@@ -1703,8 +1703,8 @@ async fn take_patches_out_of_trash(
                     romfile_move.path.display()
                 ),
             );
-            make_move(connection, progress_bar, directories, romfile_move).await?;
             plan::note_unskipped();
+            make_move(connection, progress_bar, directories, romfile_move).await?;
         }
     }
     Ok(())

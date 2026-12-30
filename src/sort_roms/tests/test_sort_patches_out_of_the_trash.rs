@@ -67,6 +67,57 @@ async fn test_message_of_a_reviewed_sort() {
     );
 }
 
+/// A patch whose move ends in an error isn't counted as skipped, whether it moved or not.
+#[cfg(all(unix, feature = "server"))]
+#[tokio::test]
+async fn test_message_when_a_patch_fails() {
+    use crate::sort_roms::plan::{plan, sort_reviewed};
+    use std::os::unix::fs::PermissionsExt;
+    let mut messages = vec![];
+    // the emptied Trash can't be deleted, or the patch can't be put beside its ROM
+    for locked in ["", "sub"] {
+        // given
+        let (mut env, _) = library(&[(ALPHA, "a", "sub/1.rom")]).await;
+        let system = env.system().await;
+        let directory = env.system_directory(&system).await;
+        std::fs::create_dir(directory.join("Trash")).unwrap();
+        store_patch(&mut env, "Trash/1.ips", "1.rom").await;
+        write_users(&directory.join("1G1R/1.rom"));
+        let matches = subcommand().get_matches_from(["sort-roms", "-a", "-y", "-o", "US"]);
+        let plan = plan(&mut env.connection, &matches, &env.progress_bar)
+            .await
+            .unwrap();
+        let locked = directory.join(locked);
+        std::fs::set_permissions(&locked, PermissionsExt::from_mode(0o555)).unwrap();
+        // root moves and deletes it all the same
+        if std::fs::write(locked.join("probe"), "").is_ok() {
+            return;
+        }
+
+        // when
+        let error = sort_reviewed(
+            &mut env.connection,
+            &matches,
+            &env.progress_bar,
+            &plan.fingerprint,
+        )
+        .await
+        .unwrap_err();
+        std::fs::set_permissions(&locked, PermissionsExt::from_mode(0o755)).unwrap();
+        messages.push(error.to_string());
+    }
+
+    // then
+    let skipped = "1 skipped as another file has the place, then one failed";
+    assert_eq!(
+        messages,
+        [
+            format!("1 file moved, {skipped}"),
+            format!("0 files moved, {skipped}")
+        ]
+    );
+}
+
 /// The ROM has no place to go to, and is alone in using its file.
 #[tokio::test]
 async fn test_file_that_is_not_shared() {
