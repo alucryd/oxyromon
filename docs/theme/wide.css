@@ -35,3 +35,8 @@ main h2 { margin-top: 1.8em; }
     margin-bottom: .4em;
     color: var(--links);
 }
+
+/* On a phone, let a table scroll sideways rather than break its words. */
+@media (max-width: 600px) {
+    main td { min-width: 8rem; }
+}

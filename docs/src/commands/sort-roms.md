@@ -1,6 +1,14 @@
 # sort-roms
 
 Moves games between the system directory, `1G1R` and `Trash`, according to your settings, in regions, 1G1R or hybrid mode.
+
+| | Your files |
+| --- | --- |
+| **Reads** | Nothing but the database |
+| **Moves** | Files between the system directory, `1G1R` and `Trash` |
+| **Replaces** | Nothing: a file whose place is taken stays where it is |
+| **Deletes** | Only directories left empty, and [clone stubs](../arcade.md#clone-stubs) no longer needed |
+
 See [Sorting and 1G1R](../sorting.md) for the modes, the election and the settings, and [Arcade](../arcade.md#sorting) for arcade systems.
 `--regions` and `--1g1r` override `REGIONS_ALL` and `REGIONS_ONE` for one run, and `--wanted` lists the games you are missing.
 Declining the confirmation keeps the sorting states planning decided and updates the system's completion with them, without moving a file.

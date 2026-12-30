@@ -55,6 +55,7 @@
 ## Improvements
 
 - In the web UI and desktop app, choose **Incomplete** to see just those games in one click. The Games panel counts each completion state and filters ignored or preferred releases separately (#681)
+- The guides keep checks, backups and permanent cleanup apart, with a list to go through before emptying `Trash`. They cover what to back up, recovering from an interruption, and restoring a sorted release, a damaged file or a removed system, and each command page starts with what it reads, moves, replaces and deletes (#685)
 - The web UI is easier to use from the keyboard and with a screen reader: Tab stops once at each list instead of at every row and menu, Page Up, Page Down and the menu key work, and each button names its row, as in "Game actions for Signal Lake". The focus stays in place when its row scrolls away or is updated, and returns to it after a dialog, with a ring that also shows on the selected row (#684)
 - The welcome screen of the web UI says which DAT cartridges, discs and arcade games need, and offers practice files to try an import offline. A system without files shows that its list is a catalog, and where the first ROM goes, and a DAT that was skipped says what to do next (#673)
 - The web UI's ROM import shows which system files are matched against, and lets you pick one, as headered dumps need. It takes several files at once, keeps those that failed to upload for another try, and says what happens to archives and to files that match several games (#674)

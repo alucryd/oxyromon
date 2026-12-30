@@ -1,6 +1,18 @@
 # create-dats
 
 Builds a DAT file from a directory, which oxyROMon or any other tool can then import.
+
+| | Your files |
+| --- | --- |
+| **Reads** | Every file in the directory you give |
+| **Moves** | Nothing |
+| **Replaces** | A DAT of the same name and version |
+| **Deletes** | Nothing |
+
+```sh
+oxyromon create-dats /path/to/homebrew --output /path/to/dats
+```
+
 Name and description default to the directory's name, and the version to the current date and time, No-Intro style.
 Each file becomes a game named after the file without its extension, with all three checksums, computed in one read.
 A file whose name is not valid UTF-8 is skipped with a warning, the DAT having no way to describe it.

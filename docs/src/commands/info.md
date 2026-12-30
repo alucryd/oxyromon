@@ -4,6 +4,12 @@ Prints what you own against what your DATs list, then every system with its comp
 
 The names are those [`--system`](index.md#naming-a-system) takes.
 
+It changes nothing.
+
+```sh
+oxyromon info
+```
+
 ```text
 {{#include help/info.txt}}
 ```

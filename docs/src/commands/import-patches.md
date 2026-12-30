@@ -1,6 +1,18 @@
 # import-patches
 
 Imports BPS, IPS and XDELTA patches, named after their ROM files following RetroArch's softpatching convention.
+
+| | Your files |
+| --- | --- |
+| **Reads** | The patch and the ROM it applies to |
+| **Moves** | The patch, into your library beside its ROM |
+| **Replaces** | With `--force`, the patch imported before and its deltas |
+| **Deletes** | Nothing |
+
+```sh
+oxyromon import-patches /path/to/Game.bps
+```
+
 RetroArch applies them when it loads the ROM, and [`export-roms --patch`](export-roms.md) writes patched copies for everything else.
 
 When oxyROMon can read the source ROM and apply the patch, it also saves a
