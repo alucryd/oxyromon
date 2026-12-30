@@ -133,6 +133,7 @@ oxyromon import-roms --force "/path/to/Emulation/Nintendo - Game Boy/Trash/archi
 ```sh
 oxyromon import-dats "Nintendo - Game Boy.dat"
 oxyromon import-roms --force "/path/to/Emulation/Nintendo - Game Boy/Trash"
+oxyromon sort-roms --system "%Game Boy"
 ```
 
 ## After an interruption
@@ -144,7 +145,7 @@ If something still looks wrong after a crash or a power cut:
 | --- | --- | --- |
 | `import-roms` | A file in your library the database doesn't list | Import the system's directory: files already listed are skipped |
 | `sort-roms`, `check-roms` | A file moved but still listed at its old place | Run `purge-roms --missing`, then import the system's directory and its `Trash` |
-| `convert-roms` | The original beside the converted file, or an unfinished `.part` file | Check the system, then review them with `purge-roms --foreign` |
+| `convert-roms` | The original beside the converted file, or an unfinished `.part` file | Check the system, then look for them with `purge-roms --foreign`, or by hand in the `ROM_DIRECTORY` of a system that has its own |
 | `purge-roms` | Files not deleted yet | Run it again |
 
 ```sh
@@ -152,7 +153,7 @@ oxyromon import-roms "/path/to/Emulation/Nintendo - Game Boy"
 oxyromon check-roms --system "%Game Boy" --report-only
 ```
 
-`purge-roms --foreign` lists **every** file oxyROMon doesn't know under the global `ROM_DIRECTORY`, saves and notes included. Read the list before you answer yes.
+`purge-roms --foreign` lists **every** file oxyROMon doesn't know under the global `ROM_DIRECTORY`, saves and notes included. It doesn't look in the directory a system has of its own. Read the list before you answer yes.
 
 ### If you lose the database
 
@@ -160,7 +161,8 @@ Your ROMs are still fine. Without a backup of the data directory, import your DA
 
 ```sh
 oxyromon import-dats /path/to/dats/*.dat
-oxyromon import-roms --unattended skip /path/to/Emulation
+oxyromon import-keys /path/to/prod.keys    # for the systems that need them
+oxyromon import-roms /path/to/Emulation
 oxyromon sort-roms --all
 ```
 

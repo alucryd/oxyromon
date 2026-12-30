@@ -7,7 +7,7 @@ Converts ROM files between lossless formats and back to their originals.
 | **Reads** | The files of the games you pick |
 | **Moves** | Nothing |
 | **Replaces** | Each file, by its converted one |
-| **Deletes** | The original, once the new file passed its check. To `7Z` and `ZIP`, a file several games share goes with the last of them |
+| **Deletes** | The original, once the new file passed its check, or without one with `--no-check`. To `7Z` and `ZIP`, a file several games share goes with the last of them |
 
 ```sh
 oxyromon convert-roms --system "%PlayStation" --format CHD --all

@@ -10,7 +10,7 @@ Forgets missing files, and **permanently deletes** the files you no longer want.
 | `--foreign` | Every file under the global `ROM_DIRECTORY` that oxyROMon doesn't track, **including files that aren't ROMs**, such as saves, manuals and notes | Deleted from disk |
 
 ```sh
-oxyromon purge-roms --missing    # deletes nothing from disk
+oxyromon purge-roms --missing    # forgets the files that are gone, deletes no ROM
 oxyromon purge-roms --trash      # lists the files, then asks
 ```
 
