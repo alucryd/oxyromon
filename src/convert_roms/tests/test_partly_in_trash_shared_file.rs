@@ -25,17 +25,19 @@ async fn assert_kept_game_whole(format: &str, shared: &str, sorted: bool) {
     for name in [shared, "Beta (Japan).cue"] {
         env.trash(&system_directory.join(name)).await;
     }
-    let trashed_path = system_directory.join("Trash").join(shared);
-    assert!(trashed_path.is_file());
+    assert!(system_directory.join("Trash").join(shared).is_file());
 
-    // when, stopping on the ignored game, which is left without the track
-    let error = env
-        .run(&["convert-roms", "-a", "-f", format])
+    // when
+    env.run(&["convert-roms", "-a", "-f", format])
         .await
-        .unwrap_err();
-    assert!(
-        format!("{error:#}").contains(trashed_path.to_str().unwrap()),
-        "{error:#}"
+        .unwrap();
+
+    // then the ignored game has the track as well, until the purge
+    let extension = format.to_lowercase();
+    let beta_name = format!("Beta (Japan).{extension}");
+    assert_eq!(
+        dir_entry_names(&system_directory.join("Trash")),
+        [beta_name].into()
     );
     if sorted {
         env.run(&["sort-roms", "-y", "-a", "-r", "US"])
@@ -43,8 +45,6 @@ async fn assert_kept_game_whole(format: &str, shared: &str, sorted: bool) {
             .unwrap();
     }
 
-    // then
-    let extension = format.to_lowercase();
     let archive_path = system_directory.join(format!("Alpha (USA).{extension}"));
     assert_archive_outlives_purge(&mut env, &archive_path, 2).await;
 }

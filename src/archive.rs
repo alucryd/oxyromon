@@ -168,6 +168,24 @@ impl ArchiveFile for ArchiveRomfile {
     }
 }
 
+/// Takes `files`, all of one archive, out of it in one rewrite, as each one encodes a
+/// solid block anew. The archive goes with its last entry.
+pub async fn delete_files(files: &[ArchiveRomfile], progress_bar: &ProgressBar) -> Result<()> {
+    let Some(first) = files.first() else {
+        return Ok(());
+    };
+    for file in files {
+        print_action(progress_bar, &format!("Deleting \"{}\"", file.path));
+    }
+    let names: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
+    rewrite(
+        &first.romfile.path,
+        move |entry| (!names.iter().any(|name| name == entry)).then(|| entry.to_string()),
+        progress_bar,
+    )
+    .await
+}
+
 impl Size for ArchiveRomfile {
     async fn get_size(
         &self,

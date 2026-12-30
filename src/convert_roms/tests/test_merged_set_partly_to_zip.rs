@@ -49,11 +49,9 @@ async fn test() {
     assert_eq!(snapshot(&directory), files);
 }
 
-/// The ZIP of the parent's name has other files than the parent's: they are
-/// added to it.
-#[tokio::test]
-async fn test_other_files_in_the_zip() {
-    // given
+/// A library of a parent's loose files and of a clone, in the ZIP of the parent's name,
+/// and its directory.
+async fn loose_parent() -> (TestEnv, PathBuf) {
     let (mut env, directory) = merged_set(&[
         ("clone_sub/prog.rom", CLONE_SUB_PROG_ROM),
         ("clone_only.rom", CLONE_ONLY_ROM),
@@ -65,6 +63,15 @@ async fn test_other_files_in_the_zip() {
     std::fs::write(parent.join("prog.rom"), PARENT_PROG_ROM).unwrap();
     env.import_roms(&[&parent]).await;
     assert!(directory.join("parent").join("prog.rom").is_file());
+    (env, directory)
+}
+
+/// The ZIP of the parent's name has other files than the parent's: they are
+/// added to it.
+#[tokio::test]
+async fn test_other_files_in_the_zip() {
+    // given
+    let (mut env, directory) = loose_parent().await;
 
     // when
     env.run(&["convert-roms", "-f", "ZIP", "-a"]).await.unwrap();
@@ -72,6 +79,37 @@ async fn test_other_files_in_the_zip() {
     // then
     assert!(!directory.join("parent").exists());
     assert_eq!(zip_manifest(&directory.join("parent.zip")).len(), 4);
+    assert_roms_kept(&mut env, &MERGED_SET_ROMS[..5]).await;
+}
+
+/// The parent fails its check: both its files are taken out of the ZIP again, and the
+/// clone's stay.
+#[tokio::test]
+async fn test_damaged_file() {
+    // given
+    let (mut env, directory) = loose_parent().await;
+    let zip_path = directory.join("parent.zip");
+    let entries = zip_manifest(&zip_path);
+    let damaged_path = directory.join("parent").join("prog.rom");
+    env.corrupt(&damaged_path).await;
+    let parent = snapshot(&directory.join("parent"));
+
+    // when
+    let output = convert_all(&mut env, &["ZIP"]).await;
+
+    // then
+    assert!(output.contains("Integrity check failed"), "{output}");
+    assert_eq!(zip_manifest(&zip_path), entries);
+    assert_eq!(snapshot(&directory.join("parent")), parent);
+    assert_roms_kept(&mut env, &MERGED_SET_ROMS[3..5]).await;
+
+    // when the file is replaced by a good copy
+    std::fs::write(&damaged_path, PARENT_PROG_ROM).unwrap();
+    convert_all(&mut env, &["ZIP"]).await;
+
+    // then
+    assert!(!directory.join("parent").exists());
+    assert_eq!(zip_manifest(&zip_path).len(), 4);
     assert_roms_kept(&mut env, &MERGED_SET_ROMS[..5]).await;
 }
 

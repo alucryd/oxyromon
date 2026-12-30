@@ -1,7 +1,5 @@
 use super::archive;
-use super::archive::{
-    ArchiveCompression, ArchiveFile, ArchiveRomfile, AsArchive, ToArchive, resolve_rom_entry,
-};
+use super::archive::{ArchiveCompression, ArchiveRomfile, AsArchive, ToArchive, resolve_rom_entry};
 use super::chd::{AsRdsk, AsRiff, ChdRomfile, ChdType, ToChd, ToRdsk, ToRiff, find_gdi_rom};
 use super::common::*;
 use super::config::*;
@@ -870,9 +868,12 @@ async fn to_archive(
                     .await?;
                 update_romfile_parent(&mut transaction, romfile.id, None).await;
                 update_rom_romfile(&mut transaction, cue_rom.id, Some(romfile.id)).await;
-                delete_romfile_by_id(&mut transaction, cue_rom.romfile_id.unwrap()).await;
+                let cue_romfile = &romfiles_by_id[&cue_rom.romfile_id.unwrap()];
+                let mut leftovers =
+                    release_romfiles(&mut transaction, progress_bar, vec![cue_romfile]).await?;
+                leftovers.files.push(chd_romfile.romfile);
 
-                Leftovers::of(&[&cue_bin_romfile.cue_romfile, &chd_romfile.romfile])
+                leftovers
                     .commit_then_delete(transaction, progress_bar)
                     .await?;
             }
@@ -1144,14 +1145,12 @@ async fn to_archive(
             .update(&mut transaction, progress_bar, romfile.id)
             .await?;
         // every disk's ROM in the one archive, the other OREs' romfiles gone
-        let mut leftovers = Leftovers::of(&[&ore_romfile.romfile]);
-        for (id, other) in &others {
-            for rom in roms.iter().filter(|rom| rom.romfile_id == Some(*id)) {
-                update_rom_romfile(&mut transaction, rom.id, Some(romfile.id)).await;
-            }
-            delete_romfile_by_id(&mut transaction, *id).await;
-            leftovers.files.push(other.romfile.clone());
+        for rom in roms {
+            update_rom_romfile(&mut transaction, rom.id, Some(romfile.id)).await;
         }
+        let others = others.iter().map(|(id, _)| &romfiles_by_id[id]).collect();
+        let mut leftovers = release_romfiles(&mut transaction, progress_bar, others).await?;
+        leftovers.files.push(ore_romfile.romfile);
 
         leftovers
             .commit_then_delete(transaction, progress_bar)
@@ -1323,10 +1322,80 @@ async fn to_archive(
     }
 
     // convert others
-    for (game_id, mut roms) in roms_by_game_id {
-        if roms.len() == 1 && !system.arcade {
+    for (game_id, roms) in roms_by_game_id {
+        let mut is_converted = false;
+        let mut is_shared = false;
+        for rom in &roms {
+            let romfile = &romfiles_by_id[&rom.romfile_id.unwrap()];
+            let held_roms = find_roms_by_romfile_id(connection, romfile.id).await;
+            // the row of a single file may have gone to its archive, its ROM still in it
+            is_converted |= !held_roms.iter().any(|held| held.id == rom.id)
+                || !is_row_unchanged(connection, romfile).await;
+            is_shared |= held_roms.iter().any(|held| held.game_id != game_id);
+        }
+        // a file that another game uses is still there, and would be added a second time to
+        // the archive that another run made
+        if is_converted {
+            print_skip(
+                progress_bar,
+                &format!(
+                    "\"{}\" converted or moved meanwhile, skipping",
+                    games_by_id[&game_id].name
+                ),
+            );
+            continue;
+        }
+        let game = &games_by_id[&game_id];
+        // the row of a single file goes to its archive, unless another game uses the file
+        let keeps_row = roms.len() == 1 && !system.arcade && !is_shared;
+        let first_romfile = first_outside_trash(&roms, &romfiles_by_id);
+        let directory = first_romfile
+            .as_common(connection)
+            .await?
+            .path
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        // an arcade game's or a NUS title's folder becomes its archive
+        let nus_title = roms.iter().any(|rom| is_tmd_name(&rom.name));
+        let in_folder = !keeps_row && (system.arcade || nus_title);
+        let archive_directory = match in_folder {
+            true => directory.parent().unwrap(),
+            false => directory.as_path(),
+        };
+
+        // adding a file to a ZIP that has one of its name fails, and ends the run; a 7Z
+        // would have both, and lose both, another game's included, when the check fails
+        let archive_path = archive_directory.join(format!("{}.{archive_type}", game.name));
+        if archive_path.is_file()
+            && archive::parse_archive_entries(&archive_path)
+                .await?
+                .iter()
+                .any(|(name, ..)| {
+                    roms.iter().any(|rom| {
+                        let path = &romfiles_by_id[&rom.romfile_id.unwrap()].path;
+                        Path::new(path).file_name() == Some(name.as_ref())
+                    })
+                })
+        {
+            let advice = match system.arcade {
+                true => {
+                    ". If it holds other games' ROMs, \"rebuild-roms -f -m MERGED\" puts the set back together"
+                }
+                false => "",
+            };
+            print_warning(
+                progress_bar,
+                &format!(
+                    "\"{}\" already has a file named as one of \"{}\", skipping{advice}",
+                    archive_path.display(),
+                    game.name
+                ),
+            );
+            continue;
+        }
+        if keeps_row && !archive_path.is_file() {
             let rom = roms.first().unwrap();
-            let game = games_by_id.get(&rom.game_id).unwrap();
             let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
             let common_romfile = romfile.as_common(connection).await?;
             let archive_romfile = common_romfile
@@ -1354,36 +1423,14 @@ async fn to_archive(
             )
             .await?;
         } else {
-            let game = games_by_id.get(&game_id).unwrap();
-            roms.retain(|rom| {
-                let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
-                !(romfile.path.ends_with(match archive_type {
-                    archive::ArchiveType::Sevenzip => SEVENZIP_EXTENSION,
-                    archive::ArchiveType::Zip => ZIP_EXTENSION,
-                }))
-            });
-            let first_romfile = first_outside_trash(&roms, &romfiles_by_id);
-            let directory = first_romfile
-                .as_common(connection)
-                .await?
-                .path
-                .parent()
-                .unwrap()
-                .to_path_buf();
-
-            // an arcade game's or a NUS title's folder becomes its archive
-            let nus_title = roms.iter().any(|rom| is_tmd_name(&rom.name));
-            let in_folder = system.arcade || nus_title;
-
             let romfiles = roms
                 .iter()
                 .map(|rom| romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap())
                 .collect::<Vec<&Romfile>>();
             let is_partly_in_trash =
                 !is_in_trash(first_romfile) && romfiles.iter().copied().any(is_in_trash);
-            // a damaged file, as check-roms moves to Trash, would fail the check
-            // below, and the archive left with the other files would be in the
-            // way once that one is replaced
+            // a file may be in Trash because it is damaged, and one gone from there would
+            // stop the run: either skips the game before anything is packed
             if check && is_partly_in_trash {
                 let mut error = false;
                 for (romfile, rom) in romfiles.iter().zip(&roms) {
@@ -1402,25 +1449,6 @@ async fn to_archive(
                     continue;
                 }
             }
-            // adding a file to a ZIP that has one of its name fails, and ends the run
-            let zip_path = directory.with_file_name(format!("{}.{ZIP_EXTENSION}", game.name));
-            if system.arcade
-                && zip_path.is_file()
-                && archive::parse_archive_entries(&zip_path)
-                    .await?
-                    .iter()
-                    .any(|(name, ..)| roms.iter().any(|rom| rom.name == *name))
-            {
-                print_warning(
-                    progress_bar,
-                    &format!(
-                        "\"{}\" already has a file named as one of \"{}\", skipping. If it holds other games' ROMs, \"rebuild-roms -f -m MERGED\" puts the set back together",
-                        zip_path.display(),
-                        game.name
-                    ),
-                );
-                continue;
-            }
             let mut archive_romfiles: Vec<ArchiveRomfile> = vec![];
             for romfile in &romfiles {
                 let common_romfile = romfile.as_common(connection).await?;
@@ -1428,10 +1456,7 @@ async fn to_archive(
                     .to_archive(
                         progress_bar,
                         &common_romfile.path.parent().unwrap(),
-                        &match in_folder {
-                            true => directory.parent().unwrap(),
-                            false => directory.as_path(),
-                        },
+                        &archive_directory,
                         &game.name,
                         &archive_type,
                         compression,
@@ -1442,18 +1467,22 @@ async fn to_archive(
             }
 
             if check {
-                let mut results: Vec<Result<()>> = vec![];
+                let mut error = false;
                 for (archive_romfile, rom) in archive_romfiles.iter().zip(&roms) {
-                    let result = archive_romfile
+                    if archive_romfile
                         .check(connection, progress_bar, header, &[rom])
-                        .await;
-                    if result.is_err() {
-                        print_failed_check(progress_bar, &roms[0]);
-                        archive_romfile.delete_file(progress_bar).await?;
+                        .await
+                        .is_err()
+                    {
+                        error = true;
+                        break;
                     }
-                    results.push(result);
                 }
-                if results.par_iter().any(|result| result.is_err()) {
+                if error {
+                    print_failed_check(progress_bar, &roms[0]);
+                    // not the whole archive: one that was there before, as a merged arcade
+                    // set's, holds other games' files
+                    archive::delete_files(&archive_romfiles, progress_bar).await?;
                     continue;
                 }
             }
@@ -1509,24 +1538,13 @@ async fn to_archive(
             };
 
             for rom in &roms {
-                delete_romfile_by_id(&mut transaction, rom.romfile_id.unwrap()).await;
                 update_rom_romfile(&mut transaction, rom.id, Some(archive_romfile_id)).await;
             }
-            let mut files = vec![];
-            for rom in roms {
-                files.push(
-                    romfiles_by_id
-                        .get(&rom.romfile_id.unwrap())
-                        .unwrap()
-                        .as_common(&mut transaction)
-                        .await?,
-                );
-            }
             Leftovers {
-                files,
                 // only once no file is left in it: it may be Trash or the system's
                 // folder, and the CHD of an arcade game's disk stays in it
                 folder: in_folder.then_some(directory),
+                ..release_romfiles(&mut transaction, progress_bar, romfiles).await?
             }
             .commit_then_delete(transaction, progress_bar)
             .await?;
@@ -2866,19 +2884,31 @@ async fn store_gdi_set(
             update_rom_romfile(&mut transaction, rom.id, Some(romfile_id)).await;
         }
     }
-    let mut leftovers = Leftovers {
+    let leftovers = Leftovers {
         folder,
-        ..Default::default()
+        ..release_romfiles(&mut transaction, progress_bar, old_romfiles).await?
     };
-    for romfile in old_romfiles {
-        if find_roms_by_romfile_id(&mut transaction, romfile.id)
+    commit_placed_files(transaction, placed_files).await?;
+    leftovers.delete(progress_bar).await
+}
+
+/// Deletes the rows of those of `romfiles` that no ROM is in any more, whose files are
+/// left over. One that another game's ROMs are in too is kept.
+async fn release_romfiles(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    mut romfiles: Vec<&Romfile>,
+) -> Result<Leftovers> {
+    romfiles.sort_by_key(|romfile| romfile.id);
+    romfiles.dedup_by_key(|romfile| romfile.id);
+    let mut leftovers = Leftovers::default();
+    for romfile in romfiles {
+        if find_roms_by_romfile_id(connection, romfile.id)
             .await
             .is_empty()
         {
-            leftovers
-                .files
-                .push(romfile.as_common(&mut transaction).await?);
-            delete_romfile_by_id(&mut transaction, romfile.id).await;
+            leftovers.files.push(romfile.as_common(connection).await?);
+            delete_romfile_by_id(connection, romfile.id).await;
         } else {
             print_info(
                 progress_bar,
@@ -2889,8 +2919,7 @@ async fn store_gdi_set(
             );
         }
     }
-    commit_placed_files(transaction, placed_files).await?;
-    leftovers.delete(progress_bar).await
+    Ok(leftovers)
 }
 
 /// Finds or prompts for the parent CHD romfile of a game, honoring the
