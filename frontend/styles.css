@@ -151,6 +151,8 @@
     outline-offset: -3px;
   }
 
+  .page:focus, .pane:focus:not(:focus-visible) { outline: none; }
+
   .page {
     min-width: 0;
     display: flex;
@@ -330,13 +332,15 @@
     box-shadow: inset 3px 0 0 var(--wa-color-brand-fill-loud);
   }
 
-  /* Keyboard focus on a games-list option: an inset ring, so it reads as
-     "the row the cursor is on" without shifting the row's contents. Only the
-     games list exposes options, so this scopes to it. */
-  [role="option"]:focus-visible {
-    outline: 2px solid var(--wa-color-brand-fill-loud);
-    outline-offset: -3px;
+  /* Keyboard focus: an inset ring in the colour of the text, so that it shows
+     on the selected row too, whose colour is the brand's. */
+  :is([role="grid"], .pane, .plain-button, a.icon-button):focus-visible {
+    outline: 2px solid var(--wa-color-text-normal);
+    outline-offset: -2px;
   }
+
+  .row-cell { display: flex; flex: 1; align-items: center; align-self: stretch; min-width: 0; }
+  .row-cell > .row-label { align-self: stretch; line-height: var(--row-height); }
 
   /* Leave the title neutral. The glyph and its accessible label carry
      completion independently of the selected row's background. */
@@ -435,7 +439,6 @@
     /* Each pane scrolls on its own, and on a very short screen the page too. */
     .panes { min-height: 18rem; grid-template-rows: minmax(0, 1fr); }
     .pane { min-width: 0; min-height: 0; }
-    .pane:focus { outline: none; }
 
     /* The four completions on one line. */
     .game-filters { padding-inline: var(--wa-space-xs); }
@@ -493,7 +496,6 @@
   .file-toggle .row-count { margin-inline-end: var(--wa-space-xs); }
   .file-toggle wa-icon { color: var(--wa-color-text-quiet); font-size: var(--wa-font-size-xs); }
   .file-toggle[aria-expanded="true"] wa-icon { rotate: 180deg; }
-  .file-toggle:focus-visible { outline: 2px solid var(--wa-color-brand-fill-loud); outline-offset: -3px; }
 
   .file-details {
     display: grid;

@@ -25,6 +25,7 @@ web-sys = { version = "0.3", features = [
     "FileList",
     "FormData",
     "DataTransfer",
+    "DomRect",
     "DragEvent",
     "HtmlInputElement",
     "HtmlElement",

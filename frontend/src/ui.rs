@@ -2,7 +2,7 @@
 //! to keep long lists cheap to draw.
 
 use leptos::prelude::*;
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsCast, JsValue};
 
 /// Read a `value` property off the element that raised an event.
 ///
@@ -45,6 +45,163 @@ pub fn control_tags(event: &web_sys::Event) -> Option<Vec<String>> {
         .filter(js_sys::Array::is_array)?;
     let tags = js_sys::Array::from(&value);
     Some(tags.iter().filter_map(|tag| tag.as_string()).collect())
+}
+
+/// The reader's locale, for the figures. The page is written in English and
+/// declares it, so each element that formats a figure is given this language
+/// instead: "1,23 Mo" to a French reader, and announced in French.
+pub fn locale() -> Option<String> {
+    window().navigator().language()
+}
+
+fn element_by_id(id: &str) -> Option<web_sys::HtmlElement> {
+    document().get_element_by_id(id)?.dyn_into().ok()
+}
+
+/// Focus an element by its id, or tell that there is none.
+pub fn focus(id: &str) -> bool {
+    element_by_id(id).is_some_and(|element| element.focus().is_ok())
+}
+
+/// Whether the focused element is gone or hidden.
+pub fn focus_is_lost() -> bool {
+    document().active_element().is_none_or(|element| {
+        element.tag_name() == "BODY" || element.get_bounding_client_rect().height() == 0.0
+    })
+}
+
+/// Give the focus back to `element`, or to the one drawn anew under its id, if
+/// nothing has it. Tells whether something does.
+fn refocus(element: &web_sys::HtmlElement) -> bool {
+    if !focus_is_lost() {
+        return true;
+    }
+    if element.is_connected() {
+        let _ = element.focus();
+    } else {
+        let id = element.id();
+        // a busy row has a spinner in place of its menu, but still its name
+        let _ = !id.is_empty() && (focus(&id) || focus(&id.replace("-menu-", "-")));
+    }
+    !focus_is_lost()
+}
+
+/// The keyboard on a grid whose rows are a name and a menu of actions: one tab
+/// stop, the arrows between rows, and Right to the row's menu.
+#[derive(Clone, Copy)]
+pub struct GridKeys {
+    /// What was last focused in the grid.
+    last: StoredValue<Option<web_sys::HtmlElement>, LocalStorage>,
+}
+
+impl GridKeys {
+    pub fn new() -> Self {
+        Self {
+            last: StoredValue::new_local(None),
+        }
+    }
+
+    /// Call from `on:focusin`.
+    pub fn focused(&self, event: &web_sys::Event) {
+        let element = event.target().and_then(|target| target.dyn_into().ok());
+        self.last.set_value(element);
+    }
+
+    /// Call once the rows changed. A row that scrolled away or was drawn anew
+    /// takes the focus with it: it goes to the new one, or to the grid.
+    pub fn keep_focus(&self, grid: NodeRef<leptos::html::Div>) {
+        let last = self.last;
+        request_animation_frame(move || {
+            let lost = last.try_get_value().flatten();
+            let lost = lost.filter(|element| !element.is_connected());
+            if let Some(element) = lost
+                && !refocus(&element)
+                && let Some(grid) = grid.try_get_untracked().flatten()
+            {
+                let _ = grid.focus();
+            }
+        });
+    }
+
+    /// The row a key goes to, of `total`, from the one it was pressed on, or
+    /// the `current` one when it was pressed on the grid itself. The keys of
+    /// the row itself are dealt with here: Right and Left between its name and
+    /// its menu, and the menu key.
+    pub fn target(
+        &self,
+        event: &web_sys::KeyboardEvent,
+        current: usize,
+        total: usize,
+        page: usize,
+    ) -> Option<usize> {
+        let element: web_sys::Element = event.target()?.dyn_into().ok()?;
+        let key = event.key();
+        let in_menu = element.closest("wa-dropdown").ok().flatten();
+        if let Some(menu) = &in_menu {
+            // An open menu has its own keys, and a closed one opens with these.
+            if menu.has_attribute("open") || matches!(key.as_str(), "Enter" | " ") {
+                return None;
+            }
+        }
+        let row = element.closest(".list-row").ok().flatten();
+        // the row the key was pressed on, such as one whose menu was clicked
+        let place = row
+            .as_ref()
+            .and_then(|row| row.get_attribute("aria-rowindex"));
+        let place = place.and_then(|place| place.parse::<usize>().ok());
+        let current = place.map_or(current, |place| place - 1);
+        let in_row = |selector: &str| -> Option<web_sys::HtmlElement> {
+            let found = row.as_ref()?.query_selector(selector).ok()??;
+            found.dyn_into().ok()
+        };
+        const NAME: &str = ".row-label";
+        const MENU: &str = "[slot=trigger]";
+        let target = match key.as_str() {
+            "ArrowDown" => current + 1,
+            "ArrowUp" => current.saturating_sub(1),
+            "PageDown" => current + page,
+            "PageUp" => current.saturating_sub(page),
+            "Home" => 0,
+            "End" => total,
+            "Enter" | " " => current,
+            "ArrowRight" | "ArrowLeft" => {
+                event.prevent_default();
+                let selector = if key == "ArrowRight" { MENU } else { NAME };
+                if let Some(element) = in_row(selector) {
+                    let _ = element.focus();
+                }
+                return None;
+            }
+            "ContextMenu" | "F10" if key != "F10" || event.shift_key() => {
+                event.prevent_default();
+                if let Some(menu) = in_row(MENU) {
+                    menu.click();
+                }
+                return None;
+            }
+            _ => return None,
+        };
+        event.prevent_default();
+        Some(target.min(total.checked_sub(1)?))
+    }
+}
+
+/// Run the menu item the keyboard chooses, as a click does. `<wa-dropdown>` only
+/// sends an event of its own for it, from a listener on the document: call this
+/// from `on:keydown` on an element that holds every menu, which comes first.
+pub fn choose_menu_item(event: &web_sys::KeyboardEvent) {
+    if !matches!(event.key().as_str(), "Enter" | " ") {
+        return;
+    }
+    let target = event.target().and_then(|target| target.dyn_into().ok());
+    let Some(item) = target.filter(|item: &web_sys::HtmlElement| {
+        item.tag_name() == "WA-DROPDOWN-ITEM" && !item.has_attribute("disabled")
+    }) else {
+        return;
+    };
+    event.prevent_default();
+    event.stop_propagation();
+    item.click();
 }
 
 /// A reactive `matchMedia` query.
@@ -115,10 +272,25 @@ impl ScrollWindow {
         self.restore(element);
     }
 
+    /// Scroll as little as it takes to show a row whole.
+    pub fn reveal(&self, element: &web_sys::Element, row: usize) {
+        let top = row as f64 * ROW_HEIGHT;
+        let height = element.client_height() as f64;
+        let scroll_top = self.scroll_top.get_untracked();
+        let last = (top + ROW_HEIGHT - height).max(0.0);
+        self.scroll_top.set(scroll_top.clamp(last.min(top), top));
+        self.restore(element);
+    }
+
     /// Put the container back where it was scrolled, once it is shown again.
     pub fn restore(&self, element: &web_sys::Element) {
         element.set_scroll_top(self.scroll_top.get_untracked() as i32);
         self.measure(element);
+    }
+
+    /// How many rows a page is.
+    pub fn page(&self) -> usize {
+        ((self.viewport.get_untracked() / ROW_HEIGHT) as usize).max(2) - 1
     }
 
     /// Forget how far we were scrolled. The caller resets the element itself,
@@ -169,6 +341,10 @@ fn dialog_width(size: &str) -> &'static str {
     }
 }
 
+/// Where the focus goes when what had it is gone: the pane a narrow window
+/// shows, or else the page.
+const FALLBACKS: [&str; 4] = ["details-pane", "games-pane", "systems-pane", "library-page"];
+
 /// Modal dialog.
 ///
 /// A thin wrapper over `<wa-dialog>`, which brings the focus trap, the Escape
@@ -186,6 +362,24 @@ pub fn Modal(
     children: ChildrenFn,
 ) -> impl IntoView {
     let width = format!("--width: {}", dialog_width(&size));
+    // What opened the dialog, to give it the focus back. Of a menu it is the
+    // button, as the item chosen is gone with the menu.
+    let opener = StoredValue::new_local(None::<web_sys::HtmlElement>);
+    Effect::new(move |_| {
+        if !open.get() {
+            return;
+        }
+        let active = document().active_element();
+        let menu = active
+            .as_ref()
+            .and_then(|active| active.closest("wa-dropdown").ok().flatten());
+        let button = menu.and_then(|menu| menu.query_selector("[slot=trigger]").ok().flatten());
+        opener.set_value(
+            button
+                .or(active)
+                .and_then(|element| element.dyn_into().ok()),
+        );
+    });
     view! {
         <wa-dialog
             label=move || title.get()
@@ -198,6 +392,14 @@ pub fn Modal(
             on:wa-after-hide=move |ev: web_sys::Event| {
                 if ev.target() == ev.current_target() {
                     open.set(false);
+                    request_animation_frame(move || {
+                        if let Some(opener) = opener.try_get_value().flatten()
+                            && !refocus(&opener)
+                        {
+                            // it went with what the dialog did
+                            let _ = FALLBACKS.iter().any(|id| focus(id) && !focus_is_lost());
+                        }
+                    });
                 }
             }
         >
@@ -306,7 +508,7 @@ pub fn Dropzone(
                                     {file.name()}
                                 </span>
                                 <small style="color: var(--wa-color-text-quiet);">
-                                    <wa-format-bytes value=file.size()></wa-format-bytes>
+                                    <wa-format-bytes lang=locale() value=file.size()></wa-format-bytes>
                                 </small>
                             }
                         })
@@ -395,7 +597,7 @@ pub fn SizeTile(
     view! {
         <Tile label=label>
             <Show when=move || !loading.get() fallback=|| view! { "—" }>
-                <wa-format-bytes
+                <wa-format-bytes lang=locale()
                     prop:value=move || bytes.get() as f64
                     display="short"
                 ></wa-format-bytes>

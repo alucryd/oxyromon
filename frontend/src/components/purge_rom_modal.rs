@@ -7,6 +7,7 @@ use leptos::task::spawn_local;
 use crate::api::{fetch_purge_plan, get_raw_settings, purge_roms, report_error};
 use crate::model::{PurgeCandidate, PurgePlan, PurgeReason, PurgeSelection};
 use crate::state::{AppState, ROM_DIRECTORY_KEY};
+use crate::ui::locale;
 use crate::ui::{Modal, control_checked, control_value};
 
 /// How many files a group draws. The filter reaches the others.
@@ -372,7 +373,7 @@ fn group_view(group: Group) -> impl IntoView {
                 <li>
                     <span>{file.path}</span>
                     <span>
-                        {(!is_record).then(|| view! { <wa-format-bytes prop:value=file.size as f64></wa-format-bytes> })}
+                        {(!is_record).then(|| view! { <wa-format-bytes lang=locale() prop:value=file.size as f64></wa-format-bytes> })}
                     </span>
                 </li>
             }
@@ -385,7 +386,7 @@ fn group_view(group: Group) -> impl IntoView {
                 <code class="purge-root">{group.root}</code>
                 " · "
                 {count(group.count, if is_record { "record" } else { "file" })}
-                {(!is_record).then(|| view! { " · " <wa-format-bytes prop:value=group.size as f64></wa-format-bytes> })}
+                {(!is_record).then(|| view! { " · " <wa-format-bytes lang=locale() prop:value=group.size as f64></wa-format-bytes> })}
             </small>
             <ul>{files}</ul>
             {(hidden > 0).then(|| format!("and {hidden} more: search to list them"))}

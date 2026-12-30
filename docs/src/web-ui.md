@@ -15,7 +15,20 @@ Select a system, then choose **Incomplete** under **Games** to see games missing
 Search by game name in that system. **Releases**, under **Filters**, filters the results by [sorting](sorting.md), independently of completion. For example, choose **Complete** and **Ignored only** to find complete games set aside by sorting. **Preferred (1G1R)** shows the releases elected by the last sort.
 
 The Games header shows how many entries match. Active filters appear just below it, and **Filters** says how many it holds, even when closed. Choose **Reset** or, when nothing matches, **Clear filters** to clear the search and all filters.
-Use the arrow keys to browse games.
+
+### With the keyboard
+
+Tab stops once at each list, on its current row, then:
+
+| Key                             | Does                                                          |
+| ------------------------------- | ------------------------------------------------------------- |
+| Up, Down, Page Up, Page Down    | Goes through the rows. In the games, selects them as it goes  |
+| Home, End                       | Goes to the first or the last row                             |
+| Enter or Space                  | Opens the system or the game                                  |
+| Right, or Shift+F10 or Menu     | Goes to the row's menu, or opens it                           |
+| Left                            | Returns from the menu to the row                              |
+
+### On a small screen
 
 On a tablet or in a narrow window, the page shows two lists at a time: the systems and the games, then, once you open a game, the games and its files. On a phone it shows one: the systems, the games, then the files. **Back** returns to the list you came from, as you left it: same filters, same place, same game.
 
