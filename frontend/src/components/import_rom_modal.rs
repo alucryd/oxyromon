@@ -233,9 +233,6 @@ pub fn ImportRomModal() -> impl IntoView {
 
                 <FileTarget icon="upload" multiple=true choose=choose input_ref=input_ref>
                     <span>Click or drop files here</span>
-                    <small style="color: var(--wa-color-text-quiet);">
-                        "Uploads copies to the server’s library. The originals stay on your device."
-                    </small>
                 </FileTarget>
 
                 <Show when=move || !queue.with(Vec::is_empty)>
@@ -264,7 +261,7 @@ pub fn ImportRomModal() -> impl IntoView {
                     type="url"
                     label="From a URL"
                     placeholder="https://example.com/game.zip"
-                    hint="Fetched by the server, so the file never passes through this browser."
+                    hint="The server downloads the file itself."
                     prop:value=move || url.get()
                     prop:disabled=move || importing.get()
                     on:input=move |ev| {
@@ -278,7 +275,7 @@ pub fn ImportRomModal() -> impl IntoView {
 
                 <wa-select
                     label="If a file matches several games"
-                    hint="The same bytes can be in several games or systems. A file whose hash no DAT lists is never added."
+                    hint="The same bytes can be in several games or systems."
                     prop:value=move || unattended.get()
                     on:change=move |ev| {
                         let chosen = control_value(&ev);

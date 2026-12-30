@@ -52,7 +52,6 @@ fn Systems() -> impl IntoView {
                 return view! { <p>"No system has any."</p> }.into_any();
             }
             view! {
-                <p class="wa-color-text-quiet">"Choose a system to list its games."</p>
                 <ul class="total-systems">
                     {rows.into_iter().map(|(id, name, count)| view! {
                         <li>

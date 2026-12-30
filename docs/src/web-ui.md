@@ -92,7 +92,7 @@ Three actions give you files in another place or format. Only the first changes 
 | --------------------------- | ---------------------------------- | ---------------------------------------------------------------------------- |
 | **Convert library files…**  | A system's menu                    | Replaces its files with ones in the format you choose, in the same folder     |
 | **Export a copy…**          | A system's or a game's menu        | Gives you the [`export-roms`](commands/export-roms.md) command that writes copies to a folder you name |
-| Download button             | A file in **Files on disk**            | Downloads the stored file just as it is                                       |
+| **Download stored file**    | A file opened in **Files on disk** | Downloads the stored file just as it is                                       |
 
 Before converting, the dialog names the system and its current formats, and counts for each format the games it can convert, those already in it and those it skips.
 A converted file is checked before its originals are deleted, as described in [What happens to the original](commands/convert-roms.md#what-happens-to-the-original).

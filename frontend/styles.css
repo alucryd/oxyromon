@@ -334,7 +334,7 @@
 
   /* Keyboard focus: an inset ring in the colour of the text, so that it shows
      on the selected row too, whose colour is the brand's. */
-  :is([role="grid"], .pane, .plain-button, a.icon-button):focus-visible {
+  :is([role="grid"], .pane, .plain-button):focus-visible {
     outline: 2px solid var(--wa-color-text-normal);
     outline-offset: -2px;
   }
@@ -492,7 +492,7 @@
   }
 
   /* A stored file, and what it opens on. */
-  .file-toggle { display: flex; align-items: center; flex: 1; min-width: 0; height: 100%; }
+  .file-toggle { display: flex; align-items: center; flex: 1; min-width: 0; height: 100%; padding-inline-end: var(--wa-space-s); }
   .file-toggle .row-count { margin-inline-end: var(--wa-space-xs); }
   .file-toggle wa-icon { color: var(--wa-color-text-quiet); font-size: var(--wa-font-size-xs); }
   .file-toggle[aria-expanded="true"] wa-icon { rotate: 180deg; }
