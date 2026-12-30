@@ -1272,7 +1272,7 @@ fn RomfilesCard() -> impl IntoView {
             <div class="panel-body">
                 <Show when=move || !state.loading_roms.get() && !state.roms_failed.get() && state.romfiles.with(Vec::is_empty)>
                     <div class="empty-state">
-                        {move || if state.game_id.get() < 0 { "Stored files and downloads appear here." } else { "No files stored for this game." }}
+                        {move || if state.game_id.get() < 0 { "Select a game to see its files." } else { "No files stored for this game." }}
                         <ImportRoms />
                     </div>
                 </Show>
@@ -1336,16 +1336,7 @@ fn RomfileRow(position: usize, romfile: Romfile) -> impl IntoView {
                 <span class="row-count">{format} " · " <wa-format-bytes lang=locale() prop:value=romfile.size as f64></wa-format-bytes></span>
                 <wa-icon name="chevron-down"></wa-icon>
             </button>
-                                <a
-                                    href=format!("/romfiles/{id}")
-                                    download
-                aria-label=format!("Download {name}")
-                                    title="Download the stored file"
-                                    class="icon-button" style="margin-inline-end: var(--wa-space-2xs);"
-                                >
-                                    <wa-icon name="download"></wa-icon>
-                                </a>
-                            </div>
+        </div>
         <div class="file-details" id=details hidden=move || !open.get()>
             <div>
                 <small>"Path on the server"</small>
@@ -1371,9 +1362,9 @@ fn RomfileRow(position: usize, romfile: Romfile) -> impl IntoView {
                 <wa-button size="small" appearance="outlined" href=format!("/romfiles/{id}") download="">
                     <wa-icon slot="start" name="download"></wa-icon>
                     "Download stored file"
+                    <span class="wa-visually-hidden">{format!(" {name}")}</span>
                 </wa-button>
             </div>
-            <small>"Downloading saves a copy on this device, through your browser."</small>
         </div>
     }
 }

@@ -54,7 +54,7 @@ pub fn Practice() -> impl IntoView {
         <details class="guide">
             <summary>"Try it with practice files"</summary>
             <p>
-                "These games are fictional and there is nothing to play. Importing the DAT adds a system called Practice - Fictional Handheld to your library. Delete it from its menu when you are done."
+                "Their games are fictional. The DAT adds a system, Practice - Fictional Handheld, which you can delete from its menu."
             </p>
             <ol>
                 <li>

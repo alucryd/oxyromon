@@ -299,7 +299,7 @@ pub fn PurgeRomModal() -> impl IntoView {
                         </Show>
                         <small class="wa-color-text-quiet">
                             {move || if purging.get() {
-                                "Purging. You can close this: it goes on, and a notification tells how it ended."
+                                "Purging goes on if you close this."
                             } else {
                                 "Deleted files can't be restored. If any of them changes before you confirm, nothing is purged."
                             }}

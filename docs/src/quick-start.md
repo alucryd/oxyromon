@@ -30,7 +30,7 @@ The browser sends a copy to the server and leaves your local file in place.
 Select the game to see its expected ROMs and the actual files on disk.
 
 To try it without files of your own, open **Try it with practice files** on the welcome screen. It gives you a small DAT, a renamed file that matches it and one that doesn't, and works offline.
-The games are fictional and there is nothing to play. The DAT adds a system called *Practice - Fictional Handheld*, which you can delete from its menu.
+The games are fictional. The DAT adds a system called *Practice - Fictional Handheld*, which you can delete from its menu.
 
 ### Command line
 
