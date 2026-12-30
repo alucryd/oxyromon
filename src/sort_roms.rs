@@ -1616,9 +1616,12 @@ async fn take_patches_out_of_trash(
         });
     }
     'groups: for moves in groups.values() {
+        // not one of its files, which can be named as a recipe is
         let recipe_folder = moves
             .iter()
-            .find(|romfile_move| is_recipe(&romfile_move.source))
+            .find(|romfile_move| {
+                romfile_move.romfile.parent_id.is_none() && is_recipe(&romfile_move.source)
+            })
             .map(|recipe| payload::folder(&recipe.path));
         for romfile_move in moves {
             // one deleted by hand can't move

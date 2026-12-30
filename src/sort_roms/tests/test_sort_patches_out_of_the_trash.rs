@@ -33,9 +33,14 @@ async fn find_trashed(env: &mut TestEnv, name: &str) -> Romfile {
 /// Puts a recipe of the ROM and a file it needs in the trash.
 async fn store_recipe(env: &mut TestEnv, directory: &Path) {
     store_patch(env, "Trash/1.toml", "1.rom").await;
+    store_payload(env, directory, "a.bin").await;
+}
+
+/// Puts a file of that recipe in its folder in the trash.
+async fn store_payload(env: &mut TestEnv, directory: &Path, name: &str) {
     let recipe = find_trashed(env, "1.toml").await;
-    let path = directory.join("Trash/1/a.bin");
-    std::fs::create_dir(path.parent().unwrap()).unwrap();
+    let path = directory.join("Trash/1").join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, b"payload").unwrap();
     let payload = CommonRomfile::from_path(&path)
         .unwrap()
@@ -487,4 +492,46 @@ async fn test_recipe_folder_that_is_no_folder() {
         ];
         assert_files(&mut env, &expected).await;
     }
+}
+
+/// One of the recipe's files is named as a recipe is: the folder that is checked is still
+/// the recipe's, so nothing goes behind the link there.
+#[cfg(unix)]
+#[tokio::test]
+async fn test_recipe_file_named_as_a_recipe() {
+    // given
+    let (mut env, directory) = library_in_trash().await;
+    store_recipe(&mut env, &directory).await;
+    store_payload(&mut env, &directory, "b.toml").await;
+    let elsewhere = env.tmp_directory.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let place = directory.join("1");
+    std::os::unix::fs::symlink(&elsewhere, &place).unwrap();
+
+    for _ in 0..2 {
+        // when
+        let output = sort(&mut env, &["-o", "US", "-r", "EU"]).await;
+
+        // then
+        for path in ["Trash/1.toml", "Trash/1/a.bin", "Trash/1/b.toml"] {
+            assert!(directory.join(path).is_file(), "{path}: {output}");
+        }
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+    }
+
+    // and when
+    std::fs::remove_file(&place).unwrap();
+    sort(&mut env, &["-o", "US", "-r", "EU"]).await;
+
+    // then
+    let expected = [
+        "1.ips",
+        "1.rom",
+        "1.toml",
+        "1/a.bin",
+        "1/b.toml",
+        "1G1R/1.rom",
+        "Trash/1.flux",
+    ];
+    assert_files(&mut env, &expected).await;
 }
