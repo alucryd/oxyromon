@@ -313,6 +313,8 @@ fn FirstRom() -> impl IntoView {
     let state = expect_context::<AppState>();
     let shown = Memo::new(move |_| {
         !state.loading_games.get()
+            // or part of the list would pass for the whole catalog
+            && !state.games_failed.get()
             && state
                 .games
                 .with(|games| !games.is_empty() && games.iter().all(|game| game.completion == 0))
