@@ -105,10 +105,50 @@
   }
 
   .game-filters {
-    display: flex;
-    align-items: center;
-    gap: var(--wa-space-s);
-    margin-inline-end: var(--wa-space-m);
+    container-type: inline-size;
+    padding: var(--wa-space-xs) var(--wa-space-s);
+    font-size: var(--wa-font-size-s);
+    border-block-end: 1px solid var(--wa-color-surface-border);
+    overflow-y: auto;
+  }
+
+  .game-filters > .wa-cluster { align-items: end; }
+  .game-filters wa-input { flex: 1 1 12rem; min-width: 0; }
+  .game-filters > .wa-cluster > label { flex: 1 1 10rem; }
+  .game-filters select { height: var(--wa-form-control-height); }
+  .game-filters summary { cursor: pointer; padding: var(--wa-space-xs); }
+  .active-filters { overflow-wrap: anywhere; }
+  .active-filters:empty { display: none; }
+
+  .completion-views {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1px;
+    background: var(--wa-color-surface-border);
+    border: 1px solid var(--wa-color-surface-border);
+    border-radius: var(--wa-border-radius-s);
+    overflow: hidden;
+  }
+
+  @container (width < 25rem) {
+    .completion-views { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  .completion-views button {
+    text-align: center;
+    padding: var(--wa-space-xs) var(--wa-space-3xs);
+    background: var(--wa-color-surface-raised);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .completion-views button:hover { background: var(--wa-color-neutral-fill-quiet); }
+  .completion-views button[aria-pressed="true"] {
+    background: var(--wa-color-brand-fill-loud);
+    color: var(--wa-color-brand-on-loud);
+  }
+  .completion-views button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -3px;
   }
 
   .page {
@@ -338,6 +378,8 @@
     color: var(--wa-color-text-quiet);
   }
 
+  #games .empty-state { overflow-y: auto; }
+
   .empty-state {
     display: flex;
     flex-direction: column;
@@ -410,11 +452,6 @@
       padding: var(--wa-space-s);
     }
     .navbar { flex-wrap: wrap; height: auto; padding-block: var(--wa-space-2xs); }
-    .navbar:has(.game-filters) { height: 6rem; }
-    .app-shell:has(.game-filters) { --nav-height: 6rem; }
-    .game-filters { order: 1; width: 100%; overflow-x: auto; scrollbar-width: thin; }
-    .game-filters > * { flex-shrink: 0; }
-    .game-filters wa-input { order: -1; }
   }
 
   @media (max-width: 540px) {

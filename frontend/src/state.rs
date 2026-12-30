@@ -62,40 +62,52 @@ pub const ORE_PROFILE_CHOICES: [&str; 2] = ["stream", "archive"];
 /// match the CSS (`--row-height` in `styles.css`) exactly.
 pub const ROW_HEIGHT: f64 = 40.0;
 
-/// Snapshot of the game filters. Derived once and shared by the memos that
-/// count and paginate the games, so the filter signals are read once per
-/// change rather than once per game.
+/// Indexed by the API's completion values: wanted, incomplete, complete.
+pub const ALL_COMPLETIONS: [bool; 3] = [true; 3];
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Releases {
+    All,
+    Preferred,
+    Ignored,
+    NotIgnored,
+}
+
+impl Game {
+    // Unknown API values stay visible but don't belong to a named count.
+    fn completion_index(&self) -> Option<usize> {
+        usize::try_from(self.completion)
+            .ok()
+            .filter(|&index| index < ALL_COMPLETIONS.len())
+    }
+}
+
+pub fn completion_counts(games: &[Game]) -> [usize; 3] {
+    let mut counts = [0; 3];
+    for index in games.iter().filter_map(Game::completion_index) {
+        counts[index] += 1;
+    }
+    counts
+}
+
 #[derive(Clone, PartialEq)]
 struct GameFilter {
-    complete: bool,
-    incomplete: bool,
-    wanted: bool,
-    ignored: bool,
-    one_region: bool,
+    completions: [bool; 3],
+    releases: Releases,
     needle: String,
 }
 
 impl GameFilter {
     fn keep(&self, game: &Game) -> bool {
-        if !self.complete && game.completion == 2 {
-            return false;
-        }
-        if !self.incomplete && game.completion == 1 {
-            return false;
-        }
-        if !self.wanted && game.completion == 0 {
-            return false;
-        }
-        if !self.ignored && game.sorting == 2 {
-            return false;
-        }
-        if self.one_region && game.sorting != 1 {
-            return false;
-        }
-        if !self.needle.is_empty() && !game.name_lower.contains(&self.needle) {
-            return false;
-        }
-        true
+        let included = match self.releases {
+            Releases::All => true,
+            Releases::Preferred => game.sorting == 1,
+            Releases::Ignored => game.sorting == 2,
+            Releases::NotIgnored => game.sorting != 2,
+        };
+        included
+            && game.completion_index().is_none_or(|i| self.completions[i])
+            && (self.needle.is_empty() || game.name_lower.contains(&self.needle))
     }
 }
 
@@ -132,11 +144,8 @@ pub struct AppState {
     pub refresh: Trigger,
 
     // Filters.
-    pub complete_filter: RwSignal<bool>,
-    pub incomplete_filter: RwSignal<bool>,
-    pub wanted_filter: RwSignal<bool>,
-    pub ignored_filter: RwSignal<bool>,
-    pub one_region_filter: RwSignal<bool>,
+    pub completions: RwSignal<[bool; 3]>,
+    pub releases: RwSignal<Releases>,
     pub name_filter: RwSignal<String>,
 
     // Modals.
@@ -228,11 +237,8 @@ impl AppState {
         let purging_game_id = RwSignal::new(-1);
         let refresh = Trigger::new();
 
-        let complete_filter = RwSignal::new(true);
-        let incomplete_filter = RwSignal::new(true);
-        let wanted_filter = RwSignal::new(true);
-        let ignored_filter = RwSignal::new(true);
-        let one_region_filter = RwSignal::new(false);
+        let completions = RwSignal::new(ALL_COMPLETIONS);
+        let releases = RwSignal::new(Releases::All);
         let name_filter = RwSignal::new(String::new());
 
         // Built before the resources, which report their failures through it.
@@ -350,11 +356,8 @@ impl AppState {
         });
 
         let game_filter = Memo::new(move |_| GameFilter {
-            complete: complete_filter.get(),
-            incomplete: incomplete_filter.get(),
-            wanted: wanted_filter.get(),
-            ignored: ignored_filter.get(),
-            one_region: one_region_filter.get(),
+            completions: completions.get(),
+            releases: releases.get(),
             needle: name_filter.get().to_lowercase(),
         });
         // Indices rather than games: this recomputes on every keystroke in the
@@ -417,11 +420,8 @@ impl AppState {
             purging_game_id,
             refresh,
 
-            complete_filter,
-            incomplete_filter,
-            wanted_filter,
-            ignored_filter,
-            one_region_filter,
+            completions,
+            releases,
             name_filter,
 
             download_dat_modal_open: RwSignal::new(false),
@@ -469,11 +469,8 @@ impl AppState {
 
     pub fn clear_filters(&self) {
         self.name_filter.set(String::new());
-        self.one_region_filter.set(false);
-        self.complete_filter.set(true);
-        self.incomplete_filter.set(true);
-        self.wanted_filter.set(true);
-        self.ignored_filter.set(true);
+        self.completions.set(ALL_COMPLETIONS);
+        self.releases.set(Releases::All);
     }
 
     /// Select a game of any system, whatever the filters, and scroll to it.
@@ -548,3 +545,6 @@ pub fn split_list(value: &Option<String>) -> Vec<String> {
         _ => Vec::new(),
     }
 }
+
+#[cfg(test)]
+mod tests;

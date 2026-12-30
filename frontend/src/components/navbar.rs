@@ -1,18 +1,9 @@
-//! Top navigation bar: the import menu, 1G1R + completion filters, name filter,
-//! notifications, settings/about, dark-mode toggle. Ports the navbar portion
-//! of `+layout.svelte`.
+//! Top navigation bar: imports, notifications, settings, about and theme.
 
 use leptos::prelude::*;
 
 use crate::components::notifications::NotificationsButton;
 use crate::state::AppState;
-use crate::ui::control_value;
-
-/// A filter toggle: outlined while its rows are showing, quiet while they are
-/// hidden, so the lit state means "these are on screen".
-fn filter_appearance(active: bool) -> &'static str {
-    if active { "outlined" } else { "plain" }
-}
 
 fn is_dark() -> bool {
     document_element()
@@ -64,12 +55,6 @@ pub fn Navbar() -> impl IntoView {
     let state = expect_context::<AppState>();
     let dark = RwSignal::new(is_dark());
 
-    let one_region = state.one_region_filter;
-    let complete = state.complete_filter;
-    let incomplete = state.incomplete_filter;
-    let wanted = state.wanted_filter;
-    let ignored = state.ignored_filter;
-
     view! {
         <nav class="navbar">
             <a class="brand-home" href="/">
@@ -110,68 +95,6 @@ pub fn Navbar() -> impl IntoView {
                 }))}
             </div>
 
-            <Show when=move || state.systems.with(|systems| !systems.is_empty())>
-                <div class="game-filters">
-                    <wa-button
-                        variant="brand"
-                        size="small"
-                        aria-pressed=move || one_region.get().to_string()
-                        appearance=move || filter_appearance(one_region.get())
-                        on:click=move |_| one_region.update(|b| *b = !*b)
-                    >
-                        {move || if one_region.get() { "1G1R only" } else { "All regions" }}
-                    </wa-button>
-
-                    <wa-button-group label="Completion filters">
-                        <wa-button
-                            variant="success"
-                            size="small"
-                            aria-pressed=move || complete.get().to_string()
-                            appearance=move || filter_appearance(complete.get())
-                            on:click=move |_| complete.update(|b| *b = !*b)
-                        >
-                            Complete
-                        </wa-button>
-                        <wa-button
-                            variant="warning"
-                            size="small"
-                            aria-pressed=move || incomplete.get().to_string()
-                            appearance=move || filter_appearance(incomplete.get())
-                            on:click=move |_| incomplete.update(|b| *b = !*b)
-                        >
-                            Incomplete
-                        </wa-button>
-                        <wa-button
-                            variant="danger"
-                            size="small"
-                            aria-pressed=move || wanted.get().to_string()
-                            appearance=move || filter_appearance(wanted.get())
-                            on:click=move |_| wanted.update(|b| *b = !*b)
-                        >
-                            Wanted
-                        </wa-button>
-                        <wa-button
-                            variant="neutral"
-                            size="small"
-                            aria-pressed=move || ignored.get().to_string()
-                            appearance=move || filter_appearance(ignored.get())
-                            on:click=move |_| ignored.update(|b| *b = !*b)
-                        >
-                            Ignored
-                        </wa-button>
-                    </wa-button-group>
-
-                    <wa-input
-                        type="search"
-                        aria-label="Filter games"
-                        placeholder="Filter games"
-                        size="small"
-                        style="width: 14rem;"
-                        prop:value=move || state.name_filter.get()
-                        on:input=move |ev| state.name_filter.set(control_value(&ev))
-                    ></wa-input>
-                </div>
-            </Show>
             <NotificationsButton />
 
             <wa-button
