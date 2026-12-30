@@ -16,6 +16,7 @@ use std::ops::ControlFlow;
 use leptos::task::spawn_local;
 
 use crate::api::{fetch_library_stats, fetch_roms, fetch_systems, stream_games};
+use crate::link::Link;
 use crate::model::{
     ActiveJob, Game, ImportReport, LibraryStats, Rom, Romfile, System, SystemGameCounts,
 };
@@ -183,6 +184,9 @@ pub struct AppState {
     /// has it; see [`AppState::show_game`].
     pub next_game_id: RwSignal<Option<i64>>,
     pub revealed_game_id: RwSignal<Option<i64>>,
+    /// The selection to restore, until its system and its game are found; see
+    /// [`crate::link`].
+    pub link: RwSignal<Option<Link>>,
     pub purging_system_id: RwSignal<i64>,
     pub sorting_system_id: RwSignal<i64>,
     pub checking_system_id: RwSignal<i64>,
@@ -268,6 +272,11 @@ pub struct AppState {
     /// before the last chunk lands. Exposed so the list can clone just the rows
     /// it is about to draw.
     pub games: RwSignal<Vec<Game>>,
+    /// The system those are of, which follows the selected one.
+    pub games_system_id: RwSignal<i64>,
+    /// Whether the rows on screen are old ones, left there until a refresh has
+    /// the new ones.
+    pub refreshing_games: RwSignal<bool>,
 
     // === Derived ===
     /// Lists rendered in full; these are bounded by one system or one game.
@@ -350,6 +359,8 @@ impl AppState {
         // deselected can tell that it should stop appending.
         let loading_games = RwSignal::new(true);
         let games = RwSignal::new(Vec::<Game>::new());
+        let games_system_id = RwSignal::new(-1);
+        let refreshing_games = RwSignal::new(false);
         let games_failed = RwSignal::new(false);
         let games_generation = RwSignal::new(0u64);
         //
@@ -362,9 +373,11 @@ impl AppState {
             let refreshing = previous == Some(system_id);
             let generation = games_generation.get_untracked().wrapping_add(1);
             games_generation.set(generation);
+            refreshing_games.set(refreshing);
             if !refreshing {
                 games.set(Vec::new());
                 loading_games.set(true);
+                games_system_id.set(system_id);
             }
             spawn_local(async move {
                 let mut fresh = Vec::new();
@@ -386,6 +399,7 @@ impl AppState {
                         games.set(fresh);
                     }
                     loading_games.set(false);
+                    refreshing_games.set(false);
                 }
             });
             system_id
@@ -495,6 +509,7 @@ impl AppState {
             game_id,
             next_game_id: RwSignal::new(None),
             revealed_game_id: RwSignal::new(None),
+            link: RwSignal::new(None),
             purging_system_id,
             sorting_system_id,
             checking_system_id,
@@ -548,6 +563,8 @@ impl AppState {
             games_failed,
             roms_failed,
             games,
+            games_system_id,
+            refreshing_games,
 
             systems,
             roms,
@@ -569,6 +586,13 @@ impl AppState {
         self.releases.set(Releases::All);
     }
 
+    /// Whether the systems were fetched, be there none.
+    pub fn systems_loaded(&self) -> bool {
+        self.systems_resource
+            .map(Option::is_some)
+            .unwrap_or_default()
+    }
+
     /// The name of a system in the list.
     pub fn system_name(&self, id: i64) -> String {
         self.systems.with(|systems| {
@@ -579,6 +603,7 @@ impl AppState {
 
     /// Select a game of any system, whatever the filters, and scroll to it.
     pub fn show_game(&self, system_id: i64, game_id: i64) {
+        self.link.set(None);
         self.clear_filters();
         self.next_game_id.set(Some(game_id));
         self.revealed_game_id.set(Some(game_id));
@@ -608,6 +633,7 @@ impl AppState {
 
     /// Select a system and show its games. The selected one keeps its game.
     pub fn open_system(&self, system_id: i64) {
+        self.link.set(None);
         if self.system_id.get_untracked() != system_id {
             self.system_id.set(system_id);
         }
@@ -615,6 +641,7 @@ impl AppState {
     }
 
     pub fn open_game(&self, game_id: i64) {
+        self.link.set(None);
         self.game_id.set(game_id);
         self.opened_pane.set(Pane::Details);
     }

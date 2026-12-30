@@ -222,7 +222,7 @@ pub async fn fetch_roms(notifier: Notifier, game_id: i64, system_id: i64) -> Opt
         return Some(Vec::new());
     }
     let query = format!(
-        "{{ roms(gameId: {}) {{ id name size crc md5 sha1 romfile {{ id path size }} ignored(systemId: {}) }} }}",
+        "{{ roms(gameId: {}) {{ id name size crc md5 sha1 romfile {{ id path serverPath size }} ignored(systemId: {}) }} }}",
         game_id, system_id
     );
     match graphql::<RomsData>(&query, Value::Null).await {

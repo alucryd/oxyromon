@@ -1,6 +1,7 @@
 mod api;
 mod app;
 mod components;
+mod link;
 mod model;
 mod notify;
 mod page;

@@ -488,6 +488,26 @@
     white-space: nowrap;
   }
 
+  /* A stored file, and what it opens on. */
+  .file-toggle { display: flex; align-items: center; flex: 1; min-width: 0; height: 100%; }
+  .file-toggle .row-count { margin-inline-end: var(--wa-space-xs); }
+  .file-toggle wa-icon { color: var(--wa-color-text-quiet); font-size: var(--wa-font-size-xs); }
+  .file-toggle[aria-expanded="true"] wa-icon { rotate: 180deg; }
+  .file-toggle:focus-visible { outline: 2px solid var(--wa-color-brand-fill-loud); outline-offset: -3px; }
+
+  .file-details {
+    display: grid;
+    gap: var(--wa-space-s);
+    padding: var(--wa-space-s) var(--wa-space-m) var(--wa-space-m);
+    border-block-end: 1px solid var(--wa-color-surface-border);
+  }
+
+  .file-details[hidden] { display: none; }
+  .file-details small { display: block; color: var(--wa-color-text-quiet); }
+  .file-details code, .file-details li { overflow-wrap: anywhere; font-size: var(--wa-font-size-s); }
+  .file-details code { user-select: all; }
+  .file-details ul { margin: 0; padding: 0; list-style: none; }
+
   /* The "482/500" progress count on a system row. Dim and tabular so a column
      of them aligns; it sits right of the (ellipsis) name and left of the
      actions. Sits at the end of the flex line, so `flex: 1` on the label pushes

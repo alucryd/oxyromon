@@ -115,6 +115,7 @@ mod test_practice;
 mod test_queries;
 mod test_safe_filename;
 mod test_server;
+mod test_server_path;
 mod test_sort_plan;
 mod test_sort_preferences;
 mod test_startup;

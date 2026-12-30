@@ -19,9 +19,12 @@ Use the arrow keys to browse games.
 
 On a tablet or in a narrow window, the page shows two lists at a time: the systems and the games, then, once you open a game, the games and its files. On a phone it shows one: the systems, the games, then the files. **Back** returns to the list you came from, as you left it: same filters, same place, same game.
 
+The web UI comes back to the last system and game you selected. The page's address names them too, such as `#/Nintendo%20-%20Game%20Boy/Signal%20Lake%20(USA)`, so you can bookmark a game or send its link to somebody who can open the same server. It never holds a path. When the system or the game is gone, the page says so and selects nothing in its place.
+
 ![Signal Lake selected in the Game Boy library. One expected ROM is stored in a ZIP.](images/library.png)
 
-**ROMs** lists what the game expects. **ROM Files** shows what is on disk. A single ZIP can hold multiple ROMs.
+**Expected ROMs** lists what the DAT says the game is made of. **Files on disk** shows what is stored, and one file can hold several ROMs, as a ZIP does.
+Select a file to see its whole path on the server and the ROMs of the selected game it holds. **Copy path** copies that path, and **Download stored file** saves a copy on your own device. Browsers only copy over HTTPS or on the server's own computer: elsewhere, select the path yourself.
 Open the information button next to a ROM to check its hashes.
 
 ![Glass Harbor is incomplete. Its audio file is missing and the main ROM is present.](images/missing.png)
@@ -76,7 +79,7 @@ Three actions give you files in another place or format. Only the first changes 
 | --------------------------- | ---------------------------------- | ---------------------------------------------------------------------------- |
 | **Convert library files…**  | A system's menu                    | Replaces its files with ones in the format you choose, in the same folder     |
 | **Export a copy…**          | A system's or a game's menu        | Gives you the [`export-roms`](commands/export-roms.md) command that writes copies to a folder you name |
-| Download button             | A file in **ROM Files**            | Downloads the stored file just as it is                                       |
+| Download button             | A file in **Files on disk**            | Downloads the stored file just as it is                                       |
 
 Before converting, the dialog names the system and its current formats, and counts for each format the games it can convert, those already in it and those it skips.
 A converted file is checked before its originals are deleted, as described in [What happens to the original](commands/convert-roms.md#what-happens-to-the-original).

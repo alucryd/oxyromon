@@ -1,4 +1,4 @@
-use super::common::AsCommon;
+use super::common::{AsCommon, RomDirectories};
 use super::database::*;
 use super::download_dats::find_redump_systems;
 use super::mimetype::{ORE_EXTENSION, has_extension};
@@ -232,6 +232,20 @@ impl Game {
 }
 
 #[ComplexObject]
+impl Romfile {
+    /// Where the file is on the server, `path` being relative to its system's
+    /// ROM directory or the global one.
+    async fn server_path(&self, ctx: &Context<'_>) -> Result<String> {
+        let path = ctx
+            .data_unchecked::<DataLoader<ServerPathLoader>>()
+            .load_one((self.system_id, self.path.clone()))
+            .await?
+            .ok_or_else(|| Error::new("No path for this file"))?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+}
+
+#[ComplexObject]
 impl Rom {
     async fn game(&self, ctx: &Context<'_>) -> Result<Option<Game>> {
         ctx.data_unchecked::<DataLoader<GameLoader>>()
@@ -307,6 +321,32 @@ impl<T: TableRow> IdLoader<T> {
 pub type SystemLoader = IdLoader<System>;
 pub type GameLoader = IdLoader<Game>;
 pub type RomfileLoader = IdLoader<Romfile>;
+
+/// Where romfiles are, by their system and path: the ROM directories are read
+/// once for all those a query asks for.
+pub struct ServerPathLoader {
+    pub pool: SqlitePool,
+}
+
+impl Loader<(Option<i64>, String)> for ServerPathLoader {
+    type Value = PathBuf;
+    type Error = Error;
+
+    async fn load(
+        &self,
+        romfiles: &[(Option<i64>, String)],
+    ) -> Result<HashMap<(Option<i64>, String), Self::Value>, Self::Error> {
+        let mut connection = self.pool.acquire().await?;
+        let mut directories = RomDirectories::default();
+        let mut paths = HashMap::new();
+        for romfile in romfiles {
+            let (system_id, path) = romfile;
+            let resolved = directories.resolve(&mut connection, *system_id, path).await;
+            paths.insert(romfile.clone(), resolved);
+        }
+        Ok(paths)
+    }
+}
 
 pub(crate) trait TableRow:
     for<'r> FromRow<'r, SqliteRow> + Clone + Send + Sync + Unpin + 'static

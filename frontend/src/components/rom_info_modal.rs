@@ -267,7 +267,7 @@ pub fn RomInfoModal(open: RwSignal<bool>, target: RwSignal<Option<Rom>>) -> impl
                                             let format = romfile_format(&romfile.path);
                                             view! {
                                                 <div class="wa-stack wa-gap-xs">
-                                                    <InfoRow label="Path"><Mono>{romfile.path.clone()}</Mono></InfoRow>
+                                                    <InfoRow label="Path"><Mono>{romfile.server_path.unwrap_or(romfile.path)}</Mono></InfoRow>
                                                     <InfoRow label="Format">
                                                         <wa-badge appearance="outlined" pill="">
                                                             {format}

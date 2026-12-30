@@ -153,7 +153,7 @@ pub fn GameInfoModal(open: RwSignal<bool>, target: RwSignal<Option<Game>>) -> im
                 </div>
 
                 <div class="wa-stack wa-gap-2xs">
-                    <small style="color: var(--wa-color-text-quiet);">ROM Files</small>
+                    <small style="color: var(--wa-color-text-quiet);">Files on disk</small>
                     <Show
                         when=move || !files.with(Vec::is_empty)
                         fallback=move || {
