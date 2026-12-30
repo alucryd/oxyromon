@@ -1,5 +1,4 @@
 use super::*;
-use std::time::Duration;
 
 /// Another connection gives the CHD a child while the CHD is extracted: the CHD,
 /// which the child cannot be read without, is not converted.
@@ -18,8 +17,6 @@ async fn assert_parent_kept(extension: &str) {
     .unwrap();
     let chd_path = env.stored_path(&path.with_extension(CHD_EXTENSION));
     let mut other = other_connection(&mut env).await;
-    // holding the write lock until the extracted file is there commits the child
-    // after the first look for one and before the second
     sqlx::query("BEGIN IMMEDIATE")
         .execute(&mut other)
         .await
@@ -32,15 +29,21 @@ async fn assert_parent_kept(extension: &str) {
     .execute(&mut other)
     .await
     .unwrap();
-    tokio::spawn(async move {
-        while !path.exists() {
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-        sqlx::query("COMMIT").execute(&mut other).await.unwrap();
-    });
+    let system_directory = env.system_directory(&system).await;
+    let files = snapshot(&system_directory);
+    let rows = env.rows().await;
+    let term = commit_at_check(&mut env, other, || {});
 
-    // when, then
-    assert_not_converted(&mut env, "CHD has children, skipping").await;
+    // when
+    env.run(&["convert-roms", "-f", "ORIGINAL", "-a"])
+        .await
+        .unwrap();
+
+    // then
+    let output = term.contents();
+    assert!(output.contains("CHD has children, skipping"), "{output}");
+    assert_eq!(snapshot(&system_directory), files);
+    assert_eq!(env.rows().await, rows);
 }
 
 #[tokio::test]

@@ -145,7 +145,7 @@ If something still looks wrong after a crash or a power cut:
 | --- | --- | --- |
 | `import-roms` | A file in your library the database doesn't list | Import the system's directory: files already listed are skipped |
 | `sort-roms`, `check-roms` | A file moved but still listed at its old place | Run `purge-roms --missing`, then import the system's directory and its `Trash` |
-| `convert-roms` | The original beside the converted file, or an unfinished `.part` file | Check the system, then look for them with `purge-roms --foreign`, or by hand in a system's own `ROM_DIRECTORY` outside the global one |
+| `convert-roms` | The original beside the converted file, or an unfinished file, a `.part` or in a `.tmp` folder | Check the system, then look for them with `purge-roms --foreign`, or by hand in a system's own `ROM_DIRECTORY` outside the global one |
 | `purge-roms` | Files not deleted yet | Run it again |
 
 ```sh

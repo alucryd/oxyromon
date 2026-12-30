@@ -1,6 +1,6 @@
 use super::{
     Leftovers, check_and_persist, find_archived_roms, finish_conversion, first_outside_trash,
-    passes_check, print_diff, skip_gdi_game, skip_unnamed_bin,
+    is_taken, output_for, passes_check, place_output, print_diff, skip_gdi_game, skip_unnamed_bin,
 };
 use crate::archive;
 use crate::archive::AsArchive;
@@ -26,6 +26,7 @@ use sqlx::sqlite::SqliteConnection;
 use std::collections::HashMap;
 use std::mem::drop;
 use std::path::{Path, PathBuf};
+use tempfile::TempDir;
 
 /// Whether a game's `roms` count more CUE sheets than the `held` that go into
 /// its ORE, warning that it is skipped: the conversion would delete the others.
@@ -325,6 +326,9 @@ pub(super) async fn to_ore(
             {
                 continue;
             }
+            let Some(output) = output_for(progress_bar, &archive, ORE_EXTENSION).await? else {
+                continue;
+            };
             // Every file, its ticket too, which no DAT lists, in a folder
             // named after the archive
             let folder = tmp_directory.path().join(archive.path.file_stem().unwrap());
@@ -332,12 +336,12 @@ pub(super) async fn to_ore(
             for file in files {
                 file.to_common(progress_bar, &folder).await?;
             }
-            let ore_romfile = title_to_ore(
+            let mut ore_romfile = title_to_ore(
                 connection,
                 progress_bar,
                 &folder,
                 None,
-                archive.path.parent().unwrap(),
+                output.path(),
                 compression_algorithm,
                 profile,
                 sink.as_deref_mut(),
@@ -352,7 +356,13 @@ pub(super) async fn to_ore(
                 continue;
             }
             let mut transaction = begin_immediate_transaction(connection).await;
-            let (_, leftovers) = persist_title(
+            let files = [&mut ore_romfile.romfile];
+            let Some(placed) =
+                place_output(&mut transaction, progress_bar, output.path(), files).await?
+            else {
+                continue;
+            };
+            let (_, mut leftovers) = persist_title(
                 &mut transaction,
                 progress_bar,
                 &roms,
@@ -362,6 +372,7 @@ pub(super) async fn to_ore(
                 diff,
             )
             .await?;
+            leftovers.placed_files = placed.placed_files;
             leftovers
                 .commit_then_delete(transaction, progress_bar)
                 .await?;
@@ -388,7 +399,8 @@ pub(super) async fn to_ore(
             else {
                 continue;
             };
-            let destination = decoded.source.path.parent().unwrap().to_path_buf();
+            let destination =
+                create_tmp_directory_in(decoded.source.path.parent().unwrap()).await?;
             let ore_romfile = if iso {
                 decoded
                     .inner
@@ -429,6 +441,7 @@ pub(super) async fn to_ore(
                     source: decoded.source,
                     ore: ore_romfile,
                     romfile_id: romfile.id,
+                    _output: destination,
                 },
                 check,
                 header,
@@ -460,14 +473,10 @@ pub(super) async fn to_ore(
         {
             continue;
         }
+        let output = create_tmp_directory_in(decoded.source.path.parent().unwrap()).await?;
         let ore_romfile = decoded
             .inner
-            .to_ore(
-                progress_bar,
-                &decoded.source.path.parent().unwrap(),
-                compression_algorithm,
-                profile,
-            )
+            .to_ore(progress_bar, &output.path(), compression_algorithm, profile)
             .await?;
         drop(transaction);
         let roms: Vec<&Rom> = roms.iter().collect();
@@ -512,13 +521,12 @@ pub(super) async fn to_ore(
         {
             continue;
         }
-        let ore_romfile = cue_bin_romfile
-            .to_ore(
-                progress_bar,
-                &cue_bin_romfile.cue_romfile.path.parent().unwrap(),
-                compression_algorithm,
-                profile,
-            )
+        let cue_romfile = &cue_bin_romfile.cue_romfile;
+        let Some(output) = output_for(progress_bar, cue_romfile, ORE_EXTENSION).await? else {
+            continue;
+        };
+        let mut ore_romfile = cue_bin_romfile
+            .to_ore(progress_bar, &output.path(), compression_algorithm, profile)
             .await?;
         let roms: Vec<&Rom> = roms.iter().collect();
 
@@ -543,6 +551,12 @@ pub(super) async fn to_ore(
             .await?;
         }
 
+        let files = [&mut ore_romfile.romfile];
+        let Some(mut leftovers) =
+            place_output(&mut transaction, progress_bar, output.path(), files).await?
+        else {
+            continue;
+        };
         let ore_system_id = find_game_by_id(&mut transaction, roms[0].game_id)
             .await
             .system_id;
@@ -555,7 +569,6 @@ pub(super) async fn to_ore(
                 Some(ore_system_id),
             )
             .await?;
-        let mut leftovers = Leftovers::default();
         for rom in roms {
             let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
             update_rom_romfile(&mut transaction, rom.id, Some(ore_romfile_id)).await;
@@ -578,6 +591,9 @@ pub(super) async fn to_ore(
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let decoded = common_as_source(&mut transaction, romfile).await?;
+        let Some(output) = output_for(progress_bar, &decoded.source, ORE_EXTENSION).await? else {
+            continue;
+        };
         let Some(ore_romfile) = skip_unsupported(
             progress_bar,
             decoded
@@ -585,7 +601,7 @@ pub(super) async fn to_ore(
                 .as_iso()?
                 .to_ore_into(
                     progress_bar,
-                    &decoded.source.path.parent().unwrap(),
+                    &output.path(),
                     compression_algorithm,
                     profile,
                     sink.as_deref_mut(),
@@ -607,6 +623,7 @@ pub(super) async fn to_ore(
                 source: decoded.source,
                 ore: ore_romfile,
                 romfile_id: romfile.id,
+                _output: output,
             },
             check,
             header,
@@ -621,6 +638,10 @@ pub(super) async fn to_ore(
         let mut transaction = begin_transaction(connection).await;
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
+        let source = romfile.as_common(&mut transaction).await?;
+        let Some(output) = output_for(progress_bar, &source, ORE_EXTENSION).await? else {
+            continue;
+        };
         let decoded = rvz_to_iso(&mut transaction, progress_bar, romfile, &tmp_directory).await?;
         let Some(ore_romfile) = skip_unsupported(
             progress_bar,
@@ -628,7 +649,7 @@ pub(super) async fn to_ore(
                 .inner
                 .to_ore_into(
                     progress_bar,
-                    &decoded.source.path.parent().unwrap(),
+                    &output.path(),
                     compression_algorithm,
                     profile,
                     sink.as_deref_mut(),
@@ -650,6 +671,7 @@ pub(super) async fn to_ore(
                 source: decoded.source,
                 ore: ore_romfile,
                 romfile_id: romfile.id,
+                _output: output,
             },
             check,
             header,
@@ -668,13 +690,16 @@ pub(super) async fn to_ore(
         let mut transaction = begin_transaction(connection).await;
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
         let decoded = common_as_source(&mut transaction, romfile).await?;
+        let Some(output) = output_for(progress_bar, &decoded.source, ORE_EXTENSION).await? else {
+            continue;
+        };
         let Some(ore_romfile) = skip_unsupported(
             progress_bar,
             decoded
                 .inner
                 .to_ore_rom(
                     progress_bar,
-                    &decoded.source.path.parent().unwrap(),
+                    &output.path(),
                     compression_algorithm,
                     profile,
                     platform,
@@ -696,6 +721,7 @@ pub(super) async fn to_ore(
                 source: decoded.source,
                 ore: ore_romfile,
                 romfile_id: romfile.id,
+                _output: output,
             },
             check,
             header,
@@ -711,6 +737,9 @@ pub(super) async fn to_ore(
         let tmp_directory = create_tmp_directory(connection).await?;
         let mut transaction = begin_transaction(connection).await;
         let source = romfile.as_common(&mut transaction).await?;
+        let Some(output) = output_for(progress_bar, &source, ORE_EXTENSION).await? else {
+            continue;
+        };
         let wux = match has_extension(&source.path, WUA_EXTENSION) {
             true => {
                 source
@@ -727,7 +756,7 @@ pub(super) async fn to_ore(
             progress_bar,
             &wux,
             None,
-            source.path.parent().unwrap(),
+            output.path(),
             compression_algorithm,
             profile,
             sink.as_deref_mut(),
@@ -744,6 +773,7 @@ pub(super) async fn to_ore(
                 source,
                 ore: ore_romfile,
                 romfile_id: romfile.id,
+                _output: output,
             },
             check,
             header,
@@ -775,6 +805,9 @@ pub(super) async fn to_ore(
         let mut ctr_names = HashMap::new();
         let staged = match &cia {
             Some(path) => {
+                if is_taken(progress_bar, &path.with_extension(ORE_EXTENSION)) {
+                    continue;
+                }
                 let tmp_directory = create_tmp_directory(connection).await?;
                 let folder = tmp_directory.path().join(path.file_stem().unwrap());
                 tokio::fs::create_dir(&folder).await?;
@@ -830,15 +863,21 @@ pub(super) async fn to_ore(
                     continue;
                 }
                 let destination = folder.parent().unwrap().to_path_buf();
+                let name = folder.file_name().unwrap().to_string_lossy();
+                let place = destination.join(format!("{name}.{ORE_EXTENSION}"));
+                if is_taken(progress_bar, &place) {
+                    continue;
+                }
                 (folder, destination)
             }
         };
-        let ore_romfile = title_to_ore(
+        let output = create_tmp_directory_in(&destination).await?;
+        let mut ore_romfile = title_to_ore(
             connection,
             progress_bar,
             &folder,
             cia.is_some().then_some(ctr_names),
-            &destination,
+            output.path(),
             compression_algorithm,
             profile,
             sink.as_deref_mut(),
@@ -853,7 +892,13 @@ pub(super) async fn to_ore(
             continue;
         }
         let mut transaction = begin_immediate_transaction(connection).await;
-        let (_, leftovers) = persist_title(
+        let files = [&mut ore_romfile.romfile];
+        let Some(placed) =
+            place_output(&mut transaction, progress_bar, output.path(), files).await?
+        else {
+            continue;
+        };
+        let (_, mut leftovers) = persist_title(
             &mut transaction,
             progress_bar,
             &roms,
@@ -864,6 +909,7 @@ pub(super) async fn to_ore(
             diff,
         )
         .await?;
+        leftovers.placed_files = placed.placed_files;
         leftovers
             .commit_then_delete(transaction, progress_bar)
             .await?;
@@ -903,17 +949,20 @@ pub(super) async fn to_ore(
         if skip_extra_sheet(progress_bar, roms, sheets) {
             continue;
         }
-        let ore_romfile = match chd_romfile.chd_type {
+        // a CD's is named after its cue sheet
+        let mut source = chd_romfile.romfile.clone();
+        if let Some(cue_rom) = cue_rom {
+            source.path.set_file_name(&cue_rom.name);
+        }
+        let Some(output) = output_for(progress_bar, &source, ORE_EXTENSION).await? else {
+            continue;
+        };
+        let mut ore_romfile = match chd_romfile.chd_type {
             ChdType::Dvd => {
                 let ore_romfile = chd_romfile
                     .to_iso(progress_bar, &tmp_directory.path())
                     .await?
-                    .to_ore(
-                        progress_bar,
-                        &chd_romfile.romfile.path.parent().unwrap(),
-                        compression_algorithm,
-                        profile,
-                    )
+                    .to_ore(progress_bar, &output.path(), compression_algorithm, profile)
                     .await;
                 let Some(ore_romfile) = skip_unsupported(progress_bar, ore_romfile)? else {
                     continue;
@@ -950,12 +999,7 @@ pub(super) async fn to_ore(
                 tokio::fs::copy(&cue_romfile.path, &cue_path).await?;
                 CommonRomfile::from_path(&cue_path)?
                     .as_cue_bin(bin_romfiles)?
-                    .to_ore(
-                        progress_bar,
-                        &chd_romfile.romfile.path.parent().unwrap(),
-                        compression_algorithm,
-                        profile,
-                    )
+                    .to_ore(progress_bar, &output.path(), compression_algorithm, profile)
                     .await?
             }
             _ => {
@@ -978,12 +1022,18 @@ pub(super) async fn to_ore(
             .await?;
         }
         let mut transaction = begin_immediate_transaction(connection).await;
+        let files = [&mut ore_romfile.romfile];
+        let Some(mut leftovers) =
+            place_output(&mut transaction, progress_bar, output.path(), files).await?
+        else {
+            continue;
+        };
         ore_romfile
             .romfile
             .update(&mut transaction, progress_bar, romfile.id)
             .await?;
         update_romfile_parent(&mut transaction, romfile.id, None).await;
-        let mut leftovers = Leftovers::of(&[&chd_romfile.romfile]);
+        leftovers.files.push(chd_romfile.romfile);
         // the cue sheet is in the ORE now
         if let Some(cue_rom) = cue_rom {
             let cue_romfile = romfiles_by_id.get(&cue_rom.romfile_id.unwrap()).unwrap();
@@ -1123,6 +1173,8 @@ enum Pending<'a> {
         source: CommonRomfile,
         ore: OreRomfile,
         romfile_id: i64,
+        /// Holds the ORE until it is put in its place.
+        _output: TempDir,
     },
     /// A game of several ROMs, from the files `sources`, by romfile ID:
     /// its ORE, to be named `path`, and the folder its ROMs had to
@@ -1194,6 +1246,7 @@ async fn persist_game(
             source,
             ore,
             romfile_id,
+            _output,
         } => {
             check_and_persist(
                 connection,
@@ -1384,6 +1437,7 @@ async fn persist_title(
     let leftovers = Leftovers {
         files,
         folder: folder.map(Path::to_path_buf),
+        ..Default::default()
     };
     Ok((ore_romfile_id, leftovers))
 }

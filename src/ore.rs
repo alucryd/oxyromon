@@ -352,6 +352,22 @@ impl OreRomfile {
         Ok(())
     }
 
+    /// The files [`Self::extract_files`] writes in `folder`, those no ROM names too, which
+    /// the ORE alone may hold, as a title's ticket.
+    pub fn files_in(&self, folder: &Path) -> Result<Vec<PathBuf>> {
+        let reader = Reader::inspect(&self.romfile.path)?;
+        let files = reader.files()?.into_iter().map(|(name, ..)| name);
+        let ticket = reader.ticket().map(|(name, _)| name.to_owned());
+        Ok(files.chain(ticket).map(|name| folder.join(name)).collect())
+    }
+
+    /// Whether the CD it holds has an SBI, which no ROM names and it alone may hold.
+    pub fn has_sbi(&self) -> Result<bool> {
+        let reader = Reader::inspect(&self.romfile.path)?;
+        let mut views = reader.identity().map(|(view, ..)| Path::new(view));
+        Ok(views.any(|view| has_extension(view, "sbi")))
+    }
+
     /// Whether it holds a PS Vita game card's dump whose ROM, its image, lies
     /// behind a PSV or VCI header, which its `image` identity names.
     pub fn is_headered_card(&self) -> Result<bool> {
