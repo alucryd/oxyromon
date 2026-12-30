@@ -109,12 +109,20 @@ pub fn ImportRomModal() -> impl IntoView {
         if importing.get_untracked() || (ids.is_empty() && link.is_empty()) {
             return;
         }
-        let system = system_id.get_untracked().and_then(|id| {
+        let system = system_id.get_untracked().map(|id| {
             state.systems.with_untracked(|systems| {
                 let system = systems.iter().find(|system| system.id == id);
                 system.map(|system| system.name.clone())
             })
         });
+        // one deleted since must not widen the search to them all
+        if system == Some(None) {
+            system_id.set(None);
+            let error = "The system to match against was deleted. Choose another one";
+            report_error(state.notifier, "Importing the ROM file", error);
+            return;
+        }
+        let system = system.flatten();
         let unattended = unattended.get_untracked();
         let scope = Scope { system, unattended };
         importing.set(true);
