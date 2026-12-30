@@ -1553,9 +1553,13 @@ async fn commit_batch(progress_bar: &ProgressBar, batch: StoreBatch) -> Result<(
     Ok(())
 }
 
-/// Check a system's store whole, repairing what its parity covers, and
-/// fail naming the games past repair.
-pub async fn check_store(progress_bar: &ProgressBar, store: &Path) -> Result<()> {
+/// Check a system's store whole. With `repair`, what its parity covers is
+/// rebuilt and its references counted again; without, nothing is written.
+pub async fn check_store(
+    progress_bar: &ProgressBar,
+    store: &Path,
+    repair: bool,
+) -> Result<ore_rs::StoreChecked> {
     print_action(progress_bar, &format!("Checking \"{}\"", store.display()));
     let path = store.to_path_buf();
     let size = ore_rs::store_size(store)?;
@@ -1563,13 +1567,13 @@ pub async fn check_store(progress_bar: &ProgressBar, store: &Path) -> Result<()>
         progress_bar,
         size,
         move |progress| -> ore_rs::Result<(ore_rs::StoreChecked, Option<ore_rs::Recounted>)> {
-            let checked = ore_rs::check_store(&path, true, progress)?;
+            let checked = ore_rs::check_store(&path, repair, progress)?;
             // Whole in its bytes, the store is made whole in its counts too:
             // a game purged, detached or rewritten since the last compaction
             // leaves `refs` behind, and every size the store reports divides
             // by them. A store with groups past repair is not recounted: its
             // unreadable games would fail the count for a worse message.
-            let recounted = if checked.lost_groups == 0 {
+            let recounted = if repair && checked.lost_groups == 0 {
                 // The walk is the tail of the check, whose bar counts the
                 // store's bytes: its counts would inflate that bar, so the
                 // recount feeds nothing and the byte bar rests at its end
@@ -1587,7 +1591,7 @@ pub async fn check_store(progress_bar: &ProgressBar, store: &Path) -> Result<()>
     if let Some(recounted) = recounted
         && remove_unused_store(progress_bar, store, recounted).await?
     {
-        return Ok(());
+        return Ok(checked);
     }
     // The store is whole: what its dedup saved and what its parity costs,
     // the numbers its size alone cannot tell
@@ -1612,20 +1616,7 @@ pub async fn check_store(progress_bar: &ProgressBar, store: &Path) -> Result<()>
             ),
         );
     }
-    if checked.lost_groups > 0 {
-        let games: Vec<String> = checked
-            .lost_games
-            .iter()
-            .map(|game| game.display().to_string())
-            .collect();
-        bail!(
-            "\"{}\" has {} group(s) past repair, used by: {}",
-            store.display(),
-            checked.lost_groups,
-            games.join(", ")
-        );
-    }
-    Ok(())
+    Ok(checked)
 }
 
 /// Compact a system's store: drop what no game beneath it uses any more,

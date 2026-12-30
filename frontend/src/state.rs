@@ -156,6 +156,9 @@ pub struct AppState {
     /// [`AppState::open_rom_import`].
     pub import_rom_system_id: RwSignal<Option<i64>>,
     pub purge_rom_modal_open: RwSignal<bool>,
+    pub verify_modal_open: RwSignal<bool>,
+    /// The system the verify dialog is about, all when none.
+    pub verify_modal_system_id: RwSignal<Option<i64>>,
     pub sort_modal_open: RwSignal<bool>,
     /// The system the sort dialog reviews, all when none.
     pub sort_modal_system_id: RwSignal<Option<i64>>,
@@ -432,6 +435,8 @@ impl AppState {
             import_rom_modal_open: RwSignal::new(false),
             import_rom_system_id: RwSignal::new(None),
             purge_rom_modal_open: RwSignal::new(false),
+            verify_modal_open: RwSignal::new(false),
+            verify_modal_system_id: RwSignal::new(None),
             sort_modal_open: RwSignal::new(false),
             sort_modal_system_id: RwSignal::new(None),
             purge_game_modal_open: RwSignal::new(false),

@@ -389,7 +389,7 @@ impl OxyromonMcp {
     }
 
     #[tool(
-        description = "Re-hash imported ROM files against the catalog, reporting and trashing mismatches. Pass system_id for one system or all: true.",
+        description = "Re-hash imported ROM files against the catalog, moving corrupt ones to Trash and repairing ORE stores, unless report_only is true. Returns how many passed and lists the others by what became of them; skipped files are not verified. Pass system_id for one system or all: true.",
         annotations(read_only_hint = false, idempotent_hint = true)
     )]
     async fn check_roms(
@@ -400,7 +400,7 @@ impl OxyromonMcp {
         if self.read_only {
             return Ok(read_only_denial("check_roms"));
         }
-        let (argv, label, system_id) = match (params.system_id, params.all.unwrap_or(false)) {
+        let (mut argv, label, system_id) = match (params.system_id, params.all.unwrap_or(false)) {
             (Some(system_id), false) => match self.require_system(system_id).await? {
                 Ok(system) => (
                     vec![
@@ -424,6 +424,9 @@ impl OxyromonMcp {
                 ));
             }
         };
+        if params.report_only.unwrap_or(false) {
+            argv.push("--report-only".to_string());
+        }
         let outcome = self
             .run_action(
                 label,
@@ -434,21 +437,20 @@ impl OxyromonMcp {
                 move |connection, progress_bar| {
                     Box::pin(async move {
                         let matches = check_roms::subcommand().try_get_matches_from(argv)?;
-                        check_roms::main(connection, &matches, progress_bar).await
+                        check_roms::check(connection, &matches, progress_bar).await
                     })
                 },
             )
             .await;
-        if let Err(message) = outcome {
-            return Ok(tool_error(message));
-        }
+        let report = match outcome {
+            Ok(report) => report,
+            Err(message) => return Ok(tool_error(message)),
+        };
         if let Some(system_id) = system_id {
             self.notify_resource_updated(&ctx.peer, &system_uri(system_id))
                 .await;
         }
-        Ok(ok_text(
-            "check complete — mismatches were reported and trashed; see get_system for completion",
-        ))
+        Ok(ok_json(&report.to_json()))
     }
 
     #[tool(

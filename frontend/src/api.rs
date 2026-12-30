@@ -618,22 +618,33 @@ pub async fn sort_roms(
         .inspect_err(|_| state.sorting_system_id.set(-1))
 }
 
-/// Ask the server to check the integrity of one system's ROMs, or of all
-/// systems when the id is negative.
-pub async fn check_roms(state: AppState, system_id: i64) {
-    state
-        .checking_system_id
-        .set(if system_id > 0 { system_id } else { -2 });
-    let mutation = r#"mutation CheckRoms($systemId: Int) {
-        checkRoms(systemId: $systemId)
-    }"#;
-    let variables = json!({ "systemId": (system_id > 0).then_some(system_id) });
-    if request_action(state, "Checking ROMs", mutation, variables)
-        .await
-        .is_err()
-    {
-        state.checking_system_id.set(-1);
+/// What one system's files weigh on disk.
+pub async fn fetch_actual_size(system_id: i64) -> Result<i64, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        total_actual_size: i64,
     }
+    let query = "query ActualSize($systemId: Int!) { totalActualSize(systemId: $systemId) }";
+    let data: Data = graphql(query, json!({ "systemId": system_id })).await?;
+    Ok(data.total_actual_size)
+}
+
+/// Ask the server to check the integrity of one system's ROMs, or of all
+/// systems without an id.
+pub async fn check_roms(
+    state: AppState,
+    system_id: Option<i64>,
+    report_only: bool,
+) -> Result<(), String> {
+    state.checking_system_id.set(system_id.unwrap_or(-2));
+    let mutation = r#"mutation CheckRoms($systemId: Int, $reportOnly: Boolean!) {
+        checkRoms(systemId: $systemId, reportOnly: $reportOnly)
+    }"#;
+    let variables = json!({ "systemId": system_id, "reportOnly": report_only });
+    request_action(state, "Checking ROMs", mutation, variables)
+        .await
+        .inspect_err(|_| state.checking_system_id.set(-1))
 }
 
 /// Ask the server to purge every IRD (JB folder) game of one system.

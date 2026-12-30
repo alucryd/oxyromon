@@ -26,10 +26,14 @@ use indicatif::ProgressBar;
 use sqlx::sqlite::SqliteConnection;
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
+use std::path::Path;
+
+pub(crate) mod report;
+use report::{Report, Status};
 
 pub fn subcommand() -> Command {
     Command::new("check-roms")
-        .about("Check ROM files' integrity")
+        .about("Check ROM files' integrity, moving corrupt ones to Trash and repairing ORE stores")
         .arg(
             Arg::new("ALL")
                 .short('a')
@@ -47,9 +51,25 @@ pub fn subcommand() -> Command {
                 .action(ArgAction::Append),
         )
         .arg(
+            Arg::new("REPORT_ONLY")
+                .short('r')
+                .long("report-only")
+                .help("Only report: leave files, stores and the database as they are")
+                .required(false)
+                .action(ArgAction::SetTrue),
+        )
+        .arg(
             Arg::new("SIZE")
                 .long("size")
                 .help("Recalculate ROM file sizes")
+                .required(false)
+                .conflicts_with("REPORT_ONLY")
+                .action(ArgAction::SetTrue),
+        )
+        .arg(
+            Arg::new("STRICT")
+                .long("strict")
+                .help("Exit with an error unless every file is verified: none corrupt, missing or skipped")
                 .required(false)
                 .action(ArgAction::SetTrue),
         )
@@ -68,6 +88,33 @@ pub async fn main(
     matches: &ArgMatches,
     progress_bar: &ProgressBar,
 ) -> Result<()> {
+    let report = check(connection, matches, progress_bar).await?;
+    report.print(progress_bar);
+    let errors: Vec<&str> = report
+        .of(Status::Error)
+        .map(|finding| finding.reason.as_str())
+        .collect();
+    if !errors.is_empty() {
+        bail!("{}", errors.join("\n"));
+    }
+    if matches.get_flag("STRICT")
+        && let Some(error) = report.strict_error()
+    {
+        bail!(error);
+    }
+    Ok(())
+}
+
+/// Check as asked, and tell what became of each file.
+pub(crate) async fn check(
+    connection: &mut SqliteConnection,
+    matches: &ArgMatches,
+    progress_bar: &ProgressBar,
+) -> Result<Report> {
+    let mut report = Report {
+        report_only: matches.get_flag("REPORT_ONLY"),
+        ..Report::default()
+    };
     let systems = match matches.get_many::<String>("SYSTEM") {
         Some(system_names) => resolve_systems_by_name_like(connection, system_names).await?,
         None => prompt_for_systems(connection, None, false, false, matches.get_flag("ALL")).await?,
@@ -81,14 +128,13 @@ pub async fn main(
         if let Some(directory) = unreachable_rom_directory(connection, Some(system.id)).await
             && !(directory.is_dir() && has_all_romfiles(connection, &system).await)
         {
-            print_warning(
-                progress_bar,
-                &format!(
-                    "\"{}\" is missing or empty, as when its disk is not mounted, skipping \"{}\"",
-                    directory.display(),
-                    system.name
-                ),
+            let reason = format!(
+                "\"{}\" is missing or empty, as when its disk is not mounted, skipping \"{}\"",
+                directory.display(),
+                system.name
             );
+            print_warning(progress_bar, &reason);
+            report.add(Status::Skipped, &system.name, reason);
             print_separator(progress_bar);
             continue;
         }
@@ -104,16 +150,59 @@ pub async fn main(
             &system,
             games,
             matches.get_flag("SIZE"),
+            &mut report,
         )
         .await?;
         // The store its thin OREs share, whole, its parity repairing it
         let store = system_store(connection, &system).await?;
         if store.is_dir() && checked_stores.insert(store.clone()) {
-            check_store(progress_bar, &store).await?;
+            check_system_store(progress_bar, &store, &mut report).await;
         }
         print_separator(progress_bar);
     }
-    Ok(())
+    Ok(report)
+}
+
+async fn check_system_store(progress_bar: &ProgressBar, store: &Path, report: &mut Report) {
+    let path = store.display().to_string();
+    let repair = !report.report_only;
+    match check_store(progress_bar, store, repair).await {
+        Ok(checked) if checked.lost_groups > 0 => {
+            let games: Vec<String> = checked
+                .lost_games
+                .iter()
+                .map(|game| game.display().to_string())
+                .collect();
+            let games = games.join(", ");
+            let groups = checked.lost_groups;
+            if repair {
+                let reason =
+                    format!("\"{path}\" has {groups} group(s) past repair, used by: {games}");
+                print_error(progress_bar, &reason);
+                report.add(Status::Error, path, reason);
+            } else {
+                let reason = format!("{groups} damaged group(s), used by: {games}");
+                print_error(progress_bar, &format!("\"{path}\": {reason}"));
+                report.add(Status::Failed, path, reason);
+            }
+        }
+        // damage in the parity alone harms no game yet
+        Ok(checked) if checked.damaged > checked.repaired => {
+            let reason = format!("{} damaged block(s)", checked.damaged - checked.repaired);
+            print_error(progress_bar, &format!("\"{path}\": {reason}"));
+            report.add(Status::Failed, path, reason);
+        }
+        Ok(checked) if checked.repaired > 0 => {
+            let reason = format!("{} damaged block(s) repaired", checked.repaired);
+            report.add(Status::Repaired, path, reason);
+        }
+        Ok(_) => {}
+        Err(error) => {
+            let reason = format!("{error:#}");
+            print_error(progress_bar, &reason);
+            report.add(Status::Error, path, reason);
+        }
+    }
 }
 
 /// Whether every file of `system` is where its row says.
@@ -136,6 +225,7 @@ async fn check_system(
     system: &System,
     games: Vec<Game>,
     size: bool,
+    report: &mut Report,
 ) -> Result<()> {
     let roms: Vec<Rom> = find_roms_with_romfile_by_game_ids(
         connection,
@@ -166,15 +256,15 @@ async fn check_system(
     let games_by_id: HashMap<i64, &Game> = games.iter().map(|game| (game.id, game)).collect();
     let header = find_header_by_system_id(connection, system.id).await;
 
-    let mut transaction = begin_transaction(connection).await;
-
     let mut errors = 0;
+    let mut moved = 0;
     let mut skipped = 0;
     // the games of the disks a CHD let go of, in whichever system lists them
     let mut unlinked_game_ids: Vec<i64> = vec![];
 
     for romfile in &romfiles {
-        let romfile_path = romfile.as_common(&mut transaction).await?.path;
+        let romfile_path = romfile.as_common(connection).await?.path;
+        let file_name = romfile_path.file_name().unwrap().to_string_lossy();
         // a NUS title's contents are named by their bare ID
         let romfile_extension = romfile_path
             .extension()
@@ -182,17 +272,12 @@ async fn check_system(
             .unwrap_or_default();
         let romfile_roms = roms_by_romfile_id.remove(&romfile.id).unwrap();
 
-        print_subheader(
-            progress_bar,
-            &format!(
-                "Processing \"{}\"",
-                romfile_path.file_name().unwrap().to_string_lossy()
-            ),
-        );
+        print_subheader(progress_bar, &format!("Processing \"{file_name}\""));
 
-        let result = if ARCHIVE_EXTENSIONS.contains(&romfile_extension) {
-            check_archive(
-                &mut transaction,
+        let result = match open_error(&romfile_path) {
+            Some(unverifiable) => Err(unverifiable),
+            None if ARCHIVE_EXTENSIONS.contains(&romfile_extension) => Ok(check_archive(
+                connection,
                 progress_bar,
                 system,
                 &games_by_id,
@@ -201,112 +286,152 @@ async fn check_system(
                 romfile_roms,
             )
             .await
-        } else if CHD_EXTENSION == romfile_extension {
-            match check_chd(
-                &mut transaction,
-                progress_bar,
-                &header,
-                romfile,
-                &romfile_roms,
-            )
-            .await
-            {
-                Ok(result) => result.map(|game_ids| unlinked_game_ids.extend(game_ids)),
-                Err(unverifiable) => {
-                    skipped += 1;
-                    let file_name = romfile_path.file_name().unwrap().to_string_lossy();
-                    print_warning(progress_bar, &unverifiable.warning(&file_name));
-                    continue;
-                }
+            .map(|()| Vec::new())),
+            None if CHD_EXTENSION == romfile_extension => {
+                check_chd(connection, progress_bar, &header, romfile, &romfile_roms).await
             }
-        } else {
-            check_file(
-                &mut transaction,
+            None => match check_file(
+                connection,
                 progress_bar,
                 &header,
                 romfile,
                 romfile_extension,
                 &romfile_roms,
             )
-            .await?
+            .await
+            {
+                Ok(result) => Ok(result.map(|()| Vec::new())),
+                Err(error) => {
+                    skipped += 1;
+                    let reason = format!("\"{file_name}\" could not be checked: {error:#}");
+                    print_error(progress_bar, &reason);
+                    report.add(Status::Error, &romfile.path, reason);
+                    continue;
+                }
+            },
         };
 
-        if result.is_err() {
-            errors += 1;
-            print_error(
-                progress_bar,
-                &format!(
-                    "Integrity check failed for \"{}\"",
-                    romfile_path.file_name().unwrap().to_string_lossy()
-                ),
-            );
-            let game_ids = move_to_trash(&mut transaction, progress_bar, system, romfile).await?;
-            unlinked_game_ids.extend(game_ids);
-        } else {
-            print_success(
-                progress_bar,
-                &format!(
-                    "\"{}\" OK",
-                    romfile_path.file_name().unwrap().to_string_lossy()
-                ),
-            );
-            if size {
-                romfile
-                    .as_common(&mut transaction)
-                    .await?
-                    .update(&mut transaction, progress_bar, romfile.id)
-                    .await?;
+        match result {
+            Err(unverifiable) => {
+                skipped += 1;
+                let reason = unverifiable.warning(&file_name);
+                print_warning(progress_bar, &reason);
+                report.add(Status::Skipped, &romfile.path, reason);
+            }
+            Ok(Err(error)) => {
+                errors += 1;
+                let mut reason = format!("{error:#}");
+                print_error(
+                    progress_bar,
+                    &format!("Integrity check failed for \"{file_name}\": {reason}"),
+                );
+                let mut status = Status::Failed;
+                if !report.report_only {
+                    match move_to_trash(connection, progress_bar, system, romfile).await {
+                        Ok(game_ids) => {
+                            unlinked_game_ids.extend(game_ids);
+                            moved += 1;
+                            status = Status::Moved;
+                        }
+                        Err(error) => {
+                            let left = format!("it could not be moved to Trash: {error:#}");
+                            print_error(progress_bar, &format!("\"{file_name}\": {left}"));
+                            reason = format!("{reason}, and {left}");
+                        }
+                    }
+                }
+                report.add(status, &romfile.path, reason);
+            }
+            Ok(Ok(unlinked)) => {
+                print_success(progress_bar, &format!("\"{file_name}\" OK"));
+                report.passed += 1;
+                let missing = if report.report_only {
+                    "it would become missing"
+                } else {
+                    "which is now missing"
+                };
+                for rom in &unlinked {
+                    print_warning(
+                        progress_bar,
+                        &format!("\"{file_name}\" does not hold \"{}\", {missing}", rom.name),
+                    );
+                    report.add(
+                        Status::Unlinked,
+                        &rom.name,
+                        format!("\"{file_name}\" does not hold it"),
+                    );
+                }
+                if report.report_only {
+                    continue;
+                }
+                for rom in &unlinked {
+                    update_rom_romfile(connection, rom.id, None).await;
+                    unlinked_game_ids.push(rom.game_id);
+                }
+                if size {
+                    romfile
+                        .as_common(connection)
+                        .await?
+                        .update(connection, progress_bar, romfile.id)
+                        .await?;
+                }
             }
         }
     }
 
     let checked = romfiles.len() - skipped;
     let passed = checked - errors;
-    let skipped_note = match skipped {
-        0 => String::new(),
-        skipped => format!(", {} skipped", skipped),
-    };
+    let mut note = String::new();
+    if errors > moved {
+        note.push_str(&format!(", {} failed and left in place", errors - moved));
+    }
+    if skipped > 0 {
+        note.push_str(&format!(", {skipped} skipped"));
+    }
     if errors > 0 {
+        let moved = match moved {
+            0 => String::new(),
+            moved => format!(", {moved} moved to trash"),
+        };
         print_warning(
             progress_bar,
-            &format!(
-                "{}/{} files passed, {} moved to trash{}",
-                passed, checked, errors, skipped_note
-            ),
+            &format!("{passed}/{checked} files passed{moved}{note}"),
         );
     } else if skipped > 0 {
         print_warning(
             progress_bar,
-            &format!("{} files passed integrity check{}", checked, skipped_note),
+            &format!("{checked} files passed integrity check{note}"),
         );
     } else {
         print_success(
             progress_bar,
-            &format!("All {} files passed integrity check", checked),
+            &format!("All {checked} files passed integrity check"),
         );
     }
     // a disk its CHD let go of is missing from its game, though no file failed
-    if errors > 0 || !unlinked_game_ids.is_empty() {
+    if moved > 0 || !unlinked_game_ids.is_empty() {
+        let mut transaction = begin_immediate_transaction(connection).await;
         compute_system_completion(&mut transaction, progress_bar, system).await?;
+        // in another system too, when its disk was linked to the CHD of this one's
+        let mut other_system_ids: Vec<i64> =
+            find_games_by_ids(&mut transaction, &unlinked_game_ids)
+                .await
+                .into_iter()
+                .map(|game| game.system_id)
+                .filter(|system_id| *system_id != system.id)
+                .collect();
+        other_system_ids.sort_unstable();
+        other_system_ids.dedup();
+        for system_id in other_system_ids {
+            let other_system = find_system_by_id(&mut transaction, system_id).await;
+            compute_system_completion(&mut transaction, progress_bar, &other_system).await?;
+        }
+        commit_transaction(transaction).await;
     }
-    // in another system too, when its disk was linked to the CHD of this one's
-    let mut other_system_ids: Vec<i64> = find_games_by_ids(&mut transaction, &unlinked_game_ids)
-        .await
-        .into_iter()
-        .map(|game| game.system_id)
-        .filter(|system_id| *system_id != system.id)
-        .collect();
-    other_system_ids.sort_unstable();
-    other_system_ids.dedup();
-    for system_id in other_system_ids {
-        let other_system = find_system_by_id(&mut transaction, system_id).await;
-        compute_system_completion(&mut transaction, progress_bar, &other_system).await?;
-    }
-
-    commit_transaction(transaction).await;
 
     if payloads_failed > 0 {
-        bail!("{payloads_failed} alloy recipes failed their check");
+        let reason = format!("{payloads_failed} alloy recipes failed their check");
+        report.add(Status::Error, &system.name, reason);
     }
     Ok(())
 }
@@ -386,8 +511,21 @@ async fn check_file(
     })
 }
 
-/// Why a CHD is skipped, neither failed nor moved: nothing read shows it to be corrupt.
-enum UnverifiableChd {
+/// Why a file cannot be opened, if it cannot. Nothing read shows it to be
+/// corrupt, so it is skipped. A directory, which only Unix opens, goes on to fail.
+fn open_error(path: &Path) -> Option<Unverifiable> {
+    if path.is_dir() {
+        return None;
+    }
+    let error = std::fs::File::open(path).err()?;
+    Some(match error.kind() {
+        ErrorKind::NotFound => Unverifiable::Missing,
+        _ => Unverifiable::Unreadable(error),
+    })
+}
+
+/// Why a file is skipped, neither failed nor moved: nothing read shows it to be corrupt.
+enum Unverifiable {
     /// Its file is not there: `purge-roms -m` forgets it
     Missing,
     /// Its file cannot be opened: a missing permission, a symlink loop
@@ -398,7 +536,7 @@ enum UnverifiableChd {
     ParentUnverified,
 }
 
-impl UnverifiableChd {
+impl Unverifiable {
     fn warning(&self, file_name: &str) -> String {
         match self {
             Self::Missing => format!("The file of \"{file_name}\" is missing, skipping it"),
@@ -416,26 +554,15 @@ impl UnverifiableChd {
 }
 
 /// Checks a CHD, a delta through its parent's, against the images and disks
-/// linked to it. The outer error skips it, the inner one fails it; the games
-/// returned are those of the disks it let go of.
+/// linked to it. The outer error skips it, the inner one fails it; the disks
+/// returned are those it does not hold, for the caller to unlink.
 async fn check_chd(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     header: &Option<Header>,
     romfile: &Romfile,
     roms: &[&Rom],
-) -> Result<Result<Vec<i64>>, UnverifiableChd> {
-    // a file that cannot be opened is skipped, not failed: nothing read shows it
-    // to be corrupt. A directory, which only Unix opens, goes on to fail.
-    if let Ok(common_romfile) = romfile.as_common(connection).await
-        && !common_romfile.path.is_dir()
-        && let Err(error) = std::fs::File::open(&common_romfile.path)
-    {
-        return Err(match error.kind() {
-            ErrorKind::NotFound => UnverifiableChd::Missing,
-            _ => UnverifiableChd::Unreadable(error),
-        });
-    }
+) -> Result<Result<Vec<Rom>>, Unverifiable> {
     let chd_romfile = match romfile_as_chd(connection, romfile).await {
         Ok(chd_romfile) => chd_romfile,
         Err(error) => {
@@ -445,7 +572,7 @@ async fn check_chd(
                 && let Ok(delta) = romfile.as_common(connection).await
                 && delta.as_chd().await.is_ok()
             {
-                return Err(UnverifiableChd::ParentUnverified);
+                return Err(Unverifiable::ParentUnverified);
             }
             return Ok(Err(error));
         }
@@ -463,7 +590,7 @@ async fn check_chd(
         return Ok(Err(anyhow!("Checksum mismatch")));
     }
     if chd_romfile.parent_sha1.is_some() && chd_romfile.parent_romfile.is_none() {
-        return Err(UnverifiableChd::ParentMissing);
+        return Err(Unverifiable::ParentMissing);
     }
     let result = check_chd_roms(
         connection,
@@ -478,15 +605,15 @@ async fn check_chd(
         && chd_romfile.parent_romfile.is_some()
         && !chd_parent_passes(connection, progress_bar, &chd_romfile).await
     {
-        return Err(UnverifiableChd::ParentUnverified);
+        return Err(Unverifiable::ParentUnverified);
     }
     Ok(result)
 }
 
 /// Checks the images among `roms` by what the CHD extracts to and, when `roms`
 /// has a disk, the disks linked to the CHD by its SHA-1. It fails when an image
-/// does, or when it holds no ROM linked to it; a disk it does not hold is let
-/// go of, and the games of those disks returned.
+/// does, or when it holds no ROM linked to it; the disks it does not hold are
+/// returned.
 async fn check_chd_roms(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -494,7 +621,7 @@ async fn check_chd_roms(
     chd_romfile: &ChdRomfile,
     roms: &[&Rom],
     linked_roms: &[Rom],
-) -> Result<Vec<i64>> {
+) -> Result<Vec<Rom>> {
     // a disk is no image: a CD's tracks are matched with the images in order
     let images: Vec<&Rom> = roms.iter().copied().filter(|rom| rom.original).collect();
     if !images.is_empty() {
@@ -515,9 +642,7 @@ async fn check_chd_roms(
     {
         bail!("Checksum mismatch");
     }
-    Ok(chd_romfile
-        .unlink_disks(connection, progress_bar, &not_held)
-        .await)
+    Ok(not_held.into_iter().cloned().collect())
 }
 
 /// Whether a CHD holds the images of a game linked to it, in whichever system.
@@ -774,25 +899,30 @@ async fn check_unheadered_archive(
 
 /// Moves a file that failed its check to Trash. Its ROMs let go of it: they are
 /// missing, so that a good copy can be imported, and a sort leaves this one
-/// there. Returns their games.
+/// there. Returns their games. Commits: what fails or stops the check later leaves
+/// no moved file under its old path in the database, nor its game complete.
 async fn move_to_trash(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     system: &System,
     romfile: &Romfile,
 ) -> Result<HashSet<i64>> {
-    let common_romfile = romfile.as_common(connection).await?;
-    let new_path = get_trash_path(connection, Some(system), &common_romfile.path).await?;
+    let mut transaction = begin_immediate_transaction(connection).await;
+    let common_romfile = romfile.as_common(&mut transaction).await?;
+    let new_path = get_trash_path(&mut transaction, Some(system), &common_romfile.path).await?;
     common_romfile
         .rename(progress_bar, &new_path, false)
         .await?
-        .update(connection, progress_bar, romfile.id)
+        .update(&mut transaction, progress_bar, romfile.id)
         .await?;
     let mut game_ids = HashSet::new();
-    for rom in find_roms_by_romfile_id(connection, romfile.id).await {
-        update_rom_romfile(connection, rom.id, None).await;
+    for rom in find_roms_by_romfile_id(&mut transaction, romfile.id).await {
+        update_rom_romfile(&mut transaction, rom.id, None).await;
         game_ids.insert(rom.game_id);
     }
+    update_games_completion_by_system_id(&mut transaction, system.id).await;
+    update_system_completion(&mut transaction, system.id).await;
+    commit_transaction(transaction).await;
     Ok(game_ids)
 }
 

@@ -60,6 +60,12 @@ The button that confirms says how many files it deletes. When any file was added
 
 **Review sort…** shows where a system's files would go, and why, before anything moves: see [Reviewing a sort](sorting.md#reviewing-a-sort).
 
+## Verifying files
+
+**Verify files…**, in a system's menu or for all systems, says what the check reads and what it moves or repairs before it starts.
+**Report only** changes nothing.
+When it ends, the notification counts the files that passed, and lists the others by what became of them, with what to do next: see [`check-roms`](commands/check-roms.md#reading-the-summary).
+
 ## Library totals
 
 Select **Library** to collapse or expand the totals.

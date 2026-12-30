@@ -2,7 +2,7 @@
 
 use leptos::prelude::*;
 
-use crate::model::{ImportReport, ImportedFile};
+use crate::model::{FileReport, ImportReport, ImportedFile};
 use crate::state::{AppState, ImportAction};
 
 /// Ties the popover to its trigger. Only one bell exists, in the navbar.
@@ -72,6 +72,29 @@ fn ImportDetails(import: ImportReport) -> impl IntoView {
 fn omitted(count: usize, listed: usize, noun: &str) -> Option<AnyView> {
     let omitted = count.saturating_sub(listed);
     (omitted > 0).then(|| view! { <div>{format!("and {omitted} more {noun}")}</div> }.into_any())
+}
+
+/// The files of a check that need a look, with what to do about them.
+#[component]
+fn ReportDetails(report: FileReport) -> impl IntoView {
+    report
+        .sections
+        .into_iter()
+        .map(|section| {
+            let omitted = omitted(section.count, section.files.len(), "files");
+            let files = section.files.into_iter().map(|file| {
+                view! { <li><code>{file.path}</code> " · " {file.reason}</li> }
+            });
+            view! {
+                <details class="import-details">
+                    <summary>{format!("{} ({})", section.label, section.count)}</summary>
+                    <ul>{files.collect_view()}</ul>
+                    {omitted}
+                </details>
+                <small>{section.next_step}</small>
+            }
+        })
+        .collect_view()
 }
 
 fn file_line(file: &ImportedFile) -> AnyView {
@@ -179,6 +202,7 @@ pub fn NotificationsButton() -> impl IntoView {
                             <div class="wa-stack wa-gap-3xs">
                                 <span>{notification.message.clone()}</span>
                                 {notification.import.clone().map(|import| view! { <ImportDetails import /> })}
+                                {notification.report.clone().map(|report| view! { <ReportDetails report /> })}
                                 <small style="color: var(--wa-color-text-quiet);">
                                     // `sync` keeps it counting up while the
                                     // panel is open, so a list left on screen

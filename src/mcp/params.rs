@@ -167,6 +167,9 @@ pub(crate) struct CheckRomsParams {
     /// Check every system.
     #[serde(default)]
     pub all: Option<bool>,
+    /// Only report: leave files, stores and the database as they are.
+    #[serde(default)]
+    pub report_only: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

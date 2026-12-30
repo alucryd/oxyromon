@@ -332,6 +332,29 @@ pub struct Notification {
     pub time: String,
     /// What became of each file, for a ROM import.
     pub import: Option<ImportReport>,
+    /// What became of each file, for a check.
+    pub report: Option<FileReport>,
+}
+
+/// What a check found, the files that did not simply pass by what became of
+/// them. The server lists at most 100 of each, and counts them all.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct FileReport {
+    pub sections: Vec<FileReportSection>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct FileReportSection {
+    pub label: String,
+    pub next_step: String,
+    pub count: usize,
+    pub files: Vec<ReportedFile>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ReportedFile {
+    pub path: String,
+    pub reason: String,
 }
 
 /// What a ROM import did. The server lists at most 100 files, of 100 members

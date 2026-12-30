@@ -8,7 +8,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
-use crate::model::{ImportReport, Notification, NotificationKind};
+use crate::model::{FileReport, ImportReport, Notification, NotificationKind};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -131,15 +131,17 @@ fn add_action(item: &web_sys::Element, label: &str, run: Box<dyn Fn()>) {
 
 /// Prepend a notification and surface it as a transient toast.
 pub fn push_notification(notifier: Notifier, message: String, kind: NotificationKind) {
-    push_import(notifier, message, kind, None, None);
+    push_result(notifier, message, kind, None, None, None);
 }
 
-/// [`push_notification`] with what an import did, and a button for the toast.
-pub fn push_import(
+/// [`push_notification`] with what an import or a check did, and a button for
+/// the toast.
+pub fn push_result(
     notifier: Notifier,
     message: String,
     kind: NotificationKind,
     import: Option<ImportReport>,
+    report: Option<FileReport>,
     action: Option<ToastAction>,
 ) {
     let notification = Notification {
@@ -148,6 +150,7 @@ pub fn push_import(
         kind,
         time: now_time(),
         import,
+        report,
     };
     show_toast(notification.message.clone(), kind, action);
     notifier.notifications.update(|list| {
