@@ -66,6 +66,22 @@ The button that confirms says how many files it deletes. When any file was added
 **Report only** changes nothing.
 When it ends, the notification counts the files that passed, and lists the others by what became of them, with what to do next: see [`check-roms`](commands/check-roms.md#reading-the-summary).
 
+## Converting and exporting
+
+Three actions give you files in another place or format. Only the first changes your library:
+
+| Action                      | Where                              | What it does                                                                 |
+| --------------------------- | ---------------------------------- | ---------------------------------------------------------------------------- |
+| **Convert library files…**  | A system's menu                    | Replaces its files with ones in the format you choose, in the same folder     |
+| **Export a copy…**          | A system's or a game's menu        | Gives you the [`export-roms`](commands/export-roms.md) command that writes copies to a folder you name |
+| Download button             | A file in **ROM Files**            | Downloads the stored file just as it is                                       |
+
+Before converting, the dialog names the system and its current formats, and counts for each format the games it can convert, those already in it and those it skips.
+A converted file is checked before its originals are deleted, as described in [What happens to the original](commands/convert-roms.md#what-happens-to-the-original).
+The notification then counts the games converted, skipped and failed, with the reasons, and the space saved.
+
+The web UI doesn't run an export itself: copy the command, quoted for your terminal, and run it on the computer oxyROMon runs on.
+
 ## Library totals
 
 Select **Library** to collapse or expand the totals.

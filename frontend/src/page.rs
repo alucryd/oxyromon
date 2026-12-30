@@ -12,6 +12,7 @@ use crate::api::purge_game;
 use crate::api::purge_irds;
 use crate::api::purge_system;
 use crate::components::dat_guide::{DatGuide, Practice};
+use crate::components::export_modal::ExportModal;
 use crate::components::game_info_modal::GameInfoModal;
 use crate::components::info::{InfoRow, completion_word, romfile_format};
 use crate::components::rom_info_modal::RomInfoModal;
@@ -268,6 +269,8 @@ pub fn Page() -> impl IntoView {
         <DeleteModal open=modals.delete_open target=modals.delete_target />
 
         <VerifyModal />
+
+        <ExportModal />
 
         <SortModal edit_preferences=edit_preferences />
 
@@ -554,8 +557,12 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
                                                         state.convert_rom_system_id.set(id);
                                                         state.convert_rom_modal_open.set(true);
                                                     }>
-                                                        <wa-icon slot="icon" name="copy"></wa-icon>
-                                                        Convert
+                                                        <wa-icon slot="icon" name="right-left"></wa-icon>
+                                                        "Convert library files…"
+                                                    </wa-dropdown-item>
+                                                    <wa-dropdown-item on:click=move |_| state.open_export(id, None)>
+                                                        <wa-icon slot="icon" name="file-export"></wa-icon>
+                                                        "Export a copy…"
                                                     </wa-dropdown-item>
                                                     <wa-dropdown-item on:click=move |_| {
                                                         state.import_patch_system_id.set(id);
@@ -969,6 +976,7 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
                                         fallback=move || {
                                             let game = game.clone();
                                             let game_for_info = game.clone();
+                                            let export_name = game.name.clone();
                                             view! {
                                                 <wa-dropdown>
                                                     <button
@@ -984,6 +992,13 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
                                                     }>
                                                         <wa-icon slot="icon" name="circle-info"></wa-icon>
                                                         Info
+                                                    </wa-dropdown-item>
+                                                    <wa-dropdown-item
+                                                        disabled=!has_files
+                                                        on:click=move |_| state.open_export(state.system_id.get_untracked(), Some((game.id, export_name.clone())))
+                                                    >
+                                                        <wa-icon slot="icon" name="file-export"></wa-icon>
+                                                        "Export a copy…"
                                                     </wa-dropdown-item>
                                                     <wa-dropdown-item
                                                         variant="danger"
@@ -1127,7 +1142,8 @@ fn RomfilesCard() -> impl IntoView {
                                 <a
                                     href=format!("/romfiles/{id}")
                                     download
-                                    aria-label="Download"
+                                    aria-label="Download the stored file"
+                                    title="Download the stored file"
                                     class="icon-button" style="margin-inline-end: var(--wa-space-2xs);"
                                 >
                                     <wa-icon name="download"></wa-icon>

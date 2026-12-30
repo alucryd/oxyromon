@@ -1,12 +1,14 @@
 //! What a check found, told alike by the CLI, the web UI and MCP.
 
 use crate::progress::{print_error, print_header, print_info, print_success, print_warning};
+use crate::report::Finding;
+#[cfg(feature = "mcp")]
+use crate::report::Section;
 use indicatif::ProgressBar;
-use serde::Serialize;
 
 /// What became of a file, or of a store, that did not simply pass.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
 pub(crate) enum Status {
     /// The check could not be done, or found a store or a recipe past repair:
     /// the command fails once everything else is checked.
@@ -68,34 +70,24 @@ impl Status {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct Finding {
-    #[serde(skip)]
-    pub status: Status,
-    pub path: String,
-    pub reason: String,
-}
-
 #[derive(Default)]
 pub(crate) struct Report {
     pub report_only: bool,
     pub passed: usize,
-    pub findings: Vec<Finding>,
+    pub findings: Vec<(Status, Finding)>,
 }
 
 impl Report {
     pub(crate) fn add(&mut self, status: Status, path: impl Into<String>, reason: String) {
-        self.findings.push(Finding {
-            status,
-            path: path.into(),
-            reason,
-        });
+        let path = path.into();
+        self.findings.push((status, Finding { path, reason }));
     }
 
-    pub(super) fn of(&self, status: Status) -> impl Iterator<Item = &Finding> {
+    pub(super) fn of(&self, status: Status) -> impl Iterator<Item = &Finding> + Clone {
         self.findings
             .iter()
-            .filter(move |finding| finding.status == status)
+            .filter(move |(found, _)| *found == status)
+            .map(|(_, finding)| finding)
     }
 
     fn count(&self, status: Status) -> usize {
@@ -105,10 +97,12 @@ impl Report {
     /// What fails the command: what needs attention, and the damage a check
     /// meant to clear away is still in place.
     pub(super) fn errors(&self) -> impl Iterator<Item = &Finding> {
-        self.findings.iter().filter(|finding| {
-            finding.status == Status::Error
-                || (finding.status == Status::Failed && !self.report_only)
-        })
+        self.findings
+            .iter()
+            .filter(|(status, _)| {
+                *status == Status::Error || (*status == Status::Failed && !self.report_only)
+            })
+            .map(|(_, finding)| finding)
     }
 
     #[cfg(feature = "mcp")]
@@ -153,7 +147,7 @@ impl Report {
                 continue;
             }
             print_info(progress_bar, status.label(self.report_only));
-            for Finding { path, reason, .. } in self.of(status) {
+            for Finding { path, reason } in self.of(status) {
                 match status {
                     Status::Error | Status::Failed | Status::Moved => {
                         print_error(progress_bar, &format!("\"{path}\": {reason}"))
@@ -171,7 +165,7 @@ impl Report {
         let bad = self
             .findings
             .iter()
-            .any(|finding| finding.status != Status::Repaired);
+            .any(|(status, _)| *status != Status::Repaired);
         if bad {
             Some(format!("Not every file is verified: {}", self.message()))
         } else {
@@ -179,22 +173,19 @@ impl Report {
         }
     }
 
-    /// The counts, and the files by what became of them. Those past `LISTED`
-    /// are only counted, each open page being sent this.
+    /// The counts, and the files by what became of them.
     #[cfg(feature = "mcp")]
     pub(crate) fn to_json(&self) -> serde_json::Value {
-        const LISTED: usize = 100;
-        let sections: Vec<_> = Status::ALL
+        let sections: Vec<Section> = Status::ALL
             .into_iter()
             .filter(|status| self.count(*status) > 0)
             .map(|status| {
-                serde_json::json!({
-                    "status": status,
-                    "label": status.label(self.report_only),
-                    "next_step": status.next_step(self.report_only),
-                    "count": self.count(status),
-                    "files": self.of(status).take(LISTED).collect::<Vec<_>>(),
-                })
+                Section::new(
+                    status.into(),
+                    status.label(self.report_only),
+                    status.next_step(self.report_only),
+                    self.of(status),
+                )
             })
             .collect();
         serde_json::json!({

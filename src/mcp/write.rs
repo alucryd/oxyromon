@@ -454,7 +454,7 @@ impl OxyromonMcp {
     }
 
     #[tool(
-        description = "Convert one system's ROM files to a target format: ORIGINAL, 7Z, CHD, CSO, JB, NSZ, ORE, RVZ, WUX, ZIP or ZSO (the PREFER_FORMAT values; arcade systems take only ORIGINAL or ZIP; JB extracts a PS3 ISO to its JB folder, which ORIGINAL rebuilds). Each converted file is integrity-checked and the conversion reverted on failure unless no_check is true. Long jobs.",
+        description = "Convert one system's ROM files to a target format: ORIGINAL, 7Z, CHD, CSO, JB, NSZ, ORE, RVZ, WUX, ZIP or ZSO (the PREFER_FORMAT values; arcade systems take only ORIGINAL or ZIP; JB extracts a PS3 ISO to its JB folder, which ORIGINAL rebuilds). Each converted file is integrity-checked and the conversion reverted on failure unless no_check is true. Returns how many games converted, the bytes before and after, and the games skipped or failed. Long jobs.",
         annotations(read_only_hint = false)
     )]
     async fn convert_roms(
@@ -502,20 +502,21 @@ impl OxyromonMcp {
                 move |connection, progress_bar| {
                     Box::pin(async move {
                         let matches = convert_roms::subcommand().try_get_matches_from(argv)?;
-                        convert_roms::main(connection, &matches, progress_bar).await
+                        let mut report = convert_roms::report::Report::weighing();
+                        convert_roms::convert(connection, &matches, progress_bar, &mut report)
+                            .await?;
+                        Ok(report)
                     })
                 },
             )
             .await;
-        if let Err(message) = outcome {
-            return Ok(tool_error(message));
-        }
+        let report = match outcome {
+            Ok(report) => report,
+            Err(message) => return Ok(tool_error(message)),
+        };
         self.notify_resource_updated(&ctx.peer, &system_uri(params.system_id))
             .await;
-        Ok(ok_text(format!(
-            "converted the ROMs of \"{}\" to {format}",
-            system.name
-        )))
+        Ok(ok_json(&report.to_json()))
     }
 
     #[tool(

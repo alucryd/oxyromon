@@ -13,8 +13,8 @@ async fn test_damaged_file() {
     // when only reporting, then it is named and nothing changed
     let report = checked(&mut env, &["--report-only"]).await;
     assert_eq!(report.message(), "1 passed, 1 failed. Nothing was changed");
-    assert!(report.findings[0].path.ends_with("Bad.rom"));
-    assert_eq!(report.findings[0].status, Status::Failed);
+    assert!(report.findings[0].1.path.ends_with("Bad.rom"));
+    assert_eq!(report.findings[0].0, Status::Failed);
     assert_eq!(snapshot(&env.rom_directory), files);
     assert_eq!(env.rows().await, rows);
 
@@ -47,8 +47,8 @@ async fn test_damaged_store() {
     let stores: Vec<Status> = report
         .findings
         .iter()
-        .filter(|finding| finding.path == store.display().to_string())
-        .map(|finding| finding.status)
+        .filter(|(_, finding)| finding.path == store.display().to_string())
+        .map(|(status, _)| *status)
         .collect();
     assert_eq!(stores, [Status::Failed]);
     assert_eq!(snapshot(&env.rom_directory), files);
@@ -57,6 +57,6 @@ async fn test_damaged_store() {
     // and the store check of one that isn't repairs it
     let mut report = Report::default();
     check_system_store(&env.progress_bar, &store, &mut report).await;
-    assert_eq!(report.findings[0].status, Status::Repaired);
+    assert_eq!(report.findings[0].0, Status::Repaired);
     assert_eq!(std::fs::read(&segment).unwrap(), sound);
 }

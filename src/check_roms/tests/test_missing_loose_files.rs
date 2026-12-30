@@ -15,8 +15,8 @@ async fn test() {
     let report = checked(&mut env, &[]).await;
 
     assert_eq!(report.message(), "1 passed, 2 skipped");
-    assert!(report.findings[0].reason.contains("is missing"));
-    assert!(report.findings[1].reason.contains("cannot be read"));
+    assert!(report.findings[0].1.reason.contains("is missing"));
+    assert!(report.findings[1].1.reason.contains("cannot be read"));
     assert_eq!(env.rows().await, rows);
     env.run(&["check-roms", "-a"]).await.unwrap();
 }

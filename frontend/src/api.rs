@@ -14,8 +14,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::model::{
-    Game, GameSizes, Info, LibraryStats, NotificationKind, OreDetails, PurgePlan, PurgeSelection,
-    Rom, Setting, SortPlan, System, SystemDetails,
+    ConversionPlan, Game, GameSizes, Info, LibraryStats, NotificationKind, OreDetails, PurgePlan,
+    PurgeSelection, Rom, Setting, SortPlan, System, SystemDetails,
 };
 use crate::notify::{Notifier, push_notification};
 use crate::state::AppState;
@@ -728,6 +728,60 @@ pub async fn purge_roms(
             state.purge_roms_error.set(Some(e.clone()));
             state.purging_roms.set(false);
         })
+}
+
+/// What converting a system would find, by target format.
+pub async fn fetch_conversion_plan(system_id: i64) -> Result<ConversionPlan, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        conversion_plan: ConversionPlan,
+    }
+    let query = r#"query ConversionPlan($systemId: Int!) {
+        conversionPlan(systemId: $systemId) {
+            directory incomplete largest
+            current { format games }
+            targets { format convertible already unsupported }
+        }
+    }"#;
+    let data: Data = graphql(query, json!({ "systemId": system_id })).await?;
+    Ok(data.conversion_plan)
+}
+
+/// The formats a system can be exported to.
+pub async fn fetch_export_formats(system_id: i64) -> Result<Vec<String>, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        export_formats: Vec<String>,
+    }
+    let query = "query ExportFormats($systemId: Int!) { exportFormats(systemId: $systemId) }";
+    let data: Data = graphql(query, json!({ "systemId": system_id })).await?;
+    Ok(data.export_formats)
+}
+
+/// The command that exports a system, or one of its games, quoted for `shell`.
+pub async fn fetch_export_command(
+    system_id: i64,
+    game_id: Option<i64>,
+    format: String,
+    directory: String,
+    shell: String,
+) -> Result<String, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        export_command: String,
+    }
+    let query = r#"query ExportCommand($systemId: Int!, $gameId: Int, $format: String!, $directory: String!, $shell: Shell!) {
+        exportCommand(systemId: $systemId, gameId: $gameId, format: $format, directory: $directory, shell: $shell)
+    }"#;
+    let variables = json!({
+        "systemId": system_id, "gameId": game_id, "format": format,
+        "directory": directory, "shell": shell,
+    });
+    let data: Data = graphql(query, variables).await?;
+    Ok(data.export_command)
 }
 
 /// Ask the server to convert the ROM files of one system to a format.

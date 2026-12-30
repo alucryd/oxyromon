@@ -40,8 +40,10 @@ use tempfile::TempPath;
 use walkdir::WalkDir;
 
 mod ore;
+pub(crate) mod report;
 
 use ore::to_ore;
+use report::{Report, print_failed_check};
 
 pub const ALL_FORMATS: &[&str] = &[
     "ORIGINAL", "7Z", "CHD", "CSO", "JB", "NSZ", "ORE", "RVZ", "WUX", "ZIP", "ZSO",
@@ -481,6 +483,19 @@ pub async fn main(
     matches: &ArgMatches,
     progress_bar: &ProgressBar,
 ) -> Result<()> {
+    let mut report = Report::default();
+    convert(connection, matches, progress_bar, &mut report).await?;
+    print_info(progress_bar, &report.message());
+    Ok(())
+}
+
+/// Convert as asked, and add what became of each game to `report`.
+pub(crate) async fn convert(
+    connection: &mut SqliteConnection,
+    matches: &ArgMatches,
+    progress_bar: &ProgressBar,
+    report: &mut Report,
+) -> Result<()> {
     let systems = match matches.get_many::<String>("SYSTEM") {
         Some(system_names) => resolve_systems_by_name_like(connection, system_names).await?,
         None => prompt_for_systems(connection, None, false, false, matches.get_flag("ALL")).await?,
@@ -500,10 +515,6 @@ pub async fn main(
     };
     let save = matches.get_flag("SAVE");
 
-    if !format_available(&format) {
-        return Ok(());
-    }
-
     for system in systems {
         let games = select_games(connection, matches, system.id).await?;
 
@@ -513,7 +524,9 @@ pub async fn main(
         }
 
         let system_id = system.id;
-        convert_system(connection, progress_bar, system, &format, games, &opts).await?;
+        report
+            .follow(connection, progress_bar, system, &format, games, &opts)
+            .await?;
 
         if save {
             set_string(connection, "PREFER_FORMAT", &format, Some(system_id)).await;
@@ -826,7 +839,7 @@ async fn to_archive(
                         }
                     }
                     if error {
-                        print_error(progress_bar, "Integrity check failed, reverting conversion");
+                        print_failed_check(progress_bar, cue_rom);
                         archive_romfiles
                             .first()
                             .unwrap()
@@ -1101,7 +1114,7 @@ async fn to_archive(
                 }
             }
             if error {
-                print_error(progress_bar, "Integrity check failed, reverting conversion");
+                print_failed_check(progress_bar, files[0].1);
                 archive_romfiles
                     .first()
                     .unwrap()
@@ -1275,7 +1288,7 @@ async fn to_archive(
                     };
                 }
                 if error {
-                    print_error(progress_bar, "Integrity check failed, reverting conversion");
+                    print_failed_check(progress_bar, archive_romfile_rom.1);
                     if source_archive_type != archive_type {
                         archive_romfile_rom
                             .0
@@ -1385,7 +1398,7 @@ async fn to_archive(
                     }
                 }
                 if error {
-                    print_error(progress_bar, "Integrity check failed, skipping conversion");
+                    print_failed_check(progress_bar, &roms[0]);
                     continue;
                 }
             }
@@ -1435,7 +1448,7 @@ async fn to_archive(
                         .check(connection, progress_bar, header, &[rom])
                         .await;
                     if result.is_err() {
-                        print_error(progress_bar, "Integrity check failed, reverting conversion");
+                        print_failed_check(progress_bar, &roms[0]);
                         archive_romfile.delete_file(progress_bar).await?;
                     }
                     results.push(result);
@@ -2140,7 +2153,7 @@ async fn to_chd(
                     .await
                     .is_err()
             {
-                print_error(progress_bar, "Integrity check failed, reverting conversion");
+                print_failed_check(progress_bar, &roms[0]);
                 chd_romfile.romfile.delete(progress_bar, false).await?;
                 continue;
             };
@@ -2227,7 +2240,7 @@ async fn to_chd(
                 .await
                 .is_err()
         {
-            print_error(progress_bar, "Integrity check failed, reverting conversion");
+            print_failed_check(progress_bar, bin_roms[0]);
             chd_romfile.romfile.delete(progress_bar, false).await?;
             continue;
         };
@@ -3714,7 +3727,7 @@ async fn passes_check<T: Check + GetRomfile>(
     {
         return Ok(true);
     }
-    print_error(progress_bar, "Integrity check failed, reverting conversion");
+    print_failed_check(progress_bar, roms[0]);
     target.romfile().delete(progress_bar, false).await?;
     Ok(false)
 }
@@ -4048,7 +4061,7 @@ async fn to_original(
                         .await
                         .is_err()
                     {
-                        print_error(progress_bar, "Integrity check failed, reverting conversion");
+                        print_failed_check(progress_bar, roms[0]);
                         return Ok(());
                     }
                 }
@@ -4235,7 +4248,7 @@ async fn to_original(
                         };
                     }
                     if error {
-                        print_error(progress_bar, "Integrity check failed, reverting conversion");
+                        print_failed_check(progress_bar, bin_roms[0]);
                         for bin_romfile in cue_bin_romfile.bin_romfiles {
                             bin_romfile.delete(progress_bar, false).await?;
                         }
@@ -4412,7 +4425,7 @@ async fn to_original(
                 }
             }
             if error {
-                print_error(progress_bar, "Integrity check failed, reverting conversion");
+                print_failed_check(progress_bar, roms[0]);
                 remove_directory(progress_bar, &folder, false).await?;
                 continue;
             }
@@ -4510,7 +4523,7 @@ async fn to_original(
                 }
             }
             if error {
-                print_error(progress_bar, "Integrity check failed, reverting conversion");
+                print_failed_check(progress_bar, files[0].1);
                 for (file, _) in &files {
                     file.delete(progress_bar, false).await?;
                 }
