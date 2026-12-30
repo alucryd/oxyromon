@@ -78,8 +78,10 @@ fn refocus(element: &web_sys::HtmlElement) -> bool {
     }
     if element.is_connected() {
         let _ = element.focus();
-    } else if !element.id().is_empty() {
-        focus(&element.id());
+    } else {
+        let id = element.id();
+        // a busy row has a spinner in place of its menu, but still its name
+        let _ = !id.is_empty() && (focus(&id) || focus(&id.replace("-menu-", "-")));
     }
     !focus_is_lost()
 }

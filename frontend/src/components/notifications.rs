@@ -4,6 +4,7 @@ use leptos::prelude::*;
 
 use crate::model::{FileReport, ImportReport, ImportedFile};
 use crate::state::{AppState, ImportAction};
+use crate::ui::locale;
 
 /// Ties the popover to its trigger. Only one bell exists, in the navbar.
 const TRIGGER_ID: &str = "notifications-trigger";
@@ -208,6 +209,7 @@ pub fn NotificationsButton() -> impl IntoView {
                                     // panel is open, so a list left on screen
                                     // does not go stale.
                                     <wa-relative-time
+                                        lang=locale()
                                         date=notification.time.clone()
                                         sync=""
                                     ></wa-relative-time>

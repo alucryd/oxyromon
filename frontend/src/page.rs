@@ -523,6 +523,14 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
         keys.keep_focus(grid);
         systems
     };
+    // a spinner takes the place of a busy row's menu
+    Effect::new(move |_| {
+        state.purging_system_id.track();
+        state.purging_irds_system_id.track();
+        state.sorting_system_id.track();
+        state.checking_system_id.track();
+        keys.keep_focus(grid);
+    });
     // The one row that Tab stops at: the last the keyboard was on, or else the
     // selected one, or the first.
     let reached = RwSignal::new(None::<i64>);
@@ -900,6 +908,12 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
                     .collect::<Vec<_>>()
             })
         })
+    });
+
+    // a spinner takes the place of a busy row's menu
+    Effect::new(move |_| {
+        state.purging_game_id.track();
+        keys.keep_focus(viewport);
     });
 
     // The row the keyboard is on: the selected game, or the first game when
