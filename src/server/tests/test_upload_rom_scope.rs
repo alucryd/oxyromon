@@ -35,6 +35,24 @@ async fn test_same_rom_in_two_systems() {
     assert!(romfile.path.starts_with(OTHER), "{}", romfile.path);
 }
 
+/// A name with a character that is also a wildcard only selects its own system.
+#[tokio::test]
+async fn test_system_with_a_wildcard_in_its_name() {
+    let mut env = TestEnv::with_dat("Test System (20200721).dat").await;
+    env.import_dat_replacing(
+        "Test System (20200721).dat",
+        &[("<name>Test System</name>", "<name>Test_System</name>")],
+    )
+    .await;
+
+    let fields = [("unattended", "skip"), ("system", "Test_System")];
+    let finished = upload(&env, "Test Game (USA, Europe).rom", &fields).await;
+
+    assert_eq!(finished["import"]["added"], 1, "{finished}");
+    let romfiles = find_romfiles(&mut env.connection).await;
+    assert!(romfiles[0].path.starts_with("Test_System"));
+}
+
 /// Naming a system only narrows the search: a file whose hash it does not list
 /// is left out, even one named after its game, or that another system lists.
 #[tokio::test]

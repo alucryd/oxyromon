@@ -43,14 +43,16 @@ struct Scope {
 async fn send(file: Option<&File>, link: &str, scope: &Scope) -> Result<(), String> {
     let form = FormData::new().unwrap();
     // The server reads the fields in any order.
-    let _ = match file {
+    match file {
         Some(file) => form.append_with_blob_and_filename("file", file, &file.name()),
         None => form.append_with_str("url", link),
-    };
-    if let Some(system) = &scope.system {
-        let _ = form.append_with_str("system", system);
     }
-    let _ = form.append_with_str("unattended", &scope.unattended);
+    .and_then(|()| match &scope.system {
+        Some(system) => form.append_with_str("system", system),
+        None => Ok(()),
+    })
+    .and_then(|()| form.append_with_str("unattended", &scope.unattended))
+    .map_err(|e| format!("{e:?}"))?;
     let request = Request::post(ROMS_ENDPOINT)
         .body(form)
         .map_err(|e| e.to_string())?;
@@ -115,9 +117,9 @@ pub fn ImportRomModal() -> impl IntoView {
                 system.map(|system| system.name.clone())
             })
         });
-        // one deleted since must not widen the search to them all
+        // one deleted since must not widen the search to them all: it stays picked,
+        // so that no retry does either
         if system == Some(None) {
-            system_id.set(None);
             let error = "The system to match against was deleted. Choose another one";
             report_error(state.notifier, "Importing the ROM file", error);
             return;
