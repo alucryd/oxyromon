@@ -25,7 +25,9 @@ use crate::model::{Game, LibraryStats, Rom, Romfile, System};
 use crate::state::{
     ALL_COMPLETIONS, AppState, Pane, ROW_HEIGHT, Releases, Total, completion_counts,
 };
-use crate::ui::{DeleteDialog, control_number, control_value, use_media_query};
+use crate::ui::{
+    DeleteDialog, control_number, control_value, use_media_query, use_scrollbar_width,
+};
 use crate::ui::{GridKeys, ScrollWindow, Spacer, focus, focus_is_lost, locale};
 
 fn row_title(name: &str, description: &str) -> String {
@@ -517,6 +519,7 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
     } = modals;
     let state = expect_context::<AppState>();
     let grid = NodeRef::<html::Div>::new();
+    let scrollbar = use_scrollbar_width(grid);
     let keys = GridKeys::new();
     let rows = move || {
         let systems: Vec<(usize, System)> = state.systems.get().into_iter().enumerate().collect();
@@ -545,7 +548,7 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
     });
 
     view! {
-        <div class="panel" id="systems">
+        <div class="panel" id="systems" style:--scrollbar-width=move || format!("{}px", scrollbar.get())>
             <CardHeader title="Systems" loading=state.loading_systems>
                 <AllSystemsMenu />
             </CardHeader>

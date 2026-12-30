@@ -251,6 +251,18 @@
     border-block-end: 1px solid var(--wa-color-surface-border);
   }
 
+  /* A button is taller than the title: let it overlap the padding, so that
+     every header has the same height. */
+  .panel-header wa-button {
+    margin-block: calc(-1 * var(--wa-space-xs));
+  }
+
+  /* The header's menu lines up with the rows', which are inset less and stop
+     short of the list's scrollbar when it takes room. */
+  #systems > .panel-header {
+    padding-inline-end: calc(var(--wa-space-2xs) + var(--scrollbar-width, 0px));
+  }
+
   /* The only part of a panel that scrolls; the header stays put above it. */
   .panel-body {
     flex: 1;
