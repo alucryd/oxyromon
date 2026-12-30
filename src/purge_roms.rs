@@ -232,6 +232,14 @@ fn is_gone(path: &Path) -> std::io::Result<bool> {
     }
 }
 
+/// The symlink above `path` that leads to no directory, as when the disk it is on is
+/// not mounted: what is behind it is away, not missing.
+fn find_broken_symlink(path: &Path) -> Option<&Path> {
+    path.ancestors()
+        .skip(1)
+        .find(|directory| directory.is_symlink() && !directory.is_dir())
+}
+
 /// Whether `path` is in a legacy update partition store.
 fn is_in_update_store(path: &Path) -> bool {
     path.ancestors()
@@ -264,15 +272,20 @@ async fn find_missing_romfiles(
         match is_gone(&path) {
             Ok(true) => {
                 // its file is away, not missing: its row waits for it
-                let Some(directory) = unreachable_directories.get(&romfile.system_id) else {
-                    missing.push((romfile, path));
-                    continue;
-                };
-                if warned_directories.insert(directory) {
+                let (directory, reason) =
+                    if let Some(directory) = unreachable_directories.get(&romfile.system_id) {
+                        (directory.as_path(), "is missing or empty")
+                    } else if let Some(symlink) = find_broken_symlink(&path) {
+                        (symlink, "is a symlink that leads to no directory")
+                    } else {
+                        missing.push((romfile, path));
+                        continue;
+                    };
+                if warned_directories.insert(directory.to_path_buf()) {
                     print_warning(
                         progress_bar,
                         &format!(
-                            "\"{}\" is missing or empty, as when its disk is not mounted, keeping its ROM files",
+                            "\"{}\" {reason}, as when its disk is not mounted, keeping its ROM files",
                             directory.display()
                         ),
                     );

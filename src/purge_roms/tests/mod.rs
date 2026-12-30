@@ -27,6 +27,8 @@ mod test_foreign_store_unreadable_wua;
 mod test_foreign_subfolder;
 mod test_missing;
 mod test_missing_alloy_input;
+#[cfg(unix)]
+mod test_missing_behind_a_broken_symlink;
 mod test_missing_last_ore_of_a_store;
 mod test_missing_moved_meanwhile;
 mod test_missing_per_system_rom_directory;
