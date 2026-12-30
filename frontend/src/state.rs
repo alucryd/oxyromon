@@ -123,6 +123,8 @@ pub struct AppState {
     pub purging_irds_system_id: RwSignal<i64>,
     pub generating_playlists: RwSignal<bool>,
     pub purging_roms: RwSignal<bool>,
+    /// Why the last purge of ROM files failed, if it did.
+    pub purge_roms_error: RwSignal<Option<String>>,
     pub purging_game_id: RwSignal<i64>,
 
     /// Fired when the server has changed the data behind the selection, to
@@ -222,6 +224,7 @@ impl AppState {
         let purging_irds_system_id = RwSignal::new(-1);
         let generating_playlists = RwSignal::new(false);
         let purging_roms = RwSignal::new(false);
+        let purge_roms_error = RwSignal::new(None);
         let purging_game_id = RwSignal::new(-1);
         let refresh = Trigger::new();
 
@@ -410,6 +413,7 @@ impl AppState {
             purging_irds_system_id,
             generating_playlists,
             purging_roms,
+            purge_roms_error,
             purging_game_id,
             refresh,
 

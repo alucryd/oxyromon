@@ -21,9 +21,15 @@ async fn test() {
     let path = env.fixture(names[0]).await;
     env.import_roms(&[&path]).await;
     let (progress_bar, term) = RecordingTerm::progress_bar();
-    purge_romfiles(&mut env.connection, &progress_bar, true, "orphan", romfiles)
-        .await
-        .unwrap();
+    purge_romfiles(
+        &mut env.connection,
+        &progress_bar,
+        &mut Purge::new(true, None),
+        "orphan",
+        romfiles,
+    )
+    .await
+    .unwrap();
 
     // then the game keeps its file, and the other orphan goes
     let romfile = env.single_romfile().await;

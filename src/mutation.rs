@@ -732,6 +732,9 @@ impl Mutation {
 
     /// Purge the selected categories of ROM files: missing, orphan, trashed,
     /// and foreign.
+    /// Purge the files and records the `purgePlan` of the same selection
+    /// lists. `reviewed` is that plan's fingerprint: when anything it lists
+    /// changed since, or would join it, the job fails and nothing is purged.
     async fn purge_roms(
         &self,
         ctx: &Context<'_>,
@@ -739,6 +742,7 @@ impl Mutation {
         orphan: bool,
         trash: bool,
         foreign: bool,
+        reviewed: String,
     ) -> Result<bool> {
         log::debug!(
             "mutation::purge_roms({}, {}, {}, {})",
@@ -776,7 +780,7 @@ impl Mutation {
                     if foreign {
                         arguments.push("-f".to_string());
                     }
-                    arguments.push("-y".to_string());
+                    arguments.extend(["-y".to_string(), format!("--reviewed={reviewed}")]);
                     let matches = purge_roms::subcommand().try_get_matches_from(arguments)?;
                     purge_roms::main(connection, &matches, &progress_bar).await
                 })

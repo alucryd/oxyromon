@@ -45,8 +45,11 @@ If the game or ROM list fails to load, choose **Retry**. The dialog keeps your p
 
 Open **Purge ROM files** from the menu of all systems.
 **Forget files that are gone from disk** cleans up the database. Like the other choices, it also deletes the Wii U update partitions no game uses any more.
-The choices under **Permanently delete from disk** can't be undone. They include files outside `Trash`, and with the untracked choice, files that aren't ROMs.
+The choices under **Permanently delete** can't be undone. They include files outside `Trash`, and with the untracked choice, files that aren't ROMs.
 [`purge-roms`](commands/purge-roms.md) describes each one. The choices are cleared each time you open the dialog.
+
+**Review cleanup** then lists every file and record that would go, by reason and ROM directory, with its full path and size, and changes nothing. An [ORE store](ore.md#stores) that goes with its last game is listed too. Search it by path, and tick the box for the untracked files if there are any.
+The button that confirms says how many files it deletes. When any file was added, moved or changed since the list was made, nothing is purged and you review it again. When some files can't be deleted, the others still go, and those that remain are named. The dialog stays open until the purge ends, and says why when it fails; you can close it meanwhile, and a notification tells how the purge ended.
 
 ## Library totals
 

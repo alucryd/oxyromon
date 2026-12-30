@@ -632,6 +632,30 @@
     background-color: var(--wa-color-danger-fill-quiet);
   }
 
+  .purge-list {
+    max-height: 45vh;
+    overflow-y: auto;
+  }
+
+  .purge-list ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .purge-list li {
+    display: flex;
+    gap: var(--wa-space-s);
+    justify-content: space-between;
+    padding-block: var(--wa-space-3xs);
+    overflow-wrap: anywhere;
+  }
+
+  .purge-list li > :last-child {
+    flex: none;
+    color: var(--wa-color-text-quiet);
+  }
+
   /* === Delete confirmations === */
 
   /* The thing about to go, marked by a round danger badge, then one line per

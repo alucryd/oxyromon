@@ -169,7 +169,7 @@ async fn test() -> Result<()> {
                 "System 999 not found",
             ),
             (
-                r#"purgeRoms(missing: false, orphan: false, trash: false, foreign: false)"#,
+                r#"purgeRoms(missing: false, orphan: false, trash: false, foreign: false, reviewed: \"\")"#,
                 "No ROM files selected to purge",
             ),
         ] {

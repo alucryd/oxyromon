@@ -20,9 +20,13 @@ async fn test() {
     std::os::unix::fs::symlink(&target, &link).unwrap();
 
     // when
-    purge_foreign_romfiles(&mut env.connection, &env.progress_bar, true)
-        .await
-        .unwrap();
+    purge_foreign_romfiles(
+        &mut env.connection,
+        &env.progress_bar,
+        &mut Purge::new(true, None),
+    )
+    .await
+    .unwrap();
 
     // then
     assert!(!target.exists());

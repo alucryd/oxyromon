@@ -32,9 +32,7 @@ async fn test() {
     fs::write(&stray, b"stray").await.unwrap();
 
     // when
-    purge_foreign_romfiles(&mut env.connection, &env.progress_bar, true)
-        .await
-        .unwrap();
+    env.run(&["purge-roms", "-f", "-y"]).await.unwrap();
 
     // then
     assert!(wua.is_file());

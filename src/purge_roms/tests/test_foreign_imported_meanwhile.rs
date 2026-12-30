@@ -41,8 +41,9 @@ async fn purge_beside_import(name: &str, is_moved: bool) -> (HashSet<String>, St
         }
         commit_transaction(transaction).await;
     };
+    let mut purge = Purge::new(true, None);
     let (result, ()) = tokio::join!(
-        purge_foreign_romfiles(&mut env.connection, &progress_bar, true),
+        purge_foreign_romfiles(&mut env.connection, &progress_bar, &mut purge),
         import
     );
     result.unwrap();
