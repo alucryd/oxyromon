@@ -3,6 +3,7 @@ use super::database::*;
 use super::download_dats::find_redump_systems;
 use super::mimetype::{ORE_EXTENSION, has_extension};
 use super::model::*;
+use super::util::get_system_directory;
 use async_graphql::dataloader::{DataLoader, Loader};
 use async_graphql::{ComplexObject, Context, Error, Object, Result};
 use futures::stream::TryStreamExt;
@@ -724,10 +725,43 @@ impl QueryRoot {
         Ok(count_roms(&mut *pool.acquire().await?).await)
     }
 
+    /// What `purgeRoms` would delete now: every file and record, those no
+    /// selection names but that go with it included.
+    async fn purge_plan(
+        &self,
+        ctx: &Context<'_>,
+        missing: bool,
+        orphan: bool,
+        trash: bool,
+        foreign: bool,
+    ) -> Result<crate::purge_roms::PurgePlan> {
+        log::debug!("query::purge_plan({missing}, {orphan}, {trash}, {foreign})");
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let selection = crate::purge_roms::Selection {
+            missing,
+            orphan,
+            trash,
+            foreign,
+        };
+        let progress_bar = indicatif::ProgressBar::hidden();
+        Ok(crate::purge_roms::plan(&mut *pool.acquire().await?, &progress_bar, selection).await?)
+    }
+
     async fn settings(&self, ctx: &Context<'_>) -> Result<Vec<Setting>> {
         log::debug!("query::get settings()");
         let pool = ctx.data_unchecked::<SqlitePool>();
         Ok(find_settings(&mut *pool.acquire().await?, None).await)
+    }
+
+    /// Where a system's files go, whether it has any yet.
+    async fn system_directory(&self, ctx: &Context<'_>, system_id: i64) -> Result<Option<String>> {
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let mut connection = pool.acquire().await?;
+        let Some(system) = find_system_by_id_opt(&mut connection, system_id).await else {
+            return Ok(None);
+        };
+        let directory = get_system_directory(&mut connection, &system).await?;
+        Ok(Some(directory.display().to_string()))
     }
 
     async fn system_settings(&self, ctx: &Context<'_>, system_id: i64) -> Result<Vec<Setting>> {

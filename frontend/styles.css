@@ -397,6 +397,10 @@
   .welcome h1, .welcome p { margin: 0; }
   .welcome > wa-icon { font-size: 3rem; color: var(--wa-color-brand-fill-loud); }
   .welcome .wa-cluster { justify-content: center; }
+  .guide { width: 100%; text-align: start; }
+  .guide summary { cursor: pointer; }
+  .guide ul, .guide ol { margin: 0; padding-inline-start: var(--wa-space-l); }
+  .guide p { margin-block: var(--wa-space-xs); }
 
   .selection {
     display: grid;
@@ -405,6 +409,8 @@
     overflow-wrap: anywhere;
     border-bottom: 1px solid var(--wa-color-surface-border);
   }
+
+  .first-rom { justify-items: start; }
 
   .selection span, .library-summary {
     color: var(--wa-color-text-quiet);
@@ -580,6 +586,17 @@
     border-block-end: 1px solid var(--wa-color-surface-border);
   }
 
+  .import-details ul {
+    margin: 0;
+    padding-inline-start: var(--wa-space-m);
+  }
+
+  .toast-action {
+    display: block;
+    width: fit-content;
+    margin-block-start: var(--wa-space-2xs);
+  }
+
   /* === The download dialog's system picker === */
 
   .download-list {
@@ -620,20 +637,64 @@
     border-color: var(--wa-color-brand-fill-loud);
   }
 
+  .upload-queue {
+    max-height: 14rem;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+  }
+
+  .upload-name {
+    overflow-wrap: anywhere;
+  }
+
+  .upload-failed {
+    color: var(--wa-color-danger-on-quiet);
+  }
+
   /* === The purge dialog's risk groups === */
 
-  /* The four purge options split by how far the damage goes: two remove rows
-     from the database, two delete files from disk. The file group is set off
+  /* The four purge options split by how far the damage goes: one removes rows
+     from the database, three delete files from disk. The file group is set off
      in a danger tone so the risk is visible at a glance. */
   .purge-group-heading {
     font-weight: 600;
     color: var(--wa-color-text-quiet);
   }
 
+  .purge-root {
+    overflow-wrap: anywhere;
+  }
+
   .purge-danger {
     padding: var(--wa-space-s);
     border-inline-start: 3px solid var(--wa-color-danger-fill-loud);
     background-color: var(--wa-color-danger-fill-quiet);
+  }
+
+  .purge-list {
+    max-height: 45vh;
+    overflow-y: auto;
+  }
+
+  .purge-list ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .purge-list li {
+    display: flex;
+    gap: var(--wa-space-s);
+    justify-content: space-between;
+    padding-block: var(--wa-space-3xs);
+    overflow-wrap: anywhere;
+  }
+
+  .purge-list li > :last-child {
+    flex: none;
+    color: var(--wa-color-text-quiet);
   }
 
   /* === Delete confirmations === */

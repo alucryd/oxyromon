@@ -14,6 +14,7 @@ async fn other_connection(env: &mut TestEnv) -> SqliteConnection {
 }
 
 mod test_database_locked;
+mod test_enter_keeps_files;
 mod test_foreign;
 mod test_foreign_imported_meanwhile;
 #[cfg(unix)]
@@ -27,8 +28,10 @@ mod test_foreign_subfolder;
 mod test_missing;
 mod test_missing_alloy_input;
 mod test_missing_last_ore_of_a_store;
+mod test_missing_moved_meanwhile;
 mod test_missing_per_system_rom_directory;
 mod test_missing_subfolder;
+mod test_missing_unreachable_rom_directory;
 mod test_missing_unreachable_system_rom_directory;
 mod test_orphans;
 mod test_orphans_game_subfolders;
@@ -36,8 +39,10 @@ mod test_orphans_linked_meanwhile;
 mod test_orphans_per_system_rom_directory;
 mod test_orphans_skip_trash;
 mod test_orphans_subfolder;
+mod test_review;
 mod test_trashed;
 mod test_trashed_moved_meanwhile;
 mod test_trashed_rom_directory;
 mod test_unused_update_partitions;
 mod test_unused_update_partitions_per_system_rom_directory;
+mod test_update_partition_used_meanwhile;

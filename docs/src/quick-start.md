@@ -2,6 +2,14 @@
 
 oxyROMon organizes a library one system at a time, and a system is created from a Logiqx DAT file, the list of every known-good dump of that system.
 
+## Choose how to use it
+
+- **Desktop app**: a window on your computer, on Linux. [Install it](installation.md#desktop-app).
+- **Browser**: the same interface, served by [`oxyromon server`](commands/server.md) on your computer or on a home server. [Install oxyromon](installation.md), or use [Docker](installation.md#docker).
+- **Terminal**: every command, for scripts and large libraries. [Install oxyromon](installation.md).
+
+All three share one library: you can start with one and move to another.
+
 ## 1. Get DAT files
 
 - Cartridge-based consoles and older computers: [Dat-o-Matic](https://datomatic.no-intro.org/) (No-Intro).
@@ -16,10 +24,13 @@ Use your own DAT and matching files when following along.
 
 ### Web UI or desktop
 
-Open the [desktop app or web UI](web-ui.md). Choose **Import a DAT** and select your file.
-With one system, the game list opens automatically. Choose **Import → ROMs…** and upload your dump.
+Open the [desktop app or web UI](web-ui.md). Choose **Import a DAT** and select your file. **Which DAT do I need?** repeats the sources above.
+With one system, the game list opens automatically. Choose **Import → ROMs…** and upload your dump. **Match against** says which systems are searched.
 The browser sends a copy to the server and leaves your local file in place.
 Select the game to see its expected ROMs and the actual files on disk.
+
+To try it without files of your own, open **Try it with practice files** on the welcome screen. It gives you a small DAT, a renamed file that matches it and one that doesn't, and works offline.
+The games are fictional and there is nothing to play. The DAT adds a system called *Practice - Fictional Handheld*, which you can delete from its menu.
 
 ### Command line
 

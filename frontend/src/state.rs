@@ -16,7 +16,7 @@ use std::ops::ControlFlow;
 use leptos::task::spawn_local;
 
 use crate::api::{fetch_library_stats, fetch_roms, fetch_systems, stream_games};
-use crate::model::{ActiveJob, Game, LibraryStats, Rom, Romfile, System};
+use crate::model::{ActiveJob, Game, ImportReport, LibraryStats, Rom, Romfile, System};
 use crate::notify::Notifier;
 
 // Setting keys (mirror store.js).
@@ -108,12 +108,18 @@ pub struct AppState {
     // Selection.
     pub system_id: RwSignal<i64>,
     pub game_id: RwSignal<i64>,
+    /// The game to select once its system is, then to scroll to once the list
+    /// has it; see [`AppState::show_game`].
+    pub next_game_id: RwSignal<Option<i64>>,
+    pub revealed_game_id: RwSignal<Option<i64>>,
     pub purging_system_id: RwSignal<i64>,
     pub sorting_system_id: RwSignal<i64>,
     pub checking_system_id: RwSignal<i64>,
     pub purging_irds_system_id: RwSignal<i64>,
     pub generating_playlists: RwSignal<bool>,
     pub purging_roms: RwSignal<bool>,
+    /// Why the last purge of ROM files failed, if it did.
+    pub purge_roms_error: RwSignal<Option<String>>,
     pub purging_game_id: RwSignal<i64>,
 
     /// Fired when the server has changed the data behind the selection, to
@@ -129,6 +135,9 @@ pub struct AppState {
     pub download_dat_modal_open: RwSignal<bool>,
     pub import_dat_modal_open: RwSignal<bool>,
     pub import_rom_modal_open: RwSignal<bool>,
+    /// The system the import dialog matches files against, all when none; see
+    /// [`AppState::open_rom_import`].
+    pub import_rom_system_id: RwSignal<Option<i64>>,
     pub purge_rom_modal_open: RwSignal<bool>,
     pub purge_game_modal_open: RwSignal<bool>,
     /// The game the purge dialog is about, picked from its row's menu.
@@ -207,6 +216,7 @@ impl AppState {
         let purging_irds_system_id = RwSignal::new(-1);
         let generating_playlists = RwSignal::new(false);
         let purging_roms = RwSignal::new(false);
+        let purge_roms_error = RwSignal::new(None);
         let purging_game_id = RwSignal::new(-1);
         let refresh = Trigger::new();
 
@@ -381,12 +391,15 @@ impl AppState {
         Self {
             system_id,
             game_id,
+            next_game_id: RwSignal::new(None),
+            revealed_game_id: RwSignal::new(None),
             purging_system_id,
             sorting_system_id,
             checking_system_id,
             purging_irds_system_id,
             generating_playlists,
             purging_roms,
+            purge_roms_error,
             purging_game_id,
             refresh,
 
@@ -397,6 +410,7 @@ impl AppState {
             download_dat_modal_open: RwSignal::new(false),
             import_dat_modal_open: RwSignal::new(false),
             import_rom_modal_open: RwSignal::new(false),
+            import_rom_system_id: RwSignal::new(None),
             purge_rom_modal_open: RwSignal::new(false),
             purge_game_modal_open: RwSignal::new(false),
             purge_game_target: RwSignal::new(None),
@@ -442,12 +456,62 @@ impl AppState {
         self.releases.set(Releases::All);
     }
 
+    /// Select a game of any system, whatever the filters, and scroll to it.
+    pub fn show_game(&self, system_id: i64, game_id: i64) {
+        self.clear_filters();
+        self.next_game_id.set(Some(game_id));
+        self.revealed_game_id.set(Some(game_id));
+        // selecting a system deselects its game, or selects the next one
+        self.system_id.set(system_id);
+    }
+
+    /// Open the import dialog, set to match files against one system or all.
+    pub fn open_rom_import(&self, system_id: Option<i64>) {
+        self.import_rom_system_id.set(system_id);
+        self.import_rom_modal_open.set(true);
+    }
+
     /// Fetch everything on screen again, keeping the selection: for when the
     /// server has just changed it, by an import, a sort or a purge, or may have
     /// while the event stream was down.
     pub fn refresh(&self) {
         self.systems_resource.refetch();
         self.refresh.notify();
+    }
+}
+
+/// What to do next after a ROM import.
+#[derive(Clone, Copy)]
+pub enum ImportAction {
+    ShowGame { system_id: i64, game_id: i64 },
+    CheckDat,
+}
+
+impl ImportAction {
+    /// The one that fits the whole import, if one does.
+    pub fn of(import: &ImportReport) -> Option<Self> {
+        match import.games.as_slice() {
+            [game] => Some(Self::ShowGame {
+                system_id: game.system_id,
+                game_id: game.id,
+            }),
+            [] if import.is_missing_dat() => Some(Self::CheckDat),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ShowGame { .. } => "Show game",
+            Self::CheckDat => "Check DAT and system",
+        }
+    }
+
+    pub fn run(self, state: AppState) {
+        match self {
+            Self::ShowGame { system_id, game_id } => state.show_game(system_id, game_id),
+            Self::CheckDat => state.import_rom_modal_open.set(true),
+        }
     }
 }
 

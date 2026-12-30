@@ -17,8 +17,12 @@ Every command has its page here, with what `oxyromon <command> --help` prints.
 ## Naming a system
 
 `-s`/`--system` takes a system's whole name, in any case, and `%` stands for any part of it.
-`-s "%Game Boy"` selects `Nintendo - Game Boy`, `-s "%Game Boy%"` its Color and Advance successors too, and `-s "Game Boy"` neither, which is an error.
+`--system "%Game Boy"` selects `Nintendo - Game Boy`, `--system "%Game Boy%"` its Color and Advance successors too, and `--system "Game Boy"` neither, which is an error.
 Leave the flag out to pick systems from a list.
+A name that selects nothing stops the command, which lists the close ones, for you to choose: it never picks one itself.
+
+Short flags differ from one command to another, `-t` being `--trash` in one and something else in the next, so the examples in this guide use the long ones.
+Run `oxyromon` alone to see where your library is and what to do next.
 
 ```text
 {{#include help/oxyromon.txt}}

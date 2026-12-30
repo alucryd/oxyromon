@@ -57,6 +57,8 @@ A set is skipped with a warning when its sheet is damaged, when a track that the
 A track that another game lists too is kept until that game is converted as well.
 A set in a 7Z or ZIP is converted too when that archive holds all of it: the sheet and the other files are extracted beside the CHD, where `ORIGINAL` would put them, and the set is skipped when one of these files is already there.
 For archives of games whose files have the same names, such as `IP.BIN`, set [`GAME_SUBFOLDERS`](directory-layout.md) to `always` and run [`sort-roms`](commands/sort-roms.md) first: `multiple` gives an archive a folder only when it is a disc of a game of several.
+Converting to `7Z` or `ZIP` packs the tracks of the CHD, the sheet and the other files in one archive, once they match the DAT: `--no-check` skips that only for the other files.
+It skips the set when an archive of the game's name is already there, when one of its ROMs is missing, and when only some of its files are in `Trash`.
 `ORIGINAL` writes the tracks back beside the sheet, also from a CHD made from CUE/BIN, once they match the DAT: `--no-check` does not skip that.
 It skips the set when a file there already has a track's name: for games whose tracks have the same names, set [`GAME_SUBFOLDERS`](directory-layout.md) to `multiple` or `always` and run [`sort-roms`](commands/sort-roms.md) first.
 The discs of one game share a folder whatever that setting, so when their files have the same names only one of the discs can be loose, or in a CHD made from an archive, at a time.

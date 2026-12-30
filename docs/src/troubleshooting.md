@@ -2,20 +2,20 @@
 
 ## "No matching system found"
 
-`-s` takes a system's whole name: `-s "Game Boy"` doesn't select `Nintendo - Game Boy`, while `-s "%Game Boy"` does.
-See [Naming a system](commands/index.md#naming-a-system).
+`--system` takes a system's whole name: `--system "Game Boy"` doesn't select `Nintendo - Game Boy`, while `--system "%Game Boy"` does.
+The error lists the names close to yours, and `oxyromon info` all of them. See [Naming a system](commands/index.md#naming-a-system).
 
 ## "No match" when importing
 
 The file's contents are in none of the DATs you imported. The usual reasons:
 
 - **The system's DAT is missing or old.** `oxyromon info` counts the systems you have; a newer DAT may list the dump.
-- **The dump has a header the DAT leaves out.** Name the system with `-s`: headered ROMs are only recognised then. This concerns the NES, the Famicom Disk System, the Atari 7800 and the Atari Lynx.
+- **The dump has a header the DAT leaves out.** Name the system with `--system`: headered ROMs are only recognised then. This concerns the NES, the Famicom Disk System, the Atari 7800 and the Atari Lynx.
 - **It comes from another source than the DAT.** A Redump disc doesn't match a No-Intro DAT, nor a PSN package a disc DAT.
 - **It was modified,** trimmed, patched or converted by a tool that changes its contents.
 - **It is incomplete.** A CUE/BIN game needs every track.
 
-One "No match" line is printed for each checksum tried, so a file can show several.
+The last line of the import counts the files with and without a match, and the web UI's notification bell lists them.
 
 ## "Already in database"
 

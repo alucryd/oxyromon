@@ -7,6 +7,7 @@ use leptos::task::spawn_local;
 use web_sys::FormData;
 
 use crate::api::report_error;
+use crate::components::dat_guide::DatGuide;
 use crate::sse::DATS_ENDPOINT;
 use crate::state::AppState;
 use crate::ui::{Dropzone, Modal, control_checked};
@@ -73,6 +74,8 @@ pub fn ImportDatModal() -> impl IntoView {
                     selected=selected
                     input_ref=input_ref
                 />
+
+                <DatGuide />
 
                 <wa-switch
                     hint="Only import DATs for systems already in the database."

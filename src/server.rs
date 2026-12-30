@@ -4,6 +4,7 @@ use super::database::*;
 use super::import_dats::{ImportDatResult, process_dat_upload};
 use super::import_irds;
 use super::import_patches::{import_patch, parse_patch};
+use super::import_roms::outcome::ImportSummary;
 use super::mcp::WRITE_LOCK;
 use super::mutation::Mutation;
 use super::progress::*;
@@ -364,6 +365,7 @@ async fn upload_rom(State(state): State<AppState>, multipart: Multipart) -> Resp
             unattended.as_deref(),
         )
         .await
+        .map(Some)
     })
 }
 
@@ -420,7 +422,7 @@ async fn upload_patch(State(state): State<AppState>, multipart: Multipart) -> Re
                 Some(rom_id),
             )
             .await?;
-            Ok(())
+            Ok(None)
         },
     )
 }
@@ -488,7 +490,8 @@ async fn upload_ird(State(state): State<AppState>, multipart: Multipart) -> Resp
             system_name,
         ])?;
         let mut connection = pool.acquire().await?;
-        import_irds::main(&mut connection, &matches, &ProgressBar::hidden()).await
+        import_irds::main(&mut connection, &matches, &ProgressBar::hidden()).await?;
+        Ok(None)
     })
 }
 
@@ -601,13 +604,14 @@ async fn read_upload_form(
 /// Run `import` in the background once no other write does, and answer that it
 /// is queued. Its progress goes out as `<job>_started`, then `<job>_complete` or
 /// `<job>_error`, names the web UI listens for. `import` acquires its own
-/// connection, so that failing to is reported like any other error.
+/// connection, so that failing to is reported like any other error. It gives
+/// what became of each file, when it tells.
 fn queue_import(
     state: &AppState,
     job: &'static str,
     name: String,
     title: String,
-    import: impl Future<Output = Result<()>> + Send + 'static,
+    import: impl Future<Output = Result<Option<ImportSummary>>> + Send + 'static,
 ) -> Response<Body> {
     let task = state.sse_tx.queue(job, format!("Importing {title}"));
 
@@ -620,10 +624,18 @@ fn queue_import(
         let _write_guard = WRITE_LOCK.lock().await;
         task.running();
         match import.await {
-            Ok(()) => task.finish(
-                &format!("{job}_complete"),
-                json!({ "name": name, "success": true, "message": format!("Imported {title}") }),
-            ),
+            Ok(result) => {
+                let mut report = match result {
+                    Some(summary) => summary.report(),
+                    None => json!({ "success": true, "message": format!("Imported {title}") }),
+                };
+                report["name"] = json!(name);
+                let outcome = match report["success"] == true {
+                    true => "complete",
+                    false => "error",
+                };
+                task.finish(&format!("{job}_{outcome}"), report);
+            }
             Err(e) => {
                 log::error!("{job}: import failed: {e:#}");
                 task.finish(
@@ -715,7 +727,7 @@ async fn import_rom_source(
     source: RomSource,
     system: Option<&str>,
     unattended: Option<&str>,
-) -> Result<()> {
+) -> Result<ImportSummary> {
     // "first" when absent: it is the mode that resolves an ambiguous match on
     // its own, and this function is only ever called from the server, where no
     // one is at a terminal.
@@ -786,7 +798,7 @@ async fn import_rom_source(
     arguments.push(path);
 
     let matches = super::import_roms::subcommand().try_get_matches_from(arguments)?;
-    super::import_roms::main(connection, &matches, progress_bar).await
+    super::import_roms::import(connection, &matches, progress_bar).await
 }
 
 async fn download_romfile(Path(id): Path<i64>, State(state): State<AppState>) -> Response<Body> {
@@ -981,8 +993,9 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
         )
         .await;
 
-        let total = results.len();
         let mut imported = 0;
+        let mut up_to_date = 0;
+        let mut not_in_library = 0;
         let mut failed = 0;
         for result in results {
             match result {
@@ -999,6 +1012,7 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
                     );
                 }
                 Ok(ImportDatResult::UpToDate(system_name)) => {
+                    up_to_date += 1;
                     task.send(
                         "import_dat_complete",
                         json!({
@@ -1007,7 +1021,7 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
                         }),
                     );
                 }
-                Ok(ImportDatResult::Skipped) => {}
+                Ok(ImportDatResult::Skipped) => not_in_library += 1,
                 Err(e) => {
                     failed += 1;
                     task.send(
@@ -1021,7 +1035,7 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
                 }
             }
         }
-        task.dat_summary(&filename, imported, total - imported - failed, failed);
+        task.dat_summary(&filename, imported, up_to_date, not_in_library, failed);
     });
 
     Response::builder()

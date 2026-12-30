@@ -14,8 +14,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::model::{
-    Game, GameSizes, Info, LibraryStats, NotificationKind, OreDetails, Rom, Setting, System,
-    SystemDetails,
+    Game, GameSizes, Info, LibraryStats, NotificationKind, OreDetails, PurgePlan, PurgeSelection,
+    Rom, Setting, System, SystemDetails,
 };
 use crate::notify::{Notifier, push_notification};
 use crate::state::AppState;
@@ -274,6 +274,19 @@ pub async fn fetch_system_details(system_id: i64) -> Result<SystemDetails, Strin
         id = system_id
     );
     graphql(&query, Value::Null).await
+}
+
+/// Where a system's files go. The query text is pinned by
+/// `src/server/tests/test_practice.rs`.
+pub async fn fetch_system_directory(system_id: i64) -> Result<Option<String>, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        system_directory: Option<String>,
+    }
+    let query = format!("{{ systemDirectory(systemId: {system_id}) }}");
+    let data: Data = graphql(&query, Value::Null).await?;
+    Ok(data.system_directory)
 }
 
 /// What the ORE holding a ROM records about itself, for its info modal:
@@ -648,27 +661,43 @@ pub async fn generate_playlists(state: AppState) {
     }
 }
 
-/// Ask the server to purge the selected categories of ROM files.
+/// What purging the selected categories of ROM files would delete now.
+pub async fn fetch_purge_plan(selection: PurgeSelection) -> Result<PurgePlan, String> {
+    let query = r#"query PurgePlan($missing: Boolean!, $orphan: Boolean!, $trash: Boolean!, $foreign: Boolean!) {
+        purgePlan(missing: $missing, orphan: $orphan, trash: $trash, foreign: $foreign) {
+            fingerprint
+            candidates { reason root path size }
+        }
+    }"#;
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        purge_plan: PurgePlan,
+    }
+    let data: Data = graphql(query, json!(selection)).await?;
+    Ok(data.purge_plan)
+}
+
+/// Ask the server to purge the files of the plan `reviewed` is the
+/// fingerprint of, and no other.
 pub async fn purge_roms(
     state: AppState,
-    missing: bool,
-    orphan: bool,
-    trash: bool,
-    foreign: bool,
+    selection: PurgeSelection,
+    reviewed: String,
 ) -> Result<(), String> {
-    let mutation = r#"mutation PurgeRoms($missing: Boolean!, $orphan: Boolean!, $trash: Boolean!, $foreign: Boolean!) {
-        purgeRoms(missing: $missing, orphan: $orphan, trash: $trash, foreign: $foreign)
+    let mutation = r#"mutation PurgeRoms($missing: Boolean!, $orphan: Boolean!, $trash: Boolean!, $foreign: Boolean!, $reviewed: String!) {
+        purgeRoms(missing: $missing, orphan: $orphan, trash: $trash, foreign: $foreign, reviewed: $reviewed)
     }"#;
-    let variables = json!({
-        "missing": missing,
-        "orphan": orphan,
-        "trash": trash,
-        "foreign": foreign
-    });
+    let mut variables = json!(selection);
+    variables["reviewed"] = json!(reviewed);
+    state.purge_roms_error.set(None);
     state.purging_roms.set(true);
     request_action(state, "Purging ROM files", mutation, variables)
         .await
-        .inspect_err(|_| state.purging_roms.set(false))
+        .inspect_err(|e| {
+            state.purge_roms_error.set(Some(e.clone()));
+            state.purging_roms.set(false);
+        })
 }
 
 /// Ask the server to convert the ROM files of one system to a format.

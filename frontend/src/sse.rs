@@ -7,9 +7,9 @@ use web_sys::{EventSource, MessageEvent};
 
 use leptos::prelude::*;
 
-use crate::model::NotificationKind;
-use crate::notify::push_notification;
-use crate::state::AppState;
+use crate::model::{ImportReport, NotificationKind};
+use crate::notify::{ToastAction, push_import, push_notification};
+use crate::state::{AppState, ImportAction};
 
 /// Endpoint used by the Import DAT modal to POST multipart uploads.
 pub const DATS_ENDPOINT: &str = "/dats";
@@ -49,10 +49,17 @@ fn on_jobs(source: &EventSource, state: AppState) {
             _ => NotificationKind::Error,
         };
         let id = data["id"].as_u64().unwrap_or_default();
-        push_notification(
+        let import: Option<ImportReport> = serde_json::from_value(data["import"].clone()).ok();
+        let action = import
+            .as_ref()
+            .and_then(ImportAction::of)
+            .map(|action| -> ToastAction { (action.label(), Box::new(move || action.run(state))) });
+        push_import(
             state.notifier,
             format!("#{id} · {}", message_field(&data)),
             kind,
+            import,
+            action,
         );
     });
 }
@@ -175,6 +182,10 @@ pub fn connect_sse(state: AppState) {
 
     on_event(&source, "purge_roms_started", state, NotificationKind::Info);
     on_event(&source, "purge_roms_error", state, NotificationKind::Error);
+    // before `on_finished` clears the flag, for the dialog to say why
+    listen(&source, "purge_roms_error", move |data: Value| {
+        state.purge_roms_error.set(Some(message_field(&data)));
+    });
     on_complete(&source, "purge_roms_complete", state);
 
     on_event(

@@ -1,7 +1,7 @@
 //! Data types mirroring the GraphQL API responses (see `src/query.rs` on the
 //! backend). Only the fields actually requested by the frontend are modeled.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
@@ -215,6 +215,54 @@ pub struct ActiveJob {
     pub running: bool,
 }
 
+/// The categories of files and records to purge.
+#[derive(Clone, Copy, Default, PartialEq, Serialize)]
+pub struct PurgeSelection {
+    pub missing: bool,
+    pub orphan: bool,
+    pub trash: bool,
+    pub foreign: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PurgeReason {
+    Missing,
+    Trashed,
+    Orphan,
+    UpdatePartition,
+    Store,
+    Foreign,
+}
+
+impl PurgeReason {
+    pub fn label(self) -> &'static str {
+        match self {
+            PurgeReason::Missing => "Records to forget: the file is gone",
+            PurgeReason::Trashed => "In a Trash folder",
+            PurgeReason::Orphan => "Used by no game",
+            PurgeReason::UpdatePartition => "Wii U update partitions no game will use",
+            PurgeReason::Store => "ORE stores no game will use, with all they hold",
+            PurgeReason::Foreign => "Not tracked by oxyROMon",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct PurgeCandidate {
+    pub reason: PurgeReason,
+    pub root: String,
+    pub path: String,
+    pub size: i64,
+}
+
+/// What a purge would do, sorted by reason.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct PurgePlan {
+    pub fingerprint: String,
+    pub candidates: Vec<PurgeCandidate>,
+}
+
 /// Notification shown in the bell dropdown / toast.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notification {
@@ -224,6 +272,71 @@ pub struct Notification {
     /// When it arrived, ISO 8601. Stored as an instant rather than a formatted
     /// string so the bell can show it as "3 minutes ago" and keep that current.
     pub time: String,
+    /// What became of each file, for a ROM import.
+    pub import: Option<ImportReport>,
+}
+
+/// What a ROM import did. The server lists at most 100 files, of 100 members
+/// each, and 100 games, and counts them all.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ImportReport {
+    pub file_count: usize,
+    pub member_count: usize,
+    pub game_count: usize,
+    pub unmatched: usize,
+    /// Of the files inside archives.
+    pub unmatched_members: usize,
+    pub files: Vec<ImportedFile>,
+    pub games: Vec<ImportedGame>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ImportedFile {
+    pub name: String,
+    pub outcome: ImportOutcome,
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub member_count: usize,
+    #[serde(default)]
+    pub members: Vec<ImportedFile>,
+}
+
+impl ImportReport {
+    /// Whether a DAT may be missing. The manual beside the ROM of an archive
+    /// that was added is no reason to look for one.
+    pub fn is_missing_dat(&self) -> bool {
+        self.unmatched > 0 || (self.games.is_empty() && self.unmatched_members > 0)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ImportedGame {
+    pub id: i64,
+    pub system_id: i64,
+    pub name: String,
+    pub complete: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportOutcome {
+    Added,
+    Present,
+    Unmatched,
+    NeedsChoice,
+    Failed,
+}
+
+impl ImportOutcome {
+    pub fn label(self) -> &'static str {
+        match self {
+            ImportOutcome::Added => "Added",
+            ImportOutcome::Present => "Already present",
+            ImportOutcome::Unmatched => "No match",
+            ImportOutcome::NeedsChoice => "Several matches",
+            ImportOutcome::Failed => "Failed",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

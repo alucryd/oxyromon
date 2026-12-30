@@ -18,9 +18,13 @@ async fn test() {
     std::fs::remove_file(system_directory.join("Test Game (USA, Europe).ore")).unwrap();
 
     // when
-    purge_missing_romfiles(&mut env.connection, &env.progress_bar)
-        .await
-        .unwrap();
+    purge_missing_romfiles(
+        &mut env.connection,
+        &env.progress_bar,
+        &mut Purge::new(true, None),
+    )
+    .await
+    .unwrap();
 
     // then the store goes with its last game
     assert!(find_romfiles(&mut env.connection).await.is_empty());

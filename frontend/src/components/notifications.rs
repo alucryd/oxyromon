@@ -2,10 +2,94 @@
 
 use leptos::prelude::*;
 
-use crate::state::AppState;
+use crate::model::{ImportReport, ImportedFile};
+use crate::state::{AppState, ImportAction};
 
 /// Ties the popover to its trigger. Only one bell exists, in the navbar.
 const TRIGGER_ID: &str = "notifications-trigger";
+
+/// A ROM import's next step and, when it had several files, what became of each.
+#[component]
+fn ImportDetails(import: ImportReport) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let action = ImportAction::of(&import).map(|action| {
+        view! {
+            <div>
+                <wa-button size="small" data-popover="close" on:click=move |_| action.run(state)>
+                    {action.label()}
+                </wa-button>
+            </div>
+        }
+    });
+    let unmatched = import.is_missing_dat().then_some(
+        "No imported DAT lists what has no match. Check that you have the DAT of its system, and a recent one.",
+    );
+    let show_details = import.file_count > 1 || import.member_count > 1 || import.game_count > 1;
+    let games = (import.game_count > 1).then(|| {
+        import
+            .games
+            .iter()
+            .map(|game| {
+                let show = ImportAction::ShowGame {
+                    system_id: game.system_id,
+                    game_id: game.id,
+                };
+                let state_word = if game.complete { "" } else { " · Incomplete" };
+                view! {
+                    <li>
+                        <wa-button
+                            size="small"
+                            appearance="plain"
+                            data-popover="close"
+                            on:click=move |_| show.run(state)
+                        >
+                            "Show " {game.name.clone()}
+                        </wa-button>
+                        {state_word}
+                    </li>
+                }
+            })
+            .collect_view()
+    });
+    let details = show_details.then(|| {
+        view! {
+            <details class="import-details">
+                <summary>"Details"</summary>
+                <ul>{games} {import.files.iter().map(file_line).collect_view()}</ul>
+                {omitted(import.game_count, import.games.len(), "games")}
+                {omitted(import.file_count, import.files.len(), "files")}
+            </details>
+        }
+    });
+    view! {
+        {unmatched.map(|hint| view! { <small>{hint}</small> })}
+        {action}
+        {details}
+    }
+}
+
+/// "and 12 more files", when the server listed only some of them.
+fn omitted(count: usize, listed: usize, noun: &str) -> Option<AnyView> {
+    let omitted = count.saturating_sub(listed);
+    (omitted > 0).then(|| view! { <div>{format!("and {omitted} more {noun}")}</div> }.into_any())
+}
+
+fn file_line(file: &ImportedFile) -> AnyView {
+    let reason = file.reason.as_ref().map(|reason| format!(": {reason}"));
+    let members = (file.members.len() > 1).then(|| {
+        view! {
+            <ul>{file.members.iter().map(file_line).collect_view()}</ul>
+            {omitted(file.member_count, file.members.len(), "files in it")}
+        }
+    });
+    view! {
+        <li>
+            {file.name.clone()} " · " {file.outcome.label()} {reason}
+            {members}
+        </li>
+    }
+    .into_any()
+}
 
 #[component]
 pub fn NotificationsButton() -> impl IntoView {
@@ -94,6 +178,7 @@ pub fn NotificationsButton() -> impl IntoView {
                             ></wa-icon>
                             <div class="wa-stack wa-gap-3xs">
                                 <span>{notification.message.clone()}</span>
+                                {notification.import.clone().map(|import| view! { <ImportDetails import /> })}
                                 <small style="color: var(--wa-color-text-quiet);">
                                     // `sync` keeps it counting up while the
                                     // panel is open, so a list left on screen

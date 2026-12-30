@@ -8,7 +8,9 @@ From there you can browse systems, games and ROM files, see each system's comple
 
 ## Find a game
 
-Start with [a DAT and one ROM](quick-start.md#web-ui-or-desktop). Select a system, then choose **Incomplete** under **Games** to see games missing some ROMs. Choose **All** to include every completion state again, or **More filters** to combine states. The counts on these buttons cover the whole system.
+Start with [a DAT and one ROM](quick-start.md#web-ui-or-desktop). Until a system has a file, its Games panel says how many games the DAT lists, that you own none, and where files will be stored.
+
+Select a system, then choose **Incomplete** under **Games** to see games missing some ROMs. Choose **All** to include every completion state again, or **More filters** to combine states. The counts on these buttons cover the whole system.
 
 Search by game name in that system. **Releases** filters the results by [sorting](sorting.md), independently of completion. For example, choose **Complete** and **Ignored only** to find complete games set aside by sorting. **Preferred (1G1R)** shows the releases elected by the last sort.
 
@@ -26,11 +28,33 @@ The orange highlight marks your selection. A solid circle means complete, a half
 
 On wide screens, the toolbar shows the latest notification while you browse.
 Open the bell to read the full message and previous results from this session.
+A ROM import says "Imported" only when it added a ROM, by the name its DAT gives the game, and **Show game** then selects it. Otherwise it says why nothing was added: no match, already in the library, several matches or a failure. **Details** lists each file, and those inside an archive.
+
+## Import ROMs
+
+Choose **Import → ROMs…**, or **Import ROMs** beside a game's files, which sets **Match against** to the system you are looking at.
+Pick one system there or **Search all systems**. Either way, a file is only added when its size and hash are in a DAT, whatever it is called.
+A headered NES, Famicom Disk System, Atari 7800 or Atari Lynx dump only matches when you pick its system, and so does a file several systems list, if you choose **Skip ambiguous files**. **Pick the closest name** decides from the file's name instead.
+
+Drop several files at once, such as the CUE and BINs of a disc: each is uploaded and matched in turn, and the game stays incomplete until its last file is in the library.
+A file that fails to upload stays in the list with **Retry**. When an upload succeeds and nothing matches, the notification says so, and you can choose another system and upload the file again.
+
+An archive that holds one whole game stays packed, and any other is extracted. When the system has a [`PREFER_FORMAT`](configuration.md), the files are then converted to it, as with [`import-roms`](commands/import-roms.md#what-happens-to-each-file).
 
 ## Import a patch
 
 Open the system's menu and choose **Import patch**. Select the game and ROM, add the patch file, then choose **Import**.
 If the game or ROM list fails to load, choose **Retry**. The dialog keeps your patch file while it reloads the list.
+
+## Clean up files
+
+Open **Purge ROM files** from the menu of all systems.
+**Forget files that are gone from disk** cleans up the database. Like the other choices, it also deletes the Wii U update partitions no game uses any more.
+The choices under **Permanently delete** can't be undone. They include files outside `Trash`, and with the untracked choice, files that aren't ROMs.
+[`purge-roms`](commands/purge-roms.md) describes each one. The choices are cleared each time you open the dialog.
+
+**Review cleanup** then lists every file and record that would go, by reason and ROM directory, with its full path and size, and changes nothing. An [ORE store](ore.md#stores) that goes with its last game is listed too. Search it by path, and tick the box for the untracked files if there are any.
+The button that confirms says how many files it deletes. When any file was added, moved or changed since the list was made, nothing is purged and you review it again. When some files can't be deleted, the others still go, and those that remain are named. The dialog stays open until the purge ends, and says why when it fails; you can close it meanwhile, and a notification tells how the purge ended.
 
 ## Library totals
 

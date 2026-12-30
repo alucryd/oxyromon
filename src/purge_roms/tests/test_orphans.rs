@@ -25,7 +25,7 @@ async fn test() {
     purge_romfiles(
         &mut env.connection,
         &env.progress_bar,
-        true,
+        &mut Purge::new(true, None),
         "orphan",
         romfiles,
     )

@@ -6,7 +6,7 @@ Options:
   -f, --format <FORMAT>        Set the destination format [possible values: ORIGINAL, 7Z, CHD, CIA, CSO, GDI, ISO, NONPDRM, NSZ, NUS, ORE, PSV, RVZ, WBFS, WUA, WUX, ZIP, ZSO]
   -g, --game <PATTERN>         Select games by name (SQL LIKE pattern: % and _)
       --game-exact <NAME>      Select games by exact case-sensitive name
-  -s, --system <SYSTEM>        Select systems by name
+  -s, --system <SYSTEM>        Select systems by their whole name, in any case; % stands for any part of it, as in "%Game Boy%"
   -d, --directory <DIRECTORY>  Set the output directory
   -o, --1g1r                   Export 1G1R games only
       --strip-header           Strip the DAT-declared header from exported ROMs

@@ -97,12 +97,30 @@ impl Job {
         };
         data["job_result"] = json!(true);
         let message = data["message"].as_str().unwrap_or_default().to_owned();
+        let import = data.get("import").cloned();
         self.send(event, data);
-        self.end(status, &message);
+        self.end(status, &message, import);
     }
 
     // One upload can report many per-DAT messages, or none.
-    pub fn dat_summary(self, filename: &str, imported: usize, skipped: usize, failed: usize) {
+    // `up_to_date` and `not_in_library` are the skipped ones, by reason.
+    pub fn dat_summary(
+        self,
+        filename: &str,
+        imported: usize,
+        up_to_date: usize,
+        not_in_library: usize,
+        failed: usize,
+    ) {
+        let skipped = up_to_date + not_in_library;
+        let mut message =
+            format!("{filename}: {imported} imported, {skipped} skipped, {failed} failed");
+        if up_to_date > 0 {
+            message.push_str(". Already up to date: import ROMs next, or a newer DAT");
+        }
+        if not_in_library > 0 {
+            message.push_str(". Not in the library: turn Update only off to add new systems");
+        }
         let status = if failed != 0 {
             "failed"
         } else if imported == 0 {
@@ -110,13 +128,11 @@ impl Job {
         } else {
             "completed"
         };
-        self.end(
-            status,
-            &format!("{filename}: {imported} imported, {skipped} skipped, {failed} failed"),
-        );
+        self.end(status, &message, None);
     }
 
-    fn end(&self, status: &str, message: &str) {
+    /// `import` is what became of each file, for a ROM import.
+    fn end(&self, status: &str, message: &str, import: Option<Value>) {
         self.jobs.active.send_if_modified(|active| {
             let Some(job) = active.remove(&self.id) else {
                 return false;
@@ -126,7 +142,7 @@ impl Job {
                 "job_finished",
                 json!({
                     "id": job.id, "kind": job.kind, "label": job.label,
-                    "status": status, "message": message,
+                    "status": status, "message": message, "import": import,
                 }),
             );
             true
@@ -136,6 +152,6 @@ impl Job {
 
 impl Drop for Job {
     fn drop(&mut self) {
-        self.end("failed", "Job interrupted before returning a result");
+        self.end("failed", "Job interrupted before returning a result", None);
     }
 }

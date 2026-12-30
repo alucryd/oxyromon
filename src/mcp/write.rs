@@ -240,7 +240,7 @@ impl OxyromonMcp {
     }
 
     #[tool(
-        description = "Hash ROM files (or directories of them) and match them against the catalog, importing the matches. Unambiguous files import silently; `unattended` decides between skipping and auto-picking for ambiguous ones, and `in_place` adopts existing arcade ZIPs already inside ROM_DIRECTORY without extracting them.",
+        description = "Hash ROM files (or directories of them) and match them against the catalog, importing the matches. Unambiguous files import silently; `unattended` decides between skipping and auto-picking for ambiguous ones, and `in_place` adopts existing arcade ZIPs already inside ROM_DIRECTORY without extracting them. Returns the games imported and what became of each file: added, present, unmatched, needs_choice or failed.",
         annotations(read_only_hint = false, idempotent_hint = true)
     )]
     async fn import_roms(
@@ -296,14 +296,16 @@ impl OxyromonMcp {
                 move |connection, progress_bar| {
                     Box::pin(async move {
                         let matches = import_roms::subcommand().try_get_matches_from(argv)?;
-                        import_roms::main(connection, &matches, progress_bar).await
+                        import_roms::import(connection, &matches, progress_bar).await
                     })
                 },
             )
             .await;
-        if let Err(message) = outcome {
-            return Ok(tool_error(message));
-        }
+        let summary = match outcome {
+            Ok(summary) => summary,
+            Err(message) => return Ok(tool_error(message)),
+        };
+        // even with nothing added: a file moved to the trash is in the library
         match system_id {
             Some(system_id) => {
                 self.notify_resource_updated(&ctx.peer, &system_uri(system_id))
@@ -311,9 +313,9 @@ impl OxyromonMcp {
             }
             None => self.notify_resources_changed(&ctx.peer).await,
         }
-        Ok(ok_text(
-            "import complete — use get_system or list_games for the new completion state",
-        ))
+        let mut report = summary.to_json();
+        report["message"] = summary.message().into();
+        Ok(ok_json(&report))
     }
 
     #[tool(
@@ -638,7 +640,7 @@ impl OxyromonMcp {
     }
 
     #[tool(
-        description = "Forget ROM-file records whose files are gone (missing), records no ROM references outside the Trash (orphan), the Trash directories' files (trash), or files oxyromon does not know in the ROM directories (foreign). Any of trash/foreign deletes files: needs confirm: true.",
+        description = "Clean up ROM files. missing forgets the records of files that are gone. orphan, trash and foreign permanently delete files from disk: those no game uses outside the Trash, those in the Trash directories, and every file oxyromon does not track under the global ROM_DIRECTORY, non-ROM files included. All of them also delete the Wii U update partitions no WUA uses. Needs confirm: true.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn purge_roms(
@@ -649,8 +651,7 @@ impl OxyromonMcp {
         if self.read_only {
             return Ok(read_only_denial("purge_roms"));
         }
-        let deletes_files = params.trash || params.foreign;
-        if deletes_files && !params.confirm {
+        if !params.confirm {
             return Ok(need_confirm("purge_roms"));
         }
         let mut argv = vec!["purge-roms".to_string()];

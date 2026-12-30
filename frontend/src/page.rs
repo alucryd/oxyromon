@@ -7,11 +7,13 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::api::check_roms;
+use crate::api::fetch_system_directory;
 use crate::api::generate_playlists;
 use crate::api::purge_game;
 use crate::api::purge_irds;
 use crate::api::purge_system;
 use crate::api::sort_roms;
+use crate::components::dat_guide::{DatGuide, Practice};
 use crate::components::game_info_modal::GameInfoModal;
 use crate::components::info::{InfoRow, completion_word, romfile_format};
 use crate::components::rom_info_modal::RomInfoModal;
@@ -290,6 +292,8 @@ fn FirstImport() -> impl IntoView {
                             Get DATs from Redump
                         </wa-button>
                     </div>
+                    <DatGuide />
+                    <Practice />
                 </Show>
             </Show>
         </div>
@@ -299,10 +303,60 @@ fn FirstImport() -> impl IntoView {
 #[component]
 fn ImportRoms() -> impl IntoView {
     let state = expect_context::<AppState>();
+    // beside the files of a system, only its games are meant
+    let system_id = move || Some(state.system_id.get_untracked()).filter(|id| *id >= 0);
     view! {
-        <wa-button variant="brand" size="small" on:click=move |_| state.import_rom_modal_open.set(true)>
+        <wa-button variant="brand" size="small" on:click=move |_| state.open_rom_import(system_id())>
             Import ROMs
         </wa-button>
+    }
+}
+
+/// A system none of whose games has a file yet: that its list is a catalog, and
+/// where the first ROM will go.
+#[component]
+fn FirstRom() -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let shown = Memo::new(move |_| {
+        !state.loading_games.get()
+            // or part of the list would pass for the whole catalog
+            && !state.games_failed.get()
+            && state
+                .games
+                .with(|games| !games.is_empty() && games.iter().all(|game| game.completion == 0))
+    });
+    let catalog = move || match state.games.with(Vec::len) {
+        1 => "1 game in the catalog · 0 in your library".to_owned(),
+        count => format!("{count} games in the catalog · 0 in your library"),
+    };
+    // Left out when it cannot be told: the import works all the same.
+    let directory = LocalResource::new(move || {
+        let system_id = state.system_id.get();
+        let shown = shown.get();
+        async move {
+            match shown {
+                true => fetch_system_directory(system_id).await.ok().flatten(),
+                false => None,
+            }
+        }
+    });
+    view! {
+        <Show when=move || shown.get()>
+            <div class="selection first-rom">
+                <strong>{catalog}</strong>
+                <span>"The DAT lists what exists. Import the files you own to see which games you have."</span>
+                {move || directory.get().flatten().map(|directory| view! {
+                    <span>"They will be stored in " <code>{directory}</code></span>
+                })}
+                <wa-button
+                    variant="brand"
+                    size="small"
+                    on:click=move |_| state.open_rom_import(Some(state.system_id.get_untracked()))
+                >
+                    Add your first ROM
+                </wa-button>
+            </div>
+        </Show>
     }
 }
 
@@ -709,6 +763,27 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
         }
         window.reset();
     });
+    // After the effect above, which goes back to the top.
+    Effect::new(move |_| {
+        let Some(id) = state.revealed_game_id.get() else {
+            return;
+        };
+        let row = state.filtered_games.with(|indices| {
+            state
+                .games
+                .with(|games| indices.iter().position(|&index| games[index].id == id))
+        });
+        if let Some(row) = row
+            && let Some(element) = viewport.get_untracked()
+        {
+            state.revealed_game_id.set(None);
+            // the rows above it are drawn by the next frame, and give it its place
+            request_animation_frame(move || {
+                element.set_scroll_top((row as f64 * ROW_HEIGHT) as i32);
+                window.measure(&element);
+            });
+        }
+    });
 
     view! {
         <div class="panel" id="games">
@@ -726,6 +801,7 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
             <Show when=move || !state.loading_games.get() && state.games_failed.get()>
                 <Retry label="Could not load all games." />
             </Show>
+            <FirstRom />
             <Show when=move || !state.loading_games.get() && !state.games_failed.get() && total() == 0>
                 <div class="empty-state">
                     {move || if state.system_id.get() < 0 {

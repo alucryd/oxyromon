@@ -1183,13 +1183,18 @@ pub async fn recount_store(progress_bar: &ProgressBar, store: &Path) -> Result<b
     if !store.is_dir() {
         return Ok(false);
     }
+    let recounted = recount_games(progress_bar, store).await?;
+    remove_unused_store(progress_bar, store, recounted).await
+}
+
+/// Count `store`'s games again, and keep it even when it has none.
+pub async fn recount_games(progress_bar: &ProgressBar, store: &Path) -> Result<ore_rs::Recounted> {
     let path = store.to_path_buf();
-    let recounted = run_blocking_count(progress_bar, move |progress| {
+    run_blocking_count(progress_bar, move |progress| {
         ore_rs::recount(&path, progress).map_err(anyhow::Error::from)
     })
     .await
-    .with_context(|| format!("Failed to recount \"{}\"", store.display()))?;
-    remove_unused_store(progress_bar, store, recounted).await
+    .with_context(|| format!("Failed to recount \"{}\"", store.display()))
 }
 
 /// Delete `store` when `recounted` found no game using it and no ORE it

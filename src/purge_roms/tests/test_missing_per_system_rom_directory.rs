@@ -14,9 +14,13 @@ async fn test() {
     env.import_roms(&[&romfile_path]).await;
 
     // when
-    purge_missing_romfiles(&mut env.connection, &env.progress_bar)
-        .await
-        .unwrap();
+    purge_missing_romfiles(
+        &mut env.connection,
+        &env.progress_bar,
+        &mut Purge::new(true, None),
+    )
+    .await
+    .unwrap();
 
     // then: the row is kept, and so is its file
     let romfile = env.single_romfile().await;

@@ -85,6 +85,13 @@ impl ActionReport for super::output::DownloadDatsOut {
     }
 }
 
+impl ActionReport for crate::import_roms::outcome::ImportSummary {
+    #[cfg(feature = "server")]
+    fn report(&self, _label: &str) -> serde_json::Value {
+        self.report()
+    }
+}
+
 /// Wait for `WRITE_LOCK`, giving up if the client cancels or the server stops.
 pub(crate) async fn lock_writes(
     client: &CancellationToken,

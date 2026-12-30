@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<datafile>
+	<header>
+		<name>Practice - Fictional Handheld</name>
+		<description>Practice - Fictional Handheld</description>
+		<version>20260101</version>
+		<author>oxyROMon</author>
+	</header>
+	<game name="Glass Harbor (USA)">
+		<description>Glass Harbor (USA)</description>
+		<rom name="Glass Harbor (USA).rom" size="85" crc="89f803bb" md5="d4a57002797fbae7b6afd471a78e45e6" sha1="3fd70978de83ebbb849675ebf0d613a0aa420d28"/>
+	</game>
+	<game name="Night Ferry (Japan)">
+		<description>Night Ferry (Japan)</description>
+		<rom name="Night Ferry (Japan).rom" size="86" crc="cc27d420" md5="bde5e8a34b7424e8c403ca414152b935" sha1="740da81b6d7144b03a4cd90405892431bdaf1ad6"/>
+	</game>
+	<game name="Signal Lake (USA)">
+		<description>Signal Lake (USA)</description>
+		<rom name="Signal Lake (USA).rom" size="84" crc="aed17b06" md5="9659e5a7a7b52cc4296ca5f811431495" sha1="20d79a0841f9842320f0c5fdee66bc1cb2cfe781"/>
+	</game>
+</datafile>
