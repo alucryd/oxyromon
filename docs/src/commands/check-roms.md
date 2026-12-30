@@ -26,6 +26,7 @@ oxyromon check-roms --system "%PlayStation 2" --strict     # and fail unless eve
 | Needs attention  | A store or an alloy recipe is past repair, or the check itself failed | Restore a backup, or import the games again |
 
 A file that failed but couldn't be moved, as when `Trash` can't be written to, stays in place and is listed as failed.
+With `--report-only`, a damaged store is also listed as failed, whether or not its parity can repair it: only a check that repairs can tell.
 Each move is recorded before the next file is read, so you can stop a check at any time and run it again.
 
 ## Exit status

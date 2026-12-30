@@ -33,3 +33,12 @@ async fn test() {
     assert!(error.to_string().contains("1 moved to Trash"), "{error}");
     assert!(!bad.exists());
 }
+
+#[test]
+fn test_only_a_repaired_store() {
+    let mut report = Report::default();
+    report.add(Status::Repaired, "store", String::new());
+    assert_eq!(report.strict_error().unwrap(), "No file was checked");
+    report.passed = 1;
+    assert_eq!(report.strict_error(), None);
+}

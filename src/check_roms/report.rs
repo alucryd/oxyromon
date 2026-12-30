@@ -154,15 +154,14 @@ impl Report {
     /// What `--strict` refuses, if anything: all there is must have been read
     /// and be good. A store repaired is good again.
     pub(super) fn strict_error(&self) -> Option<String> {
-        let nothing = self.passed == 0 && self.findings.is_empty();
         let bad = self
             .findings
             .iter()
             .any(|finding| finding.status != Status::Repaired);
-        if nothing {
-            Some("No file was checked".to_owned())
+        if bad {
+            Some(format!("Not every file is verified: {}", self.message()))
         } else {
-            bad.then(|| format!("Not every file is verified: {}", self.message()))
+            (self.passed == 0).then(|| "No file was checked".to_owned())
         }
     }
 

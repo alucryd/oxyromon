@@ -261,6 +261,7 @@ async fn check_system(
     let mut skipped = 0;
     // the games of the disks a CHD let go of, in whichever system lists them
     let mut unlinked_game_ids: Vec<i64> = vec![];
+    let mut unlinked_rom_ids: Vec<i64> = vec![];
 
     for romfile in &romfiles {
         let romfile_path = romfile.as_common(connection).await?.path;
@@ -365,7 +366,7 @@ async fn check_system(
                     continue;
                 }
                 for rom in &unlinked {
-                    update_rom_romfile(connection, rom.id, None).await;
+                    unlinked_rom_ids.push(rom.id);
                     unlinked_game_ids.push(rom.game_id);
                 }
                 if size {
@@ -411,6 +412,10 @@ async fn check_system(
     // a disk its CHD let go of is missing from its game, though no file failed
     if moved > 0 || !unlinked_game_ids.is_empty() {
         let mut transaction = begin_immediate_transaction(connection).await;
+        // along with the completion: stopped before, the check finds them again
+        for rom_id in unlinked_rom_ids {
+            update_rom_romfile(&mut transaction, rom_id, None).await;
+        }
         compute_system_completion(&mut transaction, progress_bar, system).await?;
         // in another system too, when its disk was linked to the CHD of this one's
         let mut other_system_ids: Vec<i64> =
