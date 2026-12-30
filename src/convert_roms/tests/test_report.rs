@@ -172,19 +172,23 @@ async fn convertible(rom: &str, archived: bool, formats: &[(&str, i64)]) {
     }
 }
 
-/// Only the conversions to CHD and WUX take an archived image whose extension
-/// is upper case: the plan says as much of each.
+/// Only the conversions to CHD and WUX take an image whose extension is upper
+/// case, and only from an archive: the plan says as much of each.
 #[tokio::test]
-async fn test_upper_case_image_in_an_archive() {
+async fn test_upper_case_image() {
     let formats = [("CHD", 1), ("WUX", 1), ("CSO", 0), ("RVZ", 0)];
     convertible("Image.ISO", true, &formats).await;
+    convertible("Image.ISO", false, &formats.map(|(format, _)| (format, 0))).await;
+    let formats = formats.map(|(format, _)| (format, 1));
+    convertible("Image.iso", true, &formats).await;
+    convertible("Image.iso", false, &formats).await;
 }
 
 /// A hard disk or a laserdisc converts to CHD, by the name it usually has.
 #[tokio::test]
 async fn test_hard_disk_and_laserdisc() {
     for archived in [true, false] {
-        for rom in ["disk.rdsk", "disk.hdf", "disc.riff", "disc.avi"] {
+        for rom in ["disk.rdsk", "disk.HDF", "disc.riff", "disc.avi"] {
             convertible(rom, archived, &[("CHD", 1), ("CSO", 0)]).await;
         }
         convertible("cartridge.bin", archived, &[("CHD", 0)]).await;
