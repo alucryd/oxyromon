@@ -1,7 +1,7 @@
 //! Lifecycle management for the bundled `oxyromon server` sidecar.
 //!
 //! The desktop shell does not reimplement the backend: it spawns the regular
-//! `oxyromon` binary in `server` mode on an ephemeral loopback port and points
+//! `oxyromon` binary in `server` mode on a loopback port and points
 //! the webview straight at it. Because the window is then served *from* that
 //! origin, the Leptos SPA keeps using same-origin relative URLs for
 //! `/graphql`, `/events`, `/dats` and `/romfiles/{id}` — no CORS, and no
@@ -36,13 +36,19 @@ impl Server {
     }
 }
 
-/// Ask the OS for an unused loopback port.
+/// The port asked for first. The webview keeps what the page remembers, such as
+/// the last selection and the theme, for one origin, port included. It is below
+/// the ranges systems draw their own ports from.
+const PORT: u16 = 28_473;
+
+/// [`PORT`], or an unused loopback port when it is taken.
 ///
 /// The listener is dropped before the sidecar binds it, so there is a small
 /// race window; in practice the kernel does not hand out the same port twice in
 /// quick succession, and a collision merely fails the readiness check below.
 fn free_port() -> io::Result<u16> {
-    let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))?;
+    let bind = |port| TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
+    let listener = bind(PORT).or_else(|_| bind(0))?;
     listener.local_addr().map(|addr| addr.port())
 }
 

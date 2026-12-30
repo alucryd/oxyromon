@@ -14,6 +14,7 @@ use crate::components::import_rom_modal::ImportRomModal;
 use crate::components::navbar::Navbar;
 use crate::components::purge_rom_modal::PurgeRomModal;
 use crate::components::settings_modal::SettingsModal;
+use crate::link::follow_links;
 use crate::page::Page;
 #[allow(unused_imports)]
 use crate::sse::connect_sse;
@@ -25,6 +26,7 @@ pub fn App() -> impl IntoView {
     provide_context(state);
 
     setup_effects(state);
+    follow_links(state);
 
     // The resources start loading on their own; this is for the pushed updates.
     connect_sse(state);
@@ -70,7 +72,8 @@ fn setup_effects(state: AppState) {
     // The first DAT needs no extra click. Refreshing several systems must
     // never take the user away from a system they chose.
     Effect::new(move |_| {
-        if state.systems_failed.get() {
+        // a link selects its own system, or none
+        if state.systems_failed.get() || state.link.with_untracked(Option::is_some) {
             return;
         }
         state.systems.with(|systems| {

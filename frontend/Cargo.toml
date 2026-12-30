@@ -29,6 +29,8 @@ web-sys = { version = "0.3", features = [
     "HtmlInputElement",
     "HtmlElement",
     "HtmlDocument",
+    "History",
+    "Location",
     "MediaQueryList",
     "Navigator",
     "MediaQueryListEvent",

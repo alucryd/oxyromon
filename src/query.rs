@@ -1,4 +1,4 @@
-use super::common::AsCommon;
+use super::common::{AsCommon, resolve_romfile_path};
 use super::database::*;
 use super::download_dats::find_redump_systems;
 use super::mimetype::{ORE_EXTENSION, has_extension};
@@ -228,6 +228,18 @@ impl Game {
         ctx.data_unchecked::<DataLoader<SystemLoader>>()
             .load_one(self.system_id)
             .await
+    }
+}
+
+#[ComplexObject]
+impl Romfile {
+    /// Where the file is on the server, `path` being relative to its system's
+    /// ROM directory or the global one.
+    async fn server_path(&self, ctx: &Context<'_>) -> Result<String> {
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let mut connection = pool.acquire().await?;
+        let path = resolve_romfile_path(&mut connection, self.system_id, &self.path).await;
+        Ok(path.to_string_lossy().into_owned())
     }
 }
 

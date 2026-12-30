@@ -2,6 +2,7 @@
 
 ## Features
 
+- The web UI comes back to the last system and game selected, and its address links to them by name. **Files on disk** shows a file's whole path on the server and the ROMs it holds, with **Copy path** and **Download stored file**. The desktop app now remembers these, the theme and the panels' sizes between two starts (#683)
 - The web UI fits small screens: a tablet shows two lists at a time and a phone one, from the systems to the games to a game's files, and **Back** returns to the last one with its filters and its place. The library totals collapse to one line on a short screen, and each count of complete, incomplete, wanted or ignored games opens the list of the systems they are in (#682)
 - The settings start with what to do with a title's releases: **Keep all releases**, **Pick one and keep alternatives** or **Move unwanted releases to Trash**, shown on a title of your library, each release with where it goes and why, before you apply it. They warn when a DAT doesn't group releases and `INFER_CLONES` is off, and a system's settings tell its own values from the global ones, with a way back to those: `config --system <NAME> --inherit <KEY>` on the command line, `inherit` in MCP's `set_setting` (#680)
 - The web UI shows what a sort would do before it does it: **Review sort…** lists the files going to 1G1R, the system folder and Trash, or coming back from it, with their paths and the setting that decided. Only the reviewed sort is applied: when files or settings changed since, nothing moves (#677)

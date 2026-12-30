@@ -118,7 +118,7 @@ pub fn ExportModal() -> impl IntoView {
                     Some(Err(error)) => view! { <p role="alert">{error}</p> }.into_any(),
                 }}
                 <small>
-                    "To fetch one file just as it is stored, use its download button in ROM Files."
+                    "To fetch one file just as it is stored, use its download button in Files on disk."
                 </small>
             </div>
             <wa-button slot="footer" appearance="plain" on:click=move |_| open.set(false)>

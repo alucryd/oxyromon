@@ -37,6 +37,9 @@ pub struct Game {
 pub struct Romfile {
     pub id: i64,
     pub path: String,
+    /// The whole path, which only the selected game's files are asked for.
+    #[serde(default, rename = "serverPath")]
+    pub server_path: Option<String>,
     pub size: i64,
 }
 

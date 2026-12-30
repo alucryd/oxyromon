@@ -1140,7 +1140,7 @@ fn RomsCard() -> impl IntoView {
     };
     view! {
         <div class="panel" id="roms">
-            <CardHeader title="ROMs" loading=state.loading_roms />
+            <CardHeader title="Expected ROMs" loading=state.loading_roms />
             <Show when=move || !state.loading_roms.get() && state.roms_failed.get()>
                 <Retry label="Could not load ROMs." />
             </Show>
@@ -1202,7 +1202,7 @@ fn RomfilesCard() -> impl IntoView {
     };
     view! {
         <div class="panel">
-            <CardHeader title="ROM Files" loading=state.loading_roms />
+            <CardHeader title="Files on disk" loading=state.loading_roms />
             <div class="panel-body">
                 <Show when=move || !state.loading_roms.get() && !state.roms_failed.get() && state.romfiles.with(Vec::is_empty)>
                     <div class="empty-state">
@@ -1218,14 +1218,52 @@ fn RomfilesCard() -> impl IntoView {
                 <For each=rows key=|entry| entry.clone() let:entry>
                     {
                         let (position, romfile) = entry;
-                        let id = romfile.id;
-                        // Keep bare filenames when the server already returned a relative path.
-                        let display = romfile.path.split_once('/').map_or(romfile.path.as_str(), |(_, path)| path);
-                        let format = romfile_format(&romfile.path);
-                        view! {
-                            <div class=move || row_class(position, false)>
-                                <span class="row-label" title=romfile.path.clone()>{display.to_owned()}</span>
+                        view! { <RomfileRow position=position romfile=romfile /> }
+                    }
+                </For>
+            </div>
+        </div>
+    }
+}
+
+/// One stored file, which opens on its whole name and path, what it holds and
+/// what to do with it.
+#[component]
+fn RomfileRow(position: usize, romfile: Romfile) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let id = romfile.id;
+    let open = RwSignal::new(false);
+    // Keep bare filenames when the server already returned a relative path.
+    let display = romfile
+        .path
+        .split_once('/')
+        .map_or(romfile.path.as_str(), |(_, path)| path)
+        .to_owned();
+    let format = romfile_format(&romfile.path);
+    let path = romfile.server_path.unwrap_or(romfile.path);
+    let details = format!("file-{id}");
+    let controls = details.clone();
+    let holds = move || {
+        state.roms.with(|roms| {
+            let held = roms.iter().filter(|rom| {
+                let romfile = rom.romfile.as_ref();
+                romfile.is_some_and(|romfile| romfile.id == id)
+            });
+            held.map(|rom| rom.name.clone()).collect::<Vec<_>>()
+        })
+    };
+    view! {
+        <div class=row_class(position, false)>
+            <button
+                class="plain-button file-toggle"
+                aria-expanded=move || open.get().to_string()
+                aria-controls=controls
+                on:click=move |_| open.update(|open| *open = !*open)
+            >
+                <span class="row-label" title=display.clone()>{display.clone()}</span>
                                 <span class="row-count">{format} " · " <wa-format-bytes prop:value=romfile.size as f64></wa-format-bytes></span>
+                <wa-icon name="chevron-down"></wa-icon>
+            </button>
                                 <a
                                     href=format!("/romfiles/{id}")
                                     download
@@ -1236,10 +1274,34 @@ fn RomfilesCard() -> impl IntoView {
                                     <wa-icon name="download"></wa-icon>
                                 </a>
                             </div>
-                        }
-                    }
-                </For>
+        <div class="file-details" id=details hidden=move || !open.get()>
+            <div>
+                <small>"Path on the server"</small>
+                <code>{path.clone()}</code>
             </div>
+            <div>
+                <small>"Holds"</small>
+                <ul>{move || holds().into_iter().map(|name| view! { <li>{name}</li> }).collect_view()}</ul>
+            </div>
+            <div class="wa-cluster wa-gap-xs">
+                <wa-copy-button
+                    value=path
+                    tooltip="copy"
+                    success-label="Copied"
+                    error-label="This browser copies over HTTPS only: select the path instead"
+                    feedback-duration="2500"
+                >
+                    <wa-button size="small" appearance="outlined">
+                        <wa-icon slot="start" name="copy"></wa-icon>
+                        "Copy path"
+                    </wa-button>
+                </wa-copy-button>
+                <wa-button size="small" appearance="outlined" href=format!("/romfiles/{id}") download="">
+                    <wa-icon slot="start" name="download"></wa-icon>
+                    "Download stored file"
+                </wa-button>
+            </div>
+            <small>"Downloading saves a copy on this device, through your browser."</small>
         </div>
     }
 }
