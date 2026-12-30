@@ -716,21 +716,19 @@ async fn recount_stores(
     stores: HashSet<PathBuf>,
 ) -> Result<()> {
     for store in stores {
-        // another run may have deleted it meanwhile
-        if !store.is_dir() {
-            continue;
-        }
         let name = store.display().to_string();
         print_action(progress_bar, &format!("Recounting \"{name}\""));
-        match &purge.reviewed {
+        let recounted = match &purge.reviewed {
             Some(reviewed) if !reviewed.lists(&store) => {
-                recount_games(progress_bar, &store).await?;
+                recount_games(progress_bar, &store).await.map(|_| ())
             }
-            _ => {
-                recount_store(progress_bar, &store).await?;
-            }
-        }
+            _ => recount_store(progress_bar, &store).await.map(|_| ()),
+        };
         stop_action(progress_bar);
+        // another run may delete it at any time, even as it is read
+        if store.is_dir() {
+            recounted?;
+        }
     }
     Ok(())
 }
