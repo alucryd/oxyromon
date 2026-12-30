@@ -11,10 +11,10 @@ use super::progress::*;
 use super::psv;
 use super::util::*;
 use anyhow::{Context, Result};
-use chrono::prelude::*;
 use clap::value_parser;
 use clap::{Arg, ArgMatches, Command};
 use indicatif::ProgressBar;
+use jiff::ZonedDateTime;
 use md5::Md5;
 use nsz_rs::describe::{Kind, Title, describe};
 use nsz_rs::format::nacp::{Board, Language};
@@ -166,7 +166,7 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
         return Ok(());
     };
     let system_name = system_name.to_string();
-    let system_date = format!("{}", Local::now().format("%Y%m%d-%H%M%S"));
+    let system_date = ZonedDateTime::now().strftime("%Y%m%d-%H%M%S").to_string();
     let system_version = version.map(String::to_owned).unwrap_or(system_date.clone());
     let system_xml = SystemXml {
         name: name.map(String::to_owned).unwrap_or(system_name.clone()),
