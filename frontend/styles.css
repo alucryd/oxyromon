@@ -357,6 +357,10 @@
   .welcome h1, .welcome p { margin: 0; }
   .welcome > wa-icon { font-size: 3rem; color: var(--wa-color-brand-fill-loud); }
   .welcome .wa-cluster { justify-content: center; }
+  .guide { width: 100%; text-align: start; }
+  .guide summary { cursor: pointer; }
+  .guide ul, .guide ol { margin: 0; padding-inline-start: var(--wa-space-l); }
+  .guide p { margin-block: var(--wa-space-xs); }
 
   .selection {
     display: grid;
@@ -365,6 +369,8 @@
     overflow-wrap: anywhere;
     border-bottom: 1px solid var(--wa-color-surface-border);
   }
+
+  .first-rom { justify-items: start; }
 
   .selection span, .library-summary {
     color: var(--wa-color-text-quiet);

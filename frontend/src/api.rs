@@ -276,6 +276,19 @@ pub async fn fetch_system_details(system_id: i64) -> Result<SystemDetails, Strin
     graphql(&query, Value::Null).await
 }
 
+/// Where a system's files go. The query text is pinned by
+/// `src/server/tests/test_practice.rs`.
+pub async fn fetch_system_directory(system_id: i64) -> Result<Option<String>, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        system_directory: Option<String>,
+    }
+    let query = format!("{{ systemDirectory(systemId: {system_id}) }}");
+    let data: Data = graphql(&query, Value::Null).await?;
+    Ok(data.system_directory)
+}
+
 /// What the ORE holding a ROM records about itself, for its info modal:
 /// none when its file is not an ORE. Its query text is pinned by
 /// `src/server/tests/test_ore_details.rs`.

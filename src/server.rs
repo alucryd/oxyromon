@@ -993,8 +993,9 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
         )
         .await;
 
-        let total = results.len();
         let mut imported = 0;
+        let mut up_to_date = 0;
+        let mut not_in_library = 0;
         let mut failed = 0;
         for result in results {
             match result {
@@ -1011,6 +1012,7 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
                     );
                 }
                 Ok(ImportDatResult::UpToDate(system_name)) => {
+                    up_to_date += 1;
                     task.send(
                         "import_dat_complete",
                         json!({
@@ -1019,7 +1021,7 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
                         }),
                     );
                 }
-                Ok(ImportDatResult::Skipped) => {}
+                Ok(ImportDatResult::Skipped) => not_in_library += 1,
                 Err(e) => {
                     failed += 1;
                     task.send(
@@ -1033,7 +1035,7 @@ async fn upload_dat(State(state): State<AppState>, mut multipart: Multipart) -> 
                 }
             }
         }
-        task.dat_summary(&filename, imported, total - imported - failed, failed);
+        task.dat_summary(&filename, imported, up_to_date, not_in_library, failed);
     });
 
     Response::builder()

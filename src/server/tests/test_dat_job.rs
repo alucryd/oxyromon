@@ -87,7 +87,7 @@ async fn all_skipped() {
     assert_eq!(result["status"], "skipped");
     assert_eq!(
         result["message"],
-        "pair.zip: 0 imported, 2 skipped, 0 failed"
+        "pair.zip: 0 imported, 2 skipped, 0 failed. Not in the library: turn Update only off to add new systems"
     );
 }
 

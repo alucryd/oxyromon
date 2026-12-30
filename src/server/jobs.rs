@@ -103,7 +103,24 @@ impl Job {
     }
 
     // One upload can report many per-DAT messages, or none.
-    pub fn dat_summary(self, filename: &str, imported: usize, skipped: usize, failed: usize) {
+    // `up_to_date` and `not_in_library` are the skipped ones, by reason.
+    pub fn dat_summary(
+        self,
+        filename: &str,
+        imported: usize,
+        up_to_date: usize,
+        not_in_library: usize,
+        failed: usize,
+    ) {
+        let skipped = up_to_date + not_in_library;
+        let mut message =
+            format!("{filename}: {imported} imported, {skipped} skipped, {failed} failed");
+        if up_to_date > 0 {
+            message.push_str(". Already up to date: import ROMs next, or a newer DAT");
+        }
+        if not_in_library > 0 {
+            message.push_str(". Not in the library: turn Update only off to add new systems");
+        }
         let status = if failed != 0 {
             "failed"
         } else if imported == 0 {
@@ -111,11 +128,7 @@ impl Job {
         } else {
             "completed"
         };
-        self.end(
-            status,
-            &format!("{filename}: {imported} imported, {skipped} skipped, {failed} failed"),
-            None,
-        );
+        self.end(status, &message, None);
     }
 
     /// `import` is what became of each file, for a ROM import.
