@@ -43,7 +43,7 @@ mod ore;
 pub(crate) mod report;
 
 use ore::to_ore;
-use report::{Report, print_failed_check};
+use report::{Report, print_damaged_source, print_failed_check};
 
 pub const ALL_FORMATS: &[&str] = &[
     "ORIGINAL", "7Z", "CHD", "CSO", "JB", "NSZ", "ORE", "RVZ", "WUX", "ZIP", "ZSO",
@@ -1398,7 +1398,7 @@ async fn to_archive(
                     }
                 }
                 if error {
-                    print_failed_check(progress_bar, &roms[0]);
+                    print_damaged_source(progress_bar, &roms[0]);
                     continue;
                 }
             }

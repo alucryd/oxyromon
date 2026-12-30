@@ -103,3 +103,50 @@ async fn test_failed_check() {
     assert_eq!(section["files"][0]["path"], "Loose");
     assert!(path.is_file());
 }
+
+/// A game of two loose files, the second of which can be moved to Trash.
+async fn of_two_files() -> TestEnv {
+    let mut env = TestEnv::new().await;
+    let games: [GameRoms<'_>; 1] = [("Two", &[("a.rom", b"a"), ("b.rom", b"b")])];
+    env.import_games_dat("Test System", "1", &games).await;
+    for (name, data) in [("a.rom", b"a"), ("b.rom", b"b")] {
+        let path = env.tmp_directory.join(name);
+        std::fs::write(&path, data).unwrap();
+        env.import_roms(&[&path]).await;
+    }
+    env
+}
+
+/// Two loose files are no JB folder, which only a game with an IRD has.
+#[tokio::test]
+async fn test_loose_files_are_not_a_jb_folder() {
+    let mut env = of_two_files().await;
+    let system = env.system().await;
+
+    let plan = plan(&mut env.connection, &system).await.unwrap();
+
+    let jb = plan.targets.iter().find(|t| t.format == "JB").unwrap();
+    assert_eq!((jb.convertible, jb.already, jb.unsupported), (0, 0, 1));
+    let report = converted(&mut env, "JB").await.to_json();
+    assert_eq!(report["sections"][0]["status"], "skipped", "{report}");
+}
+
+/// Files found damaged before converting are not told as a converted file
+/// that was deleted: there was none.
+#[tokio::test]
+async fn test_damaged_source() {
+    let mut env = of_two_files().await;
+    let system = env.system().await;
+    let path = env.system_directory(&system).await.join("b.rom");
+    std::fs::write(&path, b"x").unwrap();
+    env.trash(&path).await;
+
+    let report = converted(&mut env, "ZIP").await.to_json();
+
+    let section = &report["sections"][0];
+    assert_eq!(section["status"], "failed", "{report}");
+    assert_eq!(
+        section["files"][0]["reason"],
+        "One of its files does not match the DAT"
+    );
+}

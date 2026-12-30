@@ -14,7 +14,7 @@ pub fn ExportModal() -> impl IntoView {
     let open = state.export_modal_open;
     let target = state.export_modal_target;
 
-    let formats = RwSignal::new(Vec::<String>::new());
+    let formats = RwSignal::new(Ok::<_, String>(Vec::<String>::new()));
     let format = RwSignal::new("ORIGINAL".to_string());
     let directory = RwSignal::new(String::new());
     let shell = RwSignal::new("POSIX".to_string());
@@ -25,8 +25,13 @@ pub fn ExportModal() -> impl IntoView {
             return;
         };
         format.set("ORIGINAL".to_string());
+        formats.set(Ok(Vec::new()));
         spawn_local(async move {
-            if let Ok(found) = fetch_export_formats(system_id).await {
+            let found = fetch_export_formats(system_id).await;
+            if target
+                .get_untracked()
+                .is_some_and(|(id, _)| id == system_id)
+            {
                 formats.set(found);
             }
         });
@@ -44,6 +49,7 @@ pub fn ExportModal() -> impl IntoView {
         let (format, shell) = (format.get(), shell.get());
         generation.update_value(|generation| *generation += 1);
         let current = generation.get_value();
+        command.set(None);
         spawn_local(async move {
             let game_id = game.map(|(id, _)| id);
             let found = fetch_export_command(system_id, game_id, format, directory, shell).await;
@@ -77,10 +83,14 @@ pub fn ExportModal() -> impl IntoView {
                 >
                     {move || formats
                         .get()
+                        .unwrap_or_default()
                         .into_iter()
                         .map(|format| view! { <wa-option value=format.clone()>{format.clone()}</wa-option> })
                         .collect_view()}
                 </wa-select>
+                {move || formats.get().err().map(|error| view! {
+                    <p role="alert">{format!("The formats could not be listed: {error}")}</p>
+                })}
                 <wa-input
                     label="Destination folder"
                     hint="It must exist on that computer."
@@ -96,15 +106,17 @@ pub fn ExportModal() -> impl IntoView {
                     <wa-option value="POSIX">"Linux, macOS"</wa-option>
                     <wa-option value="POWER_SHELL">"Windows PowerShell"</wa-option>
                 </wa-select>
-                {move || command.get().map(|command| match command {
-                    Ok(command) => view! {
+                {move || match command.get() {
+                    // holds its place, for the dialog not to jump at each key
+                    None => view! { <div class="command"><code>"…"</code></div> }.into_any(),
+                    Some(Ok(command)) => view! {
                         <div class="command">
                             <code>{command.clone()}</code>
                             <wa-copy-button value=command copy-label="Copy the command"></wa-copy-button>
                         </div>
                     }.into_any(),
-                    Err(error) => view! { <p role="alert">{error}</p> }.into_any(),
-                })}
+                    Some(Err(error)) => view! { <p role="alert">{error}</p> }.into_any(),
+                }}
                 <small>
                     "To fetch one file just as it is stored, use its download button in ROM Files."
                 </small>

@@ -6,14 +6,28 @@ use crate::report::Finding;
 use std::cell::RefCell;
 
 tokio::task_local! {
-    /// The games whose converted files failed their check, in the run under way.
-    static FAILED: RefCell<HashSet<i64>>;
+    /// The games that failed a check, in the run under way, and why.
+    static FAILED: RefCell<HashMap<i64, &'static str>>;
+}
+
+fn fail(rom: &Rom, reason: &'static str) {
+    let _ = FAILED.try_with(|failed| failed.borrow_mut().insert(rom.game_id, reason));
 }
 
 /// Says that the converted files of the game `rom` is of failed their check.
 pub(super) fn print_failed_check(progress_bar: &ProgressBar, rom: &Rom) {
-    let _ = FAILED.try_with(|failed| failed.borrow_mut().insert(rom.game_id));
+    fail(
+        rom,
+        "The converted file did not match the DAT and was deleted",
+    );
     print_error(progress_bar, "Integrity check failed, reverting conversion");
+}
+
+/// Says that the files of the game `rom` is of failed their check, before any
+/// was converted.
+pub(super) fn print_damaged_source(progress_bar: &ProgressBar, rom: &Rom) {
+    fail(rom, "One of its files does not match the DAT");
+    print_error(progress_bar, "Integrity check failed, skipping conversion");
 }
 
 /// A game's files: their paths and sizes.
@@ -51,14 +65,18 @@ impl Report {
         opts: &ConvertOpts,
     ) -> Result<()> {
         let game_ids: Vec<i64> = games.iter().map(|game| game.id).collect();
-        let names: Vec<(i64, String)> = games.iter().map(|g| (g.id, g.name.clone())).collect();
+        let names: Vec<(i64, bool, String)> = games
+            .iter()
+            .map(|game| (game.id, game.jbfolder, game.name.clone()))
+            .collect();
         let before = files_by_game_id(connection, &game_ids).await;
         #[cfg(feature = "mcp")]
         let system_id = system.id;
         #[cfg(feature = "mcp")]
-        if let Some((weight, _)) = &mut self.weights {
-            *weight += weigh(connection, system_id).await?;
-        }
+        let weight = match self.weights {
+            Some(_) => weigh(connection, system_id).await,
+            None => None,
+        };
         let (failed, messages) = FAILED
             .scope(RefCell::default(), async {
                 // boxed: these futures are large, and each scope around one
@@ -77,26 +95,33 @@ impl Report {
             })
             .await?;
         #[cfg(feature = "mcp")]
-        if let Some((_, weight)) = &mut self.weights {
-            *weight += weigh(connection, system_id).await?;
+        if let Some((before, after)) = self.weights {
+            // a size that cannot be told is left out, the conversion being done
+            self.weights = match (weight, weigh(connection, system_id).await) {
+                (Some(old), Some(new)) => Some((before + old, after + new)),
+                _ => None,
+            };
         }
         let after = files_by_game_id(connection, &game_ids).await;
         let none = Files::new();
-        for (id, name) in names {
+        for (id, jbfolder, name) in names {
             let old = before.get(&id).unwrap_or(&none);
             let new = after.get(&id).unwrap_or(&none);
-            if failed.contains(&id) {
+            if let Some(reason) = failed.get(&id) {
                 self.failed.push(Finding {
                     path: name,
-                    reason: "The converted file did not match the DAT and was deleted".to_owned(),
+                    reason: reason.to_string(),
                 });
-            } else if old != new && is_in(format, new) {
+            } else if old != new && is_in(format, jbfolder, new) {
                 self.converted += 1;
-            } else if is_in(format, old) {
+            } else if is_in(format, jbfolder, old) {
                 self.already += 1;
             } else {
-                let reason = reason(&messages, &name, old)
-                    .unwrap_or_else(|| format!("{} does not convert to {format}", current(old)));
+                let reason =
+                    reason(&messages, &name, old).unwrap_or_else(|| match old.is_empty() {
+                        true => "It has no file of its own".to_owned(),
+                        false => format!("{} does not convert to {format}", current(old)),
+                    });
                 self.skipped.push(Finding { path: name, reason });
             }
         }
@@ -129,23 +154,24 @@ impl Report {
     pub(crate) fn to_json(&self) -> serde_json::Value {
         use crate::report::Section;
         let sections: Vec<Section> = [
-            Section::new(
+            (
                 "failed",
                 "Failed, original kept",
                 "The original files are as they were. Verify them, and try again.",
-                self.failed.iter(),
+                &self.failed,
             ),
-            Section::new(
+            (
                 "skipped",
                 "Skipped, not converted",
                 "These files are as they were.",
-                self.skipped.iter(),
+                &self.skipped,
             ),
         ]
         .into_iter()
-        .zip([&self.failed, &self.skipped])
-        .filter(|(_, files)| !files.is_empty())
-        .map(|(section, _)| section)
+        .filter(|(_, _, _, files)| !files.is_empty())
+        .map(|(status, label, next_step, files)| {
+            Section::new(status, label, next_step, files.iter())
+        })
         .collect();
         serde_json::json!({
             "message": self.message(),
@@ -170,9 +196,15 @@ impl Report {
 }
 
 #[cfg(feature = "mcp")]
-async fn weigh(connection: &mut SqliteConnection, system_id: i64) -> Result<u64> {
-    let romfiles = find_system_romfiles(connection, system_id, false).await?;
-    crate::ore::actual_size(connection, &romfiles).await
+async fn weigh(connection: &mut SqliteConnection, system_id: i64) -> Option<u64> {
+    let weight = async {
+        let romfiles = find_system_romfiles(connection, system_id, false).await?;
+        crate::ore::actual_size(connection, &romfiles).await
+    }
+    .await;
+    weight
+        .inspect_err(|error| log::warn!("Failed to weigh the system: {error:#}"))
+        .ok()
 }
 
 async fn files_by_game_id(
@@ -209,8 +241,9 @@ fn extensions(files: &Files) -> impl Iterator<Item = String> + Clone + '_ {
 }
 
 /// Whether a game of these files is in `format`. Files beside the converted one,
-/// as a GDI sheet beside its CHD, stay loose.
-fn is_in(format: &str, files: &Files) -> bool {
+/// as a GDI sheet beside its CHD, stay loose. Only a game with an IRD, whose
+/// `jbfolder` is set, has a JB folder.
+fn is_in(format: &str, jbfolder: bool, files: &Files) -> bool {
     let mut extensions = extensions(files);
     match format {
         "ORIGINAL" => {
@@ -220,7 +253,9 @@ fn is_in(format: &str, files: &Files) -> bool {
                         || ARCHIVE_EXTENSIONS.contains(&extension.as_str())
                 })
         }
-        "JB" => files.len() > 1 && !extensions.any(|extension| extension == ISO_EXTENSION),
+        "JB" => {
+            jbfolder && files.len() > 1 && !extensions.any(|extension| extension == ISO_EXTENSION)
+        }
         format => extensions.any(|extension| extension.eq_ignore_ascii_case(format)),
     }
 }
@@ -315,7 +350,7 @@ pub(crate) async fn plan(connection: &mut SqliteConnection, system: &System) -> 
                     continue;
                 };
                 let names = roms.get(&game.id).map_or(&[][..], Vec::as_slice);
-                if is_in(format, files) {
+                if is_in(format, game.jbfolder, files) {
                     target.already += 1;
                 } else if takes(format, game, files, names) {
                     target.convertible += 1;
@@ -356,8 +391,10 @@ pub(crate) async fn plan(connection: &mut SqliteConnection, system: &System) -> 
 fn takes(format: &str, game: &Game, files: &Files, roms: &[String]) -> bool {
     let has = |wanted: &[&str]| extensions(files).any(|e| wanted.contains(&e.as_str()));
     let holds = |wanted: &[&str]| {
-        roms.iter()
-            .any(|rom| wanted.iter().any(|extension| rom.ends_with(extension)))
+        roms.iter().any(|rom| {
+            let extension = Path::new(rom).extension().and_then(|e| e.to_str());
+            extension.is_some_and(|extension| wanted.contains(&extension))
+        })
     };
     let archived = has(&ARCHIVE_EXTENSIONS);
     let archives_one = |wanted: &[&str]| archived && roms.len() == 1 && holds(wanted);
