@@ -20,7 +20,7 @@ use crate::components::rom_info_modal::RomInfoModal;
 use crate::components::settings_modal::SettingsModal;
 use crate::components::system_info_modal::SystemInfoModal;
 use crate::model::{Game, LibraryStats, Rom, Romfile, System};
-use crate::state::{ALL_COMPLETIONS, AppState, ROW_HEIGHT, Releases};
+use crate::state::{ALL_COMPLETIONS, AppState, ROW_HEIGHT, Releases, completion_counts};
 use crate::ui::{DeleteDialog, control_number, control_value, use_media_query};
 use crate::ui::{ScrollWindow, Spacer};
 
@@ -617,22 +617,58 @@ fn focus_row(game_id: i64) {
     }
 }
 
+const COMPLETION_VIEWS: [(usize, &str); 3] = [(2, "Complete"), (1, "Incomplete"), (0, "Wanted")];
+
+impl Releases {
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All releases",
+            Self::Preferred => "Preferred (1G1R)",
+            Self::Ignored => "Ignored only",
+            Self::NotIgnored => "Hide ignored",
+        }
+    }
+}
+
+fn active_filters(selected: [bool; 3], releases: Releases, name: &str) -> String {
+    let mut summary = String::new();
+    let mut append = |separator: &str, text: &str| {
+        if !summary.is_empty() {
+            summary.push_str(separator);
+        }
+        summary.push_str(text);
+    };
+    if selected != ALL_COMPLETIONS {
+        for (index, label) in COMPLETION_VIEWS {
+            if selected[index] {
+                append(" or ", label);
+            }
+        }
+    }
+    if releases != Releases::All {
+        append(" · ", releases.label());
+    }
+    if !name.is_empty() {
+        append(" · ", "Name has “");
+        summary.push_str(name);
+        summary.push('”');
+    }
+    summary
+}
+
 #[component]
 fn GameFilters() -> impl IntoView {
     let state = expect_context::<AppState>();
     let selected = state.completions;
-    let counts = Memo::new(move |_| {
-        state.games.with(|games| {
-            let mut counts = [0usize; 3];
-            for game in games {
-                counts[game.completion as usize] += 1;
-            }
-            counts
-        })
-    });
-    let statuses = [(2, "Complete"), (1, "Incomplete"), (0, "Wanted")];
+    let counts = Memo::new(move |_| state.games.with(|games| completion_counts(games)));
+    let summary = move || {
+        state
+            .name_filter
+            .with(|name| active_filters(selected.get(), state.releases.get(), name))
+    };
     view! {
         <div class="game-filters wa-stack wa-gap-xs">
+            <div class="active-filters">{summary}</div>
             <div class="completion-views" role="group" aria-label="Completion">
                 <button
                     class="plain-button"
@@ -641,14 +677,17 @@ fn GameFilters() -> impl IntoView {
                 >
                     "All "{move || state.games.with(Vec::len)}
                 </button>
-                {statuses.map(|(index, label)| view! {
-                    <button
-                        class="plain-button"
-                        aria-pressed=move || (selected.get() != ALL_COMPLETIONS && selected.get()[index]).to_string()
-                        on:click=move |_| selected.set(std::array::from_fn(|i| i == index))
-                    >
-                        {label}" "{move || counts.get()[index]}
-                    </button>
+                {COMPLETION_VIEWS.map(|(index, label)| {
+                    let only = std::array::from_fn(|i| i == index);
+                    view! {
+                        <button
+                            class="plain-button"
+                            aria-pressed=move || (selected.get() == only).to_string()
+                            on:click=move |_| selected.set(only)
+                        >
+                            {label}" "{move || counts.get()[index]}
+                        </button>
+                    }
                 })}
             </div>
             <div class="wa-cluster wa-gap-xs">
@@ -669,17 +708,18 @@ fn GameFilters() -> impl IntoView {
                             _ => Releases::All,
                         })
                     >
-                        <option value="all" prop:selected=move || state.releases.get() == Releases::All>All releases</option>
-                        <option value="preferred" prop:selected=move || state.releases.get() == Releases::Preferred>"Preferred (1G1R)"</option>
-                        <option value="ignored" prop:selected=move || state.releases.get() == Releases::Ignored>Ignored only</option>
-                        <option value="not-ignored" prop:selected=move || state.releases.get() == Releases::NotIgnored>Hide ignored</option>
+                        {[("all", Releases::All), ("preferred", Releases::Preferred),
+                          ("ignored", Releases::Ignored), ("not-ignored", Releases::NotIgnored)]
+                            .map(|(value, release)| view! {
+                                <option value=value prop:selected=move || state.releases.get() == release>{release.label()}</option>
+                            })}
                     </select>
                 </label>
             </div>
             <details>
                 <summary>More filters</summary>
                 <div class="wa-cluster wa-gap-s" role="group" aria-label="Include completion states">
-                    {statuses.map(|(index, label)| view! {
+                    {COMPLETION_VIEWS.map(|(index, label)| view! {
                         <label>
                             <input type="checkbox"
                                 prop:checked=move || selected.get()[index]

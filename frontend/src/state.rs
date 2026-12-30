@@ -73,6 +73,23 @@ pub enum Releases {
     NotIgnored,
 }
 
+impl Game {
+    // Unknown API values stay visible but don't belong to a named count.
+    fn completion_index(&self) -> Option<usize> {
+        usize::try_from(self.completion)
+            .ok()
+            .filter(|&index| index < ALL_COMPLETIONS.len())
+    }
+}
+
+pub fn completion_counts(games: &[Game]) -> [usize; 3] {
+    let mut counts = [0; 3];
+    for index in games.iter().filter_map(Game::completion_index) {
+        counts[index] += 1;
+    }
+    counts
+}
+
 #[derive(Clone, PartialEq)]
 struct GameFilter {
     completions: [bool; 3],
@@ -89,7 +106,7 @@ impl GameFilter {
             Releases::NotIgnored => game.sorting != 2,
         };
         included
-            && self.completions[game.completion as usize]
+            && game.completion_index().is_none_or(|i| self.completions[i])
             && (self.needle.is_empty() || game.name_lower.contains(&self.needle))
     }
 }
@@ -528,3 +545,6 @@ pub fn split_list(value: &Option<String>) -> Vec<String> {
         _ => Vec::new(),
     }
 }
+
+#[cfg(test)]
+mod tests;

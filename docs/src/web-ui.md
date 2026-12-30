@@ -14,7 +14,7 @@ Select a system, then choose **Incomplete** under **Games** to see games missing
 
 Search by game name in that system. **Releases** filters the results by [sorting](sorting.md), independently of completion. For example, choose **Complete** and **Ignored only** to find complete games set aside by sorting. **Preferred (1G1R)** shows the releases elected by the last sort.
 
-The Games header shows how many entries match. Choose **Reset** or, when nothing matches, **Clear filters** to clear the search and all filters.
+The Games header shows how many entries match. Active filters appear just below it, even when **More filters** is closed. Choose **Reset** or, when nothing matches, **Clear filters** to clear the search and all filters.
 Use the arrow keys to browse games. On a small screen, use the panel links to jump between lists.
 
 ![Signal Lake selected in the Game Boy library. One expected ROM is stored in a ZIP.](images/library.png)
