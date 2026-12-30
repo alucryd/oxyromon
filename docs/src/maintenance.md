@@ -145,7 +145,7 @@ If something still looks wrong after a crash or a power cut:
 | --- | --- | --- |
 | `import-roms` | A file in your library the database doesn't list | Import the system's directory: files already listed are skipped |
 | `sort-roms`, `check-roms` | A file moved but still listed at its old place | Run `purge-roms --missing`, then import the system's directory and its `Trash` |
-| `convert-roms` | The original beside the converted file, or an unfinished `.part` file | Check the system, then look for them with `purge-roms --foreign`, or by hand in the `ROM_DIRECTORY` of a system that has its own |
+| `convert-roms` | The original beside the converted file, or an unfinished `.part` file | Check the system, then look for them with `purge-roms --foreign`, or by hand in a system's own `ROM_DIRECTORY` outside the global one |
 | `purge-roms` | Files not deleted yet | Run it again |
 
 ```sh
@@ -153,7 +153,7 @@ oxyromon import-roms "/path/to/Emulation/Nintendo - Game Boy"
 oxyromon check-roms --system "%Game Boy" --report-only
 ```
 
-`purge-roms --foreign` lists **every** file oxyROMon doesn't know under the global `ROM_DIRECTORY`, saves and notes included. It doesn't look in the directory a system has of its own. Read the list before you answer yes.
+`purge-roms --foreign` lists **every** file oxyROMon doesn't know under the global `ROM_DIRECTORY`, saves and notes included. It also looks in a system's own directory when that is inside the global one, and nowhere else. Read the list before you answer yes.
 
 ### If you lose the database
 
