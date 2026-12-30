@@ -19,7 +19,7 @@ ICONS="bars check chevron-down circle-xmark clock copy ellipsis eye eye-slash
 grip-vertical minus pause plus star user xmark
 mug-hot upload download bell sliders circle-info sun moon ellipsis-vertical trash
 circle-check circle-exclamation triangle-exclamation database arrows-up-down puzzle-piece
-folder-open link right-left file-export"
+folder-open link right-left file-export arrow-left"
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 vendor="$root/vendor"

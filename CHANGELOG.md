@@ -2,6 +2,7 @@
 
 ## Features
 
+- The web UI fits small screens: a tablet shows two lists at a time and a phone one, from the systems to the games to a game's files, and **Back** returns to the last one with its filters and its place. The library totals collapse to one line on a short screen, and each count of complete, incomplete, wanted or ignored games opens the list of the systems they are in (#682)
 - The settings start with what to do with a title's releases: **Keep all releases**, **Pick one and keep alternatives** or **Move unwanted releases to Trash**, shown on a title of your library, each release with where it goes and why, before you apply it. They warn when a DAT doesn't group releases and `INFER_CLONES` is off, and a system's settings tell its own values from the global ones, with a way back to those: `config --system <NAME> --inherit <KEY>` on the command line, `inherit` in MCP's `set_setting` (#680)
 - The web UI shows what a sort would do before it does it: **Review sort…** lists the files going to 1G1R, the system folder and Trash, or coming back from it, with their paths and the setting that decided. Only the reviewed sort is applied: when files or settings changed since, nothing moves (#677)
 - `check-roms --report-only` lists corrupt, missing and unreadable files and damaged ORE stores without moving, repairing or recording anything, and `--strict` exits with an error unless every file is verified. The CLI, the web UI and MCP all end with the files that passed, failed, moved to Trash, were repaired or were skipped, with their paths and what to do next. The web UI says what a check does before it starts (#678)
@@ -59,7 +60,7 @@
 - `oxyromon` alone shows where the library is and what to do next, where it printed nothing. `--help` groups the commands by task, `info` starts with what you own against what the DATs list and with each system's name, completion and directory, and a system name that selects nothing gets the close ones listed (#675)
 - The quick start and the README create the library directory first, show what each step prints and end with one verified game. `config --set` names a directory that does not exist, suggests creating it and says that the setting was not changed (#672)
 - `server` prints the address to open in a browser and how to stop it, in logs as well, and warns when it listens beyond loopback, as it has no sign-in (#686)
-- The web UI and desktop app guide the first DAT import, show filtered game counts and missing ROMs, and let you collapse the library totals. Narrow windows have links between panels.
+- The web UI and desktop app guide the first DAT import, show filtered game counts and missing ROMs, and let you collapse the library totals.
 - A refreshed controller logo, illustrated README and quick start follow one game from import to export. The comparison distinguishes the formats Igir reads from the ZIPs it creates.
 - Matching a file by MD5 no longer reads every ROM of the database when SQLite's statistics are out of date
 - `./archify.py` refreshes the local architecture diagram and its interactive diagnosis from the current commit
@@ -96,6 +97,7 @@
 
 ## Fixes
 
+- Resizing the web UI's window between its wide and narrow layouts no longer raises errors (#682)
 - `ZZ` in `REGIONS_ALL` keeps every release when `REGIONS_ONE` is empty too, as documented: they went to `Trash` (#680)
 - A system whose name has a `_` or a `%` is selected alone when its whole name is given, in every command and in the web UI: these stood for any text, so that another system could be selected with it (#674)
 - `purge-roms --missing` keeps the files of a `ROM_DIRECTORY` that is missing or empty, as when its disk is not mounted, where it forgot the whole library, and `check-roms` skips its systems. The `ROM_DIRECTORY` setting stays too, where any command replaced it with the default (#701)

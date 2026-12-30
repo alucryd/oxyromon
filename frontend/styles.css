@@ -166,7 +166,6 @@
     display: grid;
     flex: 1;
     gap: var(--wa-space-m);
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .pane {
@@ -213,21 +212,13 @@
     min-width: 0;
   }
 
-  /* Three columns only once there is genuinely room for them. The panes used to
-     split at 768px, where the games column was already too narrow to read a
-     name in. Below this the panes stack and the page scrolls as one; above it
-     the page is pinned to the viewport and each pane scrolls on its own. This
-     has to stay in step with the query in `Panes`, which swaps the stack for
-     the split panels. */
+  /* Three columns only once there is genuinely room for them. This has to stay
+     in step with the query in `Panes`, which swaps the panes for the split
+     panels. */
   @media (min-width: 1100px) {
     .page {
       height: 100vh;
       overflow: hidden;
-    }
-
-    .panes {
-      grid-template-columns: 2fr 3fr 5fr;
-      min-height: 0;
     }
 
     .pane {
@@ -439,19 +430,43 @@
   .library-summary { margin-inline-start: auto; text-align: end; }
 
   @media (max-width: 1099px) {
-    .pane { min-width: 0; }
-    .pane .panel { flex: auto; scroll-margin-top: calc(var(--nav-height) + 3.5rem); }
-    .pane .panel-body { flex: auto; max-height: 48vh; }
-    .pane-links {
-      position: sticky;
-      top: var(--nav-height);
-      z-index: 2;
-      background: var(--wa-color-surface-default);
-      display: flex;
-      justify-content: space-around;
-      padding: var(--wa-space-s);
+    .page { height: 100dvh; }
+
+    /* Each pane scrolls on its own, and on a very short screen the page too. */
+    .panes { min-height: 18rem; grid-template-rows: minmax(0, 1fr); }
+    .pane { min-width: 0; min-height: 0; }
+    .pane:focus { outline: none; }
+
+    /* The four completions on one line. */
+    .game-filters { padding-inline: var(--wa-space-xs); }
+    .completion-views wa-radio { --wa-form-control-padding-inline: var(--wa-space-2xs); }
+
+    /* The ROMs and the files of one game are short lists: they scroll as one. */
+    #details-pane { overflow-y: auto; }
+    #details-pane > .panel { flex: none; }
+
+    .back { display: flex; align-items: center; gap: var(--wa-space-s); }
+    .back wa-button { flex: none; }
+    .back strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     }
-    .navbar { flex-wrap: wrap; height: auto; padding-block: var(--wa-space-2xs); }
+
+  /* A tablet has room for the pane opened and the one before it. */
+  @media (min-width: 700px) and (max-width: 1099px) {
+    .panes { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+    .page:not([data-pane="details"]) #details-pane,
+    .page[data-pane="details"] #systems-pane,
+    .page:not([data-pane="details"]) .back { display: none; }
+  }
+
+  /* A phone has room for that pane alone, and for the library beside the
+     systems it sums up. */
+  @media (max-width: 699px) {
+    .panes { grid-template-columns: minmax(0, 1fr); }
+    .page[data-pane="systems"] .pane:not(#systems-pane),
+    .page[data-pane="games"] .pane:not(#games-pane),
+    .page[data-pane="details"] .pane:not(#details-pane),
+    .page:not([data-pane="systems"]) .library,
+    .library-saved { display: none; }
   }
 
   @media (max-width: 540px) {
@@ -496,6 +511,16 @@
     --min-column-size: 16rem;
     padding: var(--wa-space-s) var(--wa-space-m);
   }
+
+  .total {
+    display: inline;
+    padding-inline: var(--wa-space-2xs);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  .total-systems { margin: 0; padding: 0; list-style: none; }
+  .total-systems .list-row { width: 100%; }
 
   /* The completion bar's row: one line high, the bar centred in it. */
   .library-completion {

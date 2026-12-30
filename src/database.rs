@@ -340,6 +340,28 @@ pub async fn count_library(connection: &mut SqliteConnection) -> LibraryStats {
     }
 }
 
+/// How many games of each system are complete, incomplete, wanted and ignored,
+/// which add up to [`count_library`]'s.
+#[cfg(feature = "server")]
+pub async fn count_games_by_system(connection: &mut SqliteConnection) -> Vec<SystemGameCounts> {
+    sqlx::query_as!(
+        SystemGameCounts,
+        r#"
+        SELECT
+            system_id,
+            SUM(sorting != 2 AND completion = 2) AS "complete!: i64",
+            SUM(sorting != 2 AND completion = 1) AS "incomplete!: i64",
+            SUM(sorting != 2 AND completion = 0) AS "wanted!: i64",
+            SUM(sorting = 2) AS "ignored!: i64"
+        FROM games
+        GROUP BY system_id
+        "#,
+    )
+    .fetch_all(connection)
+    .await
+    .expect("Error while counting the games of each system")
+}
+
 pub async fn find_arcade_systems(connection: &mut SqliteConnection) -> Vec<System> {
     sqlx::query_as!(
         System,

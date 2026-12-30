@@ -103,6 +103,7 @@ mod test_dat_job;
 mod test_download_per_system_rom_directory;
 mod test_download_unknown_romfile;
 mod test_event_listeners;
+mod test_game_counts;
 mod test_import_rom_source;
 mod test_info_fields;
 mod test_job_snapshots;

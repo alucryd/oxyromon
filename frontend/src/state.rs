@@ -16,7 +16,9 @@ use std::ops::ControlFlow;
 use leptos::task::spawn_local;
 
 use crate::api::{fetch_library_stats, fetch_roms, fetch_systems, stream_games};
-use crate::model::{ActiveJob, Game, ImportReport, LibraryStats, Rom, Romfile, System};
+use crate::model::{
+    ActiveJob, Game, ImportReport, LibraryStats, Rom, Romfile, System, SystemGameCounts,
+};
 use crate::notify::Notifier;
 
 // Setting keys (mirror store.js).
@@ -79,6 +81,55 @@ impl Game {
         usize::try_from(self.completion)
             .ok()
             .filter(|&index| index < ALL_COMPLETIONS.len())
+    }
+}
+
+/// The part of the library a narrow window shows, from the systems to the
+/// files of a game.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+pub enum Pane {
+    Systems,
+    Games,
+    Details,
+}
+
+impl Pane {
+    /// As the stylesheet and the panes' ids name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Systems => "systems",
+            Self::Games => "games",
+            Self::Details => "details",
+        }
+    }
+}
+
+/// The games one of the library's totals counts.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Total {
+    Complete,
+    Incomplete,
+    Wanted,
+    Ignored,
+}
+
+impl Total {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Complete => "Complete",
+            Self::Incomplete => "Incomplete",
+            Self::Wanted => "Wanted",
+            Self::Ignored => "Ignored",
+        }
+    }
+
+    pub fn of(self, counts: &SystemGameCounts) -> i64 {
+        match self {
+            Self::Complete => counts.complete,
+            Self::Incomplete => counts.incomplete,
+            Self::Wanted => counts.wanted,
+            Self::Ignored => counts.ignored,
+        }
     }
 }
 
@@ -146,6 +197,11 @@ pub struct AppState {
     /// fetch it again without changing the selection; see [`AppState::refresh`].
     pub refresh: Trigger,
 
+    /// The pane last opened, and the one a narrow window shows: that one, or
+    /// the last before it that has something to show.
+    pub opened_pane: RwSignal<Pane>,
+    pub pane: Memo<Pane>,
+
     // Filters.
     pub completions: RwSignal<[bool; 3]>,
     pub releases: RwSignal<Releases>,
@@ -187,6 +243,9 @@ pub struct AppState {
     pub import_ird_system_id: RwSignal<i64>,
     pub settings_modal_open: RwSignal<bool>,
     pub about_modal_open: RwSignal<bool>,
+    pub total_modal_open: RwSignal<bool>,
+    /// The total whose games are listed system by system.
+    pub total: RwSignal<Total>,
 
     // Notifications + transient toast.
     pub notifier: Notifier,
@@ -255,6 +314,13 @@ impl AppState {
         let purge_roms_error = RwSignal::new(None);
         let purging_game_id = RwSignal::new(-1);
         let refresh = Trigger::new();
+
+        let opened_pane = RwSignal::new(Pane::Systems);
+        let pane = Memo::new(move |_| match opened_pane.get() {
+            _ if system_id.get() < 0 => Pane::Systems,
+            Pane::Details if game_id.get() < 0 => Pane::Games,
+            pane => pane,
+        });
 
         let completions = RwSignal::new(ALL_COMPLETIONS);
         let releases = RwSignal::new(Releases::All);
@@ -439,6 +505,9 @@ impl AppState {
             purging_game_id,
             refresh,
 
+            opened_pane,
+            pane,
+
             completions,
             releases,
             name_filter,
@@ -468,6 +537,8 @@ impl AppState {
             import_ird_system_id: RwSignal::new(-1),
             settings_modal_open: RwSignal::new(false),
             about_modal_open: RwSignal::new(false),
+            total_modal_open: RwSignal::new(false),
+            total: RwSignal::new(Total::Complete),
 
             notifier,
             active_jobs: RwSignal::new(Vec::new()),
@@ -513,6 +584,37 @@ impl AppState {
         self.revealed_game_id.set(Some(game_id));
         // selecting a system deselects its game, or selects the next one
         self.system_id.set(system_id);
+        self.opened_pane.set(Pane::Details);
+    }
+
+    /// Show the games of a system one of the library's totals counts.
+    pub fn show_total(&self, system_id: i64, total: Total) {
+        self.clear_filters();
+        // the other totals leave the ignored games out
+        self.releases.set(match total {
+            Total::Ignored => Releases::Ignored,
+            _ => Releases::NotIgnored,
+        });
+        self.completions.set(match total {
+            Total::Complete => [false, false, true],
+            Total::Incomplete => [false, true, false],
+            Total::Wanted => [true, false, false],
+            Total::Ignored => ALL_COMPLETIONS,
+        });
+        self.open_system(system_id);
+    }
+
+    /// Select a system and show its games. The selected one keeps its game.
+    pub fn open_system(&self, system_id: i64) {
+        if self.system_id.get_untracked() != system_id {
+            self.system_id.set(system_id);
+        }
+        self.opened_pane.set(Pane::Games);
+    }
+
+    pub fn open_game(&self, game_id: i64) {
+        self.game_id.set(game_id);
+        self.opened_pane.set(Pane::Details);
     }
 
     /// Open the import dialog, set to match files against one system or all.

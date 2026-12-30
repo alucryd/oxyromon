@@ -245,6 +245,18 @@ pub struct LibraryStats {
     pub store_parity_cost: Option<i64>,
 }
 
+/// A system's games as [`LibraryStats`] counts them.
+#[cfg(feature = "server")]
+#[derive(Clone, Debug, PartialEq, SimpleObject)]
+pub struct SystemGameCounts {
+    pub system_id: i64,
+    pub complete: i64,
+    pub incomplete: i64,
+    pub wanted: i64,
+    /// Those a sort discards, in no other count.
+    pub ignored: i64,
+}
+
 /// What one game weighs, as the web's game info modal shows it: the two
 /// figures every game has, and the three a thin ORE in a store adds.
 #[cfg(feature = "server")]
