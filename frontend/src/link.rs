@@ -125,7 +125,7 @@ pub fn follow_links(state: AppState) {
         if state.games_system_id.get() != system_id || state.system_name(system_id) != system {
             return;
         }
-        if state.refreshing_games.get() {
+        if state.loading_systems.get() || state.refreshing_games.get() {
             return;
         }
         let found = state.games.with(|games| {
