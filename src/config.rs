@@ -262,6 +262,17 @@ pub fn subcommand() -> Command {
                 .value_names(["KEY", "VALUE"])
                 .conflicts_with_all(["LIST", "GET", "SET", "UNSET", "ADD"]),
         )
+        .arg(
+            Arg::new("INHERIT")
+                .short('i')
+                .long("inherit")
+                .help("Make a system follow the global value of a setting again")
+                .required(false)
+                .num_args(1)
+                .value_name("KEY")
+                .requires("SYSTEM")
+                .conflicts_with_all(["LIST", "GET", "SET", "UNSET", "ADD", "REMOVE"]),
+        )
 }
 
 pub async fn main(
@@ -272,7 +283,8 @@ pub async fn main(
     let is_editing = matches.contains_id("SET")
         || matches.contains_id("UNSET")
         || matches.contains_id("ADD")
-        || matches.contains_id("REMOVE");
+        || matches.contains_id("REMOVE")
+        || matches.contains_id("INHERIT");
 
     let system_ids: Vec<Option<i64>> = match matches.get_one::<String>("SYSTEM") {
         None => vec![None],
@@ -306,6 +318,8 @@ pub async fn main(
             add_to_list(connection, progress_bar, key, value, system_id).await?;
         } else if let Some([key, value]) = pair("REMOVE").as_deref() {
             remove_from_list(connection, progress_bar, key, value, system_id).await?;
+        } else if let Some(key) = value("INHERIT") {
+            inherit_setting(connection, key, system_id).await?;
         }
     }
 
@@ -431,6 +445,25 @@ pub async fn unset_setting(
         };
     } else {
         bail!("Setting \"{}\" cannot be unset", key);
+    }
+    Ok(())
+}
+
+/// Drops a system's own value of a setting: the global one applies again.
+pub async fn inherit_setting(
+    connection: &mut SqliteConnection,
+    key: &str,
+    system_id: Option<i64>,
+) -> Result<()> {
+    if system_id.is_none() {
+        bail!("Only a system can follow the global settings");
+    }
+    match find_setting_by_key(connection, key, system_id).await {
+        Some(setting) => delete_setting(connection, setting.id).await,
+        None if find_setting_by_key(connection, key, None).await.is_none() => {
+            bail!("Unknown setting: {}", key)
+        }
+        None => (),
     }
     Ok(())
 }

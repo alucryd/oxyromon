@@ -718,6 +718,17 @@
   .sort-release dd { margin: 0 0 var(--wa-space-2xs); }
   .sort-release li { display: block; }
 
+  /* === Settings === */
+
+  .release-goals { margin-block-end: var(--wa-space-xl); }
+
+  .setting-origin { color: var(--wa-color-text-quiet); }
+
+  .sort-example { max-height: 40vh; overflow: auto; }
+  .sort-example table { margin: 0; }
+  .sort-example caption { padding-block-end: var(--wa-space-xs); text-align: start; }
+  .sort-example td { overflow-wrap: anywhere; vertical-align: top; }
+
   .command {
     display: flex;
     align-items: start;

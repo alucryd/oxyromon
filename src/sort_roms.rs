@@ -28,9 +28,9 @@ use std::time::Duration;
 use strum::{IntoEnumIterator, VariantNames};
 
 mod plan;
-use plan::{DiscardRules, Why};
+use plan::{Destination, DiscardRules, Why};
 #[cfg(feature = "server")]
-pub(crate) use plan::{SortPlan, plan, sort_reviewed};
+pub(crate) use plan::{SortPlan, SortPreview, SortRegions, plan, preview, sort_reviewed};
 
 pub static LANGUAGE_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Z][a-z]").unwrap());
 pub static VARIANT_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Z]{2}").unwrap());
@@ -221,6 +221,21 @@ async fn sort_systems(
         None => prompt_for_systems(connection, None, false, false, matches.get_flag("ALL")).await?,
     };
 
+    for system in systems {
+        sort_one_system(connection, matches, progress_bar, &system).await?;
+        print_separator(progress_bar);
+    }
+
+    Ok(())
+}
+
+/// Sorts `system` by its settings, or those `matches` has in their place.
+async fn sort_one_system(
+    connection: &mut SqliteConnection,
+    matches: &ArgMatches,
+    progress_bar: &ProgressBar,
+    system: &System,
+) -> Result<()> {
     let all_regions_subfolders = matches
         .get_one::<String>("REGIONS_ALL_SUBFOLDERS")
         .map(|s| SubfolderScheme::from_str(s.as_str()).unwrap_or(SubfolderScheme::None));
@@ -231,82 +246,78 @@ async fn sort_systems(
     let answer_yes = matches.get_flag("YES");
     let print_wanted = matches.get_flag("WANTED");
 
-    for system in systems {
-        let system_id = Some(system.id);
-        let all_regions = get_regions(connection, matches, "REGIONS_ALL", system_id).await?;
-        let one_regions = get_regions(connection, matches, "REGIONS_ONE", system_id).await?;
-        let all_regions_arcade = get_list(connection, "REGIONS_ALL_ARCADE", system_id)
+    let system_id = Some(system.id);
+    let all_regions = get_regions(connection, matches, "REGIONS_ALL", system_id).await?;
+    let one_regions = get_regions(connection, matches, "REGIONS_ONE", system_id).await?;
+    let all_regions_arcade = get_list(connection, "REGIONS_ALL_ARCADE", system_id)
+        .await
+        .into_iter()
+        .map(|s| ArcadeRomType::from_str(s.as_str()).unwrap())
+        .collect_vec();
+    let one_regions_arcade = get_list(connection, "REGIONS_ONE_ARCADE", system_id)
+        .await
+        .into_iter()
+        .map(|s| ArcadeRomType::from_str(s.as_str()).unwrap())
+        .collect_vec();
+    let languages = get_list(connection, "LANGUAGES_ALL", system_id).await;
+    let election_order = get_list(connection, "ELECTION_ORDER", system_id)
+        .await
+        .into_iter()
+        .map(|criterion| ElectionCriterion::from_str(criterion.as_str()).unwrap())
+        .collect_vec();
+    let preferred_languages = get_list(connection, "LANGUAGES_ONE", system_id).await;
+    let ignored_releases = get_list(connection, "DISCARD_RELEASES", system_id).await;
+    let ignored_flags = get_list(connection, "DISCARD_FLAGS", system_id).await;
+    let ignored_categories = get_list(connection, "DISCARD_CATEGORIES", system_id).await;
+    let prefer_parents = get_bool(connection, "PREFER_PARENTS", system_id).await;
+    let preferred_regions = PreferredRegion::from_str(
+        &get_string(connection, "PREFER_REGIONS", system_id)
             .await
-            .into_iter()
-            .map(|s| ArcadeRomType::from_str(s.as_str()).unwrap())
-            .collect_vec();
-        let one_regions_arcade = get_list(connection, "REGIONS_ONE_ARCADE", system_id)
+            .unwrap(),
+    )
+    .unwrap();
+    let preferred_versions = PreferredVersion::from_str(
+        &get_string(connection, "PREFER_VERSIONS", system_id)
             .await
-            .into_iter()
-            .map(|s| ArcadeRomType::from_str(s.as_str()).unwrap())
-            .collect_vec();
-        let languages = get_list(connection, "LANGUAGES_ALL", system_id).await;
-        let election_order = get_list(connection, "ELECTION_ORDER", system_id)
-            .await
-            .into_iter()
-            .map(|criterion| ElectionCriterion::from_str(criterion.as_str()).unwrap())
-            .collect_vec();
-        let preferred_languages = get_list(connection, "LANGUAGES_ONE", system_id).await;
-        let ignored_releases = get_list(connection, "DISCARD_RELEASES", system_id).await;
-        let ignored_flags = get_list(connection, "DISCARD_FLAGS", system_id).await;
-        let ignored_categories = get_list(connection, "DISCARD_CATEGORIES", system_id).await;
-        let prefer_parents = get_bool(connection, "PREFER_PARENTS", system_id).await;
-        let preferred_regions = PreferredRegion::from_str(
-            &get_string(connection, "PREFER_REGIONS", system_id)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-        let preferred_versions = PreferredVersion::from_str(
-            &get_string(connection, "PREFER_VERSIONS", system_id)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-        let preferred_flags = get_list(connection, "PREFER_FLAGS", system_id).await;
-        let one_regions_strict = get_bool(connection, "REGIONS_ONE_STRICT", system_id).await;
-        let infer_clones = get_bool(connection, "INFER_CLONES", system_id).await;
+            .unwrap(),
+    )
+    .unwrap();
+    let preferred_flags = get_list(connection, "PREFER_FLAGS", system_id).await;
+    let one_regions_strict = get_bool(connection, "REGIONS_ONE_STRICT", system_id).await;
+    let infer_clones = get_bool(connection, "INFER_CLONES", system_id).await;
 
-        print_header(progress_bar, &format!("Sorting \"{}\"", system.name));
-        let mut shared_files = SharedFiles::default();
-        // again whenever it had to read files, as what they hold can change what the
-        // games lack
-        while !sort_system(
-            connection,
-            progress_bar,
-            answer_yes,
-            print_wanted,
-            &system,
-            &all_regions,
-            &one_regions,
-            &all_regions_arcade,
-            &one_regions_arcade,
-            &languages.iter().map(String::as_str).collect_vec(),
-            &ignored_releases.iter().map(String::as_str).collect_vec(),
-            &ignored_flags.iter().map(String::as_str).collect_vec(),
-            &ignored_categories.iter().map(String::as_str).collect_vec(),
-            prefer_parents,
-            &preferred_regions,
-            &preferred_versions,
-            &preferred_flags.iter().map(String::as_str).collect_vec(),
-            &all_regions_subfolders,
-            &one_regions_subfolders,
-            one_regions_strict,
-            infer_clones,
-            &election_order,
-            &preferred_languages.iter().map(String::as_str).collect_vec(),
-            &mut shared_files,
-        )
-        .await?
-        {}
-
-        print_separator(progress_bar);
-    }
+    print_header(progress_bar, &format!("Sorting \"{}\"", system.name));
+    let mut shared_files = SharedFiles::default();
+    // again whenever it had to read files, as what they hold can change what the
+    // games lack
+    while !sort_system(
+        connection,
+        progress_bar,
+        answer_yes,
+        print_wanted,
+        system,
+        &all_regions,
+        &one_regions,
+        &all_regions_arcade,
+        &one_regions_arcade,
+        &languages.iter().map(String::as_str).collect_vec(),
+        &ignored_releases.iter().map(String::as_str).collect_vec(),
+        &ignored_flags.iter().map(String::as_str).collect_vec(),
+        &ignored_categories.iter().map(String::as_str).collect_vec(),
+        prefer_parents,
+        &preferred_regions,
+        &preferred_versions,
+        &preferred_flags.iter().map(String::as_str).collect_vec(),
+        &all_regions_subfolders,
+        &one_regions_subfolders,
+        one_regions_strict,
+        infer_clones,
+        &election_order,
+        &preferred_languages.iter().map(String::as_str).collect_vec(),
+        &mut shared_files,
+    )
+    .await?
+    {}
 
     Ok(())
 }
@@ -324,6 +335,8 @@ pub async fn get_regions(
             .map(String::to_owned)
             .collect();
         regions.dedup();
+        regions
+    } else if let Some(regions) = plan::proposed_regions(key) {
         regions
     } else {
         get_list(connection, key, system_id).await
@@ -545,12 +558,7 @@ async fn sort_system(
             // go through the remaining games
             while !games.is_empty() {
                 let game = games.remove(0);
-                let region_in_all_regions = all_regions.contains(&Region::Unknown)
-                    || all_regions.iter().any(|region| {
-                        Region::try_from_tosec_region(&game.regions)
-                            .unwrap_or_default()
-                            .contains(region)
-                    });
+                let region_in_all_regions = is_in_regions(&game, all_regions);
                 let why = match region_in_all_regions {
                     true => Why::RegionKept,
                     false => Why::NotElected { elected },
@@ -585,11 +593,7 @@ async fn sort_system(
         games = right_games;
 
         for game in games {
-            let region_in_all_regions = all_regions.iter().any(|region| {
-                Region::try_from_tosec_region(&game.regions)
-                    .unwrap_or_default()
-                    .contains(region)
-            });
+            let region_in_all_regions = is_in_regions(&game, all_regions);
             let why = match region_in_all_regions {
                 true => Why::RegionKept,
                 false => Why::RegionNotKept,
@@ -686,6 +690,27 @@ async fn sort_system(
                 incomplete_all_regions_games.push(game)
             }
         }
+    }
+
+    let discard_rules = DiscardRules {
+        releases: ignored_releases,
+        flags: ignored_flags,
+        categories: ignored_categories,
+    };
+    if plan::is_exemplifying() {
+        plan::submit_example(
+            system,
+            &[
+                (Destination::OneRegion, &one_region_games),
+                (Destination::OneRegion, &incomplete_one_region_games),
+                (Destination::System, &all_regions_games),
+                (Destination::System, &incomplete_all_regions_games),
+                (Destination::Trash, &ignored_games),
+            ],
+            &whys,
+            &discard_rules,
+        );
+        return Ok(true);
     }
 
     let system_directory = get_system_directory(connection, system).await?;
@@ -897,11 +922,7 @@ async fn sort_system(
                 &ignored_games,
             ],
             &whys,
-            &DiscardRules {
-                releases: ignored_releases,
-                flags: ignored_flags,
-                categories: ignored_categories,
-            },
+            &discard_rules,
             &romfile_moves,
             romfiles_by_id.len(),
             &rom_directory,
@@ -1026,6 +1047,15 @@ async fn make_move(
     commit_transaction(transaction).await;
     plan::note_moved();
     remove_empty_directories(progress_bar, directory, system_directory, rom_directory).await
+}
+
+/// Whether `REGIONS_ALL` keeps the game, the unknown region standing for any.
+fn is_in_regions(game: &Game, all_regions: &[Region]) -> bool {
+    all_regions.contains(&Region::Unknown)
+        || Region::try_from_tosec_region(&game.regions)
+            .unwrap_or_default()
+            .iter()
+            .any(|region| all_regions.contains(region))
 }
 
 /// Files the game under `sorting`, in the database too unless only planning.

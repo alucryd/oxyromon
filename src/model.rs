@@ -327,6 +327,17 @@ pub struct Setting {
     pub system_id: Option<i64>,
 }
 
+/// A system `REGIONS_ONE` and `REGIONS_ALL` sort, unlike an arcade one.
+#[cfg(feature = "server")]
+pub struct SortableSystem {
+    pub id: i64,
+    pub name: String,
+    /// Whether it has a complete game.
+    pub owned: bool,
+    /// Whether its DAT groups the releases of a title.
+    pub grouped: bool,
+}
+
 /// How a clone list title's search term finds games
 #[derive(Clone, Copy, FromPrimitive, Eq, PartialEq)]
 #[repr(i8)]

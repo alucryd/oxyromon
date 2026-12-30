@@ -91,9 +91,18 @@ A system's own figures are in its info dialog, opened from its row's menu.
 Weighing [ORE](ore.md) files means reading their headers and their store's index, so the first time the server weighs the library after it starts can take a while on a large one.
 It then keeps what it read until an ORE or its store changes, and later refreshes are quick.
 
+## Settings
+
+The gear opens the global settings, and **Settings** in a system's menu that system's.
+Preferences are saved as you change them, but files only move when you apply a sort: **Review sort…** opens [its review](sorting.md#reviewing-a-sort).
+
+They start with [what to do with the releases of a title](sorting.md#choosing-a-goal). Each setting is further down, under it.
+
+In a system's settings, each one says whether it is **Same as the global settings** or **Set for this system**. **Use the global value** drops the system's own.
+
 A system's settings include its [ORE store](ore.md#stores)'s: whether it is on, its batch and its parity, and ORE's profile and compression algorithm.
 
-In the settings, a free-form list such as discarded flags or categories is edited as tags: type a value and press Enter to add it, or remove a tag with its ×.
+A free-form list such as discarded flags or categories is edited as tags: type a value and press Enter to add it, or remove a tag with its ×.
 A value may contain commas: only Enter ends it.
 
 The UI loads nothing from the internet, so it works offline.

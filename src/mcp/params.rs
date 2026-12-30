@@ -200,6 +200,10 @@ pub(crate) struct SetSettingParams {
     /// Apply the override to this system only; omit for the global setting.
     #[serde(default)]
     pub system_id: Option<i64>,
+    /// Drop the system's own value, so that it follows the global one again.
+    /// Needs system_id, and no value.
+    #[serde(default)]
+    pub inherit: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

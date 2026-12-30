@@ -115,6 +115,7 @@ mod test_queries;
 mod test_safe_filename;
 mod test_server;
 mod test_sort_plan;
+mod test_sort_preferences;
 mod test_startup;
 mod test_store_index;
 mod test_store_index_rewritten_mid_request;

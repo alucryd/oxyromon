@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::model::{
     ConversionPlan, Game, GameSizes, Info, LibraryStats, NotificationKind, OreDetails, PurgePlan,
-    PurgeSelection, Rom, Setting, SortPlan, System, SystemDetails,
+    PurgeSelection, Rom, Setting, SortPlan, SortPreview, SortRegions, System, SystemDetails,
 };
 use crate::notify::{Notifier, push_notification};
 use crate::state::AppState;
@@ -107,12 +107,15 @@ struct SettingsData {
 pub async fn get_raw_settings(system_id: Option<i64>) -> Result<Vec<Setting>, String> {
     match system_id {
         Some(id) => {
-            let query = format!("{{ systemSettings(systemId: {}) {{ key value }} }}", id);
+            let query = format!(
+                "{{ systemSettings(systemId: {}) {{ key value systemId }} }}",
+                id
+            );
             let data: SystemSettingsData = graphql(&query, Value::Null).await?;
             Ok(data.system_settings)
         }
         None => {
-            let query = "{ settings { key value } }";
+            let query = "{ settings { key value systemId } }";
             let data: SettingsData = graphql(query, Value::Null).await?;
             Ok(data.settings)
         }
@@ -599,6 +602,48 @@ pub async fn fetch_sort_plan(system_id: Option<i64>) -> Result<SortPlan, String>
     }
     let data: Data = graphql(query, json!({ "systemId": system_id })).await?;
     Ok(data.sort_plan)
+}
+
+/// What the preferences, or the regions `proposed` for them, do to one title:
+/// the one of the game `game_id`, or one the server picks.
+pub async fn fetch_sort_preview(
+    system_id: Option<i64>,
+    game_id: Option<i64>,
+    proposed: Option<SortRegions>,
+) -> Result<SortPreview, String> {
+    let query = r#"query SortPreview($systemId: Int, $gameId: Int, $proposed: SortRegions) {
+        sortPreview(systemId: $systemId, gameId: $gameId, proposed: $proposed) {
+            ungrouped
+            example { system releases { id name owned destination why } }
+        }
+    }"#;
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        sort_preview: SortPreview,
+    }
+    let variables = json!({ "systemId": system_id, "gameId": game_id, "proposed": proposed });
+    let data: Data = graphql(query, variables).await?;
+    Ok(data.sort_preview)
+}
+
+/// Replaces both region lists of a system, or the global ones.
+pub async fn set_sort_regions(regions: &SortRegions, system_id: Option<i64>) -> Result<(), String> {
+    let mutation = r#"mutation SetSortRegions($regions: SortRegions!, $systemId: Int) {
+        setSortRegions(regions: $regions, systemId: $systemId)
+    }"#;
+    let variables = json!({ "regions": regions, "systemId": system_id });
+    graphql::<Value>(mutation, variables).await.map(|_| ())
+}
+
+/// Has a system follow the global value of a setting again.
+pub async fn inherit_setting(key: &str, system_id: i64) -> Result<(), String> {
+    let mutation = r#"mutation InheritSetting($key: String!, $systemId: Int!) {
+        inheritSetting(key: $key, systemId: $systemId)
+    }"#;
+    graphql::<Value>(mutation, json!({ "key": key, "systemId": system_id }))
+        .await
+        .map(|_| ())
 }
 
 /// Ask the server to sort the ROMs of one system, or of all, as the plan
