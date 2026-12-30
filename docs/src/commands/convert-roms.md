@@ -47,12 +47,13 @@ To `ORIGINAL` and with `--recompress`, its CHD is converted and those ROMs stay 
 After each conversion the converted file is integrity-checked, a ROM in a ZIP archive against each of the CRC32, MD5 and SHA1 its DAT lists unless that DAT declares a header, and the conversion reverted if the check fails; `--no-check` skips that check.
 The folder of an arcade game, of a Wii U or 3DS title, or of the sheet of a GDI set converted from CHD to 7Z or ZIP, is deleted with the game's files, unless another file is in it, such as the CHD of a game's disk or a file oxyROMon doesn't know: that file and the folder then stay.
 A conversion is committed before the files it replaced are deleted: when a deletion fails, or the run is interrupted after the commit, the database already points at the converted file, the old file stays on disk as a stray, and `convert-roms` stops there.
+When several games share a loose file, such as a track of two CDs, `7Z` and `ZIP` put a copy in each game's archive, and the file is deleted once no game uses it.
 When several games share an archive, as a parent and its clones do in a [merged arcade set](../arcade.md#merging-strategies), `ORIGINAL` extracts each game's ROMs to a folder named after the game, so a file that two of them list ends up in both folders.
 The archive is deleted once no game has ROMs in it: until then, when a game was not selected, is incomplete, was skipped or failed its check, the whole archive stays as it is, the ROMs already extracted included.
 As with any archive, the files in it that the database links to no game, such as a BIOS or a parent's ROM that `import-roms --in-place` found in a set's ZIP and skipped, are deleted with it.
 The other formats and `--recompress` skip these games with a warning, as the new file would hold one game's ROMs in place of an archive with those of all.
 `ORIGINAL` also extracts a game to a folder named after it when it is alone in an archive that holds files of no game or of games already extracted.
-`ZIP` also skips an extracted arcade game when the ZIP of its name already has a file of the same name: `oxyromon rebuild-roms --force --merging MERGED` puts a partly extracted merged set back together, and a ZIP left over from an interrupted conversion can be deleted if it holds no other game's files.
+`7Z` and `ZIP` also skip a game's loose files, with a warning, when the archive of its name already has a file of the same name as one of them: `oxyromon rebuild-roms --force --merging MERGED` puts a partly extracted merged arcade set back together, and an archive left over from an interrupted conversion can be deleted if it holds no other game's files.
 To recompress a merged set, split it, recompress the games and merge them again:
 
 ```sh
