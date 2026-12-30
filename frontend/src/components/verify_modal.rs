@@ -6,6 +6,7 @@ use leptos::task::spawn_local;
 
 use crate::api::{check_roms, fetch_actual_size};
 use crate::state::AppState;
+use crate::ui::locale;
 use crate::ui::{Modal, control_checked};
 
 #[component]
@@ -66,7 +67,7 @@ pub fn VerifyModal() -> impl IntoView {
             <div class="wa-stack wa-gap-m">
                 <div>
                     <strong>{scope}</strong>
-                    {move || size().map(|size| view! { " · about " <wa-format-bytes prop:value=size as f64></wa-format-bytes> " to read" })}
+                    {move || size().map(|size| view! { " · about " <wa-format-bytes lang=locale() prop:value=size as f64></wa-format-bytes> " to read" })}
                 </div>
                 <p>
                     "Every file is read whole and compared with its DAT, which can take hours on a large library. You can keep browsing meanwhile."

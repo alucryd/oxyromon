@@ -6,6 +6,7 @@ use leptos::task::spawn_local;
 use crate::api::{convert_roms, fetch_conversion_plan};
 use crate::model::{ConversionPlan, ConversionTarget};
 use crate::state::AppState;
+use crate::ui::locale;
 use crate::ui::{Modal, control_value};
 
 fn games(count: i64) -> String {
@@ -123,7 +124,7 @@ pub fn ConvertRomModal() -> impl IntoView {
             <ul>
                 <li>"This changes your library: each converted file replaces its originals, which are deleted, in " <code>{directory}</code> "."</li>
                 <li>"A converted file is checked first. If it does not match, it is deleted and the originals stay."</li>
-                <li>"Games convert one at a time, so keep room for the largest, " <wa-format-bytes prop:value=largest as f64></wa-format-bytes> " now, in the library and in the temporary directory. It takes more once extracted."</li>
+                <li>"Games convert one at a time, so keep room for the largest, " <wa-format-bytes lang=locale() prop:value=largest as f64></wa-format-bytes> " now, in the library and in the temporary directory. It takes more once extracted."</li>
             </ul>
         }
     };

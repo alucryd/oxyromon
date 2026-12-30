@@ -55,6 +55,7 @@
 ## Improvements
 
 - In the web UI and desktop app, choose **Incomplete** to see just those games in one click. The Games panel counts each completion state and filters ignored or preferred releases separately (#681)
+- The web UI is easier to use from the keyboard and with a screen reader: Tab stops once at each list instead of at every row and menu, Page Up, Page Down and the menu key work, and each button names its row, as in "Game actions for Signal Lake". The focus stays in place when its row scrolls away or is updated, and returns to it after a dialog, with a ring that also shows on the selected row (#684)
 - The welcome screen of the web UI says which DAT cartridges, discs and arcade games need, and offers practice files to try an import offline. A system without files shows that its list is a catalog, and where the first ROM goes, and a DAT that was skipped says what to do next (#673)
 - The web UI's ROM import shows which system files are matched against, and lets you pick one, as headered dumps need. It takes several files at once, keeps those that failed to upload for another try, and says what happens to archives and to files that match several games (#674)
 - `import-roms` ends with a summary of what it did, the same in the CLI, the web UI and MCP: the games imported, whether they are complete, and the files added, already present, without a match, needing a choice or failed, with the files inside an archive counted apart. The web UI no longer says "Imported" for an upload that added nothing: it offers **Show game** after a match, **Check DAT and system** without one, and lists each file in the bell. A file nothing matches is reported once, where it was once per checksum (#670)
@@ -99,6 +100,8 @@
 ## Fixes
 
 - Resizing the web UI's window between its wide and narrow layouts no longer raises errors (#682)
+- The web UI declares its text as English whatever the browser's language, so that screen readers read it as such. Sizes and numbers still follow that language (#684)
+- Choosing an action in a menu of the web UI with Enter or Space runs it (#684)
 - `ZZ` in `REGIONS_ALL` keeps every release when `REGIONS_ONE` is empty too, as documented: they went to `Trash` (#680)
 - A system whose name has a `_` or a `%` is selected alone when its whole name is given, in every command and in the web UI: these stood for any text, so that another system could be selected with it (#674)
 - `purge-roms --missing` keeps the files of a `ROM_DIRECTORY` that is missing or empty, as when its disk is not mounted, where it forgot the whole library, and `check-roms` skips its systems. The `ROM_DIRECTORY` setting stays too, where any command replaced it with the default (#701)

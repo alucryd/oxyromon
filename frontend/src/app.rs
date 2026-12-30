@@ -19,6 +19,7 @@ use crate::page::Page;
 #[allow(unused_imports)]
 use crate::sse::connect_sse;
 use crate::state::AppState;
+use crate::ui::choose_menu_item;
 
 #[component]
 pub fn App() -> impl IntoView {
@@ -40,7 +41,7 @@ pub fn App() -> impl IntoView {
         // has been upgraded. Without it there is a flash where each `<wa-*>` is
         // still an unknown inline element, and the navbar renders as a run-on
         // line of unstyled text.
-        <div class="wa-cloak app-shell">
+        <div class="wa-cloak app-shell" on:keydown=move |ev| choose_menu_item(&ev)>
             <Navbar />
             <Page />
 

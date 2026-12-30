@@ -22,9 +22,11 @@ use crate::components::system_info_modal::SystemInfoModal;
 use crate::components::total_modal::TotalModal;
 use crate::components::verify_modal::VerifyModal;
 use crate::model::{Game, LibraryStats, Rom, Romfile, System};
-use crate::state::{ALL_COMPLETIONS, AppState, Pane, Releases, Total, completion_counts};
+use crate::state::{
+    ALL_COMPLETIONS, AppState, Pane, ROW_HEIGHT, Releases, Total, completion_counts,
+};
 use crate::ui::{DeleteDialog, control_number, control_value, use_media_query};
-use crate::ui::{ScrollWindow, Spacer};
+use crate::ui::{GridKeys, ScrollWindow, Spacer, focus, focus_is_lost, locale};
 
 fn row_title(name: &str, description: &str) -> String {
     if description.is_empty() || description == name {
@@ -246,7 +248,7 @@ pub fn Page() -> impl IntoView {
     });
 
     view! {
-        <div class="page" data-pane=move || state.pane.get().name()>
+        <div class="page" id="library-page" tabindex="-1" data-pane=move || state.pane.get().name()>
             <Show when=move || state.systems.with(|systems| !systems.is_empty()) fallback=FirstImport>
                 <Panes modals=modals />
                 <StatsCard />
@@ -492,15 +494,6 @@ fn Back() -> impl IntoView {
     }
 }
 
-/// Whether the focused element is gone or hidden.
-fn focus_is_lost() -> bool {
-    let document = web_sys::window().and_then(|window| window.document());
-    match document.and_then(|document| document.active_element()) {
-        Some(element) => element.tag_name() == "BODY" || element.client_height() == 0,
-        None => true,
-    }
-}
-
 /// Focus the row selected in a pane, or the pane when that row is not drawn.
 fn focus_selected(state: AppState, pane: Pane) {
     let row = match pane {
@@ -510,15 +503,6 @@ fn focus_selected(state: AppState, pane: Pane) {
     if !focus(&row) {
         focus(&format!("{}-pane", pane.name()));
     }
-}
-
-/// Focus an element by its id, or tell that there is none.
-fn focus(id: &str) -> bool {
-    let document = web_sys::window().and_then(|window| window.document());
-    let element = document.and_then(|document| document.get_element_by_id(id));
-    let element = element
-        .and_then(|element| wasm_bindgen::JsCast::dyn_into::<web_sys::HtmlElement>(element).ok());
-    element.is_some_and(|element| element.focus().is_ok())
 }
 
 #[component]
@@ -532,17 +516,56 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
         ..
     } = modals;
     let state = expect_context::<AppState>();
+    let grid = NodeRef::<html::Div>::new();
+    let keys = GridKeys::new();
     let rows = move || {
         let systems: Vec<(usize, System)> = state.systems.get().into_iter().enumerate().collect();
+        keys.keep_focus(grid);
         systems
     };
+    // The one row that Tab stops at: the last the keyboard was on, or else the
+    // selected one, or the first.
+    let reached = RwSignal::new(None::<i64>);
+    let active = Memo::new(move |_| {
+        state.systems.with(|systems| {
+            let place = |id: i64| systems.iter().position(|system| system.id == id);
+            let reached = reached.get().and_then(place);
+            reached
+                .or_else(|| place(state.system_id.get()))
+                .unwrap_or_default()
+        })
+    });
 
     view! {
         <div class="panel" id="systems">
             <CardHeader title="Systems" loading=state.loading_systems>
                 <AllSystemsMenu />
             </CardHeader>
-            <div class="panel-body">
+                <div
+                    node_ref=grid
+                    class="panel-body"
+                    role="grid"
+                    aria-label="Systems"
+                    tabindex="-1"
+                    on:focusin=move |ev| keys.focused(&ev)
+                    on:keydown=move |ev: web_sys::KeyboardEvent| {
+                        let total = state.systems.with(Vec::len);
+                        let page = grid
+                            .get_untracked()
+                            .map_or(1, |grid| (grid.client_height() as f64 / ROW_HEIGHT) as usize);
+                        let page = page.max(2) - 1;
+                        let current = active.get_untracked();
+                        let Some(target) = keys.target(&ev, current, total, page) else {
+                            return;
+                        };
+                        let id = state.systems.with(|systems| systems[target].id);
+                        reached.set(Some(id));
+                        focus(&format!("system-{id}"));
+                        if matches!(ev.key().as_str(), "Enter" | " ") {
+                            state.open_system(id);
+                        }
+                    }
+                >
                 <For each=rows key=|entry| entry.clone() let:entry>
                     {
                         let (position, system) = entry;
@@ -556,20 +579,35 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
                         // "482/500": games complete out of the non-trashed games.
                         // Hidden for an empty system rather than shown as "0/0".
                         let count = (system.games_total > 0)
-                            .then(|| format!("{}/{}", system.games_complete, system.games_total));
+                                .then(|| {
+                                    let (complete, total) = (system.games_complete, system.games_total);
+                                    (format!("{complete}/{total}"), format!("{complete} of {total} games complete"))
+                                });
                         view! {
-                            <div class=move || row_class(position, selected())>
+                                <div
+                                    class=move || row_class(position, selected())
+                                    role="row"
+                                    aria-rowindex=(position + 1).to_string()
+                                    aria-selected=move || selected().to_string()
+                                >
+                                    <div role="gridcell" class="row-cell">
                                 <button
                                         id=format!("system-{id}")
                                     class=format!("plain-button row-label {color}")
                                     title=description
-                                    aria-current=move || selected().then_some("true")
-                                        on:click=move |_| state.open_system(id)
+                                            tabindex=move || if active.get() == position { "0" } else { "-1" }
+                                            on:click=move |_| {
+                                                reached.set(Some(id));
+                                                state.open_system(id);
+                                            }
                                 >
                                     {name.clone()}
                                 </button>
-                                {count.map(|c| view! { <span class="row-count">{c}</span> })}
-                                <div style="padding-inline-end: var(--wa-space-2xs);">
+                                    </div>
+                                    {count.map(|(shown, said)| view! {
+                                        <span role="gridcell" class="row-count" aria-label=said>{shown}</span>
+                                    })}
+                                    <div role="gridcell" style="padding-inline-end: var(--wa-space-2xs);">
                                     <Show
                                         // A sort or check of every system (-2)
                                         // is running on this one too.
@@ -595,7 +633,9 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
                                                     <button
                                                         slot="trigger"
                                                         class="plain-button icon-button"
-                                                        aria-label="System actions"
+                                                            id=format!("system-menu-{id}")
+                                                            tabindex="-1"
+                                                            aria-label=format!("System actions for {name_for_settings}")
                                                     >
                                                         <wa-icon name="ellipsis-vertical"></wa-icon>
                                                     </button>
@@ -779,6 +819,7 @@ fn GameFilters() -> impl IntoView {
             </div>
             <div class="wa-cluster wa-gap-xs">
                 <wa-input
+                    id="search-games"
                     type="search"
                     label="Game name in this system"
                     size="small"
@@ -834,6 +875,7 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
     let state = expect_context::<AppState>();
     let window = ScrollWindow::new();
     let viewport = NodeRef::<html::Div>::new();
+    let keys = GridKeys::new();
 
     let total = move || state.filtered_games.with(Vec::len);
     let no_preferred = move || {
@@ -848,6 +890,7 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
     // of the list is represented by the spacers above and below.
     let rows = Memo::new(move |_| {
         let (start, end) = range.get();
+        keys.keep_focus(viewport);
         state.filtered_games.with(|indices| {
             state.games.with(|games| {
                 indices[start..end]
@@ -859,8 +902,8 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
         })
     });
 
-    // The option the keyboard is on: the selected game, or the first game when
-    // nothing is selected, so the listbox always has exactly one focusable row.
+    // The row the keyboard is on: the selected game, or the first game when
+    // nothing is selected, so the grid always has exactly one focusable row.
     let active_index = Memo::new(move |_| {
         state.game_id.with(|game_id| {
             state.filtered_games.with(|indices| {
@@ -870,6 +913,14 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
                 })
             })
         })
+    });
+
+    // Scrolled away, that row is not drawn, and the grid takes its tab stop.
+    let is_active_drawn = Memo::new(move |_| {
+        let (start, end) = range.get();
+        active_index
+            .get()
+            .is_none_or(|index| (start..end).contains(&index))
     });
 
     // Measure once the element exists, and again whenever the window resizes,
@@ -939,7 +990,10 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
                 <Show when=move || state.system_id.get() != -1>
                     <div class="wa-cluster wa-gap-xs">
                         <span class="row-count" role="status">{move || format!("{} of {}", total(), state.games.with(Vec::len))}</span>
-                        <wa-button size="small" appearance="plain" on:click=move |_| state.clear_filters()>Reset</wa-button>
+                        <wa-button size="small" appearance="plain" on:click=move |_| {
+                            state.clear_filters();
+                            focus("search-games");
+                        }>Reset</wa-button>
                     </div>
                 </Show>
             </CardHeader>
@@ -957,7 +1011,7 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
                     } else if state.games.with(Vec::is_empty) {
                         "This system has no games."
                     } else if no_preferred() {
-                        "No preferred releases yet. Set 1G1R regions, then choose Sort from the system menu."
+                        "No preferred releases yet. Set 1G1R regions, then choose Review sort… from the system menu."
                     } else {
                         "No games match these filters."
                     }}
@@ -972,55 +1026,46 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
                         }>Sorting settings</wa-button>
                     </Show>
                     <Show when=move || state.games.with(|games| !games.is_empty())>
-                        <wa-button size="small" on:click=move |_| state.clear_filters()>Clear filters</wa-button>
+                        <wa-button size="small" on:click=move |_| {
+                            state.clear_filters();
+                            focus("search-games");
+                        }>Clear filters</wa-button>
                     </Show>
                 </div>
             </Show>
             <div
                 node_ref=viewport
                 class="panel-body"
-                role="listbox"
+                role="grid"
                 aria-label="Games"
+                aria-rowcount=move || total().to_string()
+                tabindex=move || if is_active_drawn.get() { "-1" } else { "0" }
+                on:focusin=move |ev| keys.focused(&ev)
                 on:scroll=move |_| {
                     if let Some(element) = viewport.get_untracked() {
                         window.measure(&element);
                     }
                 }
                 on:keydown=move |ev: web_sys::KeyboardEvent| {
-                    // Keys pressed in a row's action menu belong to the menu.
-                    let in_menu = ev
-                        .target()
-                        .and_then(|target| {
-                            wasm_bindgen::JsCast::dyn_into::<web_sys::Element>(target).ok()
-                        })
-                        .and_then(|element| element.closest("wa-dropdown").ok().flatten())
-                        .is_some();
-                    if in_menu {
-                        return;
-                    }
                     let total = state.filtered_games.with(Vec::len);
-                    if total == 0 {
-                        return;
-                    }
                     let current = active_index.get().unwrap_or(0);
-                    let target = match ev.key().as_str() {
-                        "ArrowDown" | "ArrowRight" => (current + 1).min(total - 1),
-                        "ArrowUp" | "ArrowLeft" => current.saturating_sub(1),
-                        "Home" => 0,
-                        "End" => total - 1,
-                        "Enter" | " " => current,
-                        _ => return,
+                    let Some(target) = keys.target(&ev, current, total, window.page()) else {
+                        return;
                     };
-                    ev.prevent_default();
                     // Arrow = select, matching a click: choosing a game loads its ROMs.
                     let new_id = state.filtered_games.with(|indices| {
                         state.games.with(|games| games[indices[target]].id)
                     });
                     if let Some(element) = viewport.get_untracked() {
-                        window.scroll_to(&element, target);
+                        window.reveal(&element, target);
                     }
-                    // Already in the drawn window, unless past the overscan.
-                    focus(&format!("game-{new_id}"));
+                    // Past the overscan, the next frame draws it.
+                    let row = format!("game-{new_id}");
+                    if !focus(&row) {
+                        request_animation_frame(move || {
+                            focus(&row);
+                        });
+                    }
                     match ev.key().as_str() {
                         "Enter" | " " => state.open_game(new_id),
                         _ => state.game_id.set(new_id),
@@ -1039,13 +1084,17 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
                         let selected = move || state.game_id.get() == id;
                         let has_files = game.completion > 0;
                         view! {
-                            <div class=move || row_class(position, selected())>
+                            <div
+                                class=move || row_class(position, selected())
+                                role="row"
+                                aria-rowindex=(position + 1).to_string()
+                                aria-selected=move || selected().to_string()
+                            >
+                                <div role="gridcell" class="row-cell">
                                 <button
                                     id=format!("game-{id}")
-                                    role="option"
                                     class=format!("plain-button row-label {weight} {color}")
                                     title=description
-                                    aria-selected=move || selected().then_some("true")
                                     tabindex=move || {
                                         if active_index.get() == Some(position) {
                                             "0"
@@ -1057,7 +1106,8 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
                                 >
                                     {name.clone()}
                                 </button>
-                                <div style="padding-inline-end: var(--wa-space-2xs);">
+                                </div>
+                                <div role="gridcell" style="padding-inline-end: var(--wa-space-2xs);">
                                     <Show
                                         when=move || state.purging_game_id.get() == id
                                         fallback=move || {
@@ -1069,7 +1119,9 @@ fn GamesCard(modals: SystemModals) -> impl IntoView {
                                                     <button
                                                         slot="trigger"
                                                         class="plain-button icon-button"
-                                                        aria-label="Game actions"
+                                                        id=format!("game-menu-{id}")
+                                                        tabindex="-1"
+                                                        aria-label=format!("Game actions for {}", game.name)
                                                     >
                                                         <wa-icon name="ellipsis-vertical"></wa-icon>
                                                     </button>
@@ -1173,7 +1225,7 @@ fn RomsCard() -> impl IntoView {
                                 {(!rom.ignored && rom.romfile.is_none()).then(|| view! { <span class="row-count">Missing</span> })}
                                 <button
                                     class="plain-button icon-button"
-                                    aria-label="ROM information"
+                                    aria-label=format!("Information about {name}")
                                     title="Information"
                                     style="margin-inline-end: var(--wa-space-2xs);"
                                     on:click=move |_| {
@@ -1239,6 +1291,12 @@ fn RomfileRow(position: usize, romfile: Romfile) -> impl IntoView {
         .split_once('/')
         .map_or(romfile.path.as_str(), |(_, path)| path)
         .to_owned();
+    let name = romfile
+        .path
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
     let format = romfile_format(&romfile.path);
     let path = romfile.server_path.unwrap_or(romfile.path);
     let details = format!("file-{id}");
@@ -1261,13 +1319,13 @@ fn RomfileRow(position: usize, romfile: Romfile) -> impl IntoView {
                 on:click=move |_| open.update(|open| *open = !*open)
             >
                 <span class="row-label" title=display.clone()>{display.clone()}</span>
-                                <span class="row-count">{format} " · " <wa-format-bytes prop:value=romfile.size as f64></wa-format-bytes></span>
+                <span class="row-count">{format} " · " <wa-format-bytes lang=locale() prop:value=romfile.size as f64></wa-format-bytes></span>
                 <wa-icon name="chevron-down"></wa-icon>
             </button>
                                 <a
                                     href=format!("/romfiles/{id}")
                                     download
-                                    aria-label="Download the stored file"
+                aria-label=format!("Download {name}")
                                     title="Download the stored file"
                                     class="icon-button" style="margin-inline-end: var(--wa-space-2xs);"
                                 >
@@ -1332,14 +1390,14 @@ fn StatsCard() -> impl IntoView {
     let number = move |value: fn(&LibraryStats) -> i64| {
         view! {
             <Show when=move || !loading.get() fallback=|| "—">
-                <wa-format-number prop:value=move || stat(value)() as f64></wa-format-number>
+                <wa-format-number lang=locale() prop:value=move || stat(value)() as f64></wa-format-number>
             </Show>
         }
     };
     let bytes = move |value: fn(&LibraryStats) -> i64| {
         view! {
             <Show when=move || !loading.get() fallback=|| "—">
-                <wa-format-bytes prop:value=move || stat(value)() as f64 display="short"></wa-format-bytes>
+                <wa-format-bytes lang=locale() prop:value=move || stat(value)() as f64 display="short"></wa-format-bytes>
             </Show>
         }
     };
@@ -1388,7 +1446,7 @@ fn StatsCard() -> impl IntoView {
                     <span class="library-summary">
                         {number(|s| s.games_complete)} " complete · " {bytes(|s| s.total_actual_size)} " on disk"
                         <Show when=move || !loading.get() && saved().is_some_and(|s| s > 0.0)>
-                            <span class="library-saved">" · " <wa-format-number prop:value=move || saved().unwrap_or_default() type="percent" maximum-fraction-digits="1"></wa-format-number> " saved"</span>
+                            <span class="library-saved">" · " <wa-format-number lang=locale() prop:value=move || saved().unwrap_or_default() type="percent" maximum-fraction-digits="1"></wa-format-number> " saved"</span>
                         </Show>
                     </span>
                 </summary>
@@ -1428,7 +1486,7 @@ fn StatsCard() -> impl IntoView {
                         // so the card does not change height as it loads.
                         <InfoRow label="Saved">
                             <Show when=move || !loading.get() && saved().is_some() fallback=|| "—">
-                                <wa-format-number
+                                <wa-format-number lang=locale()
                                     prop:value=move || saved().unwrap_or_default()
                                     type="percent"
                                     maximum-fraction-digits="1"

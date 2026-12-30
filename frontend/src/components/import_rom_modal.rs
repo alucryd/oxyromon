@@ -8,6 +8,7 @@ use web_sys::{File, FormData};
 
 use crate::api::report_error;
 use crate::state::AppState;
+use crate::ui::locale;
 use crate::ui::{FileTarget, Modal, control_value};
 
 /// Where the server accepts a ROM to import, by upload or by URL.
@@ -320,7 +321,8 @@ fn QueuedFile(
     let name = file.name();
     let status = match &upload {
         Upload::Waiting => {
-            view! { <wa-format-bytes prop:value=file.size()></wa-format-bytes> }.into_any()
+            view! { <wa-format-bytes lang=locale() prop:value=file.size()></wa-format-bytes> }
+                .into_any()
         }
         Upload::Sending => "Uploading…".into_any(),
         Upload::Failed(reason) => format!("Upload failed: {reason}").into_any(),

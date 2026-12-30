@@ -1,6 +1,7 @@
 //! Small building blocks shared by the three info modals: a label and its
 //! figure on one line, and the byte figure itself.
 
+use crate::ui::locale;
 use leptos::prelude::*;
 
 /// A label and its value, one line: the row every info modal is built of.
@@ -23,7 +24,7 @@ pub fn InfoRow(label: &'static str, #[prop(optional)] children: Option<Children>
 /// reader's locale, as the statistics tiles do.
 #[component]
 pub fn InfoBytes(value: i64) -> impl IntoView {
-    view! { <wa-format-bytes prop:value=value as f64 display="short"></wa-format-bytes> }
+    view! { <wa-format-bytes lang=locale() prop:value=value as f64 display="short"></wa-format-bytes> }
 }
 
 /// A hash or a path: monospace, and free to break where it must.
