@@ -51,11 +51,15 @@ pub(crate) struct SystemSortPlan {
     /// The files that are already where they belong.
     pub unchanged: i64,
     pub moves: Vec<PlannedMove>,
-    /// The games to be kept, wanted or ignored that were not, or no longer.
+    /// The games to be kept, wanted or ignored that were not, or no longer, and those
+    /// that lose a ROM.
     pub changed_games: i64,
     /// Which those are, and what each becomes.
     #[cfg_attr(feature = "server", graphql(skip))]
     pub changes: Vec<(i64, i64)>,
+    /// Those that lose a ROM, whose file is another game's, and that ROM.
+    #[cfg_attr(feature = "server", graphql(skip))]
+    pub replaced: Vec<(i64, i64)>,
     /// Whether the empty ZIPs that list its clones are to be written, or removed,
     /// where their parents' archives go.
     pub clone_stubs: bool,
@@ -320,6 +324,7 @@ pub(super) fn system_plan(
     file_count: usize,
     rom_directory: &Path,
     changes: Vec<(i64, i64)>,
+    replaced: Vec<(i64, i64)>,
     clone_stubs: bool,
 ) -> SystemSortPlan {
     let games: HashMap<i64, &Game> = games
@@ -414,13 +419,16 @@ pub(super) fn system_plan(
             })
         })
         .collect();
+    let changed_games = changes.iter().chain(&replaced).map(|(id, _)| id);
+    let changed_games = changed_games.unique().count() as i64;
     SystemSortPlan {
         id: system.id,
         name: system.name.clone(),
         unchanged: (file_count - moved.len()) as i64,
         moves,
-        changed_games: changes.len() as i64,
+        changed_games,
         changes,
+        replaced,
         clone_stubs,
     }
 }

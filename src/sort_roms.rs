@@ -810,7 +810,7 @@ async fn sort_system(
         );
     }
 
-    let SharedFiles { wanted, known } = &mut *shared_files;
+    let SharedFiles { wanted, known, .. } = &mut *shared_files;
     wanted.retain(|_, places| places.len() > 1);
     if wanted.keys().any(|id| !known.contains_key(id)) {
         // reading them takes a while: not with the database locked
@@ -906,6 +906,7 @@ async fn sort_system(
             romfiles_by_id.len(),
             &rom_directory,
             changes.clone(),
+            shared_files.replaced.clone(),
             clone_stubs,
         );
         plan::submit(plan)?;
@@ -1635,6 +1636,8 @@ async fn find_other_romfile_at(
 /// The files that games share.
 #[derive(Default)]
 struct SharedFiles {
+    /// The games whose ROM's file is another game's, with that ROM.
+    replaced: Vec<(i64, i64)>,
     /// The ROMs that want a file in each place, by file.
     wanted: HashMap<i64, BTreeMap<PathBuf, Vec<i64>>>,
     /// What becomes of those wanted in several places.
@@ -1706,6 +1709,7 @@ async fn read_shared_files(
                         );
                         unlinked.push((rom.id, romfile_id));
                         games_unlinked.push(game.id);
+                        shared_files.replaced.push((game.id, rom.id));
                     }
                     continue;
                 }

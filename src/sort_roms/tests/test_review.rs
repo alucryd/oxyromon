@@ -386,3 +386,43 @@ async fn test_clone_stubs() {
     assert!(!stub.exists());
     assert!(!planned(&mut env).await.systems[0].clone_stubs);
 }
+
+/// A file that is another game's and already in that one's place moves nothing, but its
+/// old game loses it: the review counts that, and applies it.
+#[tokio::test]
+async fn test_replaced_file_in_its_place() {
+    let mut env = TestEnv::new().await;
+    let games: [GameRoms; 2] = [
+        ("Alpha", &[("1.bin", b"alpha")]),
+        ("Beta", &[("1.bin", b"beta")]),
+    ];
+    let directory = flat_library(&mut env, &games).await;
+    let system = env.system().await;
+    env.set_string("GAME_SUBFOLDERS", "always", system.id).await;
+    let place = directory.join("Beta").join("1.bin");
+    std::fs::create_dir(directory.join("Beta")).unwrap();
+    std::fs::rename(directory.join("1.bin"), &place).unwrap();
+    let romfile = find_romfiles_owned_by_system_id(&mut env.connection, system.id)
+        .await
+        .remove(0);
+    let path = Path::new("Test System").join("Beta").join("1.bin");
+    update_romfile(
+        &mut env.connection,
+        romfile.id,
+        path.to_str().unwrap(),
+        4,
+        Some(system.id),
+    )
+    .await
+    .unwrap();
+
+    let plan = planned(&mut env).await;
+
+    assert_eq!(plan.systems[0].moves, []);
+    assert_eq!(plan.systems[0].changed_games, 1);
+    apply(&mut env, &plan.fingerprint).await.unwrap();
+    assert!(place.is_file());
+    let left = planned(&mut env).await;
+    assert_eq!(left.systems[0].changed_games, 0);
+    assert_ne!(left.fingerprint, plan.fingerprint);
+}
