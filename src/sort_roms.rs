@@ -28,7 +28,9 @@ use std::time::Duration;
 use strum::{IntoEnumIterator, VariantNames};
 
 mod plan;
-use plan::{Destination, DiscardRules, Why};
+#[cfg(feature = "server")]
+use plan::Destination;
+use plan::{DiscardRules, Why};
 #[cfg(feature = "server")]
 pub(crate) use plan::{SortPlan, SortPreview, SortRegions, plan, preview, sort_reviewed};
 
@@ -328,6 +330,10 @@ pub async fn get_regions(
     key: &str,
     system_id: Option<i64>,
 ) -> Result<Vec<Region>> {
+    #[cfg(feature = "server")]
+    let proposed = plan::proposed_regions(key);
+    #[cfg(not(feature = "server"))]
+    let proposed = None;
     let all_regions: Vec<String> = if matches.contains_id(key) {
         let mut regions: Vec<String> = matches
             .get_many::<String>(key)
@@ -336,7 +342,7 @@ pub async fn get_regions(
             .collect();
         regions.dedup();
         regions
-    } else if let Some(regions) = plan::proposed_regions(key) {
+    } else if let Some(regions) = proposed {
         regions
     } else {
         get_list(connection, key, system_id).await
@@ -697,7 +703,9 @@ async fn sort_system(
         flags: ignored_flags,
         categories: ignored_categories,
     };
+    #[cfg(feature = "server")]
     if plan::is_exemplifying() {
+        let clone_list_titles = find_clone_list_titles_by_system_id(connection, system.id).await;
         plan::submit_example(
             system,
             &[
@@ -709,6 +717,7 @@ async fn sort_system(
             ],
             &whys,
             &discard_rules,
+            &clone_list_titles,
         );
         return Ok(true);
     }

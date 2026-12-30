@@ -2,8 +2,9 @@
 //! decided by [`super::sort_system`] itself, stopped before it writes anything.
 
 use super::*;
+#[cfg(feature = "server")]
+use indexmap::IndexMap;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 #[cfg(feature = "server")]
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -86,11 +87,9 @@ impl SortPlan {
     }
 }
 
+#[cfg(feature = "server")]
 /// The regions of the settings, or those proposed in their place.
-#[derive(Clone, Debug)]
-#[cfg_attr(feature = "server", derive(async_graphql::InputObject))]
-// Only the GraphQL layer proposes any.
-#[cfg_attr(not(feature = "server"), allow(dead_code))]
+#[derive(Clone, Debug, async_graphql::InputObject)]
 pub(crate) struct SortRegions {
     /// `REGIONS_ONE`, best first.
     pub one: Vec<String>,
@@ -99,9 +98,8 @@ pub(crate) struct SortRegions {
 }
 
 /// A release of the title a preview shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "server", derive(async_graphql::SimpleObject))]
-#[cfg_attr(not(feature = "server"), allow(dead_code))]
+#[cfg(feature = "server")]
+#[derive(Clone, Debug, PartialEq, Eq, async_graphql::SimpleObject)]
 pub(crate) struct ExampleRelease {
     /// The game's.
     pub id: i64,
@@ -113,9 +111,8 @@ pub(crate) struct ExampleRelease {
 }
 
 /// One title of a system, and where a sort files each of its releases.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "server", derive(async_graphql::SimpleObject))]
-#[cfg_attr(not(feature = "server"), allow(dead_code))]
+#[cfg(feature = "server")]
+#[derive(Clone, Debug, PartialEq, Eq, async_graphql::SimpleObject)]
 pub(crate) struct SortExample {
     pub system: String,
     pub releases: Vec<ExampleRelease>,
@@ -136,10 +133,14 @@ pub(crate) struct SortPreview {
 #[derive(Default)]
 pub(super) struct Run {
     /// Only an example is asked for.
+    #[cfg(feature = "server")]
     exemplifying: bool,
     /// The game whose title is to be the example, or none to pick one.
+    #[cfg(feature = "server")]
     example_of: Option<i64>,
+    #[cfg(feature = "server")]
     example: Option<SortExample>,
+    #[cfg(feature = "server")]
     proposed: Option<SortRegions>,
     /// Nothing is to be written, only planned.
     planning: bool,
@@ -177,11 +178,13 @@ pub(super) fn is_plan_needed() -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(feature = "server")]
 pub(super) fn is_exemplifying() -> bool {
     RUN.try_with(|run| run.borrow().exemplifying)
         .unwrap_or(false)
 }
 
+#[cfg(feature = "server")]
 /// The regions proposed in the place of the setting `key`'s.
 pub(super) fn proposed_regions(key: &str) -> Option<Vec<String>> {
     let proposed = RUN.try_with(|run| run.borrow().proposed.clone()).ok()??;
@@ -351,7 +354,7 @@ pub(crate) async fn preview(
                 let own = find_settings(connection, Some(system.id)).await;
                 if !own
                     .iter()
-                    .any(|setting| setting.key.starts_with("REGIONS_"))
+                    .any(|setting| ["REGIONS_ONE", "REGIONS_ALL"].contains(&setting.key.as_str()))
                 {
                     followers.push(system);
                 }
@@ -406,43 +409,52 @@ pub(crate) async fn preview(
 }
 
 /// Keeps the title a preview shows, out of the `games` going to each place.
+#[cfg(feature = "server")]
 pub(super) fn submit_example(
     system: &System,
     games: &[(Destination, &[Game])],
     whys: &HashMap<i64, Why>,
     rules: &DiscardRules<'_>,
+    clone_list_titles: &[CloneListTitle],
 ) {
     let by_id = games_by_id(games.iter().map(|(_, games)| *games));
     let grouped = by_id.values().any(|game| game.parent_id.is_some());
+    let destinations: HashMap<i64, Destination> = games
+        .iter()
+        .flat_map(|(destination, games)| games.iter().map(|game| (game.id, *destination)))
+        .collect();
+    let games = by_id
+        .values()
+        .copied()
+        .sorted_by_key(|game| (&game.name, game.id));
     // by title when nothing else groups them, even if the sort doesn't: what
     // it then does to each is the point
-    let mut titles: BTreeMap<String, Vec<(Destination, &Game)>> = BTreeMap::new();
-    for (destination, games) in games {
-        for game in *games {
-            let title = match grouped {
-                true => game.parent_id.unwrap_or(game.id).to_string(),
-                false => get_title_and_editions(&game.name).0,
-            };
-            titles.entry(title).or_default().push((*destination, game));
+    let titles: Vec<Vec<Game>> = match grouped {
+        true => {
+            let mut titles: IndexMap<i64, Vec<Game>> = IndexMap::new();
+            for game in games {
+                let parent_id = game.parent_id.unwrap_or(game.id);
+                titles.entry(parent_id).or_default().push(game.clone());
+            }
+            titles.into_values().collect()
         }
-    }
+        false => group_games_by_title(games.cloned().collect(), clone_list_titles).0,
+    };
     let owned = |game: &Game| game.completion == Completion::Full as i64;
     let example_of = RUN.with(|run| run.borrow().example_of);
     let shown = titles
-        .values()
-        .find(|releases| releases.iter().any(|(_, game)| Some(game.id) == example_of))
+        .iter()
+        .find(|releases| releases.iter().any(|game| Some(game.id) == example_of))
         .or_else(|| {
-            titles.values().max_by_key(|releases| {
-                let destinations: HashSet<Destination> = releases
-                    .iter()
-                    .map(|(destination, _)| *destination)
-                    .collect();
+            titles.iter().max_by_key(|releases| {
+                let places: HashSet<Destination> =
+                    releases.iter().map(|game| destinations[&game.id]).collect();
                 (
-                    releases.iter().any(|(_, game)| owned(game)),
+                    releases.iter().any(owned),
                     // enough to compare, few enough to read
                     (2..=6).contains(&releases.len()),
-                    destinations.len(),
-                    releases.iter().filter(|(_, game)| owned(game)).count(),
+                    places.len(),
+                    releases.iter().filter(|game| owned(game)).count(),
                 )
             })
         });
@@ -450,12 +462,12 @@ pub(super) fn submit_example(
         system: system.name.clone(),
         releases: releases
             .iter()
-            .sorted_by_key(|(destination, game)| (*destination as u8, &game.name))
-            .map(|(destination, game)| ExampleRelease {
+            .sorted_by_key(|game| (destinations[&game.id] as u8, &game.name))
+            .map(|game| ExampleRelease {
                 id: game.id,
                 name: game.name.clone(),
                 owned: owned(game),
-                destination: *destination,
+                destination: destinations[&game.id],
                 why: explain(system, &by_id, whys, rules, game),
             })
             .collect(),

@@ -1,5 +1,8 @@
 use super::*;
-use plan::{Destination::*, SortExample};
+use plan::{
+    Destination::{self, *},
+    SortExample,
+};
 
 const ONE: &str = "Title (USA)";
 const TWO: &str = "Title (Europe)";
@@ -162,4 +165,65 @@ async fn test_same_title_and_own_regions() {
         .await
         .unwrap();
     assert!(global.example.is_none());
+}
+
+/// A clone list groups releases whose names differ: they make one title, as in
+/// the sort.
+#[tokio::test]
+async fn test_titles_of_a_clone_list() {
+    // given
+    let mut env = TestEnv::with_dat("Test System (20261111) (Clone Lists).dat").await;
+    let list = env.fixture_source("Test System (Clone Lists) (Redump).json");
+    env.run(&["import-clone-lists", list.to_str().unwrap()])
+        .await
+        .unwrap();
+    infer_clones(&mut env).await;
+    let system = env.system().await;
+    let games = find_games_by_system_id(&mut env.connection, system.id).await;
+    let id = games.iter().find(|game| game.name == "Test Game (USA)");
+
+    // when
+    let regions = SortRegions {
+        one: vec!["US".to_owned(), "ES".to_owned()],
+        all: vec![],
+    };
+    let id = id.map(|game| game.id);
+    let preview = preview(&mut env.connection, None, id, Some(regions))
+        .await
+        .unwrap();
+
+    // then
+    let example = preview.example.unwrap();
+    let places: Vec<(&str, Destination)> = example
+        .releases
+        .iter()
+        .map(|release| (release.name.as_str(), release.destination))
+        .collect();
+    assert_eq!(
+        places,
+        [
+            ("Test Game (USA)", OneRegion),
+            ("Testjuego (Spain)", Trash),
+            ("Testspiel (Germany)", Trash),
+        ]
+    );
+}
+
+/// A system with its own `REGIONS_ONE_STRICT` still follows the global regions.
+#[tokio::test]
+async fn test_own_setting_that_is_no_region_list() {
+    let (mut env, _) = library(&[(ONE, "a", "a.rom"), (TWO, "b", "b.rom")]).await;
+    let system = env.system().await;
+    set_bool(
+        &mut env.connection,
+        "REGIONS_ONE_STRICT",
+        true,
+        Some(system.id),
+    )
+    .await;
+
+    let preview = preview_with(&mut env, &["US", "EU"], &[]).await;
+
+    assert!(preview.example.is_some());
+    assert_eq!(preview.ungrouped, ["Test System"]);
 }
