@@ -39,6 +39,14 @@ pub const DOCTYPE: &[&str] = &[
     "<!DOCTYPE datafile PUBLIC \"-//Logiqx//DTD ROM Management Datafile//EN\" \"http://www.logiqx.com/Dats/datafile.dtd\">\n",
 ];
 
+/// The header comment of the DATs `create-dats` writes: a system first imported
+/// from one is custom.
+pub const DAT_COMMENT: &str = "Created by oxyromon create-dats";
+
+/// What the systems of a Switch folder's base games, updates and DLC add to
+/// its name.
+pub const SWITCH_SUFFIXES: [&str; 3] = ["", " (Updates)", " (DLC)"];
+
 pub fn subcommand() -> Command {
     Command::new("create-dats")
         .about("Create DAT files from directories")
@@ -177,6 +185,7 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
         date: Some(system_date.clone()),
         author: author.map(String::to_owned),
         url: url.map(String::to_owned),
+        comments: vec![DAT_COMMENT.to_owned()],
         clrmamepros: vec![],
     };
 
@@ -189,8 +198,7 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
     // the game it bundles with its updates and DLC. A PS Vita card's PSV or
     // VCI dump with a header is listed as the image it holds, an IMG.
     let mut games_xml: Vec<GameXml> = vec![];
-    let mut switch_games: Vec<(String, RomXml, Option<Title>)> = vec![];
-    // loaded on the first NSP, None once they failed to
+    let mut switch_games: Vec<SwitchGame> = vec![];
     let mut switch_keys: Option<Option<Keys>> = None;
     let mut walker = WalkDir::new(&input_directory)
         .sort_by_file_name()
@@ -207,69 +215,20 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
             walker.skip_current_dir();
             games_xml.extend(title_game_xml(progress_bar, path)?);
         } else if path.is_file() {
-            // the same for a file's name and the game name taken from it
-            let file_name = path.file_name().and_then(OsStr::to_str);
-            let game_name = path.file_stem().and_then(OsStr::to_str);
-            let (Some(file_name), Some(game_name)) = (file_name, game_name) else {
-                skip_non_utf8(progress_bar, path);
-                continue;
-            };
-            let file_name = file_name.to_string();
-            let game_name = game_name.to_string();
-            print_subheader(progress_bar, &format!("Processing \"{}\"", file_name));
-            let is = |extension| has_extension(path, extension);
-            let disc_name = format!("{game_name}.{ISO_EXTENSION}");
-            // What a lossless WUA keeps of its disc needs no reading.
-            let wua = match is(WUA_EXTENSION) {
-                true => {
-                    let wua = path.to_path_buf();
-                    run_blocking(progress_bar, 0, move |_| wux_rs::disc_info(&wua))
-                        .await
-                        .with_context(|| format!("Failed to read \"{}\"", path.display()))?
-                }
-                false => None,
-            };
-            if is(NUP_EXTENSION) {
-                let game =
-                    nup_game_xml(progress_bar, path, game_name, file_name, &games_xml).await?;
-                games_xml.push(game);
-                continue;
+            match file_game_xml(
+                connection,
+                progress_bar,
+                path,
+                &mut switch_keys,
+                load_switch_keys,
+                &games_xml,
+            )
+            .await?
+            {
+                Some(FileGame::Game(game)) => games_xml.push(game),
+                Some(FileGame::Switch(game)) => switch_games.push(game),
+                None => {}
             }
-            if is(NSP_EXTENSION) || is(NSZ_EXTENSION) || is(XCI_EXTENSION) {
-                let keys = switch_keys.get_or_insert_with(|| match load_switch_keys() {
-                    Ok(keys) => Some(keys),
-                    Err(error) => {
-                        print_warning(
-                            progress_bar,
-                            &format!(
-                                "Failed to load the Switch keys, Switch files are named after their files: {error}"
-                            ),
-                        );
-                        None
-                    }
-                });
-                let game = switch_game(
-                    connection,
-                    progress_bar,
-                    path,
-                    keys.as_ref(),
-                    game_name,
-                    file_name,
-                )
-                .await?;
-                switch_games.push(game);
-                continue;
-            }
-            if is(PSV_EXTENSION) || is(VCI_EXTENSION) {
-                games_xml.push(vita_game_xml(progress_bar, path, game_name).await?);
-                continue;
-            }
-            let rom = match wua {
-                Some(info) => disc_rom_xml(disc_name, &info),
-                None if is(WUX_EXTENSION) => rom_xml(progress_bar, path, disc_name)?,
-                None => rom_xml(progress_bar, path, file_name)?,
-            };
-            games_xml.push(game_xml(game_name, vec![rom]));
         }
     }
 
@@ -290,7 +249,10 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
 
     // a Switch folder's updates and DLC go in DATs of their own, systems of
     // their own once imported
-    for (suffix, games) in [(" (Updates)", switch_updates), (" (DLC)", switch_dlcs)] {
+    for (suffix, games) in SWITCH_SUFFIXES[1..]
+        .iter()
+        .zip([switch_updates, switch_dlcs])
+    {
         if games.is_empty() {
             continue;
         }
@@ -301,6 +263,7 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
             date: system_xml.date.clone(),
             author: system_xml.author.clone(),
             url: system_xml.url.clone(),
+            comments: system_xml.comments.clone(),
             clrmamepros: vec![],
         };
         let file_name = format!("{system_name}{suffix} ({system_version}).dat");
@@ -322,9 +285,97 @@ pub async fn create_dat<P: AsRef<Path>, Q: AsRef<Path>>(
     .await
 }
 
+/// A Switch file: the name it has without its extension, its ROM, and the
+/// title it holds when it could be read.
+pub struct SwitchGame {
+    pub file_name: String,
+    pub rom: RomXml,
+    pub title: Option<Title>,
+}
+
+/// A file as a DAT lists it. A Switch one is named by [`switch_game_xml`], once
+/// its base game is known.
+pub enum FileGame {
+    Game(GameXml),
+    Switch(SwitchGame),
+}
+
+/// The file at `path` as a game, None when its name is not valid UTF-8.
+/// `switch_keys` are loaded on the first Switch file, None once they failed to.
+/// `games_xml` are the games listed already.
+pub async fn file_game_xml(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    path: &Path,
+    switch_keys: &mut Option<Option<Keys>>,
+    load_switch_keys: fn() -> nsz_rs::Result<Keys>,
+    games_xml: &[GameXml],
+) -> Result<Option<FileGame>> {
+    // the same for a file's name and the game name taken from it
+    let file_name = path.file_name().and_then(OsStr::to_str);
+    let game_name = path.file_stem().and_then(OsStr::to_str);
+    let (Some(file_name), Some(game_name)) = (file_name, game_name) else {
+        skip_non_utf8(progress_bar, path);
+        return Ok(None);
+    };
+    let file_name = file_name.to_string();
+    let game_name = game_name.to_string();
+    print_subheader(progress_bar, &format!("Processing \"{}\"", file_name));
+    let is = |extension| has_extension(path, extension);
+    let disc_name = format!("{game_name}.{ISO_EXTENSION}");
+    // What a lossless WUA keeps of its disc needs no reading.
+    let wua = match is(WUA_EXTENSION) {
+        true => {
+            let wua = path.to_path_buf();
+            run_blocking(progress_bar, 0, move |_| wux_rs::disc_info(&wua))
+                .await
+                .with_context(|| format!("Failed to read \"{}\"", path.display()))?
+        }
+        false => None,
+    };
+    if is(NUP_EXTENSION) {
+        let game = nup_game_xml(progress_bar, path, game_name, file_name, games_xml).await?;
+        return Ok(Some(FileGame::Game(game)));
+    }
+    if is(NSP_EXTENSION) || is(NSZ_EXTENSION) || is(XCI_EXTENSION) {
+        let keys = switch_keys.get_or_insert_with(|| match load_switch_keys() {
+            Ok(keys) => Some(keys),
+            Err(error) => {
+                print_warning(
+                    progress_bar,
+                    &format!(
+                        "Failed to load the Switch keys, Switch files are named after their files: {error}"
+                    ),
+                );
+                None
+            }
+        });
+        let game = switch_game(
+            connection,
+            progress_bar,
+            path,
+            keys.as_ref(),
+            game_name,
+            file_name,
+        )
+        .await?;
+        return Ok(Some(FileGame::Switch(game)));
+    }
+    if is(PSV_EXTENSION) || is(VCI_EXTENSION) {
+        let game = vita_game_xml(progress_bar, path, game_name).await?;
+        return Ok(Some(FileGame::Game(game)));
+    }
+    let rom = match wua {
+        Some(info) => disc_rom_xml(disc_name, &info),
+        None if is(WUX_EXTENSION) => rom_xml(progress_bar, path, disc_name)?,
+        None => rom_xml(progress_bar, path, file_name)?,
+    };
+    Ok(Some(FileGame::Game(game_xml(game_name, vec![rom]))))
+}
+
 /// A NUS title's folder as one game whose ROMs are its files. None when its name
 /// is not valid UTF-8.
-fn title_game_xml(progress_bar: &ProgressBar, path: &Path) -> Result<Option<GameXml>> {
+pub fn title_game_xml(progress_bar: &ProgressBar, path: &Path) -> Result<Option<GameXml>> {
     // a name that is not valid UTF-8 cannot be written to the DAT:
     // a lossy stand-in would describe a different title
     let Some(game_name) = path.file_name().and_then(OsStr::to_str) else {
@@ -410,7 +461,7 @@ async fn switch_game(
     keys: Option<&Keys>,
     game_name: String,
     file_name: String,
-) -> Result<(String, RomXml, Option<Title>)> {
+) -> Result<SwitchGame> {
     let title = match keys {
         Some(keys) => {
             switch_title(progress_bar, path, keys, has_extension(path, XCI_EXTENSION)).await
@@ -432,7 +483,11 @@ async fn switch_game(
         }
         false => rom_xml(progress_bar, path, file_name)?,
     };
-    Ok((game_name, rom, title))
+    Ok(SwitchGame {
+        file_name: game_name,
+        rom,
+        title,
+    })
 }
 
 /// Write a DAT of `games` for `system_xml` at `path`.
@@ -508,7 +563,7 @@ fn unique_names(progress_bar: &ProgressBar, games: &mut [GameXml]) {
     }
 }
 
-fn game_xml(name: String, roms: Vec<RomXml>) -> GameXml {
+pub fn game_xml(name: String, roms: Vec<RomXml>) -> GameXml {
     GameXml {
         description: name.clone(),
         name,
@@ -690,18 +745,48 @@ pub fn vita_name(title: &str) -> String {
 /// same title and version keeps its file's name.
 fn switch_games_xml(
     progress_bar: &ProgressBar,
-    switch_games: Vec<(String, RomXml, Option<Title>)>,
+    switch_games: Vec<SwitchGame>,
 ) -> [Vec<GameXml>; 3] {
-    // each base game's title name, region and languages, the first file's as
-    // below: its file name's region, else its ratings', which its updates
-    // and DLC without one of their own follow, a DLC having no NACP at all
-    let mut names: HashMap<u64, (String, String, String)> = HashMap::new();
-    for (file_name, _, title) in &switch_games {
-        if let Some(title) = title.as_ref().filter(|t| t.kind == Kind::Application)
+    let names = switch_base_names(&switch_games);
+    // base games, updates and DLC
+    let mut lists: [Vec<GameXml>; 3] = Default::default();
+    for switch_game in switch_games {
+        let file_name = switch_game.file_name.clone();
+        let is_read = switch_game.title.is_some();
+        let (mut game, list) = switch_game_xml(switch_game, &names);
+        // two dumps of one title, versions apart or not, would share a name
+        if is_read && lists.iter().flatten().any(|other| other.name == game.name) {
+            print_warning(
+                progress_bar,
+                &format!(
+                    "\"{}\" holds a title already listed, it is named after its file",
+                    game.roms[0].name
+                ),
+            );
+            game = game_xml(file_name, game.roms);
+        }
+        lists[list].push(game);
+    }
+    lists
+}
+
+/// A base game's name, region and languages, the last two as the tags of its
+/// name.
+pub type SwitchBaseName = (String, String, String);
+
+/// Each base game's name by its title ID, the first file's: its title's name,
+/// its file name's region, else its ratings', and its languages. Its updates and
+/// DLC without one of their own follow it, a DLC having no NACP at all.
+pub fn switch_base_names<'a>(
+    switch_games: impl IntoIterator<Item = &'a SwitchGame>,
+) -> HashMap<u64, SwitchBaseName> {
+    let mut names: HashMap<u64, SwitchBaseName> = HashMap::new();
+    for game in switch_games {
+        if let Some(title) = game.title.as_ref().filter(|t| t.kind == Kind::Application)
             && let Some(name) = title.name().map(switch_name)
         {
             names.entry(title.title_id).or_insert_with(|| {
-                let region = match region_suffix(file_name) {
+                let region = match region_suffix(&game.file_name) {
                     region if region.is_empty() => ratings_region(title),
                     region => region,
                 };
@@ -709,69 +794,82 @@ fn switch_games_xml(
             });
         }
     }
-    // base games, updates and DLC
-    let mut lists: [Vec<GameXml>; 3] = Default::default();
-    for (file_name, rom, title) in switch_games {
-        let Some(title) = title else {
-            lists[0].push(game_xml(file_name, vec![rom]));
-            continue;
-        };
-        let serial = format!("{:016X}", title.title_id);
-        let version = title.version.to_string();
-        // the title's own name has no region: keep the file name's, else, for
-        // an update, its game's, else the one its ratings tell, after the
-        // title ID, where a No-Intro name parser still finds it; a base game
-        // is its own game, whose cached region may be another dump's
-        let game = names.get(&title.application_id);
-        let (name, region) = match title
-            .name()
-            .map(|name| {
-                let region = match game {
-                    Some((_, region, _)) if title.kind != Kind::Application => region.clone(),
-                    _ => ratings_region(&title),
-                };
-                (switch_name(name), region, languages_tag(&title))
-            })
-            .or_else(|| game.cloned())
-        {
-            Some((name, game_region, languages)) => {
-                let region = match region_suffix(&file_name) {
-                    region if region.is_empty() => game_region,
-                    region => region,
-                };
-                (name, format!("{region}{languages}"))
-            }
-            None => (file_name.clone(), String::new()),
-        };
-        let (name, list) = match title.kind {
-            Kind::Application => (format!("{name} [{serial}]{region}"), 0),
-            Kind::Patch => (
-                format!(
-                    "{name} [{serial}]{region} (Update) (v{})",
-                    title.display_version.clone().unwrap_or(version.clone())
-                ),
-                1,
-            ),
-            Kind::AddOnContent => (format!("{name} [{serial}]{region} (DLC)"), 2),
-        };
-        // two dumps of one title, versions apart or not, would share a name
-        if lists.iter().flatten().any(|game| game.name == name) {
-            print_warning(
-                progress_bar,
-                &format!(
-                    "\"{}\" holds a title already listed, it is named after its file",
-                    rom.name
-                ),
-            );
-            lists[list].push(game_xml(file_name, vec![rom]));
-            continue;
-        }
-        let mut game = game_xml(name, vec![rom]);
-        game.version = Some(version);
-        game.serials = vec![serial];
-        lists[list].push(game);
+    names
+}
+
+/// The [`SwitchBaseName`] of a game already in the library, named `name` as
+/// [`switch_game_xml`] or No-Intro does.
+pub fn parse_switch_base_name(name: &str) -> SwitchBaseName {
+    // its title ID, else its first tag, ends its title
+    let end = name.rfind(" [").or_else(|| name.find(" ("));
+    let (title, tags) = name.split_at(end.unwrap_or(name.len()));
+    let languages = tags
+        .split(['(', ')'])
+        .find(|tag| tag.contains(',') && tag.split(',').all(|code| code.len() == 2))
+        .map(|tag| format!(" ({tag})"))
+        .unwrap_or_default();
+    (title.to_owned(), region_suffix(name), languages)
+}
+
+/// Which of [`SWITCH_SUFFIXES`] names the system a title belongs in.
+pub fn switch_list(title: &Title) -> usize {
+    match title.kind {
+        Kind::Application => 0,
+        Kind::Patch => 1,
+        Kind::AddOnContent => 2,
     }
-    lists
+}
+
+/// A Switch file as a game named after its title, `names` telling its base
+/// game's, or after its file when it was not read, and its [`switch_list`].
+pub fn switch_game_xml(game: SwitchGame, names: &HashMap<u64, SwitchBaseName>) -> (GameXml, usize) {
+    let SwitchGame {
+        file_name,
+        rom,
+        title,
+    } = game;
+    let Some(title) = title else {
+        return (game_xml(file_name, vec![rom]), 0);
+    };
+    let serial = format!("{:016X}", title.title_id);
+    let version = title.version.to_string();
+    // the title's own name has no region: keep the file name's, else, for
+    // an update, its game's, else the one its ratings tell, after the
+    // title ID, where a No-Intro name parser still finds it; a base game
+    // is its own game, whose cached region may be another dump's
+    let game = names.get(&title.application_id);
+    let (name, region) = match title
+        .name()
+        .map(|name| {
+            let region = match game {
+                Some((_, region, _)) if title.kind != Kind::Application => region.clone(),
+                _ => ratings_region(&title),
+            };
+            (switch_name(name), region, languages_tag(&title))
+        })
+        .or_else(|| game.cloned())
+    {
+        Some((name, game_region, languages)) => {
+            let region = match region_suffix(&file_name) {
+                region if region.is_empty() => game_region,
+                region => region,
+            };
+            (name, format!("{region}{languages}"))
+        }
+        None => (file_name, String::new()),
+    };
+    let name = match title.kind {
+        Kind::Application => format!("{name} [{serial}]{region}"),
+        Kind::Patch => format!(
+            "{name} [{serial}]{region} (Update) (v{})",
+            title.display_version.clone().unwrap_or(version.clone())
+        ),
+        Kind::AddOnContent => format!("{name} [{serial}]{region} (DLC)"),
+    };
+    let mut game = game_xml(name, vec![rom]);
+    game.version = Some(version);
+    game.serials = vec![serial];
+    (game, switch_list(&title))
 }
 
 /// A PS Vita card's dump as one game: a dump with a PSV or VCI header as the

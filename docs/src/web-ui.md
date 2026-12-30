@@ -51,13 +51,15 @@ A ROM import says "Imported" only when it added a ROM, by the name its DAT gives
 ## Import ROMs
 
 Choose **Import → ROMs…**, or **Import ROMs** beside a game's files, which sets **Match against** to the system you are looking at.
-Pick one system there or **Search all systems**. Either way, a file is only added when its size and hash are in a DAT, whatever it is called.
+Pick one system there or **Search all systems**. Either way, a file is only added when its size and hash are in a DAT, whatever it is called, unless the system you pick is [custom](commands/import-roms.md#custom-systems): the files it does not know are then added as new games, which the result tells apart.
 A headered NES, Famicom Disk System, Atari 7800 or Atari Lynx dump only matches when you pick its system, and so does a file several systems list, if you choose **Skip ambiguous files**. **Pick the closest name** decides from the file's name instead.
 
 Drop several files at once, such as the CUE and BINs of a disc: each is uploaded and matched in turn, and the game stays incomplete until its last file is in the library.
 A file that fails to upload stays in the list with **Retry**. When an upload succeeds and nothing matches, the notification says so, and you can choose another system and upload the file again.
 
 An archive that holds one whole game stays packed, and any other is extracted. When the system has a [`PREFER_FORMAT`](configuration.md), the files are then converted to it, as with [`import-roms`](commands/import-roms.md#what-happens-to-each-file).
+
+A reverse proxy in front of oxyROMon may cut large uploads off, though oxyROMon itself sets no limit. **From a URL** avoids that, as the server fetches the file itself.
 
 ## Import a patch
 
@@ -118,6 +120,8 @@ Preferences are saved as you change them, but files only move when you apply a s
 They start with [what to do with the releases of a title](sorting.md#choosing-a-goal). Each setting is further down, under it.
 
 In a system's settings, each one says whether it is **Same as the global settings** or **Set for this system**. **Use the global value** drops the system's own.
+
+**Custom System**, in a system's settings, makes it [custom](commands/import-roms.md#custom-systems), which the list of systems then says beside its name.
 
 A system's settings include its [ORE store](ore.md#stores)'s: whether it is on, its batch and its parity, and ORE's profile and compression algorithm.
 

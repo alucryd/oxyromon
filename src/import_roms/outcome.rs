@@ -65,6 +65,8 @@ pub(crate) struct ImportedGame {
     pub system_id: i64,
     pub name: String,
     pub complete: bool,
+    /// Added to a custom system by this import, rather than matched.
+    pub new: bool,
 }
 
 #[derive(Debug)]
@@ -86,6 +88,8 @@ pub(super) struct Run {
     inputs: BTreeMap<PathBuf, Input>,
     /// The ROMs they stored, each with its game.
     roms: BTreeMap<i64, i64>,
+    /// The games added to custom systems.
+    new_games: BTreeSet<i64>,
 }
 
 tokio::task_local! {
@@ -208,6 +212,35 @@ pub(super) fn note_failure(reason: impl Into<String>) {
     });
 }
 
+/// The game was added for the input at hand, which it has now.
+pub(super) fn note_new_game(game_id: i64) {
+    note(|run| {
+        run.new_games.insert(game_id);
+    });
+}
+
+/// The input at hand could not be stored as the new game added for it, for a
+/// reason noted already or not.
+pub(super) fn note_not_added() {
+    note(|run| {
+        run.outcome = Some(Outcome::Failed);
+        run.reason
+            .get_or_insert_with(|| "it could not be added as a new game".to_owned());
+    });
+}
+
+/// The inputs under `directory`, or the one at it, that nothing matches.
+pub(super) fn unmatched_inputs(directory: &Path) -> Vec<PathBuf> {
+    let unmatched = |run: &RefCell<Run>| {
+        let run = run.borrow();
+        let inputs = run.inputs.iter().filter(|(path, input)| {
+            input.outcome == Outcome::Unmatched && path.starts_with(directory)
+        });
+        inputs.map(|(path, _)| path.clone()).collect()
+    };
+    RUN.try_with(unmatched).unwrap_or_default()
+}
+
 /// These ROMs, given as they were before, have a file now.
 pub(crate) fn note_stored<'a>(roms: impl IntoIterator<Item = &'a Rom>) {
     note(|run| {
@@ -324,6 +357,7 @@ pub(super) async fn summarize(connection: &mut SqliteConnection) -> ImportSummar
         id: game.id,
         system_id: game.system_id,
         complete: game.completion == crate::model::Completion::Full as i64,
+        new: run.new_games.contains(&game.id),
         name: game.name,
     });
     ImportSummary {
@@ -346,6 +380,10 @@ fn tally(outcomes: impl Iterator<Item = Outcome> + Clone) -> String {
 }
 
 impl ImportSummary {
+    fn new_game_count(&self) -> usize {
+        self.games.iter().filter(|game| game.new).count()
+    }
+
     #[cfg(feature = "mcp")]
     pub(crate) fn count(&self, outcome: Outcome) -> usize {
         self.inputs
@@ -372,13 +410,20 @@ impl ImportSummary {
     pub(crate) fn message(&self) -> String {
         let added = match self.games.as_slice() {
             [] => None,
+            [game] if game.new => Some(format!("Added \"{}\" as a new game.", game.name)),
             [game] if game.complete => Some(format!("Imported \"{}\".", game.name)),
             [game] => Some(format!("Imported \"{}\", still incomplete.", game.name)),
-            games => Some(format!(
-                "Imported {} ROMs of {} games.",
-                self.roms,
-                games.len()
-            )),
+            games => {
+                let new = match self.new_game_count() {
+                    0 => String::new(),
+                    new => format!(", {new} of them new"),
+                };
+                Some(format!(
+                    "Imported {} ROMs of {} games{new}.",
+                    self.roms,
+                    games.len()
+                ))
+            }
         };
         match self.inputs.as_slice() {
             [] => "No files to import. Nothing added.".to_owned(),
@@ -459,6 +504,7 @@ impl ImportSummary {
             "member_count": members.count(),
             "rom_count": self.roms,
             "game_count": self.games.len(),
+            "new_game_count": self.new_game_count(),
             "added": self.count(Outcome::Added),
             "present": self.count(Outcome::Present),
             "unmatched": self.count(Outcome::Unmatched),

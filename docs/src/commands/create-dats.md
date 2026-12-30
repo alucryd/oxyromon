@@ -13,6 +13,8 @@ Builds a DAT file from a directory, which oxyROMon or any other tool can then im
 oxyromon create-dats /path/to/homebrew --output /path/to/dats
 ```
 
+A system you first import from one of these DATs is [custom](import-roms.md#custom-systems): `import-roms` then adds later dumps to it itself, without another DAT.
+
 Name and description default to the directory's name, and the version to the current date and time, No-Intro style.
 Each file becomes a game named after the file without its extension, with all three checksums, computed in one read.
 A file whose name is not valid UTF-8 is skipped with a warning, the DAT having no way to describe it.

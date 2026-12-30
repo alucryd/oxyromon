@@ -131,7 +131,7 @@ struct SystemsData {
 /// Fetch every system.
 pub async fn fetch_systems(notifier: Notifier) -> Option<Vec<System>> {
     let query = r#"{
-        systems { id name description completion merging arcade gamesComplete gamesTotal }
+        systems { id name description completion merging arcade custom gamesComplete gamesTotal }
     }"#;
     match graphql::<SystemsData>(query, Value::Null).await {
         Ok(data) => Some(data.systems),

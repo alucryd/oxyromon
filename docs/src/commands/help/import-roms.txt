@@ -6,7 +6,7 @@ Arguments:
   <ROMS>...  Set the ROM files or directories to import
 
 Options:
-  -s, --system <SYSTEM>    Select systems by their whole name, in any case; % stands for any part of it, as in "%Game Boy%"
+  -s, --system <SYSTEM>    Select systems by their whole name, in any case; % stands for any part of it, as in "%Game Boy%". A custom one takes unknown files as new games
   -t, --trash              Move the files nothing matches, and copies of imported ones, to the Trash
   -d, --delete             Permanently delete the files nothing matches, and copies of imported ones
   -f, --force              Force import of existing ROM files

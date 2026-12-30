@@ -1,8 +1,8 @@
 use super::check_roms;
 use super::compact_roms;
 use super::config::{
-    add_to_list, inherit_setting, remove_from_list, replace_list, set_bool, set_directory,
-    set_integer, set_string,
+    add_to_list, check_custom_system, inherit_setting, remove_from_list, replace_list, set_bool,
+    set_directory, set_integer, set_string,
 };
 use super::convert_roms;
 use super::database::*;
@@ -188,6 +188,7 @@ impl Mutation {
         let pool = ctx.data_unchecked::<SqlitePool>();
         let mut connection = acquire_connection(pool).await?;
         let system_id = settings_system_id(&mut connection, &key, system_id).await?;
+        check_custom_system(&mut connection, &key, system_id).await?;
         set_bool(&mut connection, &key, value, system_id).await;
         Ok(true)
     }

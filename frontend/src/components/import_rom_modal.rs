@@ -193,7 +193,18 @@ pub fn ImportRomModal() -> impl IntoView {
             .get()
             .map_or_else(|| ALL_SYSTEMS.to_owned(), |id| id.to_string())
     };
+    let is_custom = Memo::new(move |_| {
+        let id = system_id.get();
+        state.systems.with(|systems| {
+            systems
+                .iter()
+                .any(|system| Some(system.id) == id && system.custom)
+        })
+    });
     let system_hint = move || match system_id.get() {
+        Some(_) if is_custom.get() => {
+            "This is a custom system: files it does not know are added as new games."
+        }
         Some(_) => "Only files whose size and hash are in this system's DAT are added.",
         None => {
             "Every DAT is searched. A headered NES, Famicom Disk System, Atari 7800 or Atari Lynx dump only matches once you pick its system."

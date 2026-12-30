@@ -616,6 +616,15 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
                                 >
                                     {name.clone()}
                                 </button>
+                                    {system.custom.then(|| view! {
+                                        <small
+                                            class="wa-color-text-quiet"
+                                            style="margin-inline: var(--wa-space-xs);"
+                                            title="Files imported into it that it does not know are added as new games"
+                                        >
+                                            "Custom"
+                                        </small>
+                                    })}
                                     </div>
                                     {count.map(|(shown, said)| view! {
                                         <span role="gridcell" class="row-count" aria-label=said>{shown}</span>

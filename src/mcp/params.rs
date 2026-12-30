@@ -120,7 +120,9 @@ pub(crate) struct ImportRomsParams {
     /// Paths of the ROM files or directories to import, on the machine
     /// oxyromon runs on.
     pub paths: Vec<String>,
-    /// Restrict matching to this system, as returned by list_systems.
+    /// Restrict matching to this system, as returned by list_systems. One whose
+    /// CUSTOM_SYSTEM setting is true takes the files nothing matches as new
+    /// games.
     #[serde(default)]
     pub system_id: Option<i64>,
     /// How to handle ROMs that match several games: pick the "first" match or

@@ -36,6 +36,7 @@ The other lists have no order.
 - The format settings in [Formats](formats.md#settings).
 - The settings that shape directories in [Directory layout](directory-layout.md).
 - The arcade settings in [Arcade](arcade.md#sorting).
+- `CUSTOM_SYSTEM`, which only a system can have, in [import-roms](commands/import-roms.md#custom-systems).
 
 ## Directories
 

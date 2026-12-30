@@ -18,10 +18,10 @@ use crate::api::{
 use crate::components::release_goals::ReleaseGoals;
 use crate::model::Setting;
 use crate::state::{
-    ALL_REGIONS_KEY, ALL_REGIONS_SUBFOLDERS_KEY, AppState, DISCARD_CATEGORIES_KEY,
-    DISCARD_FLAGS_KEY, DISCARD_RELEASES_KEY, ELECTION_ORDER_KEY, GAME_SUBFOLDERS_CHOICES,
-    GAME_SUBFOLDERS_KEY, GROUP_SUBSYSTEMS_KEY, INFER_CLONES_KEY, LANGUAGES_ALL_KEY,
-    LANGUAGES_ONE_KEY, ONE_REGIONS_KEY, ONE_REGIONS_SUBFOLDERS_KEY,
+    ALL_REGIONS_KEY, ALL_REGIONS_SUBFOLDERS_KEY, AppState, CUSTOM_SYSTEM_KEY,
+    DISCARD_CATEGORIES_KEY, DISCARD_FLAGS_KEY, DISCARD_RELEASES_KEY, ELECTION_ORDER_KEY,
+    GAME_SUBFOLDERS_CHOICES, GAME_SUBFOLDERS_KEY, GROUP_SUBSYSTEMS_KEY, INFER_CLONES_KEY,
+    LANGUAGES_ALL_KEY, LANGUAGES_ONE_KEY, ONE_REGIONS_KEY, ONE_REGIONS_SUBFOLDERS_KEY,
     ORE_COMPRESSION_ALGORITHM_CHOICES, ORE_COMPRESSION_ALGORITHM_KEY, ORE_PROFILE_CHOICES,
     ORE_PROFILE_KEY, ORE_STORE_BATCH_CHOICES, ORE_STORE_BATCH_KEY, ORE_STORE_KEY,
     ORE_STORE_PARITY_KEY, PREFER_FLAGS_KEY, PREFER_FORMAT_CHOICES, PREFER_FORMAT_KEY,
@@ -47,6 +47,7 @@ struct Local {
     infer_clones: RwSignal<bool>,
     prefer_parents: RwSignal<bool>,
     prefer_format: RwSignal<String>,
+    custom_system: RwSignal<bool>,
     group_subsystems: RwSignal<bool>,
     game_subfolders: RwSignal<String>,
     prefer_regions: RwSignal<String>,
@@ -78,6 +79,7 @@ impl Local {
             infer_clones: RwSignal::new(false),
             prefer_parents: RwSignal::new(true),
             prefer_format: RwSignal::new(String::new()),
+            custom_system: RwSignal::new(false),
             group_subsystems: RwSignal::new(true),
             game_subfolders: RwSignal::new("never".to_string()),
             prefer_regions: RwSignal::new("none".to_string()),
@@ -121,6 +123,7 @@ impl Local {
         self.prefer_parents.set(not_false(PREFER_PARENTS_KEY));
         self.prefer_format
             .set(find(PREFER_FORMAT_KEY).unwrap_or_default());
+        self.custom_system.set(is_true(CUSTOM_SYSTEM_KEY));
         self.group_subsystems.set(not_false(GROUP_SUBSYSTEMS_KEY));
         self.game_subfolders
             .set(find(GAME_SUBFOLDERS_KEY).unwrap_or_else(|| "never".to_string()));
@@ -228,7 +231,20 @@ pub fn SettingsModal(
                 report_error(state.notifier, "Updating settings", &e);
             }
             reload.run(());
+            // the list and the import dialog tell which systems are custom
+            if key == CUSTOM_SYSTEM_KEY {
+                state.systems_resource.refetch();
+            }
         });
+    };
+    let can_be_custom = move || {
+        system_id.get().is_some_and(|id| {
+            state.systems.with(|systems| {
+                systems
+                    .iter()
+                    .any(|system| system.id == id && !system.arcade)
+            })
+        })
     };
 
     let choose_game_subfolders = move |value: String| {
@@ -432,6 +448,15 @@ pub fn SettingsModal(
                             value=local.tmp_directory
                             on_change=Callback::new(move |v| change_directory(TMP_DIRECTORY_KEY, v))
                         />
+                        <Show when=can_be_custom>
+                            <ToggleField
+                                setting_key=CUSTOM_SYSTEM_KEY
+                                label="Custom System"
+                                hint="Add the files it does not know as new games when you import into it, for dumps no DAT lists"
+                                value=local.custom_system
+                                on_toggle=Callback::new(move |v| toggle(CUSTOM_SYSTEM_KEY, v))
+                            />
+                        </Show>
                         <ToggleField
                             setting_key=GROUP_SUBSYSTEMS_KEY
                             label="Group Subsystems"
