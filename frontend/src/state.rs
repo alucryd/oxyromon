@@ -65,6 +65,26 @@ pub const ORE_PROFILE_CHOICES: [&str; 2] = ["stream", "archive"];
 /// match the CSS (`--row-height` in `styles.css`) exactly.
 pub const ROW_HEIGHT: f64 = 40.0;
 
+impl System {
+    /// Wanted, incomplete or complete.
+    fn completion_index(&self) -> usize {
+        match self.completion {
+            2 => 2,
+            1 => 1,
+            _ => 0,
+        }
+    }
+}
+
+/// Every system, then those of each completion.
+pub fn system_counts(systems: &[System]) -> (usize, [usize; 3]) {
+    let mut counts = [0; 3];
+    for system in systems {
+        counts[system.completion_index()] += 1;
+    }
+    (systems.len(), counts)
+}
+
 impl Game {
     // Wanted, incomplete or complete. Unknown API values stay visible but don't
     // belong to a named count.
@@ -221,6 +241,8 @@ pub struct AppState {
     pub pane: Memo<Pane>,
 
     // Filters.
+    pub system_completion: RwSignal<Option<usize>>,
+    pub system_name_filter: RwSignal<String>,
     /// One completion, or all of them.
     pub completion: RwSignal<Option<usize>>,
     /// Only the games a 1G1R sort picked.
@@ -298,6 +320,7 @@ pub struct AppState {
     // === Derived ===
     /// Lists rendered in full; these are bounded by one system or one game.
     pub systems: Memo<Vec<System>>,
+    pub filtered_systems: Memo<Vec<System>>,
     pub roms: Memo<Vec<Rom>>,
 
     /// Every distinct romfile of the selected game, deduplicated by path.
@@ -350,6 +373,8 @@ impl AppState {
             pane => pane,
         });
 
+        let system_completion = RwSignal::new(None);
+        let system_name_filter = RwSignal::new(String::new());
         let completion = RwSignal::new(None);
         let one_region = RwSignal::new(false);
         let name_filter = RwSignal::new(String::new());
@@ -473,6 +498,18 @@ impl AppState {
                 .unwrap_or_default()
         });
 
+        let filtered_systems = Memo::new(move |_| {
+            let completion = system_completion.get();
+            let needle = system_name_filter.get().to_lowercase();
+            systems.with(|systems| {
+                let kept = |system: &&System| {
+                    completion.is_none_or(|index| system.completion_index() == index)
+                        && system.name.to_lowercase().contains(&needle)
+                };
+                systems.iter().filter(kept).cloned().collect::<Vec<_>>()
+            })
+        });
+
         let game_filter = Memo::new(move |_| GameFilter {
             completion: completion.get(),
             one_region: one_region.get(),
@@ -552,6 +589,8 @@ impl AppState {
             opened_pane,
             pane,
 
+            system_completion,
+            system_name_filter,
             completion,
             one_region,
             name_filter,
@@ -597,6 +636,7 @@ impl AppState {
             refreshing_games,
 
             systems,
+            filtered_systems,
             roms,
             romfiles,
             filtered_games,
@@ -609,6 +649,11 @@ impl AppState {
             loading_roms,
             loading_library,
         }
+    }
+
+    pub fn clear_system_filters(&self) {
+        self.system_name_filter.set(String::new());
+        self.system_completion.set(None);
     }
 
     pub fn clear_filters(&self) {

@@ -113,7 +113,7 @@
   }
 
   .list-filters > .wa-cluster { align-items: end; }
-  .list-filters wa-input { flex: 1 1 8rem; min-width: 0; }
+  .list-filters > .wa-cluster > wa-input { flex: 1 1 8rem; min-width: 0; }
   .list-filters wa-checkbox::part(base) { min-height: var(--wa-form-control-height); align-items: center; }
 
   .completion-views {

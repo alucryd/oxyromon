@@ -16,6 +16,8 @@ After a 1G1R [sort](sorting.md), tick **1G1R only** to see just the releases it 
 
 The list leaves out the games your sorting preferences ignore. To check that they don't discard too many, choose the number of **ignored** games beside the search: it lists those games, or the ones the search finds, and choosing one opens it.
 
+With eight systems or more, the **Systems** list has the same filters by completion and name. They change nothing but the list: the system you selected stays open, and the actions on all systems still apply to all of them.
+
 ### With the keyboard
 
 Tab stops once at each list, on its current row, then:
