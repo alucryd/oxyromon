@@ -386,30 +386,30 @@ pub(crate) async fn preview(
         systems.retain(|system| system.id == game.system_id);
     }
     // a library's own files make the example, if it has any
-    let example_system = systems
-        .iter()
-        .find(|system| system.owned)
-        .or(systems.first());
-    let example = match example_system {
-        Some(system) => {
-            let run = Run {
-                planning: true,
-                exemplifying: true,
-                example_of,
-                proposed,
-                ..Default::default()
-            };
-            let system = find_system_by_id(connection, system.id).await;
-            RUN.scope(RefCell::new(run), async {
+    systems.sort_by_key(|system| !system.owned);
+    let mut example = None;
+    for system in systems {
+        let run = Run {
+            planning: true,
+            exemplifying: true,
+            example_of,
+            proposed: proposed.clone(),
+            ..Default::default()
+        };
+        let system = find_system_by_id(connection, system.id).await;
+        example = RUN
+            .scope(RefCell::new(run), async {
                 let matches = subcommand().try_get_matches_from(["sort-roms", "--all", "--yes"])?;
                 let progress_bar = ProgressBar::hidden();
                 sort_one_system(connection, &matches, &progress_bar, &system).await?;
                 anyhow::Ok(RUN.with(RefCell::take).example)
             })
-            .await?
+            .await?;
+        // none when it has no game
+        if example.is_some() {
+            break;
         }
-        None => None,
-    };
+    }
     Ok(SortPreview { example, ungrouped })
 }
 

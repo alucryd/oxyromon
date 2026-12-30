@@ -227,3 +227,18 @@ async fn test_own_setting_that_is_no_region_list() {
     assert!(preview.example.is_some());
     assert_eq!(preview.ungrouped, ["Test System"]);
 }
+
+/// A system without a game, first by name, leaves the example to the next.
+#[tokio::test]
+async fn test_system_without_games() {
+    // given two systems, neither having a complete game
+    let mut env = TestEnv::new().await;
+    env.import_games_dat("A System", "1", &[]).await;
+    env.import_games_dat("B System", "1", &[(ONE, &[("a.rom", b"a")])])
+        .await;
+    assert_eq!(find_systems(&mut env.connection).await.len(), 2);
+
+    let preview = preview_with(&mut env, &["US"], &[]).await;
+
+    assert_eq!(preview.example.unwrap().system, "B System");
+}
