@@ -596,6 +596,22 @@
     border-color: var(--wa-color-brand-fill-loud);
   }
 
+  .upload-queue {
+    max-height: 14rem;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+  }
+
+  .upload-name {
+    overflow-wrap: anywhere;
+  }
+
+  .upload-failed {
+    color: var(--wa-color-danger-on-quiet);
+  }
+
   /* === The purge dialog's risk groups === */
 
   /* The four purge options split by how far the damage goes: one removes rows

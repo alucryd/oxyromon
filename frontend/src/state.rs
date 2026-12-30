@@ -141,6 +141,9 @@ pub struct AppState {
     pub download_dat_modal_open: RwSignal<bool>,
     pub import_dat_modal_open: RwSignal<bool>,
     pub import_rom_modal_open: RwSignal<bool>,
+    /// The system the import dialog matches files against, all when none; see
+    /// [`AppState::open_rom_import`].
+    pub import_rom_system_id: RwSignal<Option<i64>>,
     pub purge_rom_modal_open: RwSignal<bool>,
     pub purge_game_modal_open: RwSignal<bool>,
     /// The game the purge dialog is about, picked from its row's menu.
@@ -420,6 +423,7 @@ impl AppState {
             download_dat_modal_open: RwSignal::new(false),
             import_dat_modal_open: RwSignal::new(false),
             import_rom_modal_open: RwSignal::new(false),
+            import_rom_system_id: RwSignal::new(None),
             purge_rom_modal_open: RwSignal::new(false),
             purge_game_modal_open: RwSignal::new(false),
             purge_game_target: RwSignal::new(None),
@@ -477,6 +481,12 @@ impl AppState {
         self.system_id.set(system_id);
     }
 
+    /// Open the import dialog, set to match files against one system or all.
+    pub fn open_rom_import(&self, system_id: Option<i64>) {
+        self.import_rom_system_id.set(system_id);
+        self.import_rom_modal_open.set(true);
+    }
+
     /// Fetch everything on screen again, keeping the selection: for when the
     /// server has just changed it, by an import, a sort or a purge, or may have
     /// while the event stream was down.
@@ -516,7 +526,7 @@ impl ImportAction {
     pub fn run(self, state: AppState) {
         match self {
             Self::ShowGame { system_id, game_id } => state.show_game(system_id, game_id),
-            Self::CheckDat => state.import_dat_modal_open.set(true),
+            Self::CheckDat => state.import_rom_modal_open.set(true),
         }
     }
 }
