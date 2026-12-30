@@ -25,6 +25,17 @@ On wide screens, the toolbar shows the latest notification while you browse.
 Open the bell to read the full message and previous results from this session.
 A ROM import says "Imported" only when it added a ROM, by the name its DAT gives the game, and **Show game** then selects it. Otherwise it says why nothing was added: no match, already in the library, several matches or a failure. **Details** lists each file, and those inside an archive.
 
+## Import ROMs
+
+Choose **Import → ROMs…**, or **Import ROMs** beside a game's files, which sets **Match against** to the system you are looking at.
+Pick one system there or **Search all systems**. Either way, a file is only added when its size and hash are in a DAT, whatever it is called.
+A headered NES, Famicom Disk System, Atari 7800 or Atari Lynx dump only matches when you pick its system, and so does a file several systems list, if you choose **Skip ambiguous files**. **Pick the closest name** decides from the file's name instead.
+
+Drop several files at once, such as the CUE and BINs of a disc: each is uploaded and matched in turn, and the game stays incomplete until its last file is in the library.
+A file that fails to upload stays in the list with **Retry**. When an upload succeeds and nothing matches, the notification says so, and you can choose another system and upload the file again.
+
+An archive that holds one whole game stays packed, and any other is extracted. When the system has a [`PREFER_FORMAT`](configuration.md), the files are then converted to it, as with [`import-roms`](commands/import-roms.md#what-happens-to-each-file).
+
 ## Import a patch
 
 Open the system's menu and choose **Import patch**. Select the game and ROM, add the patch file, then choose **Import**.

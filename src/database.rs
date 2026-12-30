@@ -424,6 +424,7 @@ pub async fn find_systems_by_name_like(
 /// ensures two overlapping patterns (e.g. `"PlayStation"` and `"PlayStation 3"`)
 /// cannot leave the same system id twice in the list and get processed twice.
 /// A pattern matching no system is an error, or the command would silently do nothing.
+/// One that is the name of a system selects that one alone, whatever `_` or `%` it has.
 pub async fn resolve_systems_by_name_like(
     connection: &mut SqliteConnection,
     system_names: impl Iterator<Item = impl AsRef<str>>,
@@ -434,6 +435,12 @@ pub async fn resolve_systems_by_name_like(
         let mut matching_systems = find_systems_by_name_like(connection, system_name).await;
         if matching_systems.is_empty() {
             return Err(no_matching_system(connection, system_name).await);
+        }
+        if let Some(index) = matching_systems
+            .iter()
+            .position(|system| system.name == system_name)
+        {
+            matching_systems = vec![matching_systems.swap_remove(index)];
         }
         systems.append(&mut matching_systems);
     }

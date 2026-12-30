@@ -49,6 +49,7 @@
 
 ## Improvements
 
+- The web UI's ROM import shows which system files are matched against, and lets you pick one, as headered dumps need. It takes several files at once, keeps those that failed to upload for another try, and says what happens to archives and to files that match several games (#674)
 - `import-roms` ends with a summary of what it did, the same in the CLI, the web UI and MCP: the games imported, whether they are complete, and the files added, already present, without a match, needing a choice or failed, with the files inside an archive counted apart. The web UI no longer says "Imported" for an upload that added nothing: it offers **Show game** after a match, **Check DAT and system** without one, and lists each file in the bell. A file nothing matches is reported once, where it was once per checksum (#670)
 - `oxyromon` alone shows where the library is and what to do next, where it printed nothing. `--help` groups the commands by task, `info` starts with what you own against what the DATs list and with each system's name, completion and directory, and a system name that selects nothing gets the close ones listed (#675)
 - The quick start and the README create the library directory first, show what each step prints and end with one verified game. `config --set` names a directory that does not exist, suggests creating it and says that the setting was not changed (#672)
@@ -90,6 +91,7 @@
 
 ## Fixes
 
+- A system whose name has a `_` or a `%` is selected alone when its whole name is given, in every command and in the web UI: these stood for any text, so that another system could be selected with it (#674)
 - `purge-roms --missing` keeps the files of a `ROM_DIRECTORY` that is missing or empty, as when its disk is not mounted, where it forgot the whole library, and `check-roms` skips its systems. The `ROM_DIRECTORY` setting stays too, where any command replaced it with the default (#701)
 - `check-roms` takes a file it moves to `Trash` away from its game, which is incomplete until a good copy is imported. The game kept the damaged file: `import-roms` skipped a good copy, or deleted it with `--delete`, and `sort-roms` moved the damaged file back (#698, #699, #700)
 - `import-roms` stops before it reads a file when there is no DAT to match against, where `--delete` deleted every file it was given. With `--system` matching several systems, `--trash` and `--delete` wait for all of them, where the first took what only the second lacked, and importing a single file no longer fails once the first system took it (#669)

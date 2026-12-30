@@ -17,7 +17,7 @@ Use your own DAT and matching files when following along.
 ### Web UI or desktop
 
 Open the [desktop app or web UI](web-ui.md). Choose **Import a DAT** and select your file.
-With one system, the game list opens automatically. Choose **Import → ROMs…** and upload your dump.
+With one system, the game list opens automatically. Choose **Import → ROMs…** and upload your dump. **Match against** says which systems are searched.
 The browser sends a copy to the server and leaves your local file in place.
 Select the game to see its expected ROMs and the actual files on disk.
 

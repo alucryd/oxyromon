@@ -309,8 +309,10 @@ fn FirstImport() -> impl IntoView {
 #[component]
 fn ImportRoms() -> impl IntoView {
     let state = expect_context::<AppState>();
+    // beside the files of a system, only its games are meant
+    let system_id = move || Some(state.system_id.get_untracked()).filter(|id| *id >= 0);
     view! {
-        <wa-button variant="brand" size="small" on:click=move |_| state.import_rom_modal_open.set(true)>
+        <wa-button variant="brand" size="small" on:click=move |_| state.open_rom_import(system_id())>
             Import ROMs
         </wa-button>
     }
