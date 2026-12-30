@@ -6,7 +6,7 @@
 // share one implementation. Destructive tools are annotated and gated behind
 // an explicit `confirm: true`.
 
-use super::actions::{need_confirm, ok_json, ok_text, read_only_denial, tool_error};
+use super::actions::{check_result, need_confirm, ok_json, ok_text, read_only_denial, tool_error};
 use super::output::{ActionOut, DownloadDatsOut, FailedSystemOut};
 use super::params::{
     CheckRomsParams, CompactRomsParams, ConvertRomsParams, DownloadDatsParams, ImportDatsParams,
@@ -450,7 +450,7 @@ impl OxyromonMcp {
             self.notify_resource_updated(&ctx.peer, &system_uri(system_id))
                 .await;
         }
-        Ok(ok_json(&report.to_json()))
+        Ok(check_result(&report))
     }
 
     #[tool(

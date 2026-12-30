@@ -84,7 +84,7 @@ pub(crate) struct Report {
 }
 
 impl Report {
-    pub(super) fn add(&mut self, status: Status, path: impl Into<String>, reason: String) {
+    pub(crate) fn add(&mut self, status: Status, path: impl Into<String>, reason: String) {
         self.findings.push(Finding {
             status,
             path: path.into(),
@@ -100,6 +100,12 @@ impl Report {
 
     fn count(&self, status: Status) -> usize {
         self.of(status).count()
+    }
+
+    /// Whether something needs attention, which fails the command.
+    #[cfg(feature = "mcp")]
+    pub(crate) fn has_errors(&self) -> bool {
+        self.count(Status::Error) > 0
     }
 
     /// The counts, those of zero left out but for the files that passed.
@@ -195,7 +201,7 @@ impl Report {
     #[cfg(feature = "server")]
     pub(crate) fn event(&self, label: &str) -> serde_json::Value {
         serde_json::json!({
-            "success": self.count(Status::Error) == 0,
+            "success": !self.has_errors(),
             "warning": !self.findings.is_empty(),
             "message": format!("{label}: {}", self.message()),
             "report": self.to_json(),

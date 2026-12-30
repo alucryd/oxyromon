@@ -35,6 +35,13 @@ pub(crate) fn tool_error(message: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message.into())])
 }
 
+/// What a check found, an error when something needs attention, as for the CLI.
+pub(crate) fn check_result(report: &crate::check_roms::report::Report) -> CallToolResult {
+    let mut result = ok_json(&report.to_json());
+    result.is_error = Some(report.has_errors());
+    result
+}
+
 pub(crate) fn need_confirm(tool: &str) -> CallToolResult {
     tool_error(format!(
         "{tool} is destructive and was refused: pass \"confirm\": true to proceed"
