@@ -50,6 +50,8 @@ hmac = { version = "0.13", optional = true }
 lzma-rust2 = { workspace = true, features = ["encoder"] }
 md-5 = { workspace = true, optional = true }
 sha2.workspace = true
+# Its lru 0.7 has RUSTSEC-2026-0253, which takes a key whose drop panics: here a Vec<usize>, which cannot.
+# Update once rust-rse/reed-solomon-erasure#120 is released.
 reed-solomon-erasure = { version = "6", default-features = false }
 rusty_flac.workspace = true
 serde = { version = "1", features = ["derive"] }

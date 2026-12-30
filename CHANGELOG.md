@@ -100,6 +100,7 @@
 
 ## Fixes
 
+- A crafted request to the server's `/mcp` address no longer stops the server: `serde_json` is updated past three advisories (#726)
 - Resizing the web UI's window between its wide and narrow layouts no longer raises errors (#682)
 - The web UI declares its text as English whatever the browser's language, so that screen readers read it as such. Sizes and numbers still follow that language (#684)
 - Choosing an action in a menu of the web UI with Enter or Space runs it (#684)

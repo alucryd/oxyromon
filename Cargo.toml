@@ -75,12 +75,6 @@ axum = { version = "0.8.9", default-features = false, features = [
 ], optional = true }
 cfg-if = "1.0.5"
 console.workspace = true
-chrono = { version = "0.4.45", default-features = false, features = [
-    "std",
-    "alloc",
-    "now",
-    "clock",
-] }
 chd-rs = { path = "crates/chd-rs", version = "0.1.1", default-features = false }
 cia-rs = { path = "crates/cia-rs", version = "0.1.1", default-features = false }
 clap.workspace = true
@@ -102,6 +96,7 @@ indicatif.workspace = true
 indicatif-log-bridge = "0.2.3"
 infer = "0.22.0"
 itertools = "0.15.0"
+jiff = "1.0.3"
 log = "0.4.35"
 md-5.workspace = true
 nsz-rs = { path = "crates/nsz-rs", version = "0.4.0", default-features = false }
@@ -132,7 +127,7 @@ rmcp = { version = "3.12", default-features = false, features = [
 rust-embed = { version = "8.14.0", features = ["compression", "mime-guess"] }
 schemars = { version = "1.2", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.158"
 sha1.workspace = true
 sha2.workspace = true
 shiratsu-naming = "1.1.0"
