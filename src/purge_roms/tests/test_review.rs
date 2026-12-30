@@ -327,6 +327,25 @@ async fn test_store_of_the_last_game() {
         .unwrap();
     assert!(paths(&used, Reason::Store).is_empty());
 
+    // as does a folder that can't be read, which may hold another game
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = directory.join("unreadable");
+        std::fs::create_dir(&folder).unwrap();
+        let set_mode = |mode| {
+            let permissions = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(&folder, permissions).unwrap();
+        };
+        set_mode(0o000);
+        let is_unreadable = std::fs::read_dir(&folder).is_err();
+        let last = review(&mut env).await;
+        set_mode(0o755);
+        // root reads it all the same
+        assert_eq!(paths(&last, Reason::Store).is_empty(), is_unreadable);
+        std::fs::remove_dir(&folder).unwrap();
+    }
+
     // when both go, so does the store
     let last = review(&mut env).await;
     assert_eq!(paths(&last, Reason::Store), std::slice::from_ref(&store));
@@ -346,6 +365,13 @@ async fn test_store_of_the_last_game() {
         .unwrap();
     assert!(store.is_dir());
     std::fs::rename(&aside, &copy).unwrap();
+
+    // nor does one that another run deleted fail the purge
+    let purge = Purge::new(true, Some(review(&mut env).await.reviewed()));
+    let stores = HashSet::from([directory.join("gone").join(ore_rs::STORE_DIR)]);
+    recount_stores(&env.progress_bar, &purge, stores)
+        .await
+        .unwrap();
 
     let last = review(&mut env).await;
     apply(&mut env, &last).await.unwrap();
