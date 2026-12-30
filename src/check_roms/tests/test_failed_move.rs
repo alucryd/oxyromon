@@ -1,7 +1,7 @@
 use super::*;
 
 /// A damaged file Trash cannot take stays, said to be there, and the check
-/// goes on.
+/// goes on, to fail in the end.
 #[tokio::test]
 async fn test() {
     let mut env = library(&["Bad", "Good"]).await;
@@ -17,4 +17,12 @@ async fn test() {
     assert!(report.findings[0].reason.contains("could not be moved"));
     assert!(bad.is_file());
     assert_eq!(path_of(&mut env, "Bad").await, bad);
+
+    // only reporting, there was nothing to move
+    env.run(&["check-roms", "-a", "--report-only"])
+        .await
+        .unwrap();
+    let error = env.run(&["check-roms", "-a"]).await.unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains("Bad.rom\" could not be moved"), "{error}");
 }

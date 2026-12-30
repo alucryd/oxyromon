@@ -11,7 +11,7 @@ pub(crate) enum Status {
     /// The check could not be done, or found a store or a recipe past repair:
     /// the command fails once everything else is checked.
     Error,
-    /// It failed its check and is where it was.
+    /// It failed its check and is where it was: an error unless only reporting.
     Failed,
     /// It failed its check and is now in Trash.
     Moved,
@@ -102,10 +102,18 @@ impl Report {
         self.of(status).count()
     }
 
-    /// Whether something needs attention, which fails the command.
+    /// What fails the command: what needs attention, and the damage a check
+    /// meant to clear away is still in place.
+    pub(super) fn errors(&self) -> impl Iterator<Item = &Finding> {
+        self.findings.iter().filter(|finding| {
+            finding.status == Status::Error
+                || (finding.status == Status::Failed && !self.report_only)
+        })
+    }
+
     #[cfg(feature = "mcp")]
     pub(crate) fn has_errors(&self) -> bool {
-        self.count(Status::Error) > 0
+        self.errors().next().is_some()
     }
 
     /// The counts, those of zero left out but for the files that passed.

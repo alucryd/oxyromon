@@ -32,7 +32,7 @@ Each move is recorded before the next file is read, so you can stop a check at a
 ## Exit status
 
 `check-roms` exits with 0 even when it moved corrupt files or skipped some.
-It exits with 1 when something needs attention.
+It exits with 1 when something needs attention, or when a corrupt file couldn't be moved to `Trash`.
 With `--strict`, it also exits with 1 when a file failed or was skipped, or when there was no file to check. A repaired store doesn't count as a failure.
 
 ## Archives and containers

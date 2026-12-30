@@ -91,7 +91,7 @@ pub async fn main(
     let report = check(connection, matches, progress_bar).await?;
     report.print(progress_bar);
     let errors: Vec<&str> = report
-        .of(Status::Error)
+        .errors()
         .map(|finding| finding.reason.as_str())
         .collect();
     if !errors.is_empty() {
@@ -335,9 +335,9 @@ async fn check_system(
                             status = Status::Moved;
                         }
                         Err(error) => {
-                            let left = format!("it could not be moved to Trash: {error:#}");
-                            print_error(progress_bar, &format!("\"{file_name}\": {left}"));
-                            reason = format!("{reason}, and {left}");
+                            let left = format!("could not be moved to Trash: {error:#}");
+                            print_error(progress_bar, &format!("\"{file_name}\" {left}"));
+                            reason = format!("{reason}, and \"{file_name}\" {left}");
                         }
                     }
                 }
