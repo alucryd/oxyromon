@@ -83,6 +83,7 @@ edit to an old one, so a recipe's `[output]` holds.
 | `3ds` | `ctr` 1 | decrypted cards with the game partition's RomFS and ExeFS, their hashes and the NCCH offsets and sizes. The other partitions and signatures keep their original bytes |
 | `gamecube` | `gcm` 1 | raw GameCube discs with a rebuilt file system table (FST). The CLI writes an `.iso` |
 | `wii` | `wii` 1 | hashed Wii ISOs, editing the DATA partition and rebuilding H0 through H3 |
+| `vita` | `psv` 1 | raw, BlackFin, PSV and VCI dumps with plain-file edits in the original exFAT clusters |
 | `nds` | `ntr` 1 | cards with their FNT, FAT and header rebuilt, their binaries, overlays, banner and files where the base has them. DSi-enhanced cards only unchanged |
 
 Use the names on the card under `exefs/`, including the dot in `exefs/.code`.
@@ -124,6 +125,18 @@ the same `Sources` for reading the result. The builder stages changed
 groups in an anonymous file and copies the rest from the input. It keeps
 the ticket and TMD as supplied, so a changed H3 table will no longer
 match the signed metadata.
+
+### Vita cards
+
+`psv` 1 uses the paths from `psvrs --extract`. The CLI keeps the base
+extension for `.img`, `.psv` and `.vci`. The builder follows fragmented
+files, rebuilds exFAT entry checksums and lengths, and updates the
+PSVgameSD SHA-256 after edits. It preserves unused bytes and the dump’s
+header and trailing data apart from that digest.
+
+`take`, `replace` and `delta` can change plain files while keeping the same
+cluster count. PFS titles can be rebuilt unchanged. Adding files, deleting
+files and taking or editing PFS title files are unsupported.
 
 ### DS cards
 

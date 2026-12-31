@@ -30,8 +30,12 @@ pub mod gamecube;
 mod gcwii;
 pub mod layout;
 pub mod nds;
+pub mod psv;
 pub mod recipe;
 pub mod tree;
+#[allow(dead_code, unused_imports)]
+#[path = "vita/lib.rs"]
+mod vita;
 pub mod wii;
 
 use std::fs::File;
@@ -62,6 +66,9 @@ type Build = fn(&Recipe, &mut Sources, &[u64], &mut dyn FnMut(u64), &mut Context
 /// version is added.
 const BUILDERS: &[(&str, &str, u32, Build)] = &[
     ("wii", "wii", wii::v1::VERSION, wii::v1::layout),
+    ("vita", "psv", psv::v1::VERSION, |r, s, l, p, _| {
+        psv::v1::layout(r, s, l, p)
+    }),
     ("3ds", "ctr", ctr::v1::VERSION, |r, s, l, p, _| {
         ctr::v1::layout(r, s, l, p)
     }),

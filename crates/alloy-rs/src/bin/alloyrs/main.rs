@@ -97,9 +97,14 @@ fn lands_on_source<'a>(output: &Path, sources: &[&'a PathBuf]) -> Option<&'a Pat
 }
 
 /// By platform: the image builder, too, makes a disc for a disc platform.
-fn output_extension(recipe: &alloy::Recipe) -> &str {
+fn output_extension<'a>(recipe: &'a alloy::Recipe, input: &Path) -> &'a str {
     match recipe.platform.as_str() {
         "gamecube" | "wii" => "iso",
+        "vita" => match ui::extension(input).as_str() {
+            "img" => "img",
+            "vci" => "vci",
+            _ => "psv",
+        },
         platform => platform,
     }
 }
@@ -156,7 +161,11 @@ fn compile(
     }
 
     let dir = ui::output_dir(path, matches)?;
-    let output = outputs.claim(ui::output_path(&dir, path, output_extension(&recipe)))?;
+    let output = outputs.claim(ui::output_path(
+        &dir,
+        path,
+        output_extension(&recipe, &inputs[0]),
+    ))?;
     let sources: Vec<&PathBuf> = matches
         .get_many::<PathBuf>("source")
         .unwrap()
@@ -265,8 +274,12 @@ mod tests {
             )
             .unwrap()
         };
-        assert_eq!(output_extension(&recipe("gamecube")), "iso");
-        assert_eq!(output_extension(&recipe("gba")), "gba");
+        assert_eq!(
+            output_extension(&recipe("gamecube"), "a.rvz".as_ref()),
+            "iso"
+        );
+        assert_eq!(output_extension(&recipe("gba"), "a.gba".as_ref()), "gba");
+        assert_eq!(output_extension(&recipe("vita"), "a.VCI".as_ref()), "vci");
     }
 
     #[test]

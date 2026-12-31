@@ -48,13 +48,13 @@ fn hash(sources: &mut Sources, layout: &Layout, progress: &mut dyn FnMut(u64)) -
 
 /// Index by exclusive end for random source copies, including those
 /// crossing a previous delta's extent boundaries.
-struct Index<'a> {
+pub(crate) struct Index<'a> {
     layout: &'a Layout,
     ends: Vec<u64>,
 }
 
 impl<'a> Index<'a> {
-    fn new(layout: &'a Layout) -> Self {
+    pub(crate) fn new(layout: &'a Layout) -> Self {
         let mut end = 0;
         let ends = layout
             .extents
@@ -67,7 +67,7 @@ impl<'a> Index<'a> {
         Self { layout, ends }
     }
 
-    fn copy(&self, out: &mut Layout, mut at: u64, len: u64) -> Result<()> {
+    pub(crate) fn copy(&self, out: &mut Layout, mut at: u64, len: u64) -> Result<()> {
         let end = at
             .checked_add(len)
             .filter(|end| *end <= self.ends.last().copied().unwrap_or(0))
