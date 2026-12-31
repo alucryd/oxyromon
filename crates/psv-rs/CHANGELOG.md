@@ -2,6 +2,7 @@
 
 ## Features
 
+- The embedded Vita exFAT reader now reports complete allocations to the alloy builder. Extraction still zero-fills bytes beyond the valid data length (#506)
 - Added reading PlayStation Vita game card dumps, told apart by their first bytes: the image alone, the whole card as a BlackFin dumper writes it, and the image behind PSVgameSD's `PSV\0` header or a `VCI\0` one, each bounded by the image size its first sector gives
 - Added listing and extracting a card's files from its exFAT partitions, contiguous or chained through the FAT, the bytes past a file's valid data written as zeros, a broken or looping chain failing the extraction without leaving anything behind, as does a file named outside the output folder, by a root, a drive, `..` or a backslash
 - Added taking a PSV or VCI header off, leaving the image alone as No-Intro's PSVgameSD DAT lists it, with what followed the image, and putting both back byte for byte

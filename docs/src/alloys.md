@@ -22,7 +22,7 @@ Importing the recipe again after its game's file is gone builds it again. Anothe
 ## What oxyROMon imports
 
 - **A pinned output.** The recipe's `[output]` gives the SHA-1 and size of what it builds, as the `alloyrs` CLI prints them. Builders are versioned and a recipe names its version, so the same inputs always give the same bytes.
-- **A builder it has.** 3DS cards have `ctr` 1, which needs decrypted cards, as No-Intro's decrypted DAT lists them. DS cards have `ntr` 1, [GameCube discs](#gamecube-files) have `gcm` 1 and [Wii discs](#wii-files) have `wii` 1.
+- **A builder it has.** 3DS cards have `ctr` 1, which needs decrypted cards, as No-Intro's decrypted DAT lists them. DS cards have `ntr` 1, [GameCube discs](#gamecube-files) have `gcm` 1, [Wii discs](#wii-files) have `wii` 1 and [Vita cards](#vita-files) have `psv` 1.
 
 ## Recipes with files
 
@@ -125,6 +125,17 @@ alloyrs --keys keys.bin -s Game.iso Translation.toml
 The builder uses temporary space for the groups it rewrites, up to 2 MiB per group.
 It updates hashes through H3 and keeps the disc’s original encryption mode.
 The ticket, TMD and other partitions stay unchanged. The original signed TMD cannot authenticate a changed H3 table.
+
+## Vita files
+
+Use `platform = "vita"` and `builder = { name = "psv", version = 1 }` for a raw Vita card image, a BlackFin dump or a card with a PSV or VCI header.
+A recipe without operations rebuilds the exFAT file entries and preserves the dump, including any PFS-protected titles.
+
+For plain files, use `take`, `replace` or `delta` with the paths shown by `psvrs --extract`.
+On a card with one exFAT partition these start at the partition root. On cards with multiple exFAT partitions include the mount folder, such as `gro0/` or `grw0/`.
+
+Each replacement must use the same number of clusters as the original file. On a card with 32 KiB clusters, for example, a 40 KiB file can grow to 64 KiB.
+The builder cannot add or delete files, or edit or take files from a title containing `sce_pfs/`.
 
 ## DS files
 

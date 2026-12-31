@@ -2,6 +2,7 @@
 
 ## Changes
 
+- The shared Vita exFAT reader can report allocated clusters and directory entries for the alloy builder. ORE file indexing still uses valid data lengths (#506)
 - Opening an ORE checks its areas, decodes their records and builds its group index in separate helpers, with new tests for areas listed out of disc order, gaps, overlaps and extra index data. What is accepted or refused is unchanged (#556)
 - Measured store writes for small alloys. Committing two 3DS undubs together halved store writes by saving one rewrite of both index copies (#534)
 - Benchmarked consecutive store IDs in thin OREs on two 3DS undubs and synthetic cards. ORE keeps individual STORE records for 1.0 (#533)

@@ -2,6 +2,7 @@
 
 ## Features
 
+- Vita alloy recipes can rebuild game cards and edit plain files within their existing exFAT allocations. PFS titles are preserved unchanged (#506)
 - Wii alloy recipes edit files in the DATA partition of a disc using the common keys stored by `import-keys` (#506)
 - Alloy recipes can edit GameCube discs with `gcm` 1 and stream the result straight into an ORE store (#506)
 - `import-roms` adds a file no DAT lists to a custom system, as a new game named as `create-dats` names it: `import-roms --system "Nintendo - Switch" update.nsp` is all a new dump takes. A Switch update or DLC goes in the `(Updates)` or `(DLC)` system, created if missing. Systems imported from a `create-dats` DAT are custom from now on, and `config --system <NAME> --set CUSTOM_SYSTEM true`, the web UI or MCP marks any other but an arcade one (#725)

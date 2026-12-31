@@ -41,7 +41,7 @@ toml = { version = "1.2.3", default-features = false, features = ["parse", "serd
 [dev-dependencies]
 # path only: the test writing an alloy into a store, which publishing drops
 ore-rs = { package = "oxyromon-rom-enclosure", path = "../ore-rs", default-features = false, features = ["write"] }
-test-support = { path = "../test-support", features = ["ctr", "nds", "gcwii"] }
+test-support = { path = "../test-support", features = ["ctr", "nds", "gcwii", "vita"] }
 
 [features]
 default = ["cli"]

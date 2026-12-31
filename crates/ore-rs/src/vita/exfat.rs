@@ -32,6 +32,7 @@ struct Walk {
     directory_bytes_left: u64,
     listing_bytes_left: usize,
     files: Vec<File>,
+    allocations: Option<Vec<Allocation>>,
 }
 
 /// A file of the file system.
@@ -46,6 +47,20 @@ pub struct File {
     /// Where its `valid` bytes lie, as `(offset, length)` from the start of
     /// the file system, in order.
     pub extents: Vec<(u64, u64)>,
+}
+
+/// A file and the locations needed to rewrite it without moving clusters.
+/// All offsets are relative to the partition, as in [`File`].
+pub struct Allocation {
+    pub file: File,
+    /// The file entry and stream entry may straddle a directory cluster boundary.
+    pub primary: u64,
+    pub stream: u64,
+    /// The complete set, including the name, for its checksum.
+    pub entries: Vec<u8>,
+    pub cluster: u64,
+    /// All allocated bytes, including those past the valid data.
+    pub runs: Vec<(u64, u64)>,
 }
 
 struct Volume {
@@ -138,6 +153,27 @@ impl Volume {
 /// Every file of the exFAT file system `size` bytes long at `offset` in
 /// `reader`, in directory order, depth first.
 pub fn files<R: Read + Seek>(reader: &mut R, offset: u64, size: u64) -> io::Result<Vec<File>> {
+    Ok(list(reader, offset, size, false)?.files)
+}
+
+/// Like [`files`], also following uninitialised allocations and rejecting
+/// shared clusters before a writer can overwrite another file or directory.
+pub fn allocations<R: Read + Seek>(
+    reader: &mut R,
+    offset: u64,
+    size: u64,
+) -> io::Result<Vec<Allocation>> {
+    Ok(list(reader, offset, size, true)?
+        .allocations
+        .expect("requested"))
+}
+
+fn list<R: Read + Seek>(
+    reader: &mut R,
+    offset: u64,
+    size: u64,
+    allocate: bool,
+) -> io::Result<Walk> {
     let mut boot = [0u8; 512];
     read_at(reader, offset, &mut boot)?;
     if &boot[3..11] != b"EXFAT   " {
@@ -161,6 +197,11 @@ pub fn files<R: Read + Seek>(reader: &mut R, offset: u64, size: u64) -> io::Resu
     if count > MAX_CLUSTERS {
         return Err(invalid("too many exFAT clusters"));
     }
+    if allocate
+        && (root < 2 || boot[0x6E] != 1 || fat_offset < sector || heap < fat_offset + fat_bytes)
+    {
+        return Err(invalid("unsupported exFAT allocation layout"));
+    }
     let mut raw = vec![0u8; fat_bytes as usize];
     read_at(reader, offset + fat_offset, &mut raw)?;
     let fat = raw
@@ -181,11 +222,12 @@ pub fn files<R: Read + Seek>(reader: &mut R, offset: u64, size: u64) -> io::Resu
         directory_bytes_left: MAX_DIRECTORY_BYTES,
         listing_bytes_left: MAX_LISTING_BYTES,
         files: Vec::new(),
+        allocations: allocate.then(Vec::new),
     };
     // the root alone has no stream entry: its chain is the FAT's
     let clusters = volume.clusters(root, false, None)?;
     walk(reader, offset, &volume, &clusters, "", 0, &mut walk_state)?;
-    Ok(walk_state.files)
+    Ok(walk_state)
 }
 
 fn walk<R: Read + Seek>(
@@ -204,6 +246,13 @@ fn walk<R: Read + Seek>(
     {
         return Err(invalid("exFAT directories loop"));
     }
+    if state.allocations.is_some() && clusters.iter().skip(1).any(|&c| !state.seen.insert(c)) {
+        return Err(invalid("overlapping exFAT directories"));
+    }
+    let position = |index: usize| {
+        let byte = index * ENTRY;
+        volume.offset(clusters[byte / volume.cluster as usize]) + (byte as u64 % volume.cluster)
+    };
     // Both factors are bounded above, but their product may exceed usize
     // on a 32-bit host. Check it before narrowing or allocating.
     let bytes = clusters.len() as u64 * volume.cluster;
@@ -227,6 +276,21 @@ fn walk<R: Read + Seek>(
         let kind = entry(i)[0];
         if kind == 0 {
             break;
+        }
+        // The root allocation bitmap and up-case table own clusters too.
+        if state.allocations.is_some() && depth == 0 && matches!(kind, 0x81 | 0x82) {
+            let first = u32::from_le_bytes(entry(i)[20..24].try_into().unwrap());
+            let size = u64::from_le_bytes(entry(i)[24..32].try_into().unwrap());
+            if first < 2
+                || size == 0
+                || size > volume.size
+                || volume
+                    .clusters(first, false, Some(size))?
+                    .iter()
+                    .any(|&c| !state.seen.insert(c))
+            {
+                return Err(invalid("invalid exFAT system file clusters"));
+            }
         }
         if kind != FILE {
             i += 1;
@@ -289,18 +353,44 @@ fn walk<R: Read + Seek>(
                     volume.size
                 )));
             }
-            let clusters = volume.clusters(start, contiguous, Some(valid))?;
-            let extents = volume.extents(&clusters, valid);
+            let length = if state.allocations.is_some() {
+                size
+            } else {
+                valid
+            };
+            let chain = volume.clusters(start, contiguous, Some(length))?;
+            let extents = volume.extents(&chain, valid);
             state.listing_bytes_left = state
                 .listing_bytes_left
                 .checked_sub(size_of_val(extents.as_slice()))
                 .ok_or_else(|| invalid("exFAT file listing too large"))?;
-            state.files.push(File {
+            let file = File {
                 extents,
                 path,
                 size,
                 valid,
-            });
+            };
+            if let Some(allocations) = &mut state.allocations {
+                if (size > 0 && chain.is_empty()) || chain.iter().any(|&c| !state.seen.insert(c)) {
+                    return Err(invalid("missing or shared exFAT file clusters"));
+                }
+                let set = &entries[i * ENTRY..(i + 1 + secondary) * ENTRY];
+                let runs = volume.extents(&chain, chain.len() as u64 * volume.cluster);
+                state.listing_bytes_left = state
+                    .listing_bytes_left
+                    .checked_sub(size_of::<Allocation>() + set.len() + size_of_val(runs.as_slice()))
+                    .ok_or_else(|| invalid("exFAT allocation listing too large"))?;
+                allocations.push(Allocation {
+                    file,
+                    primary: position(i),
+                    stream: position(i + 1),
+                    entries: set.to_vec(),
+                    cluster: volume.cluster,
+                    runs,
+                });
+            } else {
+                state.files.push(file);
+            }
         }
         i += 1 + secondary;
     }
