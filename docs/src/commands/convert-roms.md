@@ -74,10 +74,10 @@ oxyromon convert-roms --system "FinalBurn Neo%" --format ZIP --all --recompress
 oxyromon rebuild-roms --merging MERGED
 ```
 
-A game in an archive, or in a DVD, hard disk, LaserDisc or single-track CD CHD, is not converted to `ORIGINAL` when a file it would write already exists, such as another game's or another ROM of the same game.
-Nor is a CD CHD of several tracks beside other loose ROMs, when a file has a name its tracks are first extracted under: `Game.1.bin`, `Game.2.bin` and so on for `Game.chd`.
-When that file is left over from an interrupted conversion, delete it to convert the game, or run [`purge-roms --foreign`](purge-roms.md), which deletes every file in the global `ROM_DIRECTORY` that the database doesn't know.
-A CD CHD is not converted to `ORIGINAL` either when it holds more or fewer tracks than the ROMs linked to it, as when the DAT lists a disc of several tracks as one `.bin`, or when one of its tracks has the name that a later one is first extracted under.
+A game is skipped with a warning when a file it would be converted to already exists, such as the `disc.chd` of another game whose CUE sheet is named `disc.cue` too: [`sort-roms`](sort-roms.md) names that file after its game, and the next run then converts the one that was skipped. `7Z` and `ZIP` add a game's files to an archive of its name instead, except as said above when it has a file of the same name.
+When what is in the way of `ORIGINAL` is a loose file of another game, such as its `track02.bin`, `sort-roms` doesn't rename it: set [`GAME_SUBFOLDERS`](../directory-layout.md) to `always` first, and each game gets a folder of its own.
+When the file is left over from an interrupted conversion, delete it to convert the game, or run [`purge-roms --foreign`](purge-roms.md), which deletes every file in the global `ROM_DIRECTORY` that the database doesn't know.
+A CD CHD is not converted to `ORIGINAL` either when it holds more or fewer tracks than the ROMs linked to it, as when the DAT lists a disc of several tracks as one `.bin`, or when one of its tracks has the name that a later one is first extracted under: `Game.2.bin`, `Game.3.bin` and so on for `Game.chd`.
 
 When only some of a game's files are in `Trash`, where [`check-roms`](check-roms.md) and [`sort-roms`](sort-roms.md) move files, the 7Z or ZIP archive made of its loose files, or the ORE made of its several ROMs, goes where it would if they were still beside the others, not in `Trash`.
 With the check on, such a game is not archived while one of its files is damaged or missing.

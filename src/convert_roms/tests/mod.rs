@@ -354,6 +354,26 @@ async fn other_connection(env: &mut TestEnv) -> SqliteConnection {
     SqliteConnection::connect(&database).await.unwrap()
 }
 
+/// Commits the writes of `other`, which holds the write lock, once the run of `env`
+/// checks what it extracted, after `change_files` does what another run does to the files:
+/// this run looked at the rows before that, and looks again once it has the lock.
+fn commit_at_check(
+    env: &mut TestEnv,
+    mut other: SqliteConnection,
+    change_files: impl FnOnce() + Send + 'static,
+) -> RecordingTerm {
+    let (progress_bar, term) = RecordingTerm::progress_bar();
+    env.progress_bar = progress_bar;
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    term.on_text("Checking", move || sender.send(()).unwrap());
+    tokio::spawn(async move {
+        receiver.await.unwrap();
+        change_files();
+        sqlx::query("COMMIT").execute(&mut other).await.unwrap();
+    });
+    term
+}
+
 /// Runs `future` to its end on a thread of its own, from code that is not async.
 fn block_on(future: impl Future<Output = ()> + Send + 'static) {
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -530,6 +550,7 @@ mod test_chd_to_original_converted_meanwhile;
 mod test_chd_to_original_existing_target;
 mod test_chd_to_original_failed_check;
 mod test_chd_to_original_rows_not_stored;
+mod test_chd_to_original_track_deleted_meanwhile;
 mod test_chd_track_count_mismatch;
 mod test_chd_track_named_as_another;
 mod test_cia_ore_round_trip_leaves_no_ticket;
@@ -616,6 +637,8 @@ mod test_original_to_zip_updates_existing_archive;
 mod test_original_to_zip_with_correct_name;
 mod test_original_to_zip_with_incorrect_name;
 mod test_original_to_zip_zstd;
+mod test_output_name_of_another_game;
+mod test_output_place_taken;
 mod test_partly_in_trash_arcade_to_zip;
 mod test_partly_in_trash_nus_to_sevenzip;
 mod test_partly_in_trash_shared_file;
