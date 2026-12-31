@@ -1,4 +1,5 @@
 use super::common::{AsCommon, RomDirectories};
+use super::config::{CUSTOM_SYSTEM, get_bool};
 use super::database::*;
 use super::download_dats::find_redump_systems;
 use super::mimetype::{ORE_EXTENSION, has_extension};
@@ -206,6 +207,13 @@ async fn game_ore_sizes(
 
 #[ComplexObject]
 impl System {
+    /// Whether an import that names it adds the files it does not know.
+    async fn custom(&self, ctx: &Context<'_>) -> Result<bool> {
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        let connection = &mut *pool.acquire().await?;
+        Ok(get_bool(connection, CUSTOM_SYSTEM, Some(self.id)).await)
+    }
+
     async fn header(&self, ctx: &Context<'_>) -> Result<Option<Header>> {
         let pool = ctx.data_unchecked::<SqlitePool>();
         Ok(find_header_by_system_id(&mut *pool.acquire().await?, self.id).await)

@@ -410,6 +410,9 @@ pub struct SystemXml {
     #[serde(rename = "clrmamepro", default)]
     pub clrmamepros: Vec<ClrMameProXml>,
     pub url: Option<String>,
+    /// `create-dats` signs its DATs with one.
+    #[serde(rename = "comment", default)]
+    pub comments: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize)]

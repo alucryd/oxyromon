@@ -196,6 +196,7 @@ async fn create_system(connection: &mut SqliteConnection, name: &str) -> i64 {
         version: "1".to_string(),
         date: None,
         author: None,
+        comments: vec![],
         clrmamepros: vec![],
         url: None,
     };

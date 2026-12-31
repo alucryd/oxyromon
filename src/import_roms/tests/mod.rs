@@ -2,6 +2,7 @@
 //! file's `use super::*;` pointing at the subcommand's namespace.
 pub use super::*;
 
+mod custom_system;
 pub(crate) mod merged_fixture;
 mod test_another_games_file_of_the_same_name;
 mod test_archive_path;
@@ -21,6 +22,15 @@ mod test_cia_skipped_tmd;
 mod test_cia_unknown;
 mod test_cia_unknown_content;
 mod test_cso;
+mod test_custom_system;
+mod test_custom_system_arcade;
+mod test_custom_system_failure;
+mod test_custom_system_later_dat;
+mod test_custom_system_nup;
+mod test_custom_system_nus;
+mod test_custom_system_only_when_asked;
+mod test_custom_system_switch;
+mod test_custom_system_trash_and_delete;
 mod test_disk_chd_already_a_redump_game;
 mod test_disk_chd_destination_taken;
 #[cfg(unix)]

@@ -240,7 +240,7 @@ impl OxyromonMcp {
     }
 
     #[tool(
-        description = "Hash ROM files (or directories of them) and match them against the catalog, importing the matches. Unambiguous files import silently; `unattended` decides between skipping and auto-picking for ambiguous ones, and `in_place` adopts existing arcade ZIPs already inside ROM_DIRECTORY without extracting them. Returns the games imported and what became of each file: added, present, unmatched, needs_choice or failed.",
+        description = "Hash ROM files (or directories of them) and match them against the catalog, importing the matches. Unambiguous files import silently; `unattended` decides between skipping and auto-picking for ambiguous ones, and `in_place` adopts existing arcade ZIPs already inside ROM_DIRECTORY without extracting them. With system_id naming a custom system (setting CUSTOM_SYSTEM), a file nothing matches is added to it as a new game. Returns the games imported, `new` for those added that way, and what became of each file: added, present, unmatched, needs_choice or failed.",
         annotations(read_only_hint = false, idempotent_hint = true)
     )]
     async fn import_roms(

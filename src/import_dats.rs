@@ -1,4 +1,6 @@
 use super::common::*;
+use super::config::{CUSTOM_SYSTEM, get_bool, set_bool};
+use super::create_dats::DAT_COMMENT;
 use super::database::*;
 use super::import_roms::import_orphan_rom;
 use super::mimetype::*;
@@ -374,6 +376,9 @@ pub async fn import_dat(
     };
 
     let mut transaction = begin_transaction(connection).await;
+    let is_new = find_system_by_name(&mut transaction, &datfile_xml.system.name)
+        .await
+        .is_none();
 
     // persist system
     let (system_id, arcade) = match create_or_update_system(
@@ -390,6 +395,21 @@ pub async fn import_dat(
         Some(system) => system,
         None => return Ok(None),
     };
+    // it describes its owner's dumps: an import adds the next ones to it
+    if is_new
+        && !arcade
+        && datfile_xml
+            .system
+            .comments
+            .iter()
+            .any(|comment| comment == DAT_COMMENT)
+    {
+        set_bool(&mut transaction, CUSTOM_SYSTEM, true, Some(system_id)).await;
+    }
+    // an update can turn a custom system into an arcade one, which can't be
+    if arcade && get_bool(&mut transaction, CUSTOM_SYSTEM, Some(system_id)).await {
+        set_bool(&mut transaction, CUSTOM_SYSTEM, false, Some(system_id)).await;
+    }
 
     // persist header
     if let Some(detector_xml) = detector_xml {
@@ -651,7 +671,7 @@ async fn create_or_update_header(
 /// In `custom` mode the games are created as custom: a name that is already an official game of
 /// the system is refused, a name that parses as no region gets none rather than being dropped,
 /// and a clone may name a parent the supplement doesn't list as long as the system has it.
-async fn create_or_update_games(
+pub(crate) async fn create_or_update_games(
     connection: &mut SqliteConnection,
     games_xml: &[GameXml],
     system_id: i64,
@@ -703,12 +723,9 @@ async fn create_or_update_games(
             .filter(|name| !game_names.contains(name.as_str()))
             .collect();
         for name in unlisted_parent_names {
-            if find_game_by_name_and_bios_and_system_id(connection, name, false, system_id)
+            if find_game_by_name_and_system_id(connection, name, system_id)
                 .await
                 .is_some()
-                || find_game_by_name_and_bios_and_system_id(connection, name, true, system_id)
-                    .await
-                    .is_some()
             {
                 known_parent_names.insert(name.clone());
             }

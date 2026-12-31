@@ -74,6 +74,22 @@ A game no board rated sorts as `ZZ`, the unknown region; add `ZZ` to `REGIONS_AL
 
 ## Adding new dumps
 
+The systems you imported from these DATs are [custom](commands/import-roms.md#custom-systems), so a new dump is one command away, a game, an update or a DLC alike:
+
+```sh
+oxyromon import-roms --system "Nintendo - Switch" /path/to/update.nsp
+```
+
+It is named as above, after its game in the library for an update or a DLC, and goes in the system for its kind, which is created if it is the first.
+Systems you imported before oxyROMon 0.27 need marking once:
+
+```sh
+oxyromon config --system "Nintendo - Switch%" --set CUSTOM_SYSTEM true
+```
+
+### With DATs
+
+You can still list new dumps in DATs, to share or edit them, say.
 Once sorted, your dumps are spread over subfolders, `1G1R` among them, which `create-dats` does not read.
 Put new dumps in a folder of the same name somewhere else, create DATs from it, and import each into its existing system with `--into`, which adds its games to those the system has:
 
@@ -87,7 +103,7 @@ oxyromon import-roms "New/Nintendo - Switch"
 A DAT for a system you have not imported yet, your first DLC say, imports without `--into`.
 
 To rename games, after a fix to how `create-dats` names them, create the DATs again from the dumps and import them as you first did.
-Games you added with `--into` take the new DAT with `--into`: a game with the same files under a new name replaces the old one, and `sort-roms` renames the files.
+Games you added with `--into`, or that `import-roms` added, take the new DAT with `--into`: a game with the same files under a new name replaces the old one, and `sort-roms` renames the files.
 Games of the first import are the system's own, which `--into` never replaces: import their new DAT without `--into`, as an update, and it must list all of them, as a game it leaves out is deleted.
 
 ## Formats

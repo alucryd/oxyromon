@@ -7,6 +7,7 @@ mod test_add_to_list_already_exists;
 mod test_bool;
 mod test_chd_settings;
 mod test_cli;
+mod test_custom_system;
 mod test_directory;
 mod test_inherit_setting;
 mod test_list;

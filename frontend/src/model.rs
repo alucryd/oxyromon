@@ -12,6 +12,8 @@ pub struct System {
     pub completion: i64,
     pub merging: i64,
     pub arcade: bool,
+    /// An import that names it adds the files it does not know.
+    pub custom: bool,
     /// Games in the system that are complete (not trashed).
     pub games_complete: i64,
     /// Games in the system that are not trashed.
@@ -469,6 +471,8 @@ pub struct ImportedGame {
     pub system_id: i64,
     pub name: String,
     pub complete: bool,
+    /// Added to a custom system, rather than matched.
+    pub new: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]

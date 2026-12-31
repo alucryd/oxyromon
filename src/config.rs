@@ -81,9 +81,13 @@ pub enum ElectionCriterion {
     RefreshRate,
 }
 
+/// Whether an import adds the files a system does not know to it.
+pub const CUSTOM_SYSTEM: &str = "CUSTOM_SYSTEM";
+
 pub(crate) const BOOLEANS: &[&str] = &[
     "ARCADE_CLONE_STUBS",
     "CHD_PARENTS",
+    CUSTOM_SYSTEM,
     "GROUP_SUBSYSTEMS",
     "INFER_CLONES",
     "ORE_STORE",
@@ -403,6 +407,7 @@ pub async fn set_setting(
         set_directory(connection, key, &p, system_id).await;
     } else if BOOLEANS.contains(&key) {
         let b: bool = FromStr::from_str(value).context("Failed to parse bool")?;
+        check_custom_system(connection, key, system_id).await?;
         set_bool(connection, key, b, system_id).await;
     } else if let Some(options) = choice_options(key) {
         if !options.contains(&value) {
@@ -430,6 +435,28 @@ pub async fn set_setting(
         bail!("Lists can't be set directly, use --add or --remove instead");
     } else {
         bail!("Unknown setting: {}", key);
+    }
+    Ok(())
+}
+
+/// Refuses [`CUSTOM_SYSTEM`] for all systems at once, or for an arcade one,
+/// whose games are sets of ROMs that no file tells apart.
+pub async fn check_custom_system(
+    connection: &mut SqliteConnection,
+    key: &str,
+    system_id: Option<i64>,
+) -> Result<()> {
+    if key != CUSTOM_SYSTEM {
+        return Ok(());
+    }
+    let Some(system_id) = system_id else {
+        bail!("{CUSTOM_SYSTEM} is set for one system at a time, choose it with --system");
+    };
+    if find_system_by_id_opt(connection, system_id)
+        .await
+        .is_some_and(|system| system.arcade)
+    {
+        bail!("An arcade system cannot be custom");
     }
     Ok(())
 }

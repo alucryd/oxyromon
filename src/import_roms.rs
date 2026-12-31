@@ -8,7 +8,7 @@ use super::convert_roms::{ConvertOpts, convert_system};
 use super::database::*;
 use super::mimetype::*;
 use super::model::*;
-use super::nsz::AsNsz;
+use super::nsz::{AsNsz, load_keys};
 use super::ore::{AsOre, OreRomfile};
 use super::progress::*;
 use super::prompt::*;
@@ -22,6 +22,7 @@ use anyhow::{Result, bail};
 use clap::value_parser;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use indicatif::ProgressBar;
+use nsz_rs::keys::Keys;
 use num_traits::FromPrimitive;
 use rayon::prelude::*;
 use sqlx::sqlite::SqliteConnection;
@@ -60,11 +61,12 @@ impl UnattendedMode {
 }
 
 mod in_place;
+mod new_games;
 pub(crate) mod outcome;
 
 use outcome::{
     ImportSummary, RUN, finish_input, gather_extracted, note_failure, note_match, note_member,
-    note_needs_choice, note_present, note_stored, summarize,
+    note_needs_choice, note_present, note_stored, summarize, unmatched_inputs,
 };
 
 #[derive(Clone)]
@@ -92,7 +94,7 @@ pub fn subcommand() -> Command {
             Arg::new("SYSTEM")
                 .short('s')
                 .long("system")
-                .help(super::SYSTEM_HELP)
+                .help(format!("{}. A custom one takes unknown files as new games", super::SYSTEM_HELP))
                 .required(false)
                 .action(ArgAction::Append),
         )
@@ -205,7 +207,7 @@ pub(crate) async fn import(
     progress_bar: &ProgressBar,
 ) -> Result<ImportSummary> {
     RUN.scope(RefCell::default(), async {
-        import_paths(connection, matches, progress_bar).await?;
+        import_paths(connection, matches, progress_bar, load_keys).await?;
         Ok(summarize(connection).await)
     })
     .await
@@ -215,6 +217,7 @@ async fn import_paths(
     connection: &mut SqliteConnection,
     matches: &ArgMatches,
     progress_bar: &ProgressBar,
+    load_switch_keys: fn() -> nsz_rs::Result<Keys>,
 ) -> Result<()> {
     // before anything is read: without a DAT, every file would be one that
     // nothing matches, for --delete to delete
@@ -255,6 +258,19 @@ async fn import_paths(
         None
     };
 
+    let custom_systems = match in_place {
+        true => vec![],
+        false => new_games::custom_systems(connection, progress_bar, &systems).await,
+    };
+    let mut unknown: Vec<new_games::Unknown> = vec![];
+    let options = PathOptions {
+        trash,
+        delete,
+        force,
+        unattended_mode,
+        as_is,
+    };
+
     let mut system_ids: HashSet<i64> = HashSet::new();
     let mut game_ids: HashSet<i64> = HashSet::new();
 
@@ -287,17 +303,11 @@ async fn import_paths(
             extracted = Some(path);
             path = tmp_directory.path().to_path_buf();
         }
-        let options = PathOptions {
-            trash,
-            delete,
-            force,
-            unattended_mode,
-            as_is,
-        };
         // several systems decide of a file together: what the first has no use
-        // for may be what the second lacks
-        let (new_system_ids, new_game_ids) = if (trash || delete) && systems.len() > 1 {
-            let (ids, discards) = DISCARDS
+        // for may be what the second lacks, and a custom one adds it
+        let is_shared = systems.len() > 1 || !custom_systems.is_empty();
+        let (new_system_ids, new_game_ids) = if (trash || delete) && is_shared {
+            let (ids, mut discards) = DISCARDS
                 .scope(RefCell::default(), async {
                     let ids = import_path(
                         connection,
@@ -312,6 +322,11 @@ async fn import_paths(
                 })
                 .await;
             let ids = ids?;
+            if !custom_systems.is_empty() {
+                for path in unmatched_inputs(&path) {
+                    discards.remove(&path);
+                }
+            }
             discard_unanimously(connection, progress_bar, discards, systems.len(), options).await;
             ids
         } else {
@@ -325,9 +340,33 @@ async fn import_paths(
             )
             .await?
         };
-        if let Some(archive) = extracted {
-            gather_extracted(&archive, &path);
+        let paths = match custom_systems.is_empty() {
+            true => vec![],
+            false => unmatched_inputs(&path),
+        };
+        if let Some(archive) = &extracted {
+            gather_extracted(archive, &path);
         }
+        if !paths.is_empty() {
+            unknown.push(new_games::Unknown {
+                paths,
+                extracted: extracted.zip(tmp_directory),
+            });
+        }
+        system_ids.extend(new_system_ids);
+        game_ids.extend(new_game_ids);
+    }
+
+    if !unknown.is_empty() {
+        let (new_system_ids, new_game_ids) = new_games::add_games(
+            connection,
+            progress_bar,
+            &custom_systems,
+            unknown,
+            options,
+            load_switch_keys,
+        )
+        .await;
         system_ids.extend(new_system_ids);
         game_ids.extend(new_game_ids);
     }
@@ -829,19 +868,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
         return Ok(Default::default());
     }
 
-    let mimetype = get_mimetype(&romfile.path).await?;
-    let path_extension = romfile
-        .path
-        .extension()
-        .unwrap_or(&OsString::new())
-        .to_string_lossy()
-        .to_lowercase();
-    let extension = match mimetype {
-        // A WUA's magic is at its end; it starts with a zstd block.
-        _ if path_extension == WUA_EXTENSION => path_extension.clone(),
-        Some(mimetype) => mimetype.extension().to_string(),
-        None => path_extension.clone(),
-    };
+    let (mimetype, extension) = romfile_format(&romfile.path).await?;
 
     if let Some(in_place_index) = in_place {
         let is_zip_content = mimetype
@@ -886,6 +913,24 @@ async fn import_rom_with_options<P: AsRef<Path>>(
     commit_transaction(transaction).await;
 
     Ok(ids)
+}
+
+/// The type of the file at `path` by its magic, and the extension that tells
+/// its format.
+async fn romfile_format(path: &Path) -> Result<(Option<infer::Type>, String)> {
+    let mimetype = get_mimetype(&path).await?;
+    let path_extension = path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    let extension = match mimetype {
+        // A WUA's magic is at its end; it starts with a zstd block.
+        _ if path_extension == WUA_EXTENSION => path_extension,
+        Some(mimetype) => mimetype.extension().to_string(),
+        None => path_extension,
+    };
+    Ok((mimetype, extension))
 }
 
 /// Import a file of the given `format`, an extension, or as it is without

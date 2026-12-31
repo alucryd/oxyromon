@@ -5,9 +5,9 @@ Import a [DAT](import-dats.md) first: without one there is nothing to match agai
 | | Your files |
 | --- | --- |
 | **Reads** | The files you give it |
-| **Moves** | **The files that match**, out of where they were and into your library. An archive of several games is extracted, and stays where it is |
+| **Moves** | **The files that match**, or that a [custom system](#custom-systems) adds, out of where they were and into your library. An archive of several games is extracted, and stays where it is |
 | **Replaces** | Nothing: a file whose place is taken stays where it is |
-| **Deletes** | Empty files. With `--delete`, also the files nothing matches and copies of those you have |
+| **Deletes** | Empty files. With `--delete`, also the files nothing matches or adds and copies of those you have |
 
 ```sh
 oxyromon import-roms /path/to/dumps                        # every system you have a DAT for
@@ -32,6 +32,33 @@ Files needing a choice, such as JB folders or ambiguous matches, prompt by defau
 With `-t` or `-d`, an archive holding files already imported stays when a game still lacks another of its files, or when one was skipped. A CD's CHD or ORE, or a CIA, stays when one of its files was skipped; otherwise it goes when a track, or a file of the CIA, matches nothing, even if the library lacks the others. A GD-ROM's CHD also stays when one of its tracks is a ROM the library lacks, or when its GDI tracks cannot be read. When `--system` matches several systems, each is searched in turn. `-t` and `-d` then only take the files that every one of them has no use for: a file one of them imports, skips or fails to read stays out of the `Trash`.
 
 The last line sums the import up: the game imported, and whether it is still incomplete, or how many ROMs of how many games. When there are several files, it then counts those added, already present, without a match, with several matches to choose from, and failed. An archive counts as one file. When it is the only one, the files inside it are counted too, unless all were added.
+
+## Custom systems
+
+A system no public DAT describes, one you made with [`create-dats`](create-dats.md) from your own dumps, only lists what you already have.
+Such a system is custom: a file nothing matches is added to it as a new game, then imported as usual, without a new DAT:
+
+```sh
+oxyromon import-roms --system "Nintendo - Switch" /path/to/update.nsp
+```
+
+A system first imported from a `create-dats` DAT, by oxyROMon 0.27 or later, is custom from the start. Mark any other, or unmark one, with its `CUSTOM_SYSTEM` setting; an arcade system can't be custom:
+
+```sh
+oxyromon config --system "Nintendo - Switch%" --set CUSTOM_SYSTEM true
+oxyromon config --system "Nintendo - Switch%" --set CUSTOM_SYSTEM false
+```
+
+- **Only when you name it:** files are added when `--system` selects custom systems only. Without `--system`, or when one of the systems isn't custom, nothing is added.
+- **Named as `create-dats` names them:** a [Switch](../switch.md#creating-the-dats) title, a NUP, a PS Vita card or a Wii U title's folder after what it holds, anything else after its file. When another game of the system has that name already, the new one is named after its file, and is left out when that name is taken too.
+- **Every file is a game:** each file of a folder becomes one, as with `create-dats`. Give it dumps only.
+- **Archives and converted files:** an archive, a CHD, a CSO, a ZSO, an RVZ, a CIA or an ORE isn't added, as only what it holds identifies the game. Extract it first, or pass `-x` for an archive. With `--as-is` it is added as the file it is.
+- **Updates and DLC:** a Switch update goes in the `(Updates)` system and a DLC in the `(DLC)` one, each named after its game in the library. The first of its kind creates the system, custom too.
+- **Later DATs keep them**, as they do the games of [`import-dats --into`](import-dats.md).
+- **A file that can't be stored** adds no game and stays where it is, even with `--trash` or `--delete`.
+
+The summary tells the games added this way from those that matched.
+A new file is read up to three times, to look for it, to list it and to import it.
 
 ## Supported files
 

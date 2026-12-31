@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::{CUSTOM_SYSTEM, get_bool};
 use crate::database::find_games;
 use crate::test_support::TestEnv;
 use nsz_rs::format::nacp::Language;
@@ -130,4 +131,8 @@ async fn test() {
     assert_eq!(update.serials.0, ["0100000000010800"]);
     let systems: std::collections::HashSet<i64> = games.iter().map(|game| game.system_id).collect();
     assert_eq!(systems.len(), 3);
+    // which an import adds new files to
+    for system_id in systems {
+        assert!(get_bool(&mut env.connection, CUSTOM_SYSTEM, Some(system_id)).await);
+    }
 }

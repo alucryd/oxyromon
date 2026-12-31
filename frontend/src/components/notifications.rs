@@ -35,7 +35,11 @@ fn ImportDetails(import: ImportReport) -> impl IntoView {
                     system_id: game.system_id,
                     game_id: game.id,
                 };
-                let state_word = if game.complete { "" } else { " · Incomplete" };
+                let state_word = match (game.new, game.complete) {
+                    (true, _) => " · New game",
+                    (false, true) => "",
+                    (false, false) => " · Incomplete",
+                };
                 view! {
                     <li>
                         <wa-button
