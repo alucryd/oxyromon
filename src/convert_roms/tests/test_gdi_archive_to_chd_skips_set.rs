@@ -107,8 +107,9 @@ async fn test_damaged_file() {
 
 #[tokio::test]
 async fn test_existing_file() {
-    for name in ["Game A.chd", "Game A.gdi", "Game A IP.BIN"] {
+    for name in ["Game A.chd", "Game A/Game A.gdi", "Game A/Game A IP.BIN"] {
         let (mut env, system_directory) = zipped_sets(gdi_files("Game A", BIN_EXTENSION, 1)).await;
+        std::fs::create_dir(system_directory.join("Game A")).unwrap();
         std::fs::write(system_directory.join(name), b"stray").unwrap();
         let warning = format!("{name}\" already exists, skipping");
         assert_skipped(&mut env, &system_directory, &["--no-check"], &warning).await;

@@ -87,6 +87,7 @@
 
 - GraphQL's `purgeRoms` requires `reviewed`, the fingerprint of the `purgePlan` it applies (#671)
 - `purge-roms` goes on when a file can't be deleted, then fails and names the files that remain, where it stopped at the first one (#671)
+- The loose files of a Dreamcast GDI set are in a folder named after their game, whatever `GAME_SUBFOLDERS` says, so that two games or discs can each have their `disc.gdi` and `track01.bin`: `import-roms` and `convert-roms` put them there, and `sort-roms` moves those already in a library
 - `purge-roms` prompts default to No, and its help, guide, MCP tool and web dialog say which options permanently delete files: `--orphan` does, outside `Trash` as well, and `--foreign` deletes files that aren't ROMs. MCP's `purge_roms` needs `confirm: true` whatever it purges (#668)
 - `download-dats --nointro` without `--update` fails and names the update check and the manual import, where it printed `Not supported` and succeeded. So does `--nointro` with `--force` or `--save`, which did nothing. The help says that No-Intro DATs are only checked for updates (#676)
 - `convert-roms -f ORIGINAL` skips a DVD, hard disk, LaserDisc or single-track CD CHD with a warning when the file it would write already exists, where it replaced that file
@@ -111,7 +112,9 @@
 - `ZZ` in `REGIONS_ALL` keeps every release when `REGIONS_ONE` is empty too, as documented: they went to `Trash` (#680)
 - A system whose name has a `_` or a `%` is selected alone when its whole name is given, in every command and in the web UI: these stood for any text, so that another system could be selected with it (#674)
 - `purge-roms --missing` keeps the files of a `ROM_DIRECTORY` that is missing or empty, as when its disk is not mounted, where it forgot the whole library, and `check-roms` skips its systems. The `ROM_DIRECTORY` setting stays too, where any command replaced it with the default (#701)
+- `purge-roms --missing` keeps the files behind a folder that is a symlink leading nowhere, as when its disk is not mounted, a `Trash` or a system's folder included, and warns, where it forgot them all
 - `check-roms` takes a file it moves to `Trash` away from its game, which is incomplete until a good copy is imported. The game kept the damaged file: `import-roms` skipped a good copy, or deleted it with `--delete`, and `sort-roms` moved the damaged file back (#698, #699, #700)
+- `check-roms` checks a 3DS title's CIA by the contents and the TMD that its DAT lists. It compared the whole file with one of them, so every such CIA failed and went to `Trash`, where `purge-roms --trash` deleted it
 - `check-roms` goes on past a missing or unreadable file of any format, where it stopped at the first one that was not a CHD, and records each move to Trash as it makes it: an interrupted check left moved files under their old paths in the database (#678)
 - `import-roms` stops before it reads a file when there is no DAT to match against, where `--delete` deleted every file it was given. With `--system` matching several systems, `--trash` and `--delete` wait for all of them, where the first took what only the second lacked, and importing a single file no longer fails once the first system took it (#669)
 - `server` explains why it can't listen, with the address, the system's reason and another port to try when the port is taken, where it panicked (#686)
@@ -125,7 +128,7 @@
 - `check-roms` fails a CHD that does not open as one, cut short or with a damaged header or map, and moves it to `Trash`, instead of stopping the whole check on it
 - `check-roms` fails the CHD of a CD that holds more or fewer tracks than its game, and moves it to `Trash`, instead of passing it when the tracks it compared were right, and `convert-roms -f CHD --recompress` checks every track of the new CHD rather than the first
 - `check-roms` checks the CHD of a Dreamcast GDI set by its tracks extracted as GDI, then as CUE/BIN if those do not match, instead of moving a good one to `Trash` for its `.raw` or `.iso` tracks. The tracks must be in the order of the `.gdi` sheet, unless it is archived or damaged; a damaged sheet goes to `Trash` alone
-- `check-roms` skips a CHD whose file is not there, deleted or behind a symlink that leads nowhere, with a warning, neither checked nor moved, instead of stopping the whole check on it: `purge-roms -m` forgets it
+- `check-roms` skips a CHD whose file is not there, deleted or behind a symlink that leads nowhere, with a warning, neither checked nor moved, instead of stopping the whole check on it: `purge-roms -m` forgets it, unless a folder above it is such a symlink
 - `check-roms` skips a CHD whose file the operating system will not open, for want of a permission or through a symlink that loops, with a warning that gives the error, instead of stopping the whole check on it
 - `check-roms` keeps a CHD linked to several disks, as `import-roms` left one that it saved two disks of one name to, as the disk it holds, and lets go of the others, which then read as missing, their games no longer complete in whichever system lists them; one linked to a game's image too, a Redump game's that a software list also lists as a disk, stays as long as it holds that image
 - A missing MAME `<disk>` no longer gets an empty file created for it, as an empty ROM does: the commands that compute completion again, `import-roms`, `sort-roms` and `check-roms` among them, did so, and could then stop on a `UNIQUE constraint failed` error, `check-roms` with files already moved to `Trash` that the database still listed in their old place; the empty files an earlier version created stay until `purge-roms -o` deletes them
@@ -200,6 +203,8 @@
 - Fixed `convert-roms -f ORIGINAL` leaving tracks that belong to no ROM, or a ROM without its file, when a CD's CHD holds more or fewer tracks than the ROMs linked to it, and, with `--no-check`, cutting a disc of several tracks that its DAT lists as one BIN to its first track: the game is now skipped with a warning
 - Fixed `convert-roms` and `export-roms` crashing or stopping on a game whose 7Z or ZIP archive lacks one of its ROMs or has no entries, and `convert-roms -f ORE --no-check` replacing such an archive of a Wii U title with an ORE that lacks the file too: the game is now skipped with a warning
 - Fixed `import-patches --force` replacing or deleting the previous patch, and the files an alloy recipe comes with, before the database was updated: an import that failed or was interrupted lost them
+- Fixed `sort-roms` deleting a file that another run moves into a folder just as the sort, having emptied it, deletes it: a folder goes only while it is empty, and a symlink to one stays
+- Fixed the purges stopping with "Not a directory" or "Device or resource busy" after they took a file out of a folder that is a symlink or a mount point: a symlink is always kept, and a mount point is kept while other files are in it or when it cannot be read
 
 # 0.26.0
 

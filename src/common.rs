@@ -8,7 +8,7 @@ use super::model::*;
 use super::progress::*;
 use super::prompt::prompt_for_games;
 use super::util::*;
-use super::wux::is_nus_title;
+use super::wux::is_tmd_name;
 use anyhow::{Context, Result, bail};
 use clap::ArgMatches;
 use clap::parser::ValuesRef;
@@ -449,7 +449,9 @@ impl fmt::Display for CommonRomfile {
 /// GAME_SUBFOLDERS says: every one, or those of several files, so a game stays
 /// together. The discs of a game share one, named as their playlist is. An ORE
 /// is a container as an archive is: a JB folder's or a NUS title's sits where
-/// its game's would.
+/// its game's would. The loose files of a GDI set always have a folder of their
+/// own, a disc's inside the shared one: names like `disc.gdi` and `track01.bin`
+/// repeat across games and discs.
 async fn game_folder(
     connection: &mut SqliteConnection,
     system: &System,
@@ -458,36 +460,111 @@ async fn game_folder(
     extension: Option<&str>,
     disk_per_rom: bool,
     is_title_cia: bool,
-) -> Option<String> {
+) -> Option<PathBuf> {
     let is_archive = extension.is_some_and(|ext| ARCHIVE_EXTENSIONS.contains(&ext));
     let is_container = is_archive || extension == Some(ORE_EXTENSION) || is_title_cia;
     if (system.arcade && !is_archive)
         || disk_per_rom
         || (game.jbfolder && rom.parent_id.is_some() && !is_container)
-        || (!is_container && is_nus_title(connection, game).await)
     {
-        return Some(game.name.clone());
-    } else if !system.arcade {
+        return Some(PathBuf::from(&game.name));
+    }
+    let game_roms = match is_container {
+        true => vec![],
+        false => find_roms_by_game_id_no_parents(connection, game.id).await,
+    };
+    if game_roms.iter().any(|rom| is_tmd_name(&rom.name)) {
+        return Some(PathBuf::from(&game.name));
+    }
+    let is_loose =
+        !is_container && !extension.is_some_and(|ext| NON_ORIGINAL_EXTENSIONS.contains(&ext));
+    let mut folder = None;
+    if !system.arcade {
         let nested = match get_game_subfolders(connection, system).await {
             GameSubfolders::Never => false,
             GameSubfolders::Always => true,
             // a disc of a game of several, or a game whose ROMs are stored as they are
             // rather than in one archive or disc image
             GameSubfolders::Multiple => {
-                DISC_REGEX.is_match(&game.name)
-                    || (!extension.is_some_and(|ext| NON_ORIGINAL_EXTENSIONS.contains(&ext))
-                        && !is_title_cia
-                        && find_roms_by_game_id_no_parents(connection, game.id)
-                            .await
-                            .len()
-                            > 1)
+                DISC_REGEX.is_match(&game.name) || (is_loose && game_roms.len() > 1)
             }
         };
         if nested {
-            return Some(DISC_REGEX.replace(&game.name, "").into_owned());
+            folder = Some(PathBuf::from(&*DISC_REGEX.replace(&game.name, "")));
         }
     }
-    None
+    if is_loose && is_gdi_set(&game_roms) {
+        return match folder {
+            Some(shared) if shared != Path::new(&game.name) => Some(shared.join(&game.name)),
+            _ => Some(PathBuf::from(&game.name)),
+        };
+    }
+    folder
+}
+
+/// Whether a game of these ROMs is a GDI set. `create-dats` lists every file as a game:
+/// a sheet by itself goes where any file does, as its tracks do.
+fn is_gdi_set(roms: &[Rom]) -> bool {
+    let is_sheet = |rom: &Rom| has_extension(Path::new(&rom.name), GDI_EXTENSION);
+    roms.len() > 1 && roms.iter().any(is_sheet)
+}
+
+/// Where the files that a conversion makes from those of the GDI set `game`, in
+/// `directory`, go: loose ones when these are one file, `was_loose` being false, an
+/// archive or a CHD, and the other way around. It is the folder `sort-roms` has for
+/// them, but beneath the same directory: a set stays in `Trash`, or out of it.
+pub(crate) async fn converted_gdi_directory(
+    connection: &mut SqliteConnection,
+    game: &Game,
+    rom: &Rom,
+    directory: &Path,
+    was_loose: bool,
+) -> Result<PathBuf> {
+    let system = find_system_by_id(connection, game.system_id).await;
+    let system_directory = get_system_directory(connection, &system).await?;
+    let mut extensions = [Some(GDI_EXTENSION), Some(ZIP_EXTENSION)];
+    if !was_loose {
+        extensions.reverse();
+    }
+    let [old_folder, new_folder] = [
+        game_folder(connection, &system, game, rom, extensions[0], false, false).await,
+        game_folder(connection, &system, game, rom, extensions[1], false, false).await,
+    ];
+    // where `sort-roms` has the set's own folder: in the system's directory, or in the
+    // folder of a letter there, and either can have the game's name too
+    let archive_folder = if was_loose { &new_folder } else { &old_folder };
+    // a name with a "/" is a folder more
+    let name_depth = Path::new(&game.name).components().count();
+    let depth = archive_folder.iter().flatten().count() + name_depth;
+    let sorted_archive = CommonRomfile::from_path(&directory)?
+        .get_sorted_path(connection, &system, game, rom, &None, &Some(ZIP_EXTENSION))
+        .await?;
+    let sorted_directory = sorted_archive
+        .ancestors()
+        .nth(depth)
+        .filter(|sorted_directory| directory.starts_with(sorted_directory))
+        .unwrap_or(&system_directory);
+    // the archive of a name with a "/" is in the folder that the name begins with
+    let name_folder = Path::new(&game.name)
+        .parent()
+        .filter(|_| !was_loose)
+        .unwrap_or(Path::new(""));
+    // GAME_SUBFOLDERS may have changed since the set was sorted, and the loose files of
+    // a disc may still be in the folder it shares, where its archive goes
+    let parent = [
+        old_folder,
+        Some(PathBuf::from(&game.name)),
+        new_folder.clone(),
+        Some(PathBuf::new()),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|folder| folder.join(name_folder))
+    .filter(|folder| directory.ends_with(folder))
+    .filter_map(|folder| directory.ancestors().nth(folder.components().count()))
+    .find(|parent| parent.starts_with(sorted_directory))
+    .unwrap_or(directory);
+    Ok(parent.join(new_folder.unwrap_or_default()))
 }
 
 /// The name a game's file is sorted under. A game of several ROMs stored an ORE
@@ -537,8 +614,13 @@ async fn sorted_file_name(
             }
         }
         _ => match &system.custom_extension {
-            Some(custom_ext) => format!("{}.{}", game.name, custom_ext),
-            None => rom.name.clone(),
+            // one name can't be that of every file of a GDI set, whose sheet names its tracks
+            Some(custom_ext)
+                if !is_gdi_set(&find_roms_by_game_id_no_parents(connection, game.id).await) =>
+            {
+                format!("{}.{}", game.name, custom_ext)
+            }
+            _ => rom.name.clone(),
         },
     }
 }
@@ -804,42 +886,62 @@ pub async fn hash_file_multi<P: AsRef<Path>>(
         bar.set_length(total_size);
         bar.set_message("Computing hashes");
 
-        let mut crc = need_crc.then(Crc32::new);
-        let mut md5 = need_md5.then(Md5::new);
-        let mut sha1 = need_sha1.then(Sha1::new);
-
-        let mut buf = [0u8; 64 * 1024];
-        let mut size: u64 = 0;
-        loop {
-            let read = file.read(&mut buf).context("Failed to read file")?;
-            if read == 0 {
-                break;
-            }
-            let chunk = &buf[..read];
-            if let Some(ref mut hasher) = crc {
-                Digest::update(hasher, chunk);
-            }
-            if let Some(ref mut hasher) = md5 {
-                Digest::update(hasher, chunk);
-            }
-            if let Some(ref mut hasher) = sha1 {
-                Digest::update(hasher, chunk);
-            }
-            size += read as u64;
-            bar.inc(read as u64);
-        }
+        let hashes = hash_reader_multi(
+            &mut file,
+            &mut |read| bar.inc(read),
+            need_crc,
+            need_md5,
+            need_sha1,
+        )
+        .context("Failed to read file")?;
 
         bar.set_message("");
         bar.set_style(get_none_progress_style());
-        Ok(FileHashes {
-            size,
-            crc: crc.map(|h| to_hex(&h.finalize())),
-            md5: md5.map(|h| to_hex(&h.finalize())),
-            sha1: sha1.map(|h| to_hex(&h.finalize())),
-        })
+        Ok(hashes)
     })
     .await
     .context("Hash task failed")?
+}
+
+/// Compute any requested subset of CRC32, MD5, and SHA1 of everything `reader`
+/// yields in a single pass, telling `progress` the bytes read.
+pub fn hash_reader_multi<R: Read>(
+    reader: &mut R,
+    progress: &mut dyn FnMut(u64),
+    need_crc: bool,
+    need_md5: bool,
+    need_sha1: bool,
+) -> io::Result<FileHashes> {
+    let mut crc = need_crc.then(Crc32::new);
+    let mut md5 = need_md5.then(Md5::new);
+    let mut sha1 = need_sha1.then(Sha1::new);
+
+    let mut buf = [0u8; 64 * 1024];
+    let mut size: u64 = 0;
+    loop {
+        let read = reader.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        let chunk = &buf[..read];
+        if let Some(ref mut hasher) = crc {
+            Digest::update(hasher, chunk);
+        }
+        if let Some(ref mut hasher) = md5 {
+            Digest::update(hasher, chunk);
+        }
+        if let Some(ref mut hasher) = sha1 {
+            Digest::update(hasher, chunk);
+        }
+        size += read as u64;
+        progress(read as u64);
+    }
+    Ok(FileHashes {
+        size,
+        crc: crc.map(|h| to_hex(&h.finalize())),
+        md5: md5.map(|h| to_hex(&h.finalize())),
+        sha1: sha1.map(|h| to_hex(&h.finalize())),
+    })
 }
 
 /// The algorithm to verify `rom` with, picked from whichever checksum the

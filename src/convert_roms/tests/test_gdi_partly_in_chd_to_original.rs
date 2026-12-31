@@ -1,8 +1,7 @@
 use super::*;
-use crate::test_support::dir_entry_names;
 use std::collections::HashSet;
 
-/// The track is loose again beside the rest of its set.
+/// The track is loose again, and `sort-roms` puts it with the rest of its set.
 #[tokio::test]
 async fn test_one_chd() {
     // given
@@ -17,19 +16,22 @@ async fn test_one_chd() {
     // then
     let names = ["disc.gdi", "track01.iso", "track02.raw", "track03.iso"];
     let system_directory = env.system_directory(&system).await;
-    let mut expected = HashSet::from(names.map(str::to_owned));
-    expected.insert("z disc.iso".to_owned());
-    assert_eq!(dir_entry_names(&system_directory), expected);
+    let mut expected =
+        HashSet::from(names.map(|name| system_directory.join("Dreamcast Game (USA)").join(name)));
+    expected.insert(system_directory.join("z disc.iso"));
+    env.run(&["sort-roms", "-a", "-y"]).await.unwrap();
     env.run(&["check-roms", "-a"]).await.unwrap();
-    assert_eq!(dir_entry_names(&system_directory), expected);
+    assert_eq!(
+        HashSet::from_iter(contents(&system_directory).into_keys()),
+        expected
+    );
     let paths: HashSet<PathBuf> = env
         .romfiles()
         .await
         .iter()
         .map(|romfile| env.romfile_path(romfile))
         .collect();
-    let expected = expected.iter().map(|name| system_directory.join(name));
-    assert_eq!(paths, expected.collect());
+    assert_eq!(paths, expected);
 }
 
 #[tokio::test]

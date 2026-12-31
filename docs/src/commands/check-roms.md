@@ -51,6 +51,8 @@ In a system with a header, or when the DAT lists no CRC, it still does.
 
 A [NUP](../switch.md#nup) is also checked inside, each of its files against its SHA-256, so a NUP already corrupt when its DAT was made fails too.
 
+A [CIA](../3ds.md#eshop-titles) is checked by the contents and the TMD its DAT lists, or whole when the DAT lists the CIA itself. Its ticket and meta section, which no DAT lists, aren't checked.
+
 ## CHDs
 
 A MAME `<disk>` [CHD](../arcade.md#importing-roms) is checked in place with chd-rs: every hunk is read and its overall SHA-1 computed again, then matched against the CHD SHA-1 its DAT lists.

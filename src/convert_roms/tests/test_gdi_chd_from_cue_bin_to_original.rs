@@ -6,7 +6,7 @@ async fn assert_tracks_of_the_dat(flags: &[&str]) {
     // given
     let (mut env, folder) = TestEnv::with_gdi_game_in_cue_bin_chd().await;
     let system = env.system().await;
-    let system_directory = env.system_directory(&system).await;
+    let system_directory = env.system_directory(&system).await.join("Game");
 
     let sheet = std::fs::read(system_directory.join("disc.gdi")).unwrap();
 

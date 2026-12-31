@@ -34,7 +34,7 @@ async fn test_existing_archive() {
 #[tokio::test]
 async fn test_damaged_sheet() {
     let (mut env, system_directory) = sets_in_chds().await;
-    let path = system_directory.join("Game A.gdi");
+    let path = system_directory.join("Game A/Game A.gdi");
     let sheet = std::fs::read_to_string(&path).unwrap();
     std::fs::write(&path, sheet.replace("2 450", "2 460")).unwrap();
     let warning =
@@ -45,14 +45,15 @@ async fn test_damaged_sheet() {
 #[tokio::test]
 async fn test_damaged_companion() {
     let (mut env, system_directory) = sets_in_chds().await;
-    env.corrupt(&system_directory.join("Game A IP.BIN")).await;
+    env.corrupt(&system_directory.join("Game A/Game A IP.BIN"))
+        .await;
     let warning = "Integrity check failed, reverting conversion";
     assert_skipped(&mut env, &system_directory, &[], warning).await;
 }
 
 #[tokio::test]
 async fn test_missing_file() {
-    for name in ["Game A.gdi", "Game A IP.BIN", "Game A.chd"] {
+    for name in ["Game A/Game A.gdi", "Game A/Game A IP.BIN", "Game A.chd"] {
         let (mut env, system_directory) = sets_in_chds().await;
         std::fs::remove_file(system_directory.join(name)).unwrap();
         assert_skipped(&mut env, &system_directory, &["--no-check"], "skipping").await;
@@ -83,9 +84,10 @@ async fn test_damaged_chd() {
 /// or take the good ones there.
 #[tokio::test]
 async fn test_partly_in_trash() {
-    for name in ["Game A.gdi", "Game A IP.BIN", "Game A.chd"] {
+    for name in ["Game A/Game A.gdi", "Game A/Game A IP.BIN", "Game A.chd"] {
         let (mut env, system_directory) = sets_in_chds().await;
-        env.trash(&system_directory.join(name)).await;
+        let path = env.trash(&system_directory.join(name)).await;
+        let name = path.file_name().unwrap().display();
         let warning = format!("Trash/{name}\" is in the trash but not \"");
         assert_skipped(&mut env, &system_directory, &["--no-check"], &warning).await;
     }
@@ -101,7 +103,8 @@ async fn test_cue_sheet() {
         let (mut env, system_directory) = loose_gdi_sets("never", &[("Game A", files)]).await;
         let system = env.system().await;
         let chd_path = system_directory.join("Game A.chd");
-        crate::test_support::create_cd_chd(&system_directory.join("Game A.gdi"), &chd_path).await;
+        crate::test_support::create_cd_chd(&system_directory.join("Game A/Game A.gdi"), &chd_path)
+            .await;
         let romfile_id = CommonRomfile::from_path(&chd_path)
             .unwrap()
             .create(
@@ -140,9 +143,9 @@ async fn test_cue_sheet() {
 #[tokio::test]
 async fn test_companion_in_archive() {
     let (mut env, system_directory) = sets_in_chds().await;
-    let path = system_directory.join("Game A IP.BIN");
+    let path = system_directory.join("Game A/Game A IP.BIN");
     let data = std::fs::read(&path).unwrap();
-    let zip_path = system_directory.join("Game A IP.zip");
+    let zip_path = system_directory.join("Game A/Game A IP.zip");
     write_zip(
         &zip_path,
         &[("Game A IP.BIN", &data)],

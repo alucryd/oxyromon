@@ -10,9 +10,9 @@ use super::config::{
 use super::convert_roms;
 use super::create_dats;
 use super::database::{
-    create_romfile, establish_connection, find_games, find_romfiles, find_romfiles_by_system_id,
-    find_roms_by_game_id_no_parents, find_roms_with_romfile_by_system_id, find_systems,
-    update_rom_romfile, update_romfile,
+    create_romfile, delete_romfile_by_id, establish_connection, find_games, find_romfiles,
+    find_romfiles_by_system_id, find_roms_by_game_id_no_parents,
+    find_roms_with_romfile_by_system_id, find_systems, update_rom_romfile, update_romfile,
 };
 use super::download_dats;
 use super::export_roms;
@@ -707,6 +707,40 @@ impl TestEnv {
         .await
         .unwrap();
         trashed_path
+    }
+
+    /// Moves every file to the system's directory, where older versions put the loose
+    /// files of a GDI set. ROMs whose files have the same name and bytes share one there.
+    pub async fn move_out_of_folders(&mut self) {
+        let system = self.system().await;
+        let directory = self.system_directory(&system).await;
+        let roms = self.roms_with_romfiles(&system).await;
+        for romfile in self.romfiles().await {
+            let path = self.romfile_path(&romfile);
+            let new_path = directory.join(path.file_name().unwrap());
+            if new_path == path {
+                continue;
+            }
+            if new_path.exists() {
+                assert!(std::fs::read(&new_path).unwrap() == std::fs::read(&path).unwrap());
+            }
+            std::fs::rename(&path, &new_path).unwrap();
+            let _ = std::fs::remove_dir(path.parent().unwrap());
+            let roms = roms
+                .iter()
+                .filter(|rom| rom.romfile_id == Some(romfile.id))
+                .collect::<Vec<_>>();
+            create_or_update_romfile(
+                &mut self.connection,
+                &self.progress_bar,
+                &new_path,
+                &roms,
+                Some(system.id),
+            )
+            .await
+            .unwrap();
+            delete_romfile_by_id(&mut self.connection, romfile.id).await;
+        }
     }
 
     /// Cuts a file to `size` bytes: what a size mismatch test does.

@@ -52,16 +52,15 @@ Exporting to `ISO` targets OPL on the PlayStation 2.
 It turns CUE/BIN CD games into an ISO of the first track's 2048-byte data sectors, as bchunk does, keeping only that track for multi-track games.
 
 **GDI.**
-Converting a Dreamcast GDI set to CHD puts its tracks in one CHD, named after the game, beside its `.gdi` sheet, which stays loose with any other file of the set, such as `IP.BIN`.
+The loose files of a Dreamcast GDI set are in [a folder of their own](directory-layout.md).
+Converting the set to CHD puts its tracks in one CHD, named after the game, while its `.gdi` sheet stays loose in that folder with any other file of the set, such as `IP.BIN`.
 A set is skipped with a warning when its sheet is damaged, when a track that the sheet lists is not beside it under that name or starts before the end of the previous one, or when its DAT lists a CUE sheet too.
 A track that another game lists too is kept until that game is converted as well.
-A set in a 7Z or ZIP is converted too when that archive holds all of it: the sheet and the other files are extracted beside the CHD, where `ORIGINAL` would put them, and the set is skipped when one of these files is already there.
-For archives of games whose files have the same names, such as `IP.BIN`, set [`GAME_SUBFOLDERS`](directory-layout.md) to `always` and run [`sort-roms`](commands/sort-roms.md) first: `multiple` gives an archive a folder only when it is a disc of a game of several.
+A set in a 7Z or ZIP is converted too when that archive holds all of it: the sheet and the other files are extracted to the set's folder, where `ORIGINAL` would put them, and the set is skipped when one of these files is already there.
 Converting to `7Z` or `ZIP` packs the tracks of the CHD, the sheet and the other files in one archive, once they match the DAT: `--no-check` skips that only for the other files.
 It skips the set when an archive of the game's name is already there, when one of its ROMs is missing, and when only some of its files are in `Trash`.
 `ORIGINAL` writes the tracks back beside the sheet, also from a CHD made from CUE/BIN, once they match the DAT: `--no-check` does not skip that.
-It skips the set when a file there already has a track's name: for games whose tracks have the same names, set [`GAME_SUBFOLDERS`](directory-layout.md) to `multiple` or `always` and run [`sort-roms`](commands/sort-roms.md) first.
-The discs of one game share a folder whatever that setting, so when their files have the same names only one of the discs can be loose, or in a CHD made from an archive, at a time.
+It skips the set when a file there already has a track's name, as when the sheets of several sets are not in their folders yet: run [`sort-roms`](commands/sort-roms.md) first.
 
 **Zstandard archives** are opt-in.
 They compress much faster than LZMA2 at a comparable size, but almost nothing else reads them.

@@ -29,7 +29,7 @@ async fn test() {
                 assert!(!chd_path.exists());
                 for (name, bytes) in &set {
                     assert!(
-                        std::fs::read(directory.join(name)).unwrap() == *bytes,
+                        std::fs::read(directory.join("Game A").join(name)).unwrap() == *bytes,
                         "{name}"
                     );
                 }

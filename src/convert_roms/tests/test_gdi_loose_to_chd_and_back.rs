@@ -20,18 +20,19 @@ async fn assert_round_trip(subfolders: &str, extension: &str, games: usize, flag
     convert_all(&mut env, &[&["CHD"], flags].concat()).await;
 
     // then
-    let folder = |game: &str| match subfolders {
-        "never" => system_directory.clone(),
-        _ => system_directory.join(game),
-    };
     let mut kept = Vec::new();
     for (game, _) in &sets {
+        let folder = system_directory.join(game);
         for name in ["disc.gdi", "IP.BIN"] {
-            let path = folder(game).join(name);
+            let path = folder.join(name);
             assert_eq!(std::fs::read(&path).unwrap(), before[&path]);
             kept.push(path);
         }
-        kept.push(folder(game).join(format!("{game}.chd")));
+        let chd_name = format!("{game}.chd");
+        kept.push(match subfolders {
+            "always" => folder.join(chd_name),
+            _ => system_directory.join(chd_name),
+        });
     }
     kept.sort();
     let paths: Vec<PathBuf> = contents(&system_directory).into_keys().collect();
@@ -49,6 +50,7 @@ async fn assert_round_trip(subfolders: &str, extension: &str, games: usize, flag
 
     // when
     env.run(&["sort-roms", "-a", "-y"]).await.unwrap();
+    assert_eq!(snapshot(&system_directory), files);
     convert_all(&mut env, &[&["ORIGINAL"], flags].concat()).await;
 
     // then
@@ -63,23 +65,22 @@ async fn assert_round_trip(subfolders: &str, extension: &str, games: usize, flag
 }
 
 #[tokio::test]
-async fn test_bin_tracks_in_the_systems_directory() {
-    assert_round_trip("never", BIN_EXTENSION, 1, &[]).await;
+async fn test_bin_tracks() {
+    assert_round_trip("never", BIN_EXTENSION, 2, &[]).await;
 }
 
 #[tokio::test]
-async fn test_iso_tracks_in_the_systems_directory() {
-    assert_round_trip("never", ISO_EXTENSION, 1, &[]).await;
+async fn test_iso_tracks() {
+    assert_round_trip("never", ISO_EXTENSION, 2, &[]).await;
 }
 
-/// `sort-roms` moves the CHDs out of their games' folders.
 #[tokio::test]
-async fn test_in_folders_without_the_chds() {
+async fn test_multiple() {
     assert_round_trip("multiple", BIN_EXTENSION, 2, &[]).await;
 }
 
 #[tokio::test]
-async fn test_in_folders() {
+async fn test_chds_in_folders() {
     assert_round_trip("always", ISO_EXTENSION, 2, &[]).await;
 }
 

@@ -5,9 +5,12 @@ use crate::database::{
     find_roms_without_romfile_by_size_and_sha1, update_rom_romfile,
 };
 use crate::model::Completion;
-use crate::test_support::{GameRoms, GdiGameInChd, SyntheticGdiSpec, TestEnv, chd_sha1};
+use crate::test_support::{
+    GameRoms, GdiGameInChd, SyntheticGdiSpec, TestEnv, chd_sha1, synthetic_bytes,
+};
 use crate::util::compute_system_completion;
 use ::test_support::switch;
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 /// A library of one loose file a game, named `<name>.rom`.
@@ -53,6 +56,14 @@ mod test_arcade_unsafe_unclaimed_member_fails;
 mod test_arcade_warns_unregistered_member;
 mod test_chd_parents_parent_truncated;
 mod test_check_by_name;
+mod test_cia;
+mod test_cia_damaged;
+mod test_cia_equal_contents;
+mod test_cia_listed_as_file;
+mod test_cia_listed_with_contents;
+mod test_cia_missing_content;
+mod test_cia_renamed_contents;
+mod test_cia_weakly_listed_content;
 mod test_cso;
 mod test_gdi_chd;
 mod test_gdi_chd_and_disk;
@@ -127,6 +138,58 @@ mod test_wua_without_its_update;
 mod test_wux;
 mod test_zip;
 mod test_zso;
+
+/// A CIA of `contents`, each a multiple of 16 bytes, their IDs counted from
+/// zero, and its TMD as a DAT lists it, its certificates appended.
+fn synthetic_cia(contents: &[&[u8]]) -> (Vec<u8>, Vec<u8>) {
+    let mut header = vec![0; 0x2020];
+    let mut records = Vec::new();
+    for (index, content) in contents.iter().enumerate() {
+        header[0x20 + index / 8] |= 0x80 >> (index % 8);
+        records.extend((index as u32).to_be_bytes());
+        records.extend((index as u16).to_be_bytes());
+        records.extend([0; 2]);
+        records.extend((content.len() as u64).to_be_bytes());
+        records.extend(Sha256::digest(content));
+    }
+    // the one group used counts and hashes the records, the header the groups
+    let mut groups = vec![0; 2];
+    groups.extend((contents.len() as u16).to_be_bytes());
+    groups.extend(Sha256::digest(&records));
+    groups.resize(64 * 0x24, 0);
+    let mut tmd = 0x0001_0004u32.to_be_bytes().to_vec();
+    tmd.resize(0x1E4, 0);
+    tmd[0x180] = 1;
+    tmd.extend(Sha256::digest(&groups));
+    tmd.extend(groups);
+    tmd.extend(records);
+
+    let certs = synthetic_bytes(0xA00, 1, 1);
+    let ticket = synthetic_bytes(0x350, 2, 1);
+    let contents = contents.concat();
+    header[..4].copy_from_slice(&0x2020u32.to_le_bytes());
+    header[0x08..0x0C].copy_from_slice(&(certs.len() as u32).to_le_bytes());
+    header[0x0C..0x10].copy_from_slice(&(ticket.len() as u32).to_le_bytes());
+    header[0x10..0x14].copy_from_slice(&(tmd.len() as u32).to_le_bytes());
+    header[0x18..0x20].copy_from_slice(&(contents.len() as u64).to_le_bytes());
+    let mut cia = header;
+    for section in [&certs, &ticket, &tmd, &contents] {
+        cia.resize(cia.len().next_multiple_of(64), 0);
+        cia.extend(section);
+    }
+    (cia, [&tmd[..], &certs[0x700..], &certs[..0x400]].concat())
+}
+
+/// A library of the game `Title`, whose DAT lists `roms`, with the CIA imported.
+async fn library_with_cia(roms: &[(&str, &[u8])], cia: &[u8]) -> TestEnv {
+    let mut env = TestEnv::new().await;
+    env.import_games_dat("Test System", "1", &[("Title", roms)])
+        .await;
+    let path = env.tmp_directory.join("Title.cia");
+    std::fs::write(&path, cia).unwrap();
+    env.import_roms(&[&path]).await;
+    env
+}
 
 fn raw_image(seed: u8, hunks: usize) -> Vec<u8> {
     let mut data = Vec::with_capacity(hunks * 4096);

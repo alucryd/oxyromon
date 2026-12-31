@@ -42,7 +42,7 @@ async fn test_locked() {
 
     assert_converted_once_unlocked(&mut env, &system_directory, "CHD").await;
     assert!(system_directory.join("Game.chd").is_file());
-    assert!(!system_directory.join("track01.bin").exists());
+    assert!(!system_directory.join("Game/track01.bin").exists());
 
     assert_converted_once_unlocked(&mut env, &system_directory, "ORIGINAL").await;
     assert_eq!(contents(&system_directory), before);
@@ -80,7 +80,7 @@ async fn test_locked_to_archive() {
     }
 }
 
-/// Another run, a `sort-roms` that has begun to give the set a folder, moves `name`
+/// Another run, a `sort-roms` that has begun to file games by letter, moves `name`
 /// once this one has made the files of `format`, `from` another, and before it stores
 /// them: the new files go, as the set would be split or lose a file, and the set
 /// converts once the other run is done.
@@ -92,9 +92,10 @@ async fn assert_moved_meanwhile(from: &str, format: &str, name: &str, warning: &
         convert_all(&mut env, &[from]).await;
     }
     let system = env.system().await;
-    env.set_string("GAME_SUBFOLDERS", "always", system.id).await;
+    env.set_string("REGIONS_ALL_SUBFOLDERS", "alpha", system.id)
+        .await;
     let path = system_directory.join(name);
-    let moved_path = system_directory.join("Game").join(name);
+    let moved_path = system_directory.join("G").join(name);
     let stored_paths = [&moved_path, &path].map(|path| env.stored_path(path));
     let mut expected = contents(&system_directory);
     let data = expected.remove(&path).unwrap();
@@ -104,7 +105,7 @@ async fn assert_moved_meanwhile(from: &str, format: &str, name: &str, warning: &
     let (progress_bar, term) = RecordingTerm::progress_bar();
     env.progress_bar = progress_bar;
     term.on_text("Moving to", move || {
-        std::fs::create_dir(moved_path.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(moved_path.parent().unwrap()).unwrap();
         std::fs::rename(path, moved_path).unwrap();
         block_on(async move {
             let [moved_path, path] = stored_paths;
@@ -136,38 +137,38 @@ async fn assert_moved_meanwhile(from: &str, format: &str, name: &str, warning: &
     assert_all_complete(&mut env).await;
     let converted = contents(&system_directory);
     let names: Vec<&str> = match format {
-        "CHD" => vec!["Game.chd", "IP.BIN", "disc.gdi"],
+        "CHD" => vec!["Game/IP.BIN", "Game/disc.gdi", "Game.chd"],
         "ZIP" => vec!["Game.zip"],
         _ => vec![
-            "IP.BIN",
-            "disc.gdi",
-            "track01.bin",
-            "track02.raw",
-            "track03.bin",
+            "Game/IP.BIN",
+            "Game/disc.gdi",
+            "Game/track01.bin",
+            "Game/track02.raw",
+            "Game/track03.bin",
         ],
     };
     let paths = names
         .iter()
-        .map(|name| system_directory.join("Game").join(name));
+        .map(|name| system_directory.join("G").join(name));
     assert!(converted.into_keys().eq(paths));
 }
 
 #[tokio::test]
 async fn test_track_moved_meanwhile() {
     let warning = "GDI track converted or moved meanwhile, skipping";
-    assert_moved_meanwhile("ORIGINAL", "CHD", "track03.bin", warning).await;
+    assert_moved_meanwhile("ORIGINAL", "CHD", "Game/track03.bin", warning).await;
 }
 
 #[tokio::test]
 async fn test_sheet_moved_meanwhile_to_chd() {
     let warning = "GDI sheet converted or moved meanwhile, skipping";
-    assert_moved_meanwhile("ORIGINAL", "CHD", "disc.gdi", warning).await;
+    assert_moved_meanwhile("ORIGINAL", "CHD", "Game/disc.gdi", warning).await;
 }
 
 #[tokio::test]
 async fn test_sheet_moved_meanwhile_to_original() {
     let warning = "GDI sheet converted or moved meanwhile, skipping";
-    assert_moved_meanwhile("CHD", "ORIGINAL", "disc.gdi", warning).await;
+    assert_moved_meanwhile("CHD", "ORIGINAL", "Game/disc.gdi", warning).await;
 }
 
 #[tokio::test]
@@ -179,9 +180,9 @@ async fn test_archive_moved_meanwhile() {
 #[tokio::test]
 async fn test_moved_meanwhile_to_archive() {
     let warning = "GDI sheet converted or moved meanwhile, skipping";
-    assert_moved_meanwhile("CHD", "ZIP", "disc.gdi", warning).await;
+    assert_moved_meanwhile("CHD", "ZIP", "Game/disc.gdi", warning).await;
     let warning = "GDI set's file converted or moved meanwhile, skipping";
-    assert_moved_meanwhile("CHD", "ZIP", "IP.BIN", warning).await;
+    assert_moved_meanwhile("CHD", "ZIP", "Game/IP.BIN", warning).await;
 }
 
 /// Another run has moved the archive, but not stored its new path yet.
@@ -357,7 +358,7 @@ async fn test_sheet_not_placed() {
     let (progress_bar, term) = RecordingTerm::progress_bar();
     env.progress_bar = progress_bar;
     let directory = system_directory.clone();
-    let place = system_directory.join("IP.BIN");
+    let place = system_directory.join("Game/IP.BIN");
     let last = format!("Moving to \"{}\"", place.display());
     term.on_text(&last, move || {
         let files = contents(&directory);
