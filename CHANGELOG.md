@@ -105,6 +105,7 @@
 - Resizing the web UI's window between its wide and narrow layouts no longer raises errors (#682)
 - The web UI declares its text as English whatever the browser's language, so that screen readers read it as such. Sizes and numbers still follow that language (#684)
 - Choosing an action in a menu of the web UI with Enter or Space runs it (#684)
+- The menu button of the web UI's **Systems** header lines up with those of the rows below it, and the **Games** header is as tall as the others (#720)
 - `ZZ` in `REGIONS_ALL` keeps every release when `REGIONS_ONE` is empty too, as documented: they went to `Trash` (#680)
 - A system whose name has a `_` or a `%` is selected alone when its whole name is given, in every command and in the web UI: these stood for any text, so that another system could be selected with it (#674)
 - `purge-roms --missing` keeps the files of a `ROM_DIRECTORY` that is missing or empty, as when its disk is not mounted, where it forgot the whole library, and `check-roms` skips its systems. The `ROM_DIRECTORY` setting stays too, where any command replaced it with the default (#701)

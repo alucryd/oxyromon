@@ -204,6 +204,30 @@ pub fn choose_menu_item(event: &web_sys::KeyboardEvent) {
     item.click();
 }
 
+/// The room the scrollbar of `element` takes, in pixels: none while everything
+/// fits, or where scrollbars lie over the content. `element` must have no
+/// border, which would be counted too.
+pub fn use_scrollbar_width(element: NodeRef<leptos::html::Div>) -> RwSignal<i32> {
+    let width = RwSignal::new(0);
+    Effect::new(move |_| {
+        let Some(element) = element.get() else {
+            return;
+        };
+        let measured = element.clone();
+        // it runs once at first, then as a scrollbar comes or goes, which
+        // resizes the content
+        let on_resize = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+            width.set(measured.offset_width() - measured.client_width());
+        });
+        if let Ok(observer) = web_sys::ResizeObserver::new(on_resize.as_ref().unchecked_ref()) {
+            observer.observe(&element);
+            let held = StoredValue::new_local((observer, on_resize));
+            on_cleanup(move || held.with_value(|(observer, _)| observer.disconnect()));
+        }
+    });
+    width
+}
+
 /// A reactive `matchMedia` query.
 ///
 /// Media queries belong in the stylesheet; this exists for the one case CSS
