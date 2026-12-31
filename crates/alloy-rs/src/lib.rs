@@ -23,6 +23,7 @@ pub mod convert;
 pub mod ctr;
 pub mod delta;
 mod error;
+pub mod gamecube;
 pub mod layout;
 pub mod nds;
 pub mod recipe;
@@ -44,6 +45,12 @@ type Build = fn(&Recipe, &mut Sources, &[u64], &mut dyn FnMut(u64)) -> Result<La
 const BUILDERS: &[(&str, &str, u32, Build)] = &[
     ("3ds", "ctr", ctr::v1::VERSION, ctr::v1::layout),
     ("nds", "ntr", nds::v1::VERSION, nds::v1::layout),
+    (
+        "gamecube",
+        "gcm",
+        gamecube::v1::VERSION,
+        gamecube::v1::layout,
+    ),
 ];
 
 fn image_only(recipe: &Recipe) -> bool {

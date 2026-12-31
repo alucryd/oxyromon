@@ -2,6 +2,7 @@
 
 ## Features
 
+- Alloy recipes can edit GameCube discs with `gcm` 1 and stream the result straight into an ORE store (#506)
 - `import-roms` adds a file no DAT lists to a custom system, as a new game named as `create-dats` names it: `import-roms --system "Nintendo - Switch" update.nsp` is all a new dump takes. A Switch update or DLC goes in the `(Updates)` or `(DLC)` system, created if missing. Systems imported from a `create-dats` DAT are custom from now on, and `config --system <NAME> --set CUSTOM_SYSTEM true`, the web UI or MCP marks any other but an arcade one (#725)
 - The web UI comes back to the last system and game selected, and its address links to them by name. **Files on disk** shows a file's whole path on the server and the ROMs of the game it holds, with **Copy path** and **Download stored file**. The desktop app now remembers these, the theme and the panels' sizes between two starts (#683)
 - The web UI fits small screens: a tablet shows two lists at a time and a phone one, from the systems to the games to a game's files, and **Back** returns to the last one with its filters and its place. The library totals collapse to one line on a short screen, and each count of complete, incomplete, wanted or ignored games opens the list of the systems they are in (#682)

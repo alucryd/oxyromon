@@ -26,6 +26,7 @@ xdelta-rs = { path = "../xdelta-rs", version = "0.1.2", default-features = false
 xps-rs = { path = "../xps-rs", version = "0.1.2", default-features = false, optional = true }
 tempfile = { workspace = true, optional = true }
 crc32fast.workspace = true
+encoding_rs.workspace = true
 sha1.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
@@ -39,7 +40,7 @@ toml = { version = "1.2.3", default-features = false, features = ["parse", "serd
 # path only: the test writing an alloy into a store, which publishing drops
 ore-rs = { package = "oxyromon-rom-enclosure", path = "../ore-rs", default-features = false, features = ["write"] }
 tempfile.workspace = true
-test-support = { path = "../test-support", features = ["ctr", "nds"] }
+test-support = { path = "../test-support", features = ["ctr", "nds", "gcwii"] }
 
 [features]
 default = ["cli"]

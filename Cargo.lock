@@ -2506,6 +2506,7 @@ dependencies = [
  "clap",
  "console",
  "crc32fast",
+ "encoding_rs",
  "indicatif",
  "oxyromon-rom-enclosure",
  "serde",

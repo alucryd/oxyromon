@@ -142,8 +142,12 @@ fn compile(
     }
 
     let dir = ui::output_dir(path, matches)?;
-    // The platform names the output extension for image-only recipes too.
-    let output = outputs.claim(ui::output_path(&dir, path, &recipe.platform))?;
+    let extension = if builder.name == "gcm" {
+        "iso"
+    } else {
+        &recipe.platform
+    };
+    let output = outputs.claim(ui::output_path(&dir, path, extension))?;
     let sources: Vec<&PathBuf> = matches.get_many::<PathBuf>("source").unwrap().collect();
     if let Some(source) = lands_on_source(&output, &sources) {
         return Err(format!(

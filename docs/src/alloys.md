@@ -16,13 +16,13 @@ The game it makes is added to that ROM's system as a custom game, named after th
 
 When the game has no file yet, oxyROMon builds it there and then, reading OREs in place and extracting archives to the temporary directory, checks it against the hashes the recipe pins, and imports it as any ROM: [`convert-roms`](commands/convert-roms.md) and [`check-roms`](commands/check-roms.md) then handle it as any other.
 
-When the system keeps its ORE store (`ORE_STORE`), the recipe's base is an ORE and the game is a 3DS or DS card or a cartridge ROM, the game goes straight into the store as a thin ORE named after it, its image never written out: oxyROMon reads the recipe's output from its inputs as the store takes it, and only the chunks the inputs lack are added, about 65 to 140 KB for a 3DS undub. A build whose hashes are not the pinned ones adds nothing to the store, and one whose file would land on another game's, in a directory systems share, is refused. Other images, such as a Switch dump an image recipe patches, are built and imported as images.
+When the system keeps its ORE store (`ORE_STORE`), the recipe's base is an ORE and the game is a GameCube disc, a 3DS or DS card, or a cartridge ROM, the game goes straight into the store as a thin ORE named after it, its image never written out: oxyROMon reads the recipe's output from its inputs as the store takes it, and only the chunks the inputs lack are added, about 65 to 140 KB for a 3DS undub. A build whose hashes are not the pinned ones adds nothing to the store, and one whose file would land on another game's, in a directory systems share, is refused. Other images, such as a Switch dump an image recipe patches, are built and imported as images.
 Importing the recipe again after its game's file is gone builds it again. Another recipe under a name already imported is skipped, its game left as it is, unless `--force` replaces the recipe.
 
 ## What oxyROMon imports
 
 - **A pinned output.** The recipe's `[output]` gives the SHA-1 and size of what it builds, as the `alloyrs` CLI prints them. Builders are versioned and a recipe names its version, so the same inputs always give the same bytes.
-- **A builder it has.** 3DS cards have `ctr` 1, which needs decrypted cards, as No-Intro's decrypted DAT lists them, and DS cards have `ntr` 1.
+- **A builder it has.** 3DS cards have `ctr` 1, which needs decrypted cards, as No-Intro's decrypted DAT lists them. DS cards have `ntr` 1 and [GameCube discs](#gamecube-files) have `gcm` 1.
 
 ## Recipes with files
 
@@ -91,6 +91,23 @@ must match the script in the image after applying `fix.flux`.
 Each delta checks the size and SHA-1 of both its source and its result.
 
 Build the recipe with `alloyrs -s Game.3ds Translation.toml`.
+
+## GameCube files
+
+Set `platform = "gamecube"` and `builder = { name = "gcm", version = 1 }` before the first `[[inputs]]` block.
+Use raw disc images with `alloyrs`. For example, `alloyrs -s Game.iso Translation.toml` writes `Translation.iso`.
+Paths start with `files/` as in a disc extracted by Dolphin. This op replaces the opening banner with a file from the recipe's folder.
+
+```toml
+[[ops]]
+replace = "files/opening.bnr"
+file = "translated.bnr"
+```
+
+You can also use `take`, `add`, `delete` and `delta` under `files/`. Names use Shift JIS.
+The builder keeps the disc size, system files and positions of unchanged files.
+It rebuilds the file system table in place and looks for aligned gaps for new files and replacements that outgrow their old locations.
+A recipe fails if the table would cover a retained file or if a file has no suitable gap.
 
 ## DS files
 

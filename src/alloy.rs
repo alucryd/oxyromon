@@ -464,7 +464,7 @@ pub async fn build(
 
 /// Whether ore-rs writes `recipe`'s output into a store from a stream: a
 /// ROM of a system naming a cartridge or a floppy ore-rs takes whole, or,
-/// whatever the system, a card a card builder makes. A Vita card, which
+/// whatever the system, a 3DS, DS or GameCube builder output. A Vita card, which
 /// ore-rs reads only from a file, a Switch dump or a disc an image recipe
 /// patches, is built and imported as an image.
 pub fn streams(recipe: &Recipe, system: &System) -> bool {
@@ -474,7 +474,7 @@ pub fn streams(recipe: &Recipe, system: &System) -> bool {
                 || ore_rs::FLOPPY_PLATFORMS.contains(&platform)
         }
         None => alloy::builder(recipe)
-            .is_ok_and(|builder| matches!(builder.name.as_str(), "ctr" | "ntr")),
+            .is_ok_and(|builder| matches!(builder.name.as_str(), "ctr" | "ntr" | "gcm")),
     }
 }
 

@@ -2,6 +2,7 @@
 
 ## Features
 
+- Added the GameCube builder `gcm` 1. It rebuilds the FST from `files/`, preserves unchanged file positions and writes a fixed-size ISO (#506)
 - `Image` reads a layout in place, as `Read` and `Seek`, from its sources, so that a writer taking a seekable reader, such as ore-rs's `StoreBatch::compress_source`, stores an alloy without its image being written out (#507)
 - `image` and `delta` apply FLUX deltas to an image and to individual files as layout extents. Generate deltas from two files, or convert BPS, IPS and xdelta3 patches with `alloyrs` (#504)
 - Added the DS card builder `ntr` 1, which names files as ndstool does, rebuilds the FNT, FAT and header, and keeps each region in the base's order and place, moving only what follows a file that grew; compiling a recipe without ops gives back each of the 86 retail cards it was tried on, byte for byte. DSi-enhanced cards are only rebuilt unchanged (#506)
