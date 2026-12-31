@@ -1,5 +1,5 @@
 use super::common::*;
-use super::config::{CUSTOM_SYSTEM, set_bool};
+use super::config::{CUSTOM_SYSTEM, get_bool, set_bool};
 use super::create_dats::DAT_COMMENT;
 use super::database::*;
 use super::import_roms::import_orphan_rom;
@@ -406,6 +406,10 @@ pub async fn import_dat(
     {
         set_bool(&mut transaction, CUSTOM_SYSTEM, true, Some(system_id)).await;
     }
+    // an update can turn a custom system into an arcade one, which can't be
+    if arcade && get_bool(&mut transaction, CUSTOM_SYSTEM, Some(system_id)).await {
+        set_bool(&mut transaction, CUSTOM_SYSTEM, false, Some(system_id)).await;
+    }
 
     // persist header
     if let Some(detector_xml) = detector_xml {
@@ -719,12 +723,9 @@ pub(crate) async fn create_or_update_games(
             .filter(|name| !game_names.contains(name.as_str()))
             .collect();
         for name in unlisted_parent_names {
-            if find_game_by_name_and_bios_and_system_id(connection, name, false, system_id)
+            if find_game_by_name_and_system_id(connection, name, system_id)
                 .await
                 .is_some()
-                || find_game_by_name_and_bios_and_system_id(connection, name, true, system_id)
-                    .await
-                    .is_some()
             {
                 known_parent_names.insert(name.clone());
             }

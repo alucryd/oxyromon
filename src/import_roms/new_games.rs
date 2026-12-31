@@ -91,7 +91,7 @@ pub(super) async fn add_games(
             }
         }
     }
-    let names = switch_base_names(games.iter().filter_map(|(_, game)| match game {
+    let mut names = switch_base_names(games.iter().filter_map(|(_, game)| match game {
         FileGame::Switch(game) => Some(game),
         FileGame::Game(_) => None,
     }));
@@ -103,7 +103,7 @@ pub(super) async fn add_games(
             systems,
             path,
             game,
-            &names,
+            &mut names,
             options,
         )
         .await
@@ -261,7 +261,7 @@ async fn add_game(
     systems: &[System],
     path: &Path,
     game: FileGame,
-    names: &HashMap<u64, SwitchBaseName>,
+    names: &mut HashMap<u64, SwitchBaseName>,
     options: PathOptions,
 ) -> Result<Result<(HashSet<i64>, HashSet<i64>), String>> {
     // given twice, and already moved
@@ -283,13 +283,12 @@ async fn add_game(
         FileGame::Game(game) => game,
         FileGame::Switch(game) => {
             let (Place::System(system) | Place::New(system, _)) = &place;
-            let mut names = names.clone();
             if let Some(id) = base_game
                 && let Some(name) = find_base_game_name(connection, system, id).await
             {
                 names.insert(id, name);
             }
-            switch_game_xml(game, &names).0
+            switch_game_xml(game, names).0
         }
     };
 
@@ -338,7 +337,8 @@ async fn add_game(
 
     let ids = import_into(connection, progress_bar, &system, path, options).await;
     if !is_known {
-        let game_id = match find_game(connection, &system, &game.name).await {
+        let game_id = match find_game_by_name_and_system_id(connection, &game.name, system.id).await
+        {
             Some(game) => game.id,
             None => bail!("\"{}\" was deleted while it was imported", game.name),
         };
@@ -452,17 +452,8 @@ async fn has_roms(connection: &mut SqliteConnection, system: &System, game: &Gam
     true
 }
 
-async fn find_game(connection: &mut SqliteConnection, system: &System, name: &str) -> Option<Game> {
-    for bios in [false, true] {
-        let game =
-            find_game_by_name_and_bios_and_system_id(connection, name, bios, system.id).await;
-        if game.is_some() {
-            return game;
-        }
-    }
-    None
-}
-
 async fn has_game(connection: &mut SqliteConnection, system: &System, name: &str) -> bool {
-    find_game(connection, system, name).await.is_some()
+    find_game_by_name_and_system_id(connection, name, system.id)
+        .await
+        .is_some()
 }

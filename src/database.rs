@@ -1267,6 +1267,19 @@ pub async fn find_game_by_id_opt(
     .await
 }
 
+/// The game of that name, a BIOS or not.
+pub async fn find_game_by_name_and_system_id(
+    connection: &mut SqliteConnection,
+    name: &str,
+    system_id: i64,
+) -> Option<Game> {
+    let game = find_game_by_name_and_bios_and_system_id(connection, name, false, system_id).await;
+    if game.is_some() {
+        return game;
+    }
+    find_game_by_name_and_bios_and_system_id(connection, name, true, system_id).await
+}
+
 pub async fn find_game_by_name_and_bios_and_system_id(
     connection: &mut SqliteConnection,
     name: &str,
