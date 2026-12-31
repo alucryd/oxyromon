@@ -1,6 +1,13 @@
+use super::archive::rom_matches_hashes;
+use super::common::*;
+use super::model::*;
 use super::progress::*;
 use anyhow::{Context, Result, bail};
+use cia_rs::Section;
 use indicatif::ProgressBar;
+use sqlx::SqliteConnection;
+use std::collections::HashSet;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, SeekFrom};
@@ -15,6 +22,112 @@ const TMD_CERT_OFFSET: u64 = TICKET_CERT_OFFSET + TICKET_CERT_SIZE as u64;
 #[derive(Debug)]
 pub struct ArchiveInfo {
     pub path: String,
+}
+
+pub struct CiaRomfile {
+    pub romfile: CommonRomfile,
+}
+
+impl CiaRomfile {
+    /// The hashes that `roms` list, of each file a DAT lists of a title, read
+    /// where it lies in the CIA: its contents, and its TMD with the certificates.
+    async fn hash_files(
+        &self,
+        progress_bar: &ProgressBar,
+        roms: &[&Rom],
+    ) -> Result<Vec<FileHashes>> {
+        let need_crc = roms.iter().any(|rom| rom.crc.is_some());
+        let need_md5 = roms.iter().any(|rom| rom.md5.is_some());
+        let need_sha1 = roms.iter().any(|rom| rom.sha1.is_some());
+        let path = self.romfile.path.clone();
+        let (cia, _) = read_cia(progress_bar, &path).await?;
+        let section = |section, name| {
+            cia.section(section)
+                .with_context(|| format!("CIA has no {name}"))
+        };
+        let (certs_offset, _) = section(Section::Certificates, "certificate chain")?;
+        let tmd = section(Section::TitleMetaData, "title metadata")?;
+        let contents = cia.contents().iter();
+        let contents: Vec<_> = contents.map(|file| (file.offset, file.size)).collect();
+        let length = tmd.1 + contents.iter().map(|(_, size)| size).sum::<u64>();
+        run_blocking(progress_bar, length, move |progress| {
+            let mut file = std::fs::File::open(&path)?;
+            let mut certs = [0; TMD_CERT_OFFSET as usize + TMD_CERT_SIZE];
+            file.seek(SeekFrom::Start(certs_offset))?;
+            file.read_exact(&mut certs)?;
+            let tmd_certs = [&certs[TMD_CERT_OFFSET as usize..], &certs[..CA_CERT_SIZE]].concat();
+
+            let mut hash = |(offset, size), certs: &[u8]| {
+                file.seek(SeekFrom::Start(offset))?;
+                let mut reader = (&mut file).take(size).chain(certs);
+                hash_reader_multi(&mut reader, progress, need_crc, need_md5, need_sha1)
+            };
+            let mut hashes = vec![hash(tmd, &tmd_certs)?];
+            for content in contents {
+                hashes.push(hash(content, &[])?);
+            }
+            Ok::<_, std::io::Error>(hashes)
+        })
+        .await
+    }
+}
+
+impl Check for CiaRomfile {
+    async fn check(
+        &self,
+        connection: &mut SqliteConnection,
+        progress_bar: &ProgressBar,
+        header: &Option<Header>,
+        roms: &[&Rom],
+    ) -> Result<()> {
+        // a DAT can also list the CIA itself, alone or beside the files in it, all
+        // smaller. Those are checked too: a file that one ROM matches whole can be
+        // a content in the CIA's place.
+        let size = self.romfile.get_size(connection, progress_bar).await?;
+        let (whole, mut roms): (Vec<&Rom>, Vec<&Rom>) =
+            roms.iter().partition(|rom| rom.size as u64 == size);
+        for rom in whole {
+            self.romfile
+                .check(connection, progress_bar, header, &[rom])
+                .await?;
+        }
+        if roms.is_empty() {
+            return Ok(());
+        }
+
+        print_action(progress_bar, &format!("Checking \"{}\"", self.romfile));
+        let files = self.hash_files(progress_bar, &roms).await?;
+        // by hash, as they are imported: DATs can name contents otherwise than
+        // by their IDs. The ROMs listed by a CRC or a size alone come last, as
+        // they could take the file of another. Two ROMs with the same bytes are
+        // two files.
+        roms.sort_by_key(|rom| (rom.sha1.is_none(), rom.md5.is_none(), rom.crc.is_none()));
+        let mut found = HashSet::new();
+        for rom in roms {
+            if !files.iter().enumerate().any(|(index, file)| {
+                rom_matches_hashes(
+                    rom,
+                    file.size,
+                    file.crc.as_deref().unwrap_or_default(),
+                    file.md5.as_deref(),
+                    file.sha1.as_deref(),
+                ) && found.insert(index)
+            }) {
+                bail!("\"{}\" is damaged or missing", rom.name);
+            }
+        }
+        Ok(())
+    }
+}
+
+pub trait AsCia {
+    fn as_cia(self) -> CiaRomfile;
+}
+
+impl AsCia for CommonRomfile {
+    fn as_cia(self) -> CiaRomfile {
+        CiaRomfile { romfile: self }
+    }
 }
 
 pub async fn get_version() -> Result<String> {

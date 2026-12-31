@@ -3,6 +3,7 @@ use super::archive::{
     parse_archive_entries, resolve_rom_entry_cached,
 };
 use super::chd::{AsChd, ChdRomfile};
+use super::cia::AsCia;
 use super::common::*;
 use super::config::*;
 use super::database::*;
@@ -456,6 +457,12 @@ async fn check_file(
 ) -> Result<Result<()>> {
     let common = romfile.as_common(connection).await?;
     Ok(match extension {
+        CIA_EXTENSION => {
+            let cia_romfile = common.as_cia();
+            cia_romfile
+                .check(connection, progress_bar, header, roms)
+                .await
+        }
         CSO_EXTENSION | ZSO_EXTENSION => {
             let xso_romfile = common.as_xso().await?;
             xso_romfile
