@@ -504,7 +504,7 @@ async fn game_folder(
 
 /// Whether a game of these ROMs is a GDI set. `create-dats` lists every file as a game:
 /// a sheet by itself goes where any file does, as its tracks do.
-fn is_gdi_set(roms: &[Rom]) -> bool {
+pub fn is_gdi_set(roms: &[Rom]) -> bool {
     let is_sheet = |rom: &Rom| has_extension(Path::new(&rom.name), GDI_EXTENSION);
     roms.len() > 1 && roms.iter().any(is_sheet)
 }

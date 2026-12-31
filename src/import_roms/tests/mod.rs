@@ -85,6 +85,11 @@ mod test_gdi_chd_then_sort;
 mod test_gdi_chd_unknown;
 mod test_gdi_chd_unknown_track;
 mod test_gdi_chd_unreadable_tracks;
+mod test_gdi_folder;
+mod test_gdi_folder_alike_games;
+mod test_gdi_folder_custom_system;
+mod test_gdi_folder_imported_again;
+mod test_gdi_folder_with_other_files;
 mod test_gdi_tracks_without_sheet_prefer_format;
 mod test_gdi_zip_with_unknown_file;
 mod test_gdrom_chd_extracted_once;
@@ -594,6 +599,57 @@ fn as_roms<'a>(files: &'a [(&'a str, Vec<u8>)]) -> Vec<(&'a str, &'a [u8])> {
         .collect()
 }
 
+/// The files of "Game A" and "Game B", GDI sets alike but for their data tracks:
+/// the sheet, the audio track and `IP.BIN` are the same.
+fn gdi_sets_sharing_files() -> [Vec<(&'static str, Vec<u8>)>; 2] {
+    use crate::test_support::synthetic_bytes;
+
+    [1, 2].map(|seed| {
+        let mut set = gdi_only_set(seed).to_vec();
+        set[2].1 = synthetic_bytes(16 * 2352, 0, 2);
+        set.push(("IP.BIN", synthetic_bytes(256, 0, 4)));
+        set
+    })
+}
+
+/// A library with a DAT of [`gdi_sets_sharing_files`], nothing imported.
+async fn library_of_gdi_sets(
+    [set_a, set_b]: &[Vec<(&'static str, Vec<u8>)>; 2],
+) -> crate::test_support::TestEnv {
+    let games = [("Game A", &*as_roms(set_a)), ("Game B", &*as_roms(set_b))];
+    library_with_files(&games, &[]).await
+}
+
+/// Writes `files` in `<tmp>/sets/<name>/`, whose path it returns.
+fn write_set(env: &crate::test_support::TestEnv, files: &[(&str, Vec<u8>)], name: &str) -> PathBuf {
+    let folder = env.tmp_directory.join("sets").join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    for (file_name, bytes) in files {
+        std::fs::write(folder.join(file_name), bytes).unwrap();
+    }
+    folder
+}
+
+/// Checks that the folder of `game` in the library holds `files` and nothing
+/// else, each the ROM of its name.
+async fn assert_set_in_library(
+    env: &mut crate::test_support::TestEnv,
+    game: &str,
+    files: &[(&str, Vec<u8>)],
+) {
+    let system = env.system().await;
+    let folder = env.system_directory(&system).await.join(game);
+    assert_eq!(
+        crate::test_support::dir_entry_names(&folder),
+        files.iter().map(|(name, _)| (*name).to_owned()).collect()
+    );
+    for (name, bytes) in files {
+        let path = folder.join(name);
+        assert!(std::fs::read(&path).unwrap() == *bytes, "{path:?}");
+        assert_eq!(rom_names_at(env, &path).await, [*name]);
+    }
+}
+
 /// Writes `files`, a [`gdi_only_set`], in `<tmp>/sets/<name>/` and packs them in
 /// `<tmp>/<name>.chd`, whose path it returns.
 async fn gdi_only_chd(
@@ -601,11 +657,7 @@ async fn gdi_only_chd(
     files: &[(&str, Vec<u8>)],
     name: &str,
 ) -> PathBuf {
-    let folder = env.tmp_directory.join("sets").join(name);
-    std::fs::create_dir_all(&folder).unwrap();
-    for (file_name, bytes) in files {
-        std::fs::write(folder.join(file_name), bytes).unwrap();
-    }
+    let folder = write_set(env, files, name);
     let chd_path = env.tmp_directory.join(format!("{name}.chd"));
     crate::test_support::create_cd_chd(&folder.join("disc.gdi"), &chd_path).await;
     chd_path

@@ -26,7 +26,7 @@ Files are moved as they are, except archives holding several games, which are ex
 When the system has a `PREFER_FORMAT`, imported ROMs are then converted to it, unless you pass `--as-is`.
 Files the database already lists are skipped, unless you pass `-f`, which imports them again.
 An imported file never replaces another one with other bytes at its place in the library, be it another game's of the same name, that of a system sharing the directory, or one the database does not know: both are left where they are, and the output says so.
-Copies of files already imported, and files nothing matches, are left where they are, moved to `Trash` with `-t` or deleted with `-d`.
+Copies of files already imported, and files nothing matches, are left where they are, moved to `Trash` with `-t` or deleted with `-d`, except those in the folder of a [GDI set](#supported-files) whose sheet the library has already, which stay.
 Outside `Trash`, a file the library uses, an imported ROM's, a playlist or a patch, is left where it is, as is a symlink to it, even with `-f` on the library itself: a damaged one is for [check-roms](check-roms.md) to deal with. A file the library reaches through a symlink, or whose name on disk differs from the database's in case, or in how an HFS+ disk stores its accents, may not be recognised when it is damaged or empty, or when another system lists it by other hashes; nor may a symlink to a library file in that last case.
 Files needing a choice, such as JB folders or ambiguous matches, prompt by default, and `-u` skips them or picks the first match instead.
 With `-t` or `-d`, an archive holding files already imported stays when a game still lacks another of its files, or when one was skipped. A CD's CHD or ORE, or a CIA, stays when one of its files was skipped; otherwise it goes when a track, or a file of the CIA, matches nothing, even if the library lacks the others. A GD-ROM's CHD also stays when one of its tracks is a ROM the library lacks, or when its GDI tracks cannot be read. When `--system` matches several systems, each is searched in turn. `-t` and `-d` then only take the files that every one of them has no use for: a file one of them imports, skips or fails to read stays out of the `Trash`.
@@ -64,6 +64,10 @@ A new file is read up to three times, to look for it, to list it and to import i
 
 Consoles accept every No-Intro and Redump format, 7Z, ZIP, CHD, CIA, CSO, NSZ, ORE, RVZ, WUX, ZSO, [JB folders](../ps3.md) and [Wii U title folders](../wii-u.md#updates-and-dlc).
 A Dreamcast GD-ROM's CHD is matched by its tracks extracted as CUE/BIN, then, when one of them matches nothing, as GDI, for a game that lists a `.gdi`. The CHD holds neither that sheet nor the set's other files, such as `IP.BIN`: the game is partial until they are imported too.
+A folder with one `.gdi` sheet in it is a Dreamcast GDI set: the sheet finds its game, and the files beside it that this game lists go to it, even when other games list the same ones.
+Of several games with the same sheet, the folder is the one's whose files it has, whatever they are called, then the one's it is named after, or its sheet. When that does not tell, it asks once for the whole folder: `-u first` picks the closest name, and `-u skip` leaves the files.
+When the library has the sheet already, the game gets the files it lacks, and those it has stay in the folder, even with `-t` or `-d`.
+The other files of the folder, or all of them when the sheet matches no game, or one that lists nothing else, are imported one by one.
 A Wii U title folder's files are committed one at a time, as each is moved: when one fails, the files moved before it keep their new paths and count towards their game's completion, and importing the folder again picks up the rest.
 Arcade systems accept uncompressed files, ZIP and [CHD](../arcade.md#importing-roms).
 A PS3 system update is imported as [PlayStation 3](../ps3.md#rebuilding-the-redump-iso) describes.
