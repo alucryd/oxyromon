@@ -37,6 +37,9 @@ fn test() {
     // image recipe of a card platform taking that builder unless it pins one
     assert!(streams(&recipe("3ds", "", take), &system("Test 3DS")));
     assert!(streams(&recipe("nds", "", take), &system("Test DS")));
+    for platform in ["ps2", "psp"] {
+        assert!(streams(&recipe(platform, "", take), &system("Test ISO")));
+    }
     assert!(streams(
         &recipe("gamecube", "", take),
         &system("Nintendo - GameCube")

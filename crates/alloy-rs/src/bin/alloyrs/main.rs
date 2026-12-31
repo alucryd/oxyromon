@@ -99,7 +99,7 @@ fn lands_on_source<'a>(output: &Path, sources: &[&'a PathBuf]) -> Option<&'a Pat
 /// By platform: the image builder, too, makes a disc for a disc platform.
 fn output_extension<'a>(recipe: &'a alloy::Recipe, input: &Path) -> &'a str {
     match recipe.platform.as_str() {
-        "gamecube" | "wii" => "iso",
+        "gamecube" | "wii" | "ps2" | "psp" => "iso",
         "vita" => match ui::extension(input).as_str() {
             "img" => "img",
             "vci" => "vci",
