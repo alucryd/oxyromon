@@ -37,6 +37,7 @@ const EMBEDDED: &[(&str, &[&str])] = &[
     (
         "crates/gcwii",
         &[
+            "crates/alloy-rs/src/gcwii",
             "crates/ore-rs/src/gcwii",
             "crates/rvz-rs/src/gcwii",
             "crates/wbfs-rs/src/gcwii",

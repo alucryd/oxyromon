@@ -23,11 +23,16 @@ pub mod convert;
 pub mod ctr;
 pub mod delta;
 mod error;
+mod fst;
 pub mod gamecube;
+#[allow(dead_code, unused_imports)]
+#[path = "gcwii/lib.rs"]
+mod gcwii;
 pub mod layout;
 pub mod nds;
 pub mod recipe;
 pub mod tree;
+pub mod wii;
 
 use std::fs::File;
 use std::io::BufReader;
@@ -37,20 +42,35 @@ pub use error::{Error, Result};
 pub use layout::{Extent, Hashes, Image, Layout, Sources};
 pub use recipe::{Builder, Op, Recipe};
 
+/// Inputs supplied by the caller, never by a recipe.
+#[derive(Default)]
+pub struct Options<'a> {
+    pub wii_keys: &'a [[u8; 16]],
+    /// Where to stage changed Wii groups. Defaults to the system temporary directory.
+    pub scratch_dir: Option<&'a Path>,
+}
+
+struct Context<'a> {
+    options: Options<'a>,
+    scratch: Option<File>,
+}
+
 /// What a builder is: the layout of a recipe's image from its sources.
-type Build = fn(&Recipe, &mut Sources, &[u64], &mut dyn FnMut(u64)) -> Result<Layout>;
+type Build = fn(&Recipe, &mut Sources, &[u64], &mut dyn FnMut(u64), &mut Context) -> Result<Layout>;
 
 /// Every builder this crate has, its versions oldest first: the one place a
 /// version is added.
 const BUILDERS: &[(&str, &str, u32, Build)] = &[
-    ("3ds", "ctr", ctr::v1::VERSION, ctr::v1::layout),
-    ("nds", "ntr", nds::v1::VERSION, nds::v1::layout),
-    (
-        "gamecube",
-        "gcm",
-        gamecube::v1::VERSION,
-        gamecube::v1::layout,
-    ),
+    ("wii", "wii", wii::v1::VERSION, wii::v1::layout),
+    ("3ds", "ctr", ctr::v1::VERSION, |r, s, l, p, _| {
+        ctr::v1::layout(r, s, l, p)
+    }),
+    ("nds", "ntr", nds::v1::VERSION, |r, s, l, p, _| {
+        nds::v1::layout(r, s, l, p)
+    }),
+    ("gamecube", "gcm", gamecube::v1::VERSION, |r, s, l, p, _| {
+        gamecube::v1::layout(r, s, l, p)
+    }),
 ];
 
 fn image_only(recipe: &Recipe) -> bool {
@@ -77,7 +97,7 @@ fn find(recipe: &Recipe) -> Result<(Builder, Build)> {
                 name: "image".into(),
                 version: 1,
             },
-            delta::image,
+            |r, s, l, p, _| delta::image(r, s, l, p),
         ));
     }
     if builders.peek().is_none() {
@@ -98,7 +118,7 @@ fn find(recipe: &Recipe) -> Result<(Builder, Build)> {
                 version,
             },
             if image_only(recipe) {
-                delta::image
+                |r, s, l, p, _| delta::image(r, s, l, p)
             } else {
                 build
             },
@@ -126,6 +146,18 @@ pub fn layout(
     lens: &[u64],
     progress: &mut dyn FnMut(u64),
 ) -> Result<Layout> {
+    layout_with_options(recipe, sources, lens, progress, Options::default())
+}
+
+/// Build with local keys and scratch storage. Changed Wii groups are held in
+/// an anonymous file appended to `sources.inputs` for the layout to read.
+pub fn layout_with_options(
+    recipe: &Recipe,
+    sources: &mut Sources,
+    lens: &[u64],
+    progress: &mut dyn FnMut(u64),
+    options: Options,
+) -> Result<Layout> {
     if recipe.inputs.is_empty()
         || sources.inputs.len() != recipe.inputs.len()
         || lens.len() != recipe.inputs.len()
@@ -137,11 +169,20 @@ pub fn layout(
         )));
     }
     let (_, build) = find(recipe)?;
-    if recipe.ops.iter().any(|op| matches!(op, Op::Image { .. })) && !image_only(recipe) {
-        delta::build(recipe, sources, lens, progress, build)
-    } else {
-        build(recipe, sources, lens, progress)
+    let mut context = Context {
+        options,
+        scratch: None,
+    };
+    let layout =
+        if recipe.ops.iter().any(|op| matches!(op, Op::Image { .. })) && !image_only(recipe) {
+            delta::build(recipe, sources, lens, progress, build, &mut context)
+        } else {
+            build(recipe, sources, lens, progress, &mut context)
+        }?;
+    if let Some(file) = context.scratch {
+        sources.inputs.push(Box::new(file));
     }
+    Ok(layout)
 }
 
 /// Whether `hashes` are what `recipe` says it gives, when it says.

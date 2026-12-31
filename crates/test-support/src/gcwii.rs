@@ -167,7 +167,12 @@ fn cbc_encrypt(key: &[u8; 16], iv: &[u8; 16], buf: &mut [u8]) {
 
 /// Hash and encrypt a Wii partition's decrypted data, 31 KiB a block.
 /// `tamper` changes a hash after hashing, as a hash a disc got wrong.
-fn encrypt_partition(decrypted: &[u8], key: &[u8; 16], tamper: Option<(usize, usize)>) -> Vec<u8> {
+fn encrypt_partition(
+    decrypted: &[u8],
+    key: &[u8; 16],
+    tamper: Option<(usize, usize)>,
+    h3: &mut [u8],
+) -> Vec<u8> {
     let blocks = decrypted.len() / 0x7C00;
     let mut out = vec![0; blocks * 0x8000];
     for group in 0..blocks.div_ceil(64) {
@@ -197,6 +202,7 @@ fn encrypt_partition(decrypted: &[u8], key: &[u8; 16], tamper: Option<(usize, us
                 block[0x340 + k * 20..][..20].copy_from_slice(&h2);
             }
         }
+        h3[group * 20..][..20].copy_from_slice(&sha1(&hashes[0][0x340..0x3e0]));
         if let Some((block, at)) = tamper
             && block / 64 == group
         {
@@ -227,6 +233,12 @@ pub const WII_BLOCKS: usize = 138;
 /// A Wii disc with one partition, encrypted with a title key that
 /// [`COMMON_KEY`] decrypts. One hash in block 5 is wrong, as discs have.
 pub fn wii_disc() -> Vec<u8> {
+    edited_wii_disc(&[], |_| {})
+}
+
+/// A reference build with the given changes to the decrypted DATA
+/// partition. Only the listed groups get new hashes and ciphertext.
+pub fn edited_wii_disc(groups: &[usize], edit: impl FnOnce(&mut [u8])) -> Vec<u8> {
     let data_size = WII_BLOCKS * 0x8000;
     let size = WII_PARTITION_DATA + data_size + 0x100000;
     let mut data = vec![0; size];
@@ -267,7 +279,14 @@ pub fn wii_disc() -> Vec<u8> {
     lay_out(&mut decrypted, 2, 0x9ABC);
     decrypted[0..6].copy_from_slice(b"RTST01");
     put_u32(&mut decrypted, 0x18, 0x5D1C9EA3);
-    let encrypted = encrypt_partition(&decrypted, &TITLE_KEY, Some((5, 0x40)));
+    edit(&mut decrypted);
+    let mut h3 = [0; WII_BLOCKS.div_ceil(64) * 20];
+    let tamper = (!groups.contains(&0)).then_some((5, 0x40));
+    let encrypted = encrypt_partition(&decrypted, &TITLE_KEY, tamper, &mut h3);
+    for &group in groups {
+        let at = p + 0x8000 + group * 20;
+        data[at..at + 20].copy_from_slice(&h3[group * 20..][..20]);
+    }
     data[WII_PARTITION_DATA..WII_PARTITION_DATA + data_size].copy_from_slice(&encrypted);
     data
 }

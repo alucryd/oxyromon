@@ -1728,7 +1728,7 @@ fn cd_files(path: &Path) -> Result<Option<Vec<String>>> {
 
 /// The Wii and Wii U keys, where `import-keys` stores them, as ore-rs reads
 /// them; in tests, the made-up keys of the synthetic Wii U disc.
-fn load_wii_keys() -> Result<Vec<ore_rs::Key>> {
+pub(crate) fn load_wii_keys() -> Result<Vec<ore_rs::Key>> {
     let path = super::wux::keys_path()?;
     if !path.is_file() {
         return Ok(Vec::new());

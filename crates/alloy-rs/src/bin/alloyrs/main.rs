@@ -38,6 +38,12 @@ fn cli() -> Command {
                 .value_parser(value_parser!(PathBuf)),
         )
         .arg(
+            Arg::new("keys")
+                .long("keys")
+                .value_parser(value_parser!(PathBuf))
+                .help("Wii common keys from a keys.txt, keys.bin or otp.bin"),
+        )
+        .arg(
             Arg::new("output")
                 .short('o')
                 .long("output")
@@ -93,7 +99,7 @@ fn lands_on_source<'a>(output: &Path, sources: &[&'a PathBuf]) -> Option<&'a Pat
 /// By platform: the image builder, too, makes a disc for a disc platform.
 fn output_extension(recipe: &alloy::Recipe) -> &str {
     match recipe.platform.as_str() {
-        "gamecube" => "iso",
+        "gamecube" | "wii" => "iso",
         platform => platform,
     }
 }
@@ -151,7 +157,11 @@ fn compile(
 
     let dir = ui::output_dir(path, matches)?;
     let output = outputs.claim(ui::output_path(&dir, path, output_extension(&recipe)))?;
-    let sources: Vec<&PathBuf> = matches.get_many::<PathBuf>("source").unwrap().collect();
+    let sources: Vec<&PathBuf> = matches
+        .get_many::<PathBuf>("source")
+        .unwrap()
+        .chain(matches.get_one::<PathBuf>("keys"))
+        .collect();
     if let Some(source) = lands_on_source(&output, &sources) {
         return Err(format!(
             "would overwrite \"{}\", one of the sources",
@@ -170,7 +180,22 @@ fn compile(
     }
 
     let bar = ui::progress_bar(lens[0], "Building", path);
-    let layout = alloy::layout(&recipe, &mut sources, &lens, &mut |n| bar.inc(n));
+    let keys = matches
+        .get_one::<PathBuf>("keys")
+        .map(|path| alloy::wii::load_keys(path))
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let layout = alloy::layout_with_options(
+        &recipe,
+        &mut sources,
+        &lens,
+        &mut |n| bar.inc(n),
+        alloy::Options {
+            wii_keys: &keys,
+            ..Default::default()
+        },
+    );
     bar.finish_and_clear();
     let layout = layout.map_err(|e| e.to_string())?;
     let bar = ui::progress_bar(layout.len(), "Writing", path);

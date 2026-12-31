@@ -2503,12 +2503,14 @@ dependencies = [
 name = "oxyromon-alloy"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "clap",
  "console",
  "crc32fast",
  "encoding_rs",
  "indicatif",
  "oxyromon-rom-enclosure",
+ "rayon",
  "serde",
  "sha1 0.11.0",
  "sha2 0.11.3",
