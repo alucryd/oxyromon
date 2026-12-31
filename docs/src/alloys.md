@@ -16,13 +16,13 @@ The game it makes is added to that ROM's system as a custom game, named after th
 
 When the game has no file yet, oxyROMon builds it there and then, reading OREs in place and extracting archives to the temporary directory, checks it against the hashes the recipe pins, and imports it as any ROM: [`convert-roms`](commands/convert-roms.md) and [`check-roms`](commands/check-roms.md) then handle it as any other.
 
-When the system keeps its ORE store (`ORE_STORE`), the recipe's base is an ORE and the game is a GameCube disc, a 3DS or DS card, or a cartridge ROM, the game goes straight into the store as a thin ORE named after it, its image never written out: oxyROMon reads the recipe's output from its inputs as the store takes it, and only the chunks the inputs lack are added, about 65 to 140 KB for a 3DS undub. A build whose hashes are not the pinned ones adds nothing to the store, and one whose file would land on another game's, in a directory systems share, is refused. Other images, such as a Switch dump an image recipe patches, are built and imported as images.
+When the system keeps its ORE store (`ORE_STORE`), the recipe's base is an ORE and the game is a GameCube disc, a PS2 DVD, a PSP UMD, a 3DS or DS card, or a cartridge ROM, the game goes straight into the store as a thin ORE named after it, its image never written out: oxyROMon reads the recipe's output from its inputs as the store takes it, and only the chunks the inputs lack are added, about 65 to 140 KB for a 3DS undub. A build whose hashes are not the pinned ones adds nothing to the store, and one whose file would land on another game's, in a directory systems share, is refused. Other images, such as a Switch dump an image recipe patches, are built and imported as images.
 Importing the recipe again after its game's file is gone builds it again. Another recipe under a name already imported is skipped, its game left as it is, unless `--force` replaces the recipe.
 
 ## What oxyROMon imports
 
 - **A pinned output.** The recipe's `[output]` gives the SHA-1 and size of what it builds, as the `alloyrs` CLI prints them. Builders are versioned and a recipe names its version, so the same inputs always give the same bytes.
-- **A builder it has.** 3DS cards have `ctr` 1, which needs decrypted cards, as No-Intro's decrypted DAT lists them. DS cards have `ntr` 1, [GameCube discs](#gamecube-files) have `gcm` 1, [Wii discs](#wii-files) have `wii` 1 and [Vita cards](#vita-files) have `psv` 1.
+- **A builder it has.** 3DS cards have `ctr` 1, which needs decrypted cards, as No-Intro's decrypted DAT lists them. DS cards have `ntr` 1, [GameCube discs](#gamecube-files) have `gcm` 1, [Wii discs](#wii-files) have `wii` 1 and [Vita cards](#vita-files) have `psv` 1. [PS2 DVDs and PSP UMDs](#ps2-and-psp-files) share `iso9660` 1.
 
 ## Recipes with files
 
@@ -136,6 +136,28 @@ On a card with one exFAT partition these start at the partition root. On cards w
 
 Each replacement must use the same number of clusters as the original file. On a card with 32 KiB clusters, for example, a 40 KiB file can grow to 64 KiB.
 The builder cannot add or delete files, or edit or take files from a title containing `sce_pfs/`.
+
+## PS2 and PSP files
+
+Use `platform = "ps2"` for a PlayStation 2 DVD or `platform = "psp"` for a PSP UMD.
+Both use `builder = { name = "iso9660", version = 1 }` and take ISO images with 2048-byte sectors.
+
+Use paths from the primary ISO 9660 directory, starting at the disc root. Match the case and omit the final `;1` on file names.
+For example, to replace a PSP file with a file from the recipe’s folder, use this operation.
+
+```toml
+[[ops]]
+replace = "PSP_GAME/USRDIR/TEXT.BIN"
+file = "translation.bin"
+```
+
+You can also use `take`, `add`, `delete` and `delta`.
+Replacements keep their original sector address (LBA) when they fit and the sectors belong to that file alone.
+New and relocated files go at the end of the image. Games that read fixed sector addresses may still read the old data.
+If the image contains data beyond the primary volume, as on some dual-layer discs, the builder refuses operations that grow the image.
+
+Only the primary ISO 9660 directory is updated. A UDF or Joliet view of the same disc can still show the old paths, lengths or locations.
+Raw CD tracks, interleaved files and files split across multiple extents are unsupported.
 
 ## DS files
 

@@ -84,6 +84,7 @@ edit to an old one, so a recipe's `[output]` holds.
 | `gamecube` | `gcm` 1 | raw GameCube discs with a rebuilt file system table (FST). The CLI writes an `.iso` |
 | `wii` | `wii` 1 | hashed Wii ISOs, editing the DATA partition and rebuilding H0 through H3 |
 | `vita` | `psv` 1 | raw, BlackFin, PSV and VCI dumps with plain-file edits in the original exFAT clusters |
+| `ps2`, `psp` | `iso9660` 1 | PS2 DVDs and PSP UMDs with file edits in the primary ISO 9660 tree |
 | `nds` | `ntr` 1 | cards with their FNT, FAT and header rebuilt, their binaries, overlays, banner and files where the base has them. DSi-enhanced cards only unchanged |
 
 Use the names on the card under `exefs/`, including the dot in `exefs/.code`.
@@ -137,6 +138,19 @@ header and trailing data apart from that digest.
 `take`, `replace` and `delta` can change plain files while keeping the same
 cluster count. PFS titles can be rebuilt unchanged. Adding files, deleting
 files and taking or editing PFS title files are unsupported.
+
+### PS2 DVDs and PSP UMDs
+
+`iso9660` 1 takes a 2048-byte-sector ISO. Use case-sensitive paths relative
+to the disc root, omitting the final `;1` on files. New names use printable
+ASCII. The builder adds `;1` to new PS2 files and leaves PSP files unversioned.
+
+`take`, `replace`, `add`, `delete` and `delta` update the primary directory
+records and, when needed, both byte orders of the path table. Changed files
+keep their original LBA if they fit in their sectors and share none with
+other files. New and relocated files are appended because gaps may contain
+unlisted game data. Growth is unsupported on images with data beyond the
+primary volume. UDF, Joliet and game-specific LBA tables remain untouched.
 
 ### DS cards
 

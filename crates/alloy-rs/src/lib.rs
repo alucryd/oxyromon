@@ -28,6 +28,7 @@ pub mod gamecube;
 #[allow(dead_code, unused_imports)]
 #[path = "gcwii/lib.rs"]
 mod gcwii;
+pub mod iso9660;
 pub mod layout;
 pub mod nds;
 pub mod psv;
@@ -65,6 +66,12 @@ type Build = fn(&Recipe, &mut Sources, &[u64], &mut dyn FnMut(u64), &mut Context
 /// Every builder this crate has, its versions oldest first: the one place a
 /// version is added.
 const BUILDERS: &[(&str, &str, u32, Build)] = &[
+    ("ps2", "iso9660", iso9660::v1::VERSION, |r, s, l, p, _| {
+        iso9660::v1::layout(r, s, l, p)
+    }),
+    ("psp", "iso9660", iso9660::v1::VERSION, |r, s, l, p, _| {
+        iso9660::v1::layout(r, s, l, p)
+    }),
     ("wii", "wii", wii::v1::VERSION, wii::v1::layout),
     ("vita", "psv", psv::v1::VERSION, |r, s, l, p, _| {
         psv::v1::layout(r, s, l, p)

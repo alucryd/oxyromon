@@ -2,6 +2,7 @@
 
 ## Features
 
+- Added `iso9660` 1 for PS2 DVDs and PSP UMDs. Replacements keep their sector addresses when they fit in unshared sectors (#506)
 - Added the Vita card builder `psv` 1 for raw images and BlackFin, PSV and VCI dumps. It edits plain files in place in the output layout and updates exFAT checksums and the PSV digest (#506)
 - Added `wii` 1 for hashed Wii ISOs and `alloyrs --keys` for encrypted inputs. It rebuilds H0 through H3 for changed groups and preserves the original ticket and TMD (#506)
 - Added the GameCube builder `gcm` 1. It rebuilds the FST from `files/`, preserves unchanged file positions and writes a fixed-size ISO (#506)
