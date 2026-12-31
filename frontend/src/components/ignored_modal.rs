@@ -73,6 +73,7 @@ fn Games() -> impl IntoView {
                         let (id, name) = row;
                         view! {
                             <button
+                                id=format!("ignored-game-{id}")
                                 class="plain-button list-row"
                                 on:click=move |_| {
                                     state.open_game(id);
