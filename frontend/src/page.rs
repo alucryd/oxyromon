@@ -567,26 +567,6 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
             focus("systems-pane");
         }
     });
-    // A system that a link, a total or an import opens shows in the list. A
-    // filter set afterwards may hide it, also from a card drawn anew.
-    let drawn = state.system_id.get_untracked();
-    Effect::new(move |shown: Option<i64>| {
-        let shown = shown.unwrap_or(drawn);
-        let id = state.system_id.get();
-        let is_it = |system: &System| system.id == id;
-        if id == shown || !state.systems.with(|systems| systems.iter().any(is_it)) {
-            // nothing selected, or not in the list yet
-            return if id < 0 { id } else { shown };
-        }
-        if !state
-            .filtered_systems
-            .with_untracked(|systems| systems.iter().any(is_it))
-        {
-            state.clear_system_filters();
-        }
-        id
-    });
-
     view! {
         <div class="panel" id="systems" style:--scrollbar-width=move || format!("{}px", scrollbar.get())>
             <CardHeader title="Systems" loading=state.loading_systems>
@@ -924,6 +904,10 @@ fn GamesCard() -> impl IntoView {
     let keys = GridKeys::new();
 
     let total = move || state.filtered_games.with(Vec::len);
+    let clear = Callback::new(move |()| {
+        state.clear_filters();
+        focus("search-games");
+    });
     let listed = Memo::new(move |_| state.games.with(|games| completion_counts(games, false).0));
     let range = Memo::new(move |_| window.range(total()));
 
@@ -1053,10 +1037,7 @@ fn GamesCard() -> impl IntoView {
                     <FilterSummary
                         shown=Signal::derive(total)
                         total=listed
-                        clear=Callback::new(move |()| {
-                            state.clear_filters();
-                            focus("search-games");
-                        })
+                        clear=clear
                     />
                 </Show>
             </CardHeader>
@@ -1079,10 +1060,7 @@ fn GamesCard() -> impl IntoView {
                         "No games match these filters."
                     }}
                     <Show when=move || { listed.get() > 0 }>
-                        <wa-button size="small" on:click=move |_| {
-                            state.clear_filters();
-                            focus("search-games");
-                        }>Clear filters</wa-button>
+                        <wa-button size="small" on:click=move |_| clear.run(())>Clear filters</wa-button>
                     </Show>
                 </div>
             </Show>

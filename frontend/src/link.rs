@@ -104,6 +104,7 @@ pub fn follow_links(state: AppState) {
             missing(format!("{} is not in this library", link.system));
             return;
         };
+        state.reveal_system(system_id);
         if state.system_id.get_untracked() != system_id {
             state.system_id.set(system_id);
         }

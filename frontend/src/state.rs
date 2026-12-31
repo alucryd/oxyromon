@@ -662,6 +662,17 @@ impl AppState {
         self.one_region.set(false);
     }
 
+    /// Drop the filters of the systems if they hide this one, which something
+    /// else than its row opens.
+    pub fn reveal_system(&self, id: i64) {
+        let shown = self
+            .filtered_systems
+            .with_untracked(|systems| systems.iter().any(|system| system.id == id));
+        if !shown {
+            self.clear_system_filters();
+        }
+    }
+
     /// Whether the systems were fetched, be there none.
     pub fn systems_loaded(&self) -> bool {
         self.systems_resource
@@ -683,6 +694,7 @@ impl AppState {
         self.clear_filters();
         self.next_game_id.set(Some(game_id));
         self.revealed_game_id.set(Some(game_id));
+        self.reveal_system(system_id);
         // selecting a system deselects its game, or selects the next one
         self.system_id.set(system_id);
         self.opened_pane.set(Pane::Details);
@@ -699,6 +711,7 @@ impl AppState {
         }
         // the total may leave the selected game out
         self.game_id.set(-1);
+        self.reveal_system(system_id);
         self.open_system(system_id);
     }
 
