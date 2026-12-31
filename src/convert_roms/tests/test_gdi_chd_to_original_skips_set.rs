@@ -13,13 +13,13 @@ async fn assert_skipped(env: &mut TestEnv, system_directory: &Path, warning: &st
     assert!(!output.contains(&moving), "{output}");
     assert_eq!(game_state(env, "Game A").await, before);
     assert!(!system_directory.join("Game B.chd").exists());
-    assert!(system_directory.join("Game B 3.bin").is_file());
+    assert!(system_directory.join("Game B/Game B 3.bin").is_file());
 }
 
 #[tokio::test]
 async fn test_existing_track() {
     let (mut env, system_directory) = sets_in_chds().await;
-    std::fs::write(system_directory.join("Game A 3.bin"), b"stray").unwrap();
+    std::fs::write(system_directory.join("Game A/Game A 3.bin"), b"stray").unwrap();
 
     assert_skipped(
         &mut env,
@@ -97,7 +97,7 @@ async fn test_track_count() {
 #[tokio::test]
 async fn test_sheet_in_trash() {
     let (mut env, system_directory) = sets_in_chds().await;
-    env.trash(&system_directory.join("Game A.gdi")).await;
+    env.trash(&system_directory.join("Game A/Game A.gdi")).await;
 
     assert_skipped(
         &mut env,

@@ -86,6 +86,7 @@ mod test_gdi_chd_unknown;
 mod test_gdi_chd_unknown_track;
 mod test_gdi_chd_unreadable_tracks;
 mod test_gdi_tracks_without_sheet_prefer_format;
+mod test_gdi_zip_with_unknown_file;
 mod test_gdrom_chd_extracted_once;
 mod test_headered_prefer_format_converts_on_import;
 mod test_identical_tracks_archive;

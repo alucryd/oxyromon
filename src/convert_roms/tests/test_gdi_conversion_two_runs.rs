@@ -11,6 +11,13 @@ async fn set_to_convert(from: &str) -> (TestEnv, PathBuf) {
     (env, system_directory)
 }
 
+/// The files under `directory`. A folder in it changes with the files this run stages.
+fn files(directory: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+    let mut files = snapshot(directory);
+    files.retain(|(path, ..)| path.is_file());
+    files
+}
+
 /// Another run converts the set `from` a format to `format` once this one has made its
 /// files and before it moves them: the other run's files and rows stay.
 async fn assert_converted_once(from: &str, format: &'static str) {
@@ -20,7 +27,7 @@ async fn assert_converted_once(from: &str, format: &'static str) {
     let (progress_bar, term) = RecordingTerm::progress_bar();
     env.progress_bar = progress_bar;
     let converted = Arc::new(Mutex::new(Vec::new()));
-    let (files, directory) = (converted.clone(), system_directory.clone());
+    let (found, directory) = (converted.clone(), system_directory.clone());
     term.on_text("Moving to", move || {
         block_on(async move {
             let matches = subcommand().get_matches_from(["convert-roms", "-a", "-f", format]);
@@ -28,7 +35,7 @@ async fn assert_converted_once(from: &str, format: &'static str) {
                 .await
                 .unwrap();
         });
-        *files.lock().unwrap() = snapshot(&directory);
+        *found.lock().unwrap() = files(&directory);
     });
 
     // when
@@ -42,7 +49,7 @@ async fn assert_converted_once(from: &str, format: &'static str) {
         output.contains("converted or moved meanwhile, skipping"),
         "{output}"
     );
-    assert_eq!(snapshot(&system_directory), *converted.lock().unwrap());
+    assert_eq!(files(&system_directory), *converted.lock().unwrap());
     assert_all_complete(&mut env).await;
 }
 
@@ -69,7 +76,10 @@ async fn assert_place_kept(from: &str, format: &str, name: &str, is_locked: bool
     }
     let (progress_bar, term) = RecordingTerm::progress_bar();
     env.progress_bar = progress_bar;
-    term.on_text("Moving to", move || std::fs::write(path, b"other").unwrap());
+    term.on_text("Moving to", move || {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"other").unwrap();
+    });
 
     // when
     let result = env.run(&["convert-roms", "-a", "-f", format]).await;
@@ -107,7 +117,7 @@ async fn test_other_run_not_committed_to_chd() {
 
 #[tokio::test]
 async fn test_other_run_not_committed_to_original() {
-    assert_place_kept("CHD", "ORIGINAL", "track03.bin", true).await;
+    assert_place_kept("CHD", "ORIGINAL", "Game/track03.bin", true).await;
 }
 
 #[tokio::test]
@@ -117,7 +127,7 @@ async fn test_place_taken_to_chd() {
 
 #[tokio::test]
 async fn test_place_taken_to_original() {
-    assert_place_kept("CHD", "ORIGINAL", "track03.bin", false).await;
+    assert_place_kept("CHD", "ORIGINAL", "Game/track03.bin", false).await;
 }
 
 #[tokio::test]
@@ -129,13 +139,13 @@ async fn test_other_run_committed_from_archive() {
 
 #[tokio::test]
 async fn test_other_run_not_committed_from_archive() {
-    assert_place_kept("ZIP", "CHD", "IP.BIN", true).await;
+    assert_place_kept("ZIP", "CHD", "Game/IP.BIN", true).await;
 }
 
 /// The files placed before the one whose place is taken go too.
 #[tokio::test]
 async fn test_place_taken_from_archive() {
-    for name in ["Game.chd", "disc.gdi", "IP.BIN"] {
+    for name in ["Game.chd", "Game/disc.gdi", "Game/IP.BIN"] {
         assert_place_kept("ZIP", "CHD", name, false).await;
     }
 }

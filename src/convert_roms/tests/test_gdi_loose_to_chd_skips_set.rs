@@ -40,7 +40,7 @@ async fn test_missing_track() {
     for name in ["Game A 2.raw", "Game A 3.bin"] {
         assert_skipped(
             gdi_files("Game A", BIN_EXTENSION, 1),
-            |directory| std::fs::remove_file(directory.join(name)).unwrap(),
+            |directory| std::fs::remove_file(directory.join("Game A").join(name)).unwrap(),
             &format!("Game A.gdi\" does not have \"{name}\" beside it, skipping"),
         )
         .await;
@@ -52,7 +52,7 @@ async fn test_damaged_sheet() {
     assert_skipped(
         gdi_files("Game A", BIN_EXTENSION, 1),
         |directory| {
-            let path = directory.join("Game A.gdi");
+            let path = directory.join("Game A/Game A.gdi");
             let sheet = std::fs::read_to_string(&path).unwrap();
             std::fs::write(path, sheet.replace("2 450", "2 460")).unwrap();
         },
@@ -65,7 +65,7 @@ async fn test_damaged_sheet() {
 async fn test_missing_sheet() {
     assert_skipped(
         gdi_files("Game A", BIN_EXTENSION, 1),
-        |directory| std::fs::remove_file(directory.join("Game A.gdi")).unwrap(),
+        |directory| std::fs::remove_file(directory.join("Game A/Game A.gdi")).unwrap(),
         "Failed to check \"",
     )
     .await;
@@ -218,7 +218,8 @@ async fn test_damaged_track() {
     // given
     let sets = [("Game A", gdi_files("Game A", BIN_EXTENSION, 1))];
     let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
-    env.corrupt(&system_directory.join("Game A 1.bin")).await;
+    env.corrupt(&system_directory.join("Game A/Game A 1.bin"))
+        .await;
     let before = game_state(&mut env, "Game A").await;
 
     // when

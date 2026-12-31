@@ -32,7 +32,7 @@ async fn test_missing_companion() {
     // given
     let sets = ["Game A", "Game B"].map(|game| (game, gdi_files(game, BIN_EXTENSION, 1)));
     let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
-    let companion = system_directory.join("Game A IP.BIN");
+    let companion = system_directory.join("Game A/Game A IP.BIN");
     std::fs::remove_file(&companion).unwrap();
     let before = game_state(&mut env, "Game A").await;
 

@@ -420,7 +420,7 @@ async fn loose_gdi_sets(subfolders: &str, sets: &[(&str, GdiFiles)]) -> (TestEnv
         .await;
     for (game, files) in sets {
         let folder = env.tmp_directory.join(game);
-        std::fs::create_dir(&folder).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
         for (name, data) in files {
             std::fs::write(folder.join(name), data).unwrap();
         }
@@ -561,6 +561,7 @@ mod test_gdi_loose_to_rvz_skips_game;
 mod test_gdi_loose_to_xso_skips_game;
 mod test_gdi_partly_in_chd_to_chd_skips_game;
 mod test_gdi_partly_in_chd_to_original;
+mod test_gdi_set_folder;
 mod test_gdi_shared_files;
 mod test_headered_nes_ore_to_original;
 mod test_headered_nes_ore_to_zip;

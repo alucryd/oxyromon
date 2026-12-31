@@ -9,10 +9,14 @@ async fn games_of_the_same_files(extension: &str) -> (TestEnv, PathBuf) {
     one_archive(&[("Game A", &roms), ("Game B", &roms)], &roms).await
 }
 
-/// The files of the CHD of `game`, in its folder.
+/// The CHD of `game`, and the other files of its set in its folder.
 fn converted_paths(directory: &Path, game: &str) -> [PathBuf; 3] {
     let folder = directory.join(game);
-    [&*format!("{game}.chd"), "IP.BIN", "disc.gdi"].map(|name| folder.join(name))
+    [
+        folder.join("IP.BIN"),
+        folder.join("disc.gdi"),
+        directory.join(format!("{game}.chd")),
+    ]
 }
 
 /// Two games list the same files, all in one archive: each gets its own, in a folder of
@@ -146,7 +150,8 @@ async fn assert_left_alone_meanwhile(has_folder: bool) {
     assert_eq!(directory.join("Game A").exists(), has_folder);
 }
 
-/// A companion of two sets is loose until both are in an archive.
+/// A companion of two sets, both in the system's directory as older versions put them,
+/// is loose until both are in an archive.
 #[tokio::test]
 async fn test_companion() {
     // given
@@ -157,6 +162,7 @@ async fn test_companion() {
         files[1] = ("IP.BIN".to_owned(), companion.clone());
     }
     let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
+    env.move_out_of_folders().await;
     convert_all(&mut env, &["CHD"]).await;
     let path = system_directory.join("IP.BIN");
 
@@ -224,7 +230,7 @@ async fn assert_chd_stays(format: &str, name: &str) {
 
 #[tokio::test]
 async fn test_chd_to_original() {
-    assert_chd_stays("ORIGINAL", "track01.bin").await;
+    assert_chd_stays("ORIGINAL", "Game A/track01.bin").await;
 }
 
 #[tokio::test]

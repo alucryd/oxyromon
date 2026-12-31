@@ -34,10 +34,11 @@ async fn assert_round_trip(format: &str, subfolders: &str, extension: &str, flag
     // then
     assert!(!output.contains("skipping"), "{output}");
     let loose = contents(&system_directory);
-    let names: Vec<&str> = loose
+    let mut names: Vec<&str> = loose
         .keys()
         .map(|path| path.file_name().unwrap().to_str().unwrap())
         .collect();
+    names.sort();
     assert_eq!(names, ["Game.chd", "IP.BIN", "disc.gdi"]);
     for (path, data) in &loose {
         let name = path.file_name().unwrap().to_str().unwrap();
@@ -112,9 +113,8 @@ async fn test_sevenzip_of_iso_tracks() {
     assert_round_trip("7Z", "never", ISO_EXTENSION, &[]).await;
 }
 
-/// `sort-roms` gives the sheet and its companion a folder, not the CHD.
 #[tokio::test]
-async fn test_in_folders_without_the_chds() {
+async fn test_multiple() {
     assert_round_trip("ZIP", "multiple", BIN_EXTENSION, &[]).await;
 }
 
@@ -172,53 +172,11 @@ async fn test_folder_in_archive() {
     convert_all(&mut env, &["CHD"]).await;
 
     // then
-    let paths = ["Game.chd", "IP.BIN", "disc.gdi"].map(|name| system_directory.join(name));
+    let paths =
+        ["Game/IP.BIN", "Game/disc.gdi", "Game.chd"].map(|name| system_directory.join(name));
     assert!(contents(&system_directory).into_keys().eq(paths));
     convert_all(&mut env, &["ORIGINAL"]).await;
     assert_eq!(contents(&system_directory), before);
-}
-
-/// Two sets with files of the same names, in the same folder: only one can be loose.
-#[tokio::test]
-async fn test_colliding_names() {
-    // given
-    let sets = [("Game A", 1), ("Game B", 2)];
-    let sets = sets.map(|(game, seed)| (game, gdi_files("", BIN_EXTENSION, seed)));
-    let (mut env, system_directory) = loose_gdi_sets("multiple", &sets).await;
-    convert_all(&mut env, &["ZIP"]).await;
-    let system = env.system().await;
-    env.set_string("GAME_SUBFOLDERS", "never", system.id).await;
-    env.run(&["sort-roms", "-a", "-y"]).await.unwrap();
-    let [zip_a, zip_b] = ["Game A.zip", "Game B.zip"].map(|name| system_directory.join(name));
-    assert!(
-        contents(&system_directory)
-            .into_keys()
-            .eq([&zip_a, &zip_b].map(Clone::clone))
-    );
-    let archive = std::fs::read(&zip_b).unwrap();
-
-    // when
-    let output = convert_all(&mut env, &["CHD"]).await;
-
-    // then
-    assert!(
-        output.contains("disc.gdi\" already exists, skipping"),
-        "{output}"
-    );
-    assert!(system_directory.join("Game A.chd").is_file());
-    assert!(!zip_a.exists());
-    assert_eq!(std::fs::read(&zip_b).unwrap(), archive);
-    assert_all_complete(&mut env).await;
-
-    // when
-    convert_all(&mut env, &["ZIP"]).await;
-    convert_all(&mut env, &["CHD", "--game-exact", "Game B"]).await;
-
-    // then
-    assert!(zip_a.is_file());
-    assert!(system_directory.join("Game B.chd").is_file());
-    assert!(!zip_b.exists());
-    assert_all_complete(&mut env).await;
 }
 
 /// `sort-roms` gives each archive a folder of its own under `always` alone.
@@ -263,7 +221,7 @@ async fn test_trashed_game() {
     convert_all(&mut env, &["CHD"]).await;
 
     // then
-    let paths = ["Game.chd", "IP.BIN", "disc.gdi"].map(|name| trash.join(name));
+    let paths = ["Game/IP.BIN", "Game/disc.gdi", "Game.chd"].map(|name| trash.join(name));
     assert!(contents(&system_directory).into_keys().eq(paths));
 
     // when

@@ -1,6 +1,7 @@
 use super::*;
 
-/// Two sets in one directory share a track: it stays until both are converted.
+/// Two sets in the system's directory, as older versions put them, share a track: it
+/// stays until both are converted.
 #[tokio::test]
 async fn test() {
     // given
@@ -15,6 +16,7 @@ async fn test() {
         files[3] = ("track02.raw".to_owned(), warning.clone());
     }
     let (mut env, system_directory) = loose_gdi_sets("never", &sets).await;
+    env.move_out_of_folders().await;
     let shared_path = system_directory.join("track02.raw");
     let before = contents(&system_directory);
     assert_eq!(before.len(), 9);
