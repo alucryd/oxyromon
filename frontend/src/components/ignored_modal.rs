@@ -3,8 +3,9 @@
 
 use leptos::{html, prelude::*};
 
+use crate::page::Retry;
 use crate::state::AppState;
-use crate::ui::{Modal, ScrollWindow, Spacer};
+use crate::ui::{GridKeys, Modal, ScrollWindow, Spacer};
 
 #[component]
 pub fn IgnoredModal() -> impl IntoView {
@@ -28,10 +29,12 @@ fn Games() -> impl IntoView {
     let state = expect_context::<AppState>();
     let window = ScrollWindow::new();
     let viewport = NodeRef::<html::Div>::new();
+    let keys = GridKeys::new();
     let total = move || state.ignored_games.with(Vec::len);
     let range = Memo::new(move |_| window.range(total()));
     let rows = Memo::new(move |_| {
         let (start, end) = range.get();
+        keys.keep_focus(viewport);
         state.ignored_games.with(|indices| {
             state.games.with(|games| {
                 let games = indices[start..end].iter().map(|&index| &games[index]);
@@ -47,12 +50,17 @@ fn Games() -> impl IntoView {
             <Show when=move || state.loading_games.get()>
                 <wa-spinner></wa-spinner>
             </Show>
-            <Show when=move || !state.loading_games.get() && total() == 0>
+            <Show when=move || !state.loading_games.get() && state.games_failed.get()>
+                <Retry label="Could not load all games." />
+            </Show>
+            <Show when=move || !state.loading_games.get() && !state.games_failed.get() && total() == 0>
                 <p>"There are none."</p>
             </Show>
             <div
                 node_ref=viewport
                 class="ignored-games"
+                tabindex="-1"
+                on:focusin=move |ev| keys.focused(&ev)
                 on:scroll=move |_| {
                     if let Some(element) = viewport.get_untracked() {
                         window.measure(&element);

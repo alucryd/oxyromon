@@ -152,14 +152,14 @@ pub fn completion_counts(games: &[Game], one_region: bool) -> (usize, [usize; 3]
 }
 
 #[derive(Clone, PartialEq)]
-pub struct GameFilter {
+struct GameFilter {
     completion: Option<usize>,
     one_region: bool,
     needle: String,
 }
 
 impl GameFilter {
-    pub fn keep(&self, game: &Game) -> bool {
+    fn keep(&self, game: &Game) -> bool {
         game.is_listed(self.one_region)
             && (self.completion.is_none()
                 || game.completion_index().is_none()
@@ -168,7 +168,7 @@ impl GameFilter {
     }
 
     /// The ignored games are listed apart, whatever their completion.
-    pub fn keep_ignored(&self, game: &Game) -> bool {
+    fn keep_ignored(&self, game: &Game) -> bool {
         game.is_ignored() && self.is_named(game)
     }
 

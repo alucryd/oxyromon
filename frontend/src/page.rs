@@ -296,7 +296,7 @@ pub fn Page() -> impl IntoView {
 }
 
 #[component]
-fn Retry(label: &'static str) -> impl IntoView {
+pub fn Retry(label: &'static str) -> impl IntoView {
     let state = expect_context::<AppState>();
     view! {
         <div class="empty-state" role="alert">
