@@ -104,7 +104,7 @@
     white-space: nowrap;
   }
 
-  .game-filters {
+  .list-filters {
     container-type: inline-size;
     padding: var(--wa-space-xs) var(--wa-space-s);
     font-size: var(--wa-font-size-s);
@@ -112,13 +112,9 @@
     overflow-y: auto;
   }
 
-  .game-filters > .wa-cluster { align-items: end; }
-  .game-filters wa-input { flex: 1 1 12rem; min-width: 0; }
-  .game-filters > .wa-cluster > label { flex: 1 1 10rem; }
-  .game-filters select { height: var(--wa-form-control-height); }
-  .game-filters summary { cursor: pointer; padding: var(--wa-space-xs); }
-  .active-filters { overflow-wrap: anywhere; }
-  .active-filters:empty { display: none; }
+  .list-filters > .wa-cluster { align-items: end; }
+  .list-filters wa-input { flex: 1 1 8rem; min-width: 0; }
+  .list-filters wa-checkbox::part(base) { min-height: var(--wa-form-control-height); align-items: center; }
 
   .completion-views {
     display: grid;
@@ -453,8 +449,7 @@
     .pane { min-width: 0; min-height: 0; }
 
     /* The four completions on one line. */
-    .game-filters { padding-inline: var(--wa-space-xs); }
-    .completion-views wa-radio { --wa-form-control-padding-inline: var(--wa-space-2xs); }
+    .list-filters { padding-inline: var(--wa-space-xs); }
 
     /* The ROMs and the files of one game are short lists: they scroll as one. */
     #details-pane { overflow-y: auto; }
@@ -555,6 +550,9 @@
 
   .total-systems { margin: 0; padding: 0; list-style: none; }
   .total-systems .list-row { width: 100%; }
+
+  .ignored-games { max-block-size: 50dvh; overflow-y: auto; }
+  .ignored-games .list-row { width: 100%; }
 
   /* The completion bar's row: one line high, the bar centred in it. */
   .library-completion {

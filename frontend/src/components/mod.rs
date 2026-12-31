@@ -4,6 +4,7 @@ pub mod dat_guide;
 pub mod download_dat_modal;
 pub mod export_modal;
 pub mod game_info_modal;
+pub mod ignored_modal;
 pub mod import_dat_modal;
 pub mod import_ird_modal;
 pub mod import_patch_modal;
