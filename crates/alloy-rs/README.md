@@ -81,6 +81,7 @@ edit to an old one, so a recipe's `[output]` holds.
 | Platform | Builder | Builds |
 | --- | --- | --- |
 | `3ds` | `ctr` 1 | decrypted cards with the game partition's RomFS and ExeFS, their hashes and the NCCH offsets and sizes. The other partitions and signatures keep their original bytes |
+| `gamecube` | `gcm` 1 | raw GameCube discs with a rebuilt file system table (FST). The CLI writes an `.iso` |
 | `nds` | `ntr` 1 | cards with their FNT, FAT and header rebuilt, their binaries, overlays, banner and files where the base has them. DSi-enhanced cards only unchanged |
 
 Use the names on the card under `exefs/`, including the dot in `exefs/.code`.
@@ -101,6 +102,16 @@ Otherwise it copies the original ExeFS intact.
 
 `ctr` 1 lays a RomFS out as Nintendo's tools do: a recipe without ops gives
 back the retail cards it was tried on byte for byte.
+
+### GameCube discs
+
+`gcm` 1 supports `take`, `replace`, `add`, `delete` and `delta` under `files/`,
+using Shift JIS for FST names. The system files stay intact. The builder
+writes the FST in place, keeping siblings in their original order with new
+ones last by UTF-8 path. It preserves the name pool when paths are unchanged.
+Replacements keep their original offset where available. Other files go
+into 32 KiB aligned gaps, largest file first, smallest fitting gap first.
+The disc keeps its size and every byte outside the rewritten ranges.
 
 ### DS cards
 

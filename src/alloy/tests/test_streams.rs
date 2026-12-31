@@ -37,6 +37,10 @@ fn test() {
     // image recipe of a card platform taking that builder unless it pins one
     assert!(streams(&recipe("3ds", "", take), &system("Test 3DS")));
     assert!(streams(&recipe("nds", "", take), &system("Test DS")));
+    assert!(streams(
+        &recipe("gamecube", "", take),
+        &system("Nintendo - GameCube")
+    ));
     assert!(streams(&recipe("3ds", "", image), &system("Test 3DS")));
     // a ROM of a system naming its cartridge streams, a patched image too
     assert!(streams(
