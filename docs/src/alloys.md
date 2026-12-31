@@ -22,7 +22,7 @@ Importing the recipe again after its game's file is gone builds it again. Anothe
 ## What oxyROMon imports
 
 - **A pinned output.** The recipe's `[output]` gives the SHA-1 and size of what it builds, as the `alloyrs` CLI prints them. Builders are versioned and a recipe names its version, so the same inputs always give the same bytes.
-- **A builder it has.** 3DS cards have `ctr` 1, which needs decrypted cards, as No-Intro's decrypted DAT lists them. DS cards have `ntr` 1, [GameCube discs](#gamecube-files) have `gcm` 1, [Wii discs](#wii-files) have `wii` 1, [Wii U discs](#wii-u-files) have `wup` 1 and [Vita cards](#vita-files) have `psv` 1. [PS2 DVDs and PSP UMDs](#ps2-and-psp-files) share `iso9660` 1.
+- **A builder it has.** 3DS cards have `ctr` 1, which needs decrypted cards, as No-Intro's decrypted DAT lists them. DS cards have `ntr` 1, [GameCube discs](#gamecube-files) have `gcm` 1, [Wii discs](#wii-files) have `wii` 1, [Wii U discs](#wii-u-files) have `wup` 1, [Switch games](#switch-files) have `hac` 1 and [Vita cards](#vita-files) have `psv` 1. [PS2 DVDs and PSP UMDs](#ps2-and-psp-files) share `iso9660` 1.
 
 ## Recipes with files
 
@@ -146,6 +146,30 @@ A recipe fails if the disc has no such space.
 
 The builder updates the file table and hashes H0 through H3, and uses temporary space for the parts it rewrites.
 The ticket, TMD and other partitions stay unchanged, so the signed TMD no longer matches an edited game. Converting the result to a NUS folder can fail its hash check.
+
+## Switch files
+
+Set `platform = "switch"` and `builder = { name = "hac", version = 1 }`.
+The input is an NSP or an XCI. An NSZ or XCZ must be decompressed first.
+
+Paths start with the name of an NCA, then `romfs/`, `exefs/` or `pfs0/`. An NCA is named after its hash, so each input has its own names.
+
+```toml
+[[ops]]
+take = "0123456789abcdef0123456789abcdef.nca/romfs/sound/jp/"
+from = 1
+to = "fedcba9876543210fedcba9876543210.nca/romfs/sound/en/"
+```
+
+[Import your `prod.keys`](commands/import-keys.md) into oxyROMon, or give it to the standalone CLI with `--keys`.
+A game under a ticket needs the ticket in its NSP, or its title key in the keys file.
+
+You can use `take`, `replace`, `add`, `delete` and `delta`, but not add or delete an NCA or a whole section.
+Unchanged files keep their positions. The builder updates every hash up to the NCAs' names and the CNMT that lists them.
+It leaves the NCAs' signatures as they are, since only Nintendo can sign them, so a console needs signature patches to run the result. A `.cnmt.xml` in an NSP is not updated.
+An XCI keeps its size while its padding lasts, and a recipe fails when the game no longer fits its card.
+
+The sections of an update that patch a base game are kept as they are, and cannot be edited.
 
 ## Vita files
 

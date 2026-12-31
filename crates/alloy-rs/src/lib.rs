@@ -28,12 +28,16 @@ pub mod gamecube;
 #[allow(dead_code, unused_imports)]
 #[path = "gcwii/lib.rs"]
 mod gcwii;
+pub mod hac;
 pub mod iso9660;
 pub mod layout;
 pub mod nds;
 pub mod psv;
 pub mod recipe;
 mod space;
+#[allow(dead_code, unused_imports)]
+#[path = "switch/lib.rs"]
+mod switch;
 pub mod tree;
 #[allow(dead_code, unused_imports)]
 #[path = "vita/lib.rs"]
@@ -58,6 +62,8 @@ pub struct Options<'a> {
     pub wii_keys: &'a [[u8; 16]],
     /// Disc keys and the Wii U common key, in any order.
     pub wiiu_keys: &'a [[u8; 16]],
+    /// The console's keys and any title keys, for NSPs and XCIs.
+    pub switch_keys: Option<&'a hac::Keys>,
     /// Where to stage encrypted blocks. Defaults to the system temporary directory.
     pub scratch_dir: Option<&'a Path>,
 }
@@ -89,6 +95,7 @@ const BUILDERS: &[(&str, &str, u32, Build)] = &[
         iso9660::v1::layout(r, s, l, p)
     }),
     ("wii", "wii", wii::v1::VERSION, wii::v1::layout),
+    ("switch", "hac", hac::v1::VERSION, hac::v1::layout),
     ("wiiu", "wup", wup::v1::VERSION, wup::v1::layout),
     ("vita", "psv", psv::v1::VERSION, |r, s, l, p, _| {
         psv::v1::layout(r, s, l, p)
@@ -180,8 +187,8 @@ pub fn layout(
     layout_with_options(recipe, sources, lens, progress, Options::default())
 }
 
-/// Build with local keys and scratch storage. Changed Wii and Wii U blocks
-/// are held in an anonymous file appended to `sources.inputs` for the layout
+/// Build with local keys and scratch storage. Changed Wii, Wii U and Switch
+/// blocks are held in an anonymous file appended to `sources.inputs` for the layout
 /// to read.
 pub fn layout_with_options(
     recipe: &Recipe,

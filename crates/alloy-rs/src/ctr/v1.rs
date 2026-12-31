@@ -78,7 +78,7 @@ fn hash(parent: u32, name: &str) -> u32 {
 }
 
 /// The buckets of a hash table of `count` entries, as 3dstool counts them.
-fn buckets(count: usize) -> usize {
+pub(crate) fn buckets(count: usize) -> usize {
     match count {
         0..3 => 3,
         3..19 => count | 1,

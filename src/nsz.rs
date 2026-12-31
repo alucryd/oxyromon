@@ -105,6 +105,13 @@ pub fn load_ore_keys() -> ore_rs::Result<Option<ore_rs::SwitchKeys>> {
     Ok(Some(keys))
 }
 
+/// The Switch keys an alloy is built with, found as [`load_keys`] finds them.
+pub fn load_alloy_keys() -> Result<alloy::hac::Keys> {
+    let (path, imported) = keys_path().context("No Switch keys imported: run import-keys")?;
+    alloy::hac::load_keys(&path, fallback_keys_path(imported).as_deref())
+        .with_context(|| format!("Failed to read \"{}\"", path.display()))
+}
+
 pub struct NspRomfile {
     pub romfile: CommonRomfile,
 }

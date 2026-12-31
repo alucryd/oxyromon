@@ -71,5 +71,7 @@ fn test() {
         );
     }
     // nor do the builders whose images ore-rs cannot stream
-    assert!(!streams(&recipe("wiiu", "", take), &system("Test ISO")));
+    for platform in ["wiiu", "switch"] {
+        assert!(!streams(&recipe(platform, "", take), &system("Test ISO")));
+    }
 }
