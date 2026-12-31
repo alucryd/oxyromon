@@ -302,7 +302,6 @@ pub async fn import_ird(
         );
     }
 
-    // convert files into roms
     let mut orphan_romfile_ids: Vec<i64> = vec![];
     for file in files {
         // an IRD is untrusted input too: a path climbing out of the JB
@@ -373,7 +372,6 @@ pub async fn import_ird(
     update_game_jbfolder(&mut transaction, game.id, true).await;
     create_or_replace_ird(&mut transaction, game.id, data).await;
 
-    // reimport orphan romfiles
     if !orphan_romfile_ids.is_empty() {
         print_subheader(progress_bar, "Processing orphan romfiles");
         reimport_orphan_romfiles(

@@ -76,7 +76,6 @@ pub async fn main(connection: &mut SqliteConnection, progress_bar: &ProgressBar)
     }
     print_separator(progress_bar);
 
-    // Dependencies
     print_header(progress_bar, "Dependencies");
 
     for (name, result) in &dependencies().await {

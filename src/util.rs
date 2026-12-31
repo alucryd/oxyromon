@@ -229,7 +229,6 @@ impl Swap {
         Ok(())
     }
 
-    /// Removes an empty directory.
     pub fn remove_directory(&mut self, path: &Path) -> Result<()> {
         let permissions = path.metadata()?.permissions();
         std::fs::remove_dir(path)

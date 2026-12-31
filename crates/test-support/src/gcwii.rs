@@ -272,7 +272,6 @@ pub fn wii_disc() -> Vec<u8> {
     data
 }
 
-/// Write `data` to `path`.
 pub fn write(path: &Path, data: &[u8]) {
     std::fs::write(path, data).unwrap();
 }

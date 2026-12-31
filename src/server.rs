@@ -260,7 +260,6 @@ pub async fn main(pool: SqlitePool, matches: &ArgMatches) -> Result<()> {
     )
     .await?;
 
-    // Create broadcast channel for SSE
     let (sse_tx, _) = broadcast::channel::<SseMessage>(100);
     let cancel = CancellationToken::new();
 

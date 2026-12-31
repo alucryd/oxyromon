@@ -216,7 +216,6 @@ impl HuffmanDecoder {
         let lookup = self.lookup[bits as usize];
         bitbuf.remove(u32::from(lookup & 0x1f));
 
-        // Return the value.
         lookup as u32 >> 5
     }
 }

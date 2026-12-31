@@ -95,7 +95,6 @@ fn run_roundtrip(solid: bool) {
     }
     let ncz = ncz.into_inner();
 
-    // Decompress.
     let mut src = Cursor::new(ncz.clone());
     let mut out = Vec::new();
     let (written, hash) = nsz_rs::decompress::decompress_ncz(&mut src, &mut out).unwrap();

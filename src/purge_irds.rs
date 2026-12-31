@@ -54,7 +54,6 @@ pub async fn main(
     };
     let mut games = find_games_by_system_id(connection, system.id).await;
 
-    // Filter to only jbfolder games
     games.retain(|game| game.jbfolder);
 
     if games.is_empty() {
@@ -78,7 +77,6 @@ pub async fn main(
             purge_ird(connection, progress_bar, game).await?;
         }
     } else {
-        // Interactive mode
         while let Some(game) = prompt_for_game(&games, None)? {
             let game_id = game.id;
             purge_ird(connection, progress_bar, game).await?;
@@ -114,7 +112,6 @@ pub async fn purge_ird(
     let mut romfile_ids: HashSet<i64> = HashSet::new();
 
     for parent_rom in parent_roms {
-        // Find all child roms
         let child_roms = find_roms_by_parent_id(&mut transaction, parent_rom.id).await;
 
         print_action(
@@ -126,20 +123,17 @@ pub async fn purge_ird(
             ),
         );
 
-        // Collect romfile IDs from child roms
         for child_rom in &child_roms {
             if let Some(romfile_id) = child_rom.romfile_id {
                 romfile_ids.insert(romfile_id);
             }
         }
 
-        // Delete child roms
         for child_rom in child_roms {
             delete_rom_by_id(&mut transaction, child_rom.id).await;
         }
     }
 
-    // Move romfiles to trash
     if !romfile_ids.is_empty() {
         print_action(
             progress_bar,
@@ -169,7 +163,6 @@ pub async fn purge_ird(
         }
     }
 
-    // Mark game as not jbfolder
     update_game_jbfolder(&mut transaction, game.id, false).await;
     delete_ird_by_game_id(&mut transaction, game.id).await;
 

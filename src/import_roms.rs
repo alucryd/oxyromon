@@ -1663,7 +1663,6 @@ async fn find_jb_rom(
         find_roms_without_romfile_by_size_and_md5_and_parent_id(connection, size, md5, parent_id)
             .await;
 
-    // abort if no match
     if roms.is_empty() {
         if count_roms_with_romfile_by_size_and_md5_and_parent_id(connection, size, md5, parent_id)
             .await
@@ -1731,7 +1730,6 @@ async fn import_jbfolder<P: AsRef<Path>>(
 
     let mut transaction = begin_transaction(connection).await;
 
-    // find the correct game
     let original_romfile = CommonRomfile::from_path(&sfb_romfile_path)?;
     let (md5, size) = original_romfile
         .get_hash_and_size(&mut transaction, progress_bar, 1, 1, &HashAlgorithm::Md5)
@@ -1817,10 +1815,8 @@ async fn import_jbfolder<P: AsRef<Path>>(
                     continue;
                 }
 
-                // move file if needed
                 rename_file(progress_bar, &entry.path(), &new_path, false).await?;
 
-                // persist in database
                 create_or_update_romfile(
                     &mut transaction,
                     progress_bar,
@@ -1830,7 +1826,6 @@ async fn import_jbfolder<P: AsRef<Path>>(
                 )
                 .await?;
 
-                // remove directories if empty
                 let mut directory = entry.path().parent().unwrap();
                 while directory.read_dir().unwrap().next().is_none() {
                     remove_directory(progress_bar, &directory, false).await?;
@@ -1920,10 +1915,8 @@ async fn extract_archive_member(
         return Ok(false);
     }
 
-    // move file
     rename_file(progress_bar, &original_romfile.path, &new_path, false).await?;
 
-    // persist in database
     create_or_update_romfile(connection, progress_bar, &new_path, &[rom], Some(system.id)).await?;
     Ok(true)
 }
@@ -2128,10 +2121,8 @@ async fn import_archive(
                 }
             }
 
-            // move file
             romfile.rename(progress_bar, &new_path, false).await?;
 
-            // persist in database
             create_or_update_romfile(connection, progress_bar, &new_path, &roms, Some(system.id))
                 .await?;
 
@@ -2454,13 +2445,11 @@ async fn place_chd(
         return Ok(false);
     }
 
-    // move CHD if needed
     chd_romfile
         .romfile
         .rename(progress_bar, &new_chd_path, false)
         .await?;
 
-    // persist in database
     create_or_update_romfile(
         connection,
         progress_bar,
@@ -3203,10 +3192,8 @@ async fn import_cia(
                 return Ok((HashSet::new(), HashSet::new()));
             }
 
-            // move file
             romfile.rename(progress_bar, &new_path, false).await?;
 
-            // persist in database
             create_or_update_romfile(connection, progress_bar, &new_path, &roms, Some(system.id))
                 .await?;
 
@@ -3310,12 +3297,10 @@ async fn import_cso(
                 {
                     return Ok(None);
                 }
-                // move CSO if needed
                 cso_romfile
                     .romfile
                     .rename(progress_bar, &new_path, false)
                     .await?;
-                // persist in database
                 create_or_update_romfile(
                     connection,
                     progress_bar,
@@ -3432,12 +3417,10 @@ async fn import_nsz(
                 {
                     return Ok(None);
                 }
-                // move NSZ if needed
                 nsz_romfile
                     .romfile
                     .rename(progress_bar, &new_nsz_path, false)
                     .await?;
-                // persist in database
                 create_or_update_romfile(
                     connection,
                     progress_bar,
@@ -3709,12 +3692,10 @@ async fn import_rvz(
                 {
                     return Ok(None);
                 }
-                // move RVZ if needed
                 rvz_romfile
                     .romfile
                     .rename(progress_bar, &new_rvz_path, false)
                     .await?;
-                // persist in database
                 create_or_update_romfile(
                     connection,
                     progress_bar,
@@ -3833,7 +3814,6 @@ async fn import_disc<T: HashAndSize + GetRomfile>(
                 {
                     return Ok(None);
                 }
-                // move it if needed
                 wux_romfile
                     .romfile()
                     .rename(progress_bar, &new_wux_path, false)
@@ -3852,7 +3832,6 @@ async fn import_disc<T: HashAndSize + GetRomfile>(
                         }
                     }
                 }
-                // persist in database
                 create_or_update_romfile(
                     connection,
                     progress_bar,
@@ -3969,12 +3948,10 @@ async fn import_zso(
                 {
                     return Ok(None);
                 }
-                // move ZSO if needed
                 zso_romfile
                     .romfile
                     .rename(progress_bar, &new_zso_path, false)
                     .await?;
-                // persist in database
                 create_or_update_romfile(
                     connection,
                     progress_bar,
@@ -4164,9 +4141,7 @@ pub async fn import_other(
                 {
                     return Ok(None);
                 }
-                // move file if needed
                 romfile.rename(progress_bar, &new_path, false).await?;
-                // persist in database
                 create_or_update_romfile(
                     connection,
                     progress_bar,
@@ -4361,7 +4336,6 @@ async fn match_rom_by_size_and_hash(
         }
     }
 
-    // abort if no match
     if roms.is_empty() {
         let rom_count = match hash_algorithm {
             HashAlgorithm::Crc => {
@@ -4444,7 +4418,6 @@ async fn find_sfb_rom_by_md5(
     )
     .await;
 
-    // abort if no match
     if roms.is_empty() {
         if count_sfb_roms_with_romfile_by_name_and_size_and_md5_and_system_id(
             connection,
@@ -4485,7 +4458,6 @@ async fn find_sfb_rom_by_md5(
             let game = find_game_by_id(connection, rom.game_id).await;
             print_success(progress_bar, &format!("Matches \"{}\"", rom.name));
             Some((rom, game))
-        // skip if unattended mode is none
         } else if unattended_mode == UnattendedMode::Skip {
             print_warning(progress_bar, "Multiple matches, skipping");
             return Ok(MatchResult {

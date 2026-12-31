@@ -591,7 +591,6 @@ async fn sort_system(
     } else if !system.arcade && !all_regions.is_empty() {
         games = plan::without_unlinked(find_games_by_system_id(connection, system.id).await);
 
-        // trim ignored games
         let (mut left_games, right_games) = trim_ignored_games(
             games,
             languages,
@@ -628,7 +627,6 @@ async fn sort_system(
         let mut clone_games =
             plan::without_unlinked(find_clone_games_by_system_id(connection, system.id).await);
 
-        // trim ignored games
         let (mut left_games, right_games) = trim_ignored_games(
             parent_games,
             languages,
@@ -681,7 +679,6 @@ async fn sort_system(
     } else {
         games = plan::without_unlinked(find_games_by_system_id(connection, system.id).await);
 
-        // trim ignored games
         let (mut left_games, right_games) = trim_ignored_games(
             games,
             languages,
@@ -757,7 +754,6 @@ async fn sort_system(
     // the games whose state changes, and to what
     let mut changes: Vec<(i64, i64)> = vec![];
 
-    // process all region games
     for game in all_regions_games.iter_mut() {
         if set_sorting(&mut transaction, game, Sorting::AllRegions).await {
             changes.push((game.id, game.sorting));
@@ -777,7 +773,6 @@ async fn sort_system(
         );
     }
 
-    // process one region games
     for game in one_region_games.iter_mut() {
         if set_sorting(&mut transaction, game, Sorting::OneRegion).await {
             changes.push((game.id, game.sorting));
@@ -797,7 +792,6 @@ async fn sort_system(
         );
     }
 
-    // process incomplete games
     for game in incomplete_all_regions_games.iter_mut() {
         if set_sorting(&mut transaction, game, Sorting::AllRegions).await {
             changes.push((game.id, game.sorting));
@@ -835,7 +829,6 @@ async fn sort_system(
         );
     }
 
-    // process ignored games
     for game in ignored_games.iter_mut() {
         if set_sorting(&mut transaction, game, Sorting::Ignored).await {
             changes.push((game.id, game.sorting));
@@ -909,7 +902,6 @@ async fn sort_system(
     plan_copies(&mut transaction, shared_files, &mut romfile_moves).await?;
     keep_out_of_trash(&mut transaction, progress_bar, &mut romfile_moves).await?;
 
-    // sort moves and print a summary
     romfile_moves.sort_by(|a, b| {
         a.path
             .cmp(&b.path)
@@ -994,7 +986,6 @@ async fn sort_system(
             update_system_completion(connection, system.id).await;
         }
 
-        // prompt user for confirmation
         if answer_yes || confirm(true)? {
             let mut groups = order_moves(romfile_moves);
             let directories = (system_directory.as_path(), rom_directory.as_path());

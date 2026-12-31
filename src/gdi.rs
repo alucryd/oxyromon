@@ -111,8 +111,6 @@ pub trait ToGdi {
     ) -> Result<GdiRomfile>;
 }
 
-// === GDI TRAIT IMPLEMENTATIONS ===
-
 impl AsGdi for CommonRomfile {
     fn as_gdi(self, track_romfiles: Vec<CommonRomfile>) -> Result<GdiRomfile> {
         if self

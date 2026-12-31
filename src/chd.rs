@@ -922,18 +922,15 @@ impl AsChd for CommonRomfile {
         }
         let (chd_type, size, sha1, chd_sha1, parent_sha1, track_count) = self.parse_chd().await?;
 
-        // Look for parent CHD if parent_sha1 is not null
         let parent_romfile = if let Some(ref parent_sha1_value) = parent_sha1 {
             if let Some(parent_dir) = self.path.parent() {
                 if let Ok(entries) = std::fs::read_dir(parent_dir) {
                     let mut parent_romfile = None;
                     for entry in entries.flatten() {
                         let entry_path = entry.path();
-                        // Skip directories
                         if entry_path.is_dir() {
                             continue;
                         }
-                        // Skip if it's the same file
                         if entry_path == self.path {
                             continue;
                         }

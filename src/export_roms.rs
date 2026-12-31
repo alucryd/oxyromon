@@ -1318,39 +1318,31 @@ async fn to_archive(
         HashSet::new()
     };
 
-    // partition CHDs
     let (chds, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[CHD_EXTENSION]);
 
-    // partition CSOs
     let (csos, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[CSO_EXTENSION]);
 
-    // partition NSZs
     let (nszs, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[NSZ_EXTENSION]);
 
-    // partition RVZs
     let (rvzs, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[RVZ_EXTENSION]);
 
-    // partition WUXs and WUAs
     let (wuxs, roms_by_game_id) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[WUX_EXTENSION, WUA_EXTENSION],
     );
 
-    // partition ZSOs
     let (zsos, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[ZSO_EXTENSION]);
 
-    // partition OREs
     let (ores, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[ORE_EXTENSION]);
     let ores = by_ore(ores, &romfiles_by_id);
 
-    // partition archives
     let (archives, roms_by_game_id) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
@@ -1366,7 +1358,6 @@ async fn to_archive(
         managed_paths: &managed_paths,
     };
 
-    // export CHDs
     for roms in chds.values() {
         chd_to_archive(
             connection,
@@ -1601,33 +1592,25 @@ async fn to_chd(
         dvd_hunk_size,
     };
 
-    // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
 
-    // partition CUE/BINs
     let (cue_bins, others) =
         partition_games_by_all_extensions(others, &romfiles_by_id, &[CUE_EXTENSION, BIN_EXTENSION]);
 
-    // partition ISOs
     let (isos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ISO_EXTENSION]);
 
-    // partition CSOs
     let (csos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[CSO_EXTENSION]);
 
-    // partition ZSOs
     let (zsos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ZSO_EXTENSION]);
 
-    // partition CHDs
     let (chds, others) = partition_games_by_extensions(others, &romfiles_by_id, &[CHD_EXTENSION]);
 
-    // partition OREs
     let (ores, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ORE_EXTENSION]);
 
-    // drop others
     drop(others);
 
     // export OREs: a CD's as its cue sheet and tracks, a disc image's as its
@@ -1667,7 +1650,6 @@ async fn to_chd(
         }
     }
 
-    // export archives
     'archives: for roms in archives.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
         let mut romfiles: Vec<&Romfile> = roms
@@ -1741,7 +1723,6 @@ async fn to_chd(
         }
     }
 
-    // export CUE/BIN
     for roms in cue_bins.values() {
         let game = games_by_id.get(&roms.first().unwrap().game_id).unwrap();
         let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
@@ -1768,7 +1749,6 @@ async fn to_chd(
             .await?;
     }
 
-    // export ISOs
     for roms in isos.values() {
         if skip_gdi_set(connection, progress_bar, roms, "CHD").await {
             continue;
@@ -1795,7 +1775,6 @@ async fn to_chd(
             .await?;
     }
 
-    // export CHDs
     for roms in chds.values() {
         if skip_gdi_set(connection, progress_bar, roms, "CHD").await {
             continue;
@@ -1834,27 +1813,22 @@ async fn to_xso(
     romfiles_by_id: HashMap<i64, Romfile>,
     xso_type: XsoType,
 ) -> Result<()> {
-    // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
 
-    // partition ISOs
     let (isos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ISO_EXTENSION]);
 
-    // partition CHDs
     let (chds, others) = partition_games_by_extensions(others, &romfiles_by_id, &[CHD_EXTENSION]);
 
     // partition XSOs of either type
     let (xsos, others) =
         partition_games_by_extensions(others, &romfiles_by_id, &[CSO_EXTENSION, ZSO_EXTENSION]);
 
-    // drop others
     drop(others);
 
-    // export archives
     for roms in archives.values() {
         if roms.len() > 1 || !roms.first().unwrap().name.ends_with(ISO_EXTENSION) {
             continue;
@@ -1874,7 +1848,6 @@ async fn to_xso(
             .await?;
     }
 
-    // export ISOs
     let format = xso_type.extension().to_uppercase();
     for roms in isos.values() {
         if skip_gdi_set(connection, progress_bar, roms, &format).await {
@@ -1890,7 +1863,6 @@ async fn to_xso(
             .await?;
     }
 
-    // export CHDs
     for roms in chds.values() {
         if roms.len() > 1 || !roms.first().unwrap().name.ends_with(ISO_EXTENSION) {
             continue;
@@ -1931,17 +1903,14 @@ async fn to_gdi(
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
 ) -> Result<()> {
-    // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
 
-    // partition CHDs
     let (chds, others) = partition_games_by_extensions(others, &romfiles_by_id, &[CHD_EXTENSION]);
 
-    // partition CUE/BINs
     let (cue_bins, others) =
         partition_games_by_all_extensions(others, &romfiles_by_id, &[CUE_EXTENSION, BIN_EXTENSION]);
 
@@ -1986,7 +1955,6 @@ async fn to_gdi(
         }
     }
 
-    // export CHDs
     for roms in chds.values() {
         let Some(ChdGameRoms {
             chd_romfile: romfile,
@@ -2041,7 +2009,6 @@ async fn to_gdi(
         }
     }
 
-    // export CUE/BIN
     for roms in cue_bins.values() {
         let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
             .iter()
@@ -2057,7 +2024,6 @@ async fn to_gdi(
         .await?;
     }
 
-    // copy existing GDI files
     for roms in gdis.values() {
         // Find the main GDI file and associated track files
         let (gdi_roms, track_roms): (Vec<&Rom>, Vec<&Rom>) = roms
@@ -2085,16 +2051,13 @@ async fn to_gdi(
             );
         }
 
-        // Create GdiRomfile and copy to destination
         let gdi_romfile_set = gdi_romfile.as_gdi(track_romfiles)?;
 
-        // Copy main GDI file
         gdi_romfile_set
             .gdi_romfile
             .copy(progress_bar, destination_directory, false)
             .await?;
 
-        // Copy all track files
         for track_romfile in &gdi_romfile_set.track_romfiles {
             track_romfile
                 .copy(progress_bar, destination_directory, false)
@@ -2112,20 +2075,16 @@ async fn to_nsz(
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
 ) -> Result<()> {
-    // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
 
-    // partition NSPs
     let (nsps, others) = partition_games_by_extensions(others, &romfiles_by_id, &[NSP_EXTENSION]);
 
-    // drop others
     drop(others);
 
-    // export archives
     for roms in archives.values() {
         if roms.len() > 1 || !roms.first().unwrap().name.ends_with(NSP_EXTENSION) {
             continue;
@@ -2145,7 +2104,6 @@ async fn to_nsz(
             .await?;
     }
 
-    // export NSPs
     for roms in nsps.values() {
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
@@ -2169,14 +2127,11 @@ async fn to_ore(
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
 ) -> Result<()> {
-    // partition OREs
     let (ores, others) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[ORE_EXTENSION]);
 
-    // drop others
     drop(others);
 
-    // export OREs
     for roms in ores.values() {
         let ore = romfiles_by_id
             .get(&roms.first().unwrap().romfile_id.unwrap())
@@ -2391,23 +2346,18 @@ async fn to_rvz(
     compression_level: usize,
     block_size: usize,
 ) -> Result<()> {
-    // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
 
-    // partition ISOs
     let (isos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ISO_EXTENSION]);
 
-    // partition RVZs
     let (rvzs, others) = partition_games_by_extensions(others, &romfiles_by_id, &[RVZ_EXTENSION]);
 
-    // drop others
     drop(others);
 
-    // export archives
     for roms in archives.values() {
         if roms.len() > 1 || !roms.first().unwrap().name.ends_with(ISO_EXTENSION) {
             continue;
@@ -2433,7 +2383,6 @@ async fn to_rvz(
             .await?;
     }
 
-    // export ISOs
     for roms in isos.values() {
         if skip_gdi_set(connection, progress_bar, roms, "RVZ").await {
             continue;
@@ -2454,7 +2403,6 @@ async fn to_rvz(
             .await?;
     }
 
-    // export RVZs
     for roms in rvzs.values() {
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
@@ -2485,23 +2433,18 @@ async fn to_wbfs(
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
 ) -> Result<()> {
-    // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
 
-    // partition ISOs
     let (isos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ISO_EXTENSION]);
 
-    // partition RVZs
     let (rvzs, others) = partition_games_by_extensions(others, &romfiles_by_id, &[RVZ_EXTENSION]);
 
-    // drop others
     drop(others);
 
-    // export archives
     for roms in archives.values() {
         if roms.len() > 1 || !roms.first().unwrap().name.ends_with(ISO_EXTENSION) {
             continue;
@@ -2521,7 +2464,6 @@ async fn to_wbfs(
             .await?;
     }
 
-    // export ISOs
     for roms in isos.values() {
         if skip_gdi_set(connection, progress_bar, roms, "WBFS").await {
             continue;
@@ -2536,7 +2478,6 @@ async fn to_wbfs(
             .await?;
     }
 
-    // export RVZs
     for roms in rvzs.values() {
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
@@ -2858,30 +2799,23 @@ async fn to_iso(
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: HashMap<i64, Romfile>,
 ) -> Result<()> {
-    // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
 
-    // partition CUE/BINs
     let (cue_bins, others) =
         partition_games_by_all_extensions(others, &romfiles_by_id, &[CUE_EXTENSION, BIN_EXTENSION]);
 
-    // partition CHDs
     let (chds, others) = partition_games_by_extensions(others, &romfiles_by_id, &[CHD_EXTENSION]);
 
-    // partition CSOs
     let (csos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[CSO_EXTENSION]);
 
-    // partition ZSOs
     let (zsos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ZSO_EXTENSION]);
 
-    // partition ISOs
     let (isos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ISO_EXTENSION]);
 
-    // partition OREs
     let (ores, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ORE_EXTENSION]);
 
     drop(others);
@@ -2901,7 +2835,6 @@ async fn to_iso(
         ore_to_files(progress_bar, &ore, roms, destination_directory).await?;
     }
 
-    // export archives
     for roms in archives.values() {
         let mut romfiles: Vec<&Romfile> = roms
             .iter()
@@ -2948,7 +2881,6 @@ async fn to_iso(
         }
     }
 
-    // export CUE/BIN
     for roms in cue_bins.values() {
         let (cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
             .iter()
@@ -2964,7 +2896,6 @@ async fn to_iso(
         .await?;
     }
 
-    // export CHDs
     for roms in chds.values() {
         let Some(ChdGameRoms {
             chd_romfile: romfile,
@@ -3017,7 +2948,6 @@ async fn to_iso(
         }
     }
 
-    // export CSOs
     for roms in csos.values() {
         if skip_gdi_set(connection, progress_bar, roms, "ISO").await {
             continue;
@@ -3033,7 +2963,6 @@ async fn to_iso(
             .await?;
     }
 
-    // export ZSOs
     for roms in zsos.values() {
         if skip_gdi_set(connection, progress_bar, roms, "ISO").await {
             continue;
@@ -3424,33 +3353,25 @@ async fn to_original(
         exported: HashMap::new(),
     };
 
-    // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
 
-    // partition CHDs
     let (chds, others) = partition_games_by_extensions(others, &romfiles_by_id, &[CHD_EXTENSION]);
 
-    // partition CSOs
     let (csos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[CSO_EXTENSION]);
 
-    // partition NSZs
     let (nszs, others) = partition_games_by_extensions(others, &romfiles_by_id, &[NSZ_EXTENSION]);
 
-    // partition RVZs
     let (rvzs, others) = partition_games_by_extensions(others, &romfiles_by_id, &[RVZ_EXTENSION]);
 
-    // partition WUXs
     let (wuxs, others) =
         partition_games_by_extensions(others, &romfiles_by_id, &[WUX_EXTENSION, WUA_EXTENSION]);
 
-    // partition ZSOs
     let (zsos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ZSO_EXTENSION]);
 
-    // partition OREs
     let (ores, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ORE_EXTENSION]);
     let ores = by_ore(ores, &romfiles_by_id);
 
@@ -3486,7 +3407,6 @@ async fn to_original(
         }
     }
 
-    // export archives
     for roms in archives.values() {
         archive_to_original(
             connection,
@@ -3500,7 +3420,6 @@ async fn to_original(
         .await?;
     }
 
-    // export CHDs
     for roms in chds.values() {
         chd_to_original(connection, progress_bar, &romfiles_by_id, roms, &mut export).await?;
     }

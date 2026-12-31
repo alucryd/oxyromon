@@ -129,8 +129,6 @@ where
     .context("Counting task failed")?
 }
 
-// ── Categorized output helpers ──────────────────────────────────────────────
-
 /// Print the lines below straight to stderr, without colors, rather than above
 /// the progress bars. indicatif hides its bars when stderr is not a terminal,
 /// and a hidden bar's `println` prints nothing, so a run in a pipe, a log file
@@ -261,7 +259,6 @@ pub fn print_action(progress_bar: &ProgressBar, message: &str) {
     );
 }
 
-/// Print a blank separator line.
 pub fn print_separator(progress_bar: &ProgressBar) {
     print_line(progress_bar, "");
 }
