@@ -4,7 +4,7 @@
 use super::outcome::{note_new_game, note_not_added};
 use super::*;
 use crate::create_dats::{
-    FileGame, SWITCH_SUFFIXES, SwitchBaseName, file_game_xml, game_xml, parse_switch_base_name,
+    FileGame, SWITCH_SUFFIXES, SwitchBaseName, file_game_xml, parse_switch_base_name,
     switch_base_names, switch_game_xml, switch_list, title_game_xml,
 };
 use crate::import_dats::create_or_update_games;
@@ -91,6 +91,11 @@ pub(super) async fn add_games(
             }
         }
     }
+    // and added after it, which may have to take another name
+    games.sort_by_key(|(_, game)| match game {
+        FileGame::Switch(game) => game.title.as_ref().map_or(0, switch_list) > 0,
+        FileGame::Game(_) => false,
+    });
     let mut names = switch_base_names(games.iter().filter_map(|(_, game)| match game {
         FileGame::Switch(game) => Some(game),
         FileGame::Game(_) => None,
@@ -316,7 +321,8 @@ async fn add_game(
                 progress_bar,
                 &format!("\"{}\" is taken, it is named after its file", game.name),
             );
-            game = game_xml(stem.into_owned(), game.roms);
+            // its serial still tells later updates and DLC what they are for
+            game.name = stem.into_owned();
         }
         print_action(
             progress_bar,

@@ -7,6 +7,7 @@ use test_support::switch::{ADD_ON_CONTENT, APPLICATION, PATCH, Title, nsp};
 
 const BASE: u64 = 0x0100_0000_0001_0000;
 const NAMES: &[(Language, &str)] = &[(Language::BritishEnglish, "Test Game: Colour")];
+const DLC: &str = "dump [0100000000011001] (USA) (DLC)";
 const LANGUAGES: &[Language] = &[Language::BritishEnglish, Language::French];
 
 fn title(title_type: u8, version: u32) -> Title<'static> {
@@ -137,6 +138,37 @@ async fn test_folder() {
 
     assert!(games_of(&mut env, "System").await.contains(&names[0]));
     assert_eq!(games_of(&mut env, "System (DLC)").await, [names[2].clone()]);
+}
+
+/// A game whose title another one has takes its file's name, and its DLC is
+/// named after it, in the same import or later.
+#[tokio::test]
+async fn test_title_taken() {
+    for together in [true, false] {
+        let mut env = custom_library().await;
+        let names = dat_names(&mut env).await;
+        env.import_games_dat("System", "2", &[(&names[0], &[("other.rom", b"o")])])
+            .await;
+        let folder = env.tmp_directory.join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        let path = write_title(&env, "dump (USA).nsp", APPLICATION, 0);
+        std::fs::rename(path, folder.join("dump (USA).nsp")).unwrap();
+        if !together {
+            import_with(&mut env, &["-s", "System"], &folder).await;
+        }
+        let path = write_title(&env, "a dlc.nsp", ADD_ON_CONTENT, 0x10000);
+        std::fs::rename(path, folder.join("a dlc.nsp")).unwrap();
+
+        import_with(&mut env, &["-s", "System"], &folder).await;
+
+        let games = games_of(&mut env, "System").await;
+        assert!(games.contains(&"dump (USA)".to_owned()), "{games:?}");
+        assert_eq!(
+            games_of(&mut env, "System (DLC)").await,
+            [DLC],
+            "together: {together}"
+        );
+    }
 }
 
 /// A title that belongs in a system that wasn't searched, or isn't custom, is
