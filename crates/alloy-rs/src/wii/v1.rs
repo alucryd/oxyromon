@@ -231,10 +231,7 @@ pub(crate) fn layout(
     let mut at = base.data;
     let mut written = 0;
     if !groups.is_empty() {
-        let mut scratch = match context.options.scratch_dir {
-            Some(dir) => tempfile::tempfile_in(dir)?,
-            None => tempfile::tempfile()?,
-        };
+        let mut scratch = context.options.scratch_file()?;
         let mut data = vec![0; GROUP_DATA_SIZE as usize];
         let mut out = vec![0; GROUP_TOTAL_SIZE as usize];
         for group in groups {

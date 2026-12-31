@@ -41,7 +41,7 @@ fn cli() -> Command {
             Arg::new("keys")
                 .long("keys")
                 .value_parser(value_parser!(PathBuf))
-                .help("Wii common keys from a keys.txt, keys.bin or otp.bin"),
+                .help("Wii or Wii U keys from a keys.txt, keys.bin or otp.bin"),
         )
         .arg(
             Arg::new("output")
@@ -100,6 +100,10 @@ fn lands_on_source<'a>(output: &Path, sources: &[&'a PathBuf]) -> Option<&'a Pat
 fn output_extension<'a>(recipe: &'a alloy::Recipe, input: &Path) -> &'a str {
     match recipe.platform.as_str() {
         "gamecube" | "wii" | "ps2" | "psp" => "iso",
+        "wiiu" => match ui::extension(input).as_str() {
+            "wud" => "wud",
+            _ => "iso",
+        },
         "vita" => match ui::extension(input).as_str() {
             "img" => "img",
             "vci" => "vci",
@@ -191,7 +195,10 @@ fn compile(
     let bar = ui::progress_bar(lens[0], "Building", path);
     let keys = matches
         .get_one::<PathBuf>("keys")
-        .map(|path| alloy::wii::load_keys(path))
+        .map(|path| match builder.name.as_str() {
+            "wup" => alloy::wup::load_keys(path),
+            _ => alloy::wii::load_keys(path),
+        })
         .transpose()
         .map_err(|e| e.to_string())?
         .unwrap_or_default();
@@ -202,6 +209,7 @@ fn compile(
         &mut |n| bar.inc(n),
         alloy::Options {
             wii_keys: &keys,
+            wiiu_keys: &keys,
             ..Default::default()
         },
     );
@@ -280,6 +288,7 @@ mod tests {
         );
         assert_eq!(output_extension(&recipe("gba"), "a.gba".as_ref()), "gba");
         assert_eq!(output_extension(&recipe("vita"), "a.VCI".as_ref()), "vci");
+        assert_eq!(output_extension(&recipe("wiiu"), "a.wud".as_ref()), "wud");
     }
 
     #[test]

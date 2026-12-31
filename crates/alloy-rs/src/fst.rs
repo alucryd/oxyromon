@@ -2,10 +2,11 @@
 //! apploader expects it. Rebuild its entries even for an unmodified disc,
 //! keeping the original name pool, file positions and intervening junk.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use encoding_rs::SHIFT_JIS;
 
+use crate::space::Space;
 use crate::tree::{Data, Tree};
 use crate::{Error, Extent, Layout, Recipe, Result, Sources};
 
@@ -274,23 +275,6 @@ fn table<'a>(base: &Disc, tree: &'a Tree) -> Result<(Vec<u8>, Vec<File<'a>>)> {
     Ok((fst, files))
 }
 
-/// Free intervals between retained files. Several paths can still refer to
-/// the same bytes, even after replacing one of them.
-fn gaps(mut used: Vec<(u64, u64)>, mut start: u64, len: u64) -> BTreeMap<u64, u64> {
-    let mut free = BTreeMap::new();
-    used.sort_unstable();
-    for (offset, end) in used {
-        if start < offset {
-            free.insert(start, offset);
-        }
-        start = start.max(end);
-    }
-    if start < len {
-        free.insert(start, len);
-    }
-    free
-}
-
 fn build(base: &Disc, original: &Tree, tree: &Tree, len: u64) -> Result<Layout> {
     let (mut fst, files) = table(base, tree)?;
     fst.resize(fst.len().next_multiple_of(base.unit as usize), 0);
@@ -321,7 +305,7 @@ fn build(base: &Disc, original: &Tree, tree: &Tree, len: u64) -> Result<Layout> 
         }
     }
 
-    let mut free = gaps(used, end, len);
+    let mut free = Space::new(used, end, len);
     let mut writes = BTreeMap::new();
     let mut pending = Vec::new();
     for file in changed {
@@ -340,16 +324,8 @@ fn build(base: &Disc, original: &Tree, tree: &Tree, len: u64) -> Result<Layout> 
             continue;
         }
         if let Some(offset) = offset
-            && let Some((&start, &stop)) = free.range(..=offset).next_back()
-            && offset + size <= stop
+            && free.take(offset, size)
         {
-            free.remove(&start);
-            if start < offset {
-                free.insert(start, offset);
-            }
-            if offset + size < stop {
-                free.insert(offset + size, stop);
-            }
             put(&mut fst, file.at + 4, (offset / base.unit) as u32);
             writes.insert(offset, file.data.layout());
         } else {
@@ -358,24 +334,12 @@ fn build(base: &Disc, original: &Tree, tree: &Tree, len: u64) -> Result<Layout> 
     }
     // Largest first, smallest fitting hole first. Keep moved files aligned
     // to disc sectors, including audio streams.
-    let mut holes = BTreeSet::new();
-    let add = |holes: &mut BTreeSet<_>, start: u64, stop: u64| {
-        let aligned = start.next_multiple_of(0x8000);
-        if aligned < stop {
-            holes.insert((stop - aligned, aligned));
-        }
-    };
-    for (start, stop) in free {
-        add(&mut holes, start, stop);
-    }
     pending.sort_by_key(|file| std::cmp::Reverse(file.data.len()));
     for file in pending {
         let size = file.data.len();
-        let &(space, offset) = holes.range((size, 0)..).next().ok_or_else(|| {
+        let offset = free.fit(size, 0x8000).ok_or_else(|| {
             Error::Unsupported(format!("no aligned space for {} on the disc", file.path))
         })?;
-        holes.remove(&(space, offset));
-        add(&mut holes, offset + size, offset + space);
         put(&mut fst, file.at + 4, (offset / base.unit) as u32);
         writes.insert(offset, file.data.layout());
     }

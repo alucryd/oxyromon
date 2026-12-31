@@ -214,7 +214,12 @@ fn build(tree: &[Node], key: &[u8; 16], hashed: &[bool], blocks: bool) -> Built 
         let offset = if index == 0 { 1 } else { sector };
         entry[..4].copy_from_slice(&(offset as u32).to_be_bytes());
         if index > 0 {
-            entry[4..8].copy_from_slice(&((cluster.len() / SECTOR) as u32).to_be_bytes());
+            // A hashed cluster's sectors count its data alone
+            let sectors = match hashed[index] && !blocks {
+                true => streams[index].len().div_ceil(SECTOR),
+                false => cluster.len() / SECTOR,
+            };
+            entry[4..8].copy_from_slice(&(sectors as u32).to_be_bytes());
         }
         entry[0x14] = if hashed[index] { 2 } else { 0 };
         fst.extend(entry);

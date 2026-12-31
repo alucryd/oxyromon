@@ -25,6 +25,7 @@ fn build(disc: &[u8], keys: &[[u8; 16]], ops: &str, dir: &Path) -> alloy::Result
         Options {
             wii_keys: keys,
             scratch_dir: Some(dir),
+            ..Options::default()
         },
     )?;
     let mut bytes = vec![];

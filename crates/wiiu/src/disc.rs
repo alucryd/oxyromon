@@ -11,7 +11,7 @@ use sha1::{Digest, Sha1};
 
 use super::crypto::{Key, cbc_decrypt, decrypt_block};
 use super::error::{Error, Result, corrupt};
-use super::image::Image;
+use super::image::{Image, ReadAt};
 
 /// The disc's sector size, which every offset below counts in.
 pub const SECTOR: u64 = 0x8000;
@@ -34,7 +34,7 @@ fn u32_at(bytes: &[u8], at: usize) -> u32 {
 }
 
 /// Fail unless the image is a Wii U disc.
-pub fn check_magic(image: &Image) -> Result<()> {
+pub fn check_magic(image: &dyn ReadAt) -> Result<()> {
     let mut magic = [0; 4];
     image.read_exact_at(&mut magic, 2 * SECTOR)?;
     if u32::from_be_bytes(magic) != DISC_MAGIC {
@@ -48,7 +48,7 @@ pub fn check_magic(image: &Image) -> Result<()> {
 
 /// The key among `keys` that decrypts the partition table: the one that turns
 /// the zero padding past its header back into zeros, as Cemu checks.
-pub fn find_disc_key(image: &Image, keys: &[Key]) -> Result<Key> {
+pub fn find_disc_key(image: &dyn ReadAt, keys: &[Key]) -> Result<Key> {
     let mut bytes = [0; 48];
     image.read_exact_at(&mut bytes, 3 * SECTOR + 0x100)?;
     disc_key_of(&bytes, keys)
@@ -75,7 +75,7 @@ pub struct Partition {
 }
 
 /// The partitions, from the table the disc key decrypts.
-pub fn partitions(image: &Image, disc_key: &Key) -> Result<Vec<Partition>> {
+pub fn partitions(image: &dyn ReadAt, disc_key: &Key) -> Result<Vec<Partition>> {
     let mut table = vec![0; SECTOR as usize];
     image.read_exact_at(&mut table, 3 * SECTOR)?;
     cbc_decrypt(disc_key, &mut [0; 16], &mut table);
@@ -125,7 +125,7 @@ pub struct PartitionHeader {
 }
 
 /// Read and check a partition's header.
-pub fn partition_header(image: &Image, partition: &Partition) -> Result<PartitionHeader> {
+pub fn partition_header(image: &dyn ReadAt, partition: &Partition) -> Result<PartitionHeader> {
     let mut header = [0; 0x28];
     image.read_exact_at(&mut header, partition.offset)?;
     if u32_at(&header, 0) != PARTITION_MAGIC {
@@ -144,12 +144,12 @@ pub fn partition_header(image: &Image, partition: &Partition) -> Result<Partitio
 }
 
 /// Where a partition's FST is: its offset on the disc and its size.
-pub fn fst_location(image: &Image, partition: &Partition) -> Result<(u64, u32)> {
+pub fn fst_location(image: &dyn ReadAt, partition: &Partition) -> Result<(u64, u32)> {
     Ok(partition_header(image, partition)?.fst)
 }
 
 /// Read an FST's encrypted bytes, padded to the AES block size.
-pub fn read_fst(image: &Image, (offset, size): (u64, u32)) -> Result<Vec<u8>> {
+pub fn read_fst(image: &dyn ReadAt, (offset, size): (u64, u32)) -> Result<Vec<u8>> {
     let mut bytes = vec![0; (size as usize).next_multiple_of(16)];
     image.read_exact_at(&mut bytes, offset)?;
     Ok(bytes)

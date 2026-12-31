@@ -22,7 +22,7 @@ Importing the recipe again after its game's file is gone builds it again. Anothe
 ## What oxyROMon imports
 
 - **A pinned output.** The recipe's `[output]` gives the SHA-1 and size of what it builds, as the `alloyrs` CLI prints them. Builders are versioned and a recipe names its version, so the same inputs always give the same bytes.
-- **A builder it has.** 3DS cards have `ctr` 1, which needs decrypted cards, as No-Intro's decrypted DAT lists them. DS cards have `ntr` 1, [GameCube discs](#gamecube-files) have `gcm` 1, [Wii discs](#wii-files) have `wii` 1 and [Vita cards](#vita-files) have `psv` 1. [PS2 DVDs and PSP UMDs](#ps2-and-psp-files) share `iso9660` 1.
+- **A builder it has.** 3DS cards have `ctr` 1, which needs decrypted cards, as No-Intro's decrypted DAT lists them. DS cards have `ntr` 1, [GameCube discs](#gamecube-files) have `gcm` 1, [Wii discs](#wii-files) have `wii` 1, [Wii U discs](#wii-u-files) have `wup` 1 and [Vita cards](#vita-files) have `psv` 1. [PS2 DVDs and PSP UMDs](#ps2-and-psp-files) share `iso9660` 1.
 
 ## Recipes with files
 
@@ -125,6 +125,27 @@ alloyrs --keys keys.bin -s Game.iso Translation.toml
 The builder uses temporary space for the groups it rewrites, up to 2 MiB per group.
 It updates hashes through H3 and keeps the disc’s original encryption mode.
 The ticket, TMD and other partitions stay unchanged. The original signed TMD cannot authenticate a changed H3 table.
+
+## Wii U files
+
+Set `platform = "wiiu"` and `builder = { name = "wup", version = 1 }`.
+The input is a raw disc image, as Redump lists it, and paths start at the game's own folders, `code/`, `content/` and `meta/`.
+
+```toml
+[[ops]]
+replace = "content/Message/text.bin"
+file = "text.bin"
+```
+
+[Import your Wii U common key and the disc's key](commands/import-keys.md) into oxyROMon.
+With the standalone CLI, supply them with `--keys`, as for a [Wii disc](#wii-files). The recipe carries no key.
+
+You can use `take`, `replace` and `delta` on files the disc has. The builder cannot add or delete files.
+A file that outgrows its place moves within its content, and a content with no room to grow moves to free space on the disc, so the image keeps its size.
+A recipe fails if the disc has no such space.
+
+The builder updates the file table and hashes H0 through H3, and uses temporary space for the parts it rewrites.
+The ticket, TMD and other partitions stay unchanged, so the signed TMD no longer matches an edited game. Converting the result to a NUS folder can fail its hash check.
 
 ## Vita files
 
