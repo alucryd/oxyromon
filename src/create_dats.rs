@@ -801,14 +801,29 @@ pub fn switch_base_names<'a>(
 /// [`switch_game_xml`] or No-Intro does.
 pub fn parse_switch_base_name(name: &str) -> SwitchBaseName {
     // its title ID, else its first tag, ends its title
-    let end = name.rfind(" [").or_else(|| name.find(" ("));
+    let is_title_id = |tag: &str| {
+        tag.split(']')
+            .next()
+            .is_some_and(|id| id.len() == 16 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    };
+    let end = name
+        .rmatch_indices(" [")
+        .map(|(index, _)| index)
+        .find(|index| is_title_id(&name[index + 2..]))
+        .or_else(|| {
+            name.match_indices(' ')
+                .map(|(index, _)| index)
+                .find(|index| name[index + 1..].starts_with(['(', '[']))
+        });
     let (title, tags) = name.split_at(end.unwrap_or(name.len()));
     let languages = tags
         .split(['(', ')'])
         .find(|tag| tag.contains(',') && tag.split(',').all(|code| code.len() == 2))
         .map(|tag| format!(" ({tag})"))
         .unwrap_or_default();
-    (title.to_owned(), region_suffix(name), languages)
+    // a dump's last tags, which No-Intro has none of, would hide the region
+    let known = name.rfind(')').map_or(name, |index| &name[..=index]);
+    (title.to_owned(), region_suffix(known), languages)
 }
 
 /// Which of [`SWITCH_SUFFIXES`] names the system a title belongs in.

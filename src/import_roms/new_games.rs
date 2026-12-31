@@ -310,7 +310,12 @@ async fn add_game(
     let is_known = has_roms(&mut transaction, &system, &game).await;
     if !is_known {
         if has_game(&mut transaction, &system, &game.name).await {
-            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            // a folder's name has no extension to leave out
+            let stem = match path.is_dir() {
+                true => path.file_name(),
+                false => path.file_stem(),
+            };
+            let stem = stem.unwrap_or_default().to_string_lossy();
             if has_game(&mut transaction, &system, &stem).await {
                 return Ok(Err(format!(
                     "\"{}\" already names another game of the system",
