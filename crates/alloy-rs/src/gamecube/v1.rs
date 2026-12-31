@@ -164,6 +164,8 @@ fn table<'a>(base: &Disc, tree: &'a Tree) -> Result<(Vec<u8>, Vec<File<'a>>)> {
             "missing files/ or too many GameCube entries".into(),
         ));
     }
+    // `read` holds a disc to the same budget: past it, the output could not be
+    // the base of another recipe.
     if tree
         .dirs
         .iter()
@@ -303,10 +305,16 @@ fn build(base: &Disc, original: &Tree, tree: &Tree, len: u64) -> Result<Layout> 
     let mut pending = Vec::new();
     for file in changed {
         let size = file.data.len();
+        let offset = match original.files.get(file.path) {
+            Some(&Data::Input { offset, .. }) => Some(offset),
+            _ => None,
+        };
         if size == 0 {
+            // Nothing to place, but an offset of 0 would point at the header.
+            put(&mut fst, file.at + 4, offset.unwrap_or(end) as u32);
             continue;
         }
-        if let Some(&Data::Input { offset, .. }) = original.files.get(file.path)
+        if let Some(offset) = offset
             && let Some((&start, &stop)) = free.range(..=offset).next_back()
             && offset + size <= stop
         {

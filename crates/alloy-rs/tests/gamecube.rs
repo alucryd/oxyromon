@@ -128,6 +128,32 @@ fn replacing_shared_bytes_keeps_the_other_file() {
 }
 
 #[test]
+fn empty_files_do_not_point_at_the_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let disc = gamecube_disc(SIZE);
+    std::fs::write(dir.path().join("empty"), b"").unwrap();
+    let out = build(
+        &[&disc],
+        "
+[[ops]]
+replace = 'files/a'
+file = 'empty'
+[[ops]]
+add = 'files/e'
+file = 'empty'
+",
+        dir.path(),
+    )
+    .unwrap();
+    assert_eq!(word(&out, FST + 16), word(&disc, FST + 16));
+    assert_eq!(word(&out, FST + 20), 0);
+    let last = FST + (word(&out, FST + 8) - 1) * 12;
+    assert_eq!(word(&out, last + 4), FST + word(&out, 0x428));
+    assert_eq!(word(&out, last + 8), 0);
+    assert!(build(&[&out], "", dir.path()).unwrap() == out);
+}
+
+#[test]
 fn malformed_tables_invalid_paths_and_unplaceable_files_fail() {
     let dir = tempfile::tempdir().unwrap();
     let mut disc = gamecube_disc(SIZE);

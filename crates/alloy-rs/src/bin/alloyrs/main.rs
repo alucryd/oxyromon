@@ -90,6 +90,14 @@ fn lands_on_source<'a>(output: &Path, sources: &[&'a PathBuf]) -> Option<&'a Pat
         })
 }
 
+/// By platform: the image builder, too, makes a disc for a disc platform.
+fn output_extension(recipe: &alloy::Recipe) -> &str {
+    match recipe.platform.as_str() {
+        "gamecube" => "iso",
+        platform => platform,
+    }
+}
+
 fn compile(
     path: &Path,
     matches: &ArgMatches,
@@ -142,12 +150,7 @@ fn compile(
     }
 
     let dir = ui::output_dir(path, matches)?;
-    let extension = if builder.name == "gcm" {
-        "iso"
-    } else {
-        &recipe.platform
-    };
-    let output = outputs.claim(ui::output_path(&dir, path, extension))?;
+    let output = outputs.claim(ui::output_path(&dir, path, output_extension(&recipe)))?;
     let sources: Vec<&PathBuf> = matches.get_many::<PathBuf>("source").unwrap().collect();
     if let Some(source) = lands_on_source(&output, &sources) {
         return Err(format!(
@@ -221,6 +224,24 @@ mod tests {
             Some(&part)
         );
         assert_eq!(lands_on_source(&dir.path().join("New.3ds"), &sources), None);
+    }
+
+    #[test]
+    fn a_pinned_image_builder_keeps_the_disc_extension() {
+        let recipe = |platform| {
+            alloy::Recipe::parse(
+                &format!(
+                    "version = 1\nname = 'Game'\nplatform = '{platform}'\n\
+                     builder = {{ name = 'image', version = 1 }}\n\
+                     [[inputs]]\nsha1 = '{}'\n[[ops]]\nimage = 'a.flux'\n",
+                    "0".repeat(40)
+                ),
+                None,
+            )
+            .unwrap()
+        };
+        assert_eq!(output_extension(&recipe("gamecube")), "iso");
+        assert_eq!(output_extension(&recipe("gba")), "gba");
     }
 
     #[test]
