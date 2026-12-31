@@ -6,6 +6,10 @@ mod test_compute_alpha_subfolder;
 #[cfg(unix)]
 mod test_non_utf8_filename;
 #[cfg(unix)]
+mod test_remove_empty_directories_read_only_parent;
+#[cfg(unix)]
+mod test_remove_empty_directories_symlink;
+#[cfg(unix)]
 mod test_rename_file_symlink;
 #[cfg(unix)]
 mod test_replace_via_sibling_keeps_permissions;
