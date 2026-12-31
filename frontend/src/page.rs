@@ -23,7 +23,7 @@ use crate::components::system_info_modal::SystemInfoModal;
 use crate::components::total_modal::TotalModal;
 use crate::components::verify_modal::VerifyModal;
 use crate::model::{Game, LibraryStats, Rom, Romfile, System};
-use crate::state::{AppState, Pane, ROW_HEIGHT, Total, completion_counts};
+use crate::state::{AppState, Pane, ROW_HEIGHT, Total, completion_counts, system_counts};
 use crate::ui::{
     DeleteDialog, control_checked, control_number, control_value, use_media_query,
     use_scrollbar_width,
@@ -524,7 +524,12 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
     let scrollbar = use_scrollbar_width(grid);
     let keys = GridKeys::new();
     let rows = move || {
-        let systems: Vec<(usize, System)> = state.systems.get().into_iter().enumerate().collect();
+        let systems: Vec<(usize, System)> = state
+            .filtered_systems
+            .get()
+            .into_iter()
+            .enumerate()
+            .collect();
         keys.keep_focus(grid);
         systems
     };
@@ -540,7 +545,7 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
     // selected one, or the first.
     let reached = RwSignal::new(None::<i64>);
     let active = Memo::new(move |_| {
-        state.systems.with(|systems| {
+        state.filtered_systems.with(|systems| {
             let place = |id: i64| systems.iter().position(|system| system.id == id);
             let reached = reached.get().and_then(place);
             reached
@@ -549,11 +554,43 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
         })
     });
 
+    let total = move || state.systems.with(Vec::len);
+    let filtered = move || {
+        state.system_completion.get().is_some() || !state.system_name_filter.with(String::is_empty)
+    };
+    // They stay for as long as they hide a system.
+    let has_filters = Memo::new(move |_| total() >= FILTERED_SYSTEMS || filtered());
+    let counts = Memo::new(move |_| state.systems.with(|systems| system_counts(systems)));
+    let clear = Callback::new(move |()| {
+        state.clear_system_filters();
+        if !focus("search-systems") {
+            focus("systems-pane");
+        }
+    });
     view! {
         <div class="panel" id="systems" style:--scrollbar-width=move || format!("{}px", scrollbar.get())>
             <CardHeader title="Systems" loading=state.loading_systems>
+                <Show when=move || has_filters.get()>
+                    <FilterSummary
+                        shown=Signal::derive(move || state.filtered_systems.with(Vec::len))
+                        total=Signal::derive(total)
+                        clear=clear
+                    />
+                </Show>
                 <AllSystemsMenu />
             </CardHeader>
+            <Show when=move || has_filters.get()>
+                <div class="list-filters wa-stack wa-gap-xs">
+                    <CompletionFilter counts=counts selected=state.system_completion />
+                    <NameFilter id="search-systems" label="System name" name=state.system_name_filter />
+                </div>
+            </Show>
+            <Show when=move || filtered() && state.filtered_systems.with(Vec::is_empty)>
+                <div class="empty-state">
+                    "No systems match these filters."
+                    <wa-button size="small" on:click=move |_| clear.run(())>Clear filters</wa-button>
+                </div>
+            </Show>
                 <div
                     node_ref=grid
                     class="panel-body"
@@ -562,7 +599,7 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
                     tabindex="-1"
                     on:focusin=move |ev| keys.focused(&ev)
                     on:keydown=move |ev: web_sys::KeyboardEvent| {
-                        let total = state.systems.with(Vec::len);
+                        let total = state.filtered_systems.with(Vec::len);
                         let page = grid
                             .get_untracked()
                             .map_or(1, |grid| (grid.client_height() as f64 / ROW_HEIGHT) as usize);
@@ -571,7 +608,7 @@ fn SystemsCard(modals: SystemModals) -> impl IntoView {
                         let Some(target) = keys.target(&ev, current, total, page) else {
                             return;
                         };
-                        let id = state.systems.with(|systems| systems[target].id);
+                        let id = state.filtered_systems.with(|systems| systems[target].id);
                         reached.set(Some(id));
                         focus(&format!("system-{id}"));
                         if matches!(ev.key().as_str(), "Enter" | " ") {
@@ -784,6 +821,38 @@ fn CompletionFilter(
 }
 
 #[component]
+fn NameFilter(id: &'static str, label: &'static str, name: RwSignal<String>) -> impl IntoView {
+    view! {
+        <wa-input
+            id=id
+            type="search"
+            label=label
+            size="small"
+            prop:value=move || name.get()
+            on:input=move |ev| name.set(control_value(&ev))
+        ></wa-input>
+    }
+}
+
+/// How many rows a panel's filters let through, and the way to drop them.
+#[component]
+fn FilterSummary(
+    #[prop(into)] shown: Signal<usize>,
+    #[prop(into)] total: Signal<usize>,
+    clear: Callback<()>,
+) -> impl IntoView {
+    view! {
+        <div class="wa-cluster wa-gap-xs">
+            <span class="row-count" role="status">{move || format!("{} of {}", shown.get(), total.get())}</span>
+            <wa-button size="small" appearance="plain" on:click=move |_| clear.run(())>Reset</wa-button>
+        </div>
+    }
+}
+
+/// Fewer systems than this fit on a small screen, and need no filters.
+const FILTERED_SYSTEMS: usize = 8;
+
+#[component]
 fn GameFilters() -> impl IntoView {
     let state = expect_context::<AppState>();
     let counts = Memo::new(move |_| {
@@ -806,14 +875,7 @@ fn GameFilters() -> impl IntoView {
         <div class="list-filters wa-stack wa-gap-xs">
             <CompletionFilter counts=counts selected=state.completion />
             <div class="wa-cluster wa-gap-s">
-                <wa-input
-                    id="search-games"
-                    type="search"
-                    label="Game name"
-                    size="small"
-                    prop:value=move || state.name_filter.get()
-                    on:input=move |ev| state.name_filter.set(control_value(&ev))
-                ></wa-input>
+                <NameFilter id="search-games" label="Game name" name=state.name_filter />
                 <Show when=move || has_one_region.get()>
                     <wa-checkbox
                         prop:checked=move || state.one_region.get()
@@ -842,6 +904,10 @@ fn GamesCard() -> impl IntoView {
     let keys = GridKeys::new();
 
     let total = move || state.filtered_games.with(Vec::len);
+    let clear = Callback::new(move |()| {
+        state.clear_filters();
+        focus("search-games");
+    });
     let listed = Memo::new(move |_| state.games.with(|games| completion_counts(games, false).0));
     let range = Memo::new(move |_| window.range(total()));
 
@@ -968,13 +1034,11 @@ fn GamesCard() -> impl IntoView {
         <div class="panel" id="games">
             <CardHeader title="Games" loading=state.loading_games>
                 <Show when=move || state.system_id.get() != -1>
-                    <div class="wa-cluster wa-gap-xs">
-                        <span class="row-count" role="status">{move || format!("{} of {}", total(), listed.get())}</span>
-                        <wa-button size="small" appearance="plain" on:click=move |_| {
-                            state.clear_filters();
-                            focus("search-games");
-                        }>Reset</wa-button>
-                    </div>
+                    <FilterSummary
+                        shown=Signal::derive(total)
+                        total=listed
+                        clear=clear
+                    />
                 </Show>
             </CardHeader>
             <Show when=move || state.system_id.get() != -1>
@@ -996,10 +1060,7 @@ fn GamesCard() -> impl IntoView {
                         "No games match these filters."
                     }}
                     <Show when=move || { listed.get() > 0 }>
-                        <wa-button size="small" on:click=move |_| {
-                            state.clear_filters();
-                            focus("search-games");
-                        }>Clear filters</wa-button>
+                        <wa-button size="small" on:click=move |_| clear.run(())>Clear filters</wa-button>
                     </Show>
                 </div>
             </Show>
