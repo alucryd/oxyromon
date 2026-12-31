@@ -259,6 +259,7 @@ pub(crate) fn build(
     lens: &[u64],
     progress: &mut dyn FnMut(u64),
     build: crate::Build,
+    context: &mut crate::Context,
 ) -> Result<Layout> {
     let base = image(recipe, sources, lens, progress)?;
     let index = Index::new(&base);
@@ -284,7 +285,7 @@ pub(crate) fn build(
     for input in rest {
         view.inputs.push(Box::new(input));
     }
-    let built = build(recipe, &mut view, &lens, progress)?;
+    let built = build(recipe, &mut view, &lens, progress, context)?;
     let mut out = Layout::default();
     for e in built.extents {
         match e {

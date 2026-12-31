@@ -2,6 +2,7 @@
 
 ## Features
 
+- Added `wii` 1 for hashed Wii ISOs and `alloyrs --keys` for encrypted inputs. It rebuilds H0 through H3 for changed groups and preserves the original ticket and TMD (#506)
 - Added the GameCube builder `gcm` 1. It rebuilds the FST from `files/`, preserves unchanged file positions and writes a fixed-size ISO (#506)
 - `Image` reads a layout in place, as `Read` and `Seek`, from its sources, so that a writer taking a seekable reader, such as ore-rs's `StoreBatch::compress_source`, stores an alloy without its image being written out (#507)
 - `image` and `delta` apply FLUX deltas to an image and to individual files as layout extents. Generate deltas from two files, or convert BPS, IPS and xdelta3 patches with `alloyrs` (#504)

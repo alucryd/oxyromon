@@ -306,10 +306,31 @@ async fn render(
 ) -> Result<()> {
     let sources = sources(connection, progress_bar, inputs, tmp_directory).await?;
     print_action(progress_bar, &format!("Building \"{}\"", recipe.name));
+    let keys = if recipe.platform == "wii"
+        && (recipe.ops.is_empty()
+            || recipe
+                .ops
+                .iter()
+                .any(|op| !matches!(op, alloy::Op::Image { .. })))
+    {
+        super::ore::load_wii_keys()?
+    } else {
+        Vec::new()
+    };
+    let scratch = tmp_directory.to_owned();
     let (recipe_, output_) = (recipe.clone(), output.to_owned());
     run_blocking(progress_bar, output_size(recipe), move |progress| {
         let (mut sources, lens) = open_sources(sources, &recipe_)?;
-        let layout = alloy::layout(&recipe_, &mut sources, &lens, &mut |_| {})?;
+        let layout = alloy::layout_with_options(
+            &recipe_,
+            &mut sources,
+            &lens,
+            &mut |_| {},
+            alloy::Options {
+                wii_keys: &keys,
+                scratch_dir: Some(&scratch),
+            },
+        )?;
         alloy::layout::write(
             &layout,
             &mut sources,

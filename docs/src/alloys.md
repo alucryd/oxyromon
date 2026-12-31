@@ -22,7 +22,7 @@ Importing the recipe again after its game's file is gone builds it again. Anothe
 ## What oxyROMon imports
 
 - **A pinned output.** The recipe's `[output]` gives the SHA-1 and size of what it builds, as the `alloyrs` CLI prints them. Builders are versioned and a recipe names its version, so the same inputs always give the same bytes.
-- **A builder it has.** 3DS cards have `ctr` 1, which needs decrypted cards, as No-Intro's decrypted DAT lists them. DS cards have `ntr` 1 and [GameCube discs](#gamecube-files) have `gcm` 1.
+- **A builder it has.** 3DS cards have `ctr` 1, which needs decrypted cards, as No-Intro's decrypted DAT lists them. DS cards have `ntr` 1, [GameCube discs](#gamecube-files) have `gcm` 1 and [Wii discs](#wii-files) have `wii` 1.
 
 ## Recipes with files
 
@@ -108,6 +108,23 @@ You can also use `take`, `add`, `delete` and `delta` under `files/`. Names use S
 The builder keeps the disc size, system files and positions of unchanged files.
 It rebuilds the file system table in place and looks for aligned gaps for new files and replacements that outgrow their old locations.
 A recipe fails if the table would cover a retained file or if a file has no suitable gap.
+
+## Wii files
+
+Set `platform = "wii"` and `builder = { name = "wii", version = 1 }`.
+Use the same [file operations and paths](#gamecube-files) for the Wii disc’s DATA partition.
+The input must be a disc image with partition hashes and a single DATA partition.
+
+For an encrypted disc, [import your Wii common key](commands/import-keys.md) into oxyROMon.
+With the standalone CLI, supply your own keys separately from the recipe.
+
+```sh
+alloyrs --keys keys.bin -s Game.iso Translation.toml
+```
+
+The builder uses temporary space for the groups it rewrites, up to 2 MiB per group.
+It updates hashes through H3 and keeps the disc’s original encryption mode.
+The ticket, TMD and other partitions stay unchanged. The original signed TMD cannot authenticate a changed H3 table.
 
 ## DS files
 
