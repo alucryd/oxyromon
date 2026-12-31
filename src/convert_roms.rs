@@ -671,41 +671,33 @@ async fn to_archive(
     compression: &ArchiveCompression,
     solid: bool,
 ) -> Result<()> {
-    // partition CHDs
     let (mut chds, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[CHD_EXTENSION]);
     // make sure children are converted before parents
     let lineage = ChdLineage::load(connection, &chds, &romfiles_by_id).await?;
     lineage.sort(&mut chds);
 
-    // partition CSOs
     let (csos, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[CSO_EXTENSION]);
 
-    // partition NSZs
     let (nszs, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[NSZ_EXTENSION]);
 
-    // partition OREs
     let (ores, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[ORE_EXTENSION]);
 
-    // partition RVZs
     let (rvzs, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[RVZ_EXTENSION]);
 
-    // partition WUXs and WUAs
     let (wuxs, roms_by_game_id) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[WUX_EXTENSION, WUA_EXTENSION],
     );
 
-    // partition ZSOs
     let (zsos, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[ZSO_EXTENSION]);
 
-    // partition archives
     let (archives, mut roms_by_game_id) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
@@ -723,7 +715,6 @@ async fn to_archive(
         })
     });
 
-    // convert CHDs
     for roms in chds.values() {
         // leave arcade CHDs untouched
         if roms.iter().any(|rom| rom.disk) {
@@ -921,7 +912,6 @@ async fn to_archive(
         }
     }
 
-    // convert CSOs
     for roms in csos.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
         let rom = roms.first().unwrap();
@@ -948,7 +938,6 @@ async fn to_archive(
         .await?;
     }
 
-    // convert NSZs
     for roms in nszs.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
         let rom = roms.first().unwrap();
@@ -975,7 +964,6 @@ async fn to_archive(
         .await?;
     }
 
-    // convert WUXs and WUAs
     for roms in wuxs.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
         let rom = roms.first().unwrap();
@@ -1008,7 +996,6 @@ async fn to_archive(
         .await?;
     }
 
-    // convert OREs
     for roms in ores.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
         let rom = roms.first().unwrap();
@@ -1157,7 +1144,6 @@ async fn to_archive(
             .await?;
     }
 
-    // convert RVZs
     for roms in rvzs.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
         let rom = roms.first().unwrap();
@@ -1184,7 +1170,6 @@ async fn to_archive(
         .await?;
     }
 
-    // convert ZSOs
     for roms in zsos.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
         let rom = roms.first().unwrap();
@@ -1211,7 +1196,6 @@ async fn to_archive(
         .await?;
     }
 
-    // convert archives
     for roms in archives.values() {
         let tmp_directory = create_tmp_directory(connection).await?;
         let game = games_by_id.get(&roms.first().unwrap().game_id).unwrap();
@@ -1976,7 +1960,6 @@ async fn to_chd(
     parents: bool,
     prompt_for_parents: bool,
 ) -> Result<()> {
-    // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
@@ -1996,20 +1979,15 @@ async fn to_chd(
             has_file(GDI_EXTENSION) && !has_file(CHD_EXTENSION)
         });
 
-    // partition CUE/BINs
     let (cue_bins, others) =
         partition_games_by_all_extensions(others, &romfiles_by_id, &[CUE_EXTENSION, BIN_EXTENSION]);
 
-    // partition ISOs
     let (isos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ISO_EXTENSION]);
 
-    // partition CSOs
     let (csos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[CSO_EXTENSION]);
 
-    // partition ZSOs
     let (zsos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ZSO_EXTENSION]);
 
-    // partition CHDs
     let (mut chds, others) =
         partition_games_by_extensions(others, &romfiles_by_id, &[CHD_EXTENSION]);
     // make sure children are converted before parents
@@ -2026,7 +2004,6 @@ async fn to_chd(
         diff,
     };
 
-    // convert archives
     for roms in archives.values() {
         let game = games_by_id.get(&roms.first().unwrap().game_id).unwrap();
         // the DAT tells, as the sheet may be missing
@@ -2236,7 +2213,6 @@ async fn to_chd(
         }
     }
 
-    // convert CUE/BIN
     for roms in cue_bins.values() {
         let game = games_by_id.get(&roms.first().unwrap().game_id).unwrap();
         let parent_chd_romfile =
@@ -2323,7 +2299,6 @@ async fn to_chd(
             .await?;
     }
 
-    // convert GDIs
     for roms in gdis.values() {
         let game = games_by_id.get(&roms.first().unwrap().game_id).unwrap();
         if skip_gdi_game_with_cue(connection, progress_bar, roms, "CHD").await {
@@ -2349,7 +2324,6 @@ async fn to_chd(
         .await?;
     }
 
-    // convert ISOs
     for roms in isos.values() {
         if skip_gdi_game(connection, progress_bar, roms, "CHD").await {
             continue;
@@ -2385,7 +2359,6 @@ async fn to_chd(
         .await?;
     }
 
-    // convert CSOs/ZSOs
     for roms in csos.values().chain(zsos.values()) {
         let tmp_directory = create_tmp_directory(connection).await?;
         let rom = roms.first().unwrap();
@@ -2472,7 +2445,6 @@ async fn to_chd(
             .await?;
         }
     }
-    // convert CHDs
     if recompress {
         for roms in chds.values() {
             // rebuilt from its CUE/BIN, a GDI set's CHD could lose its GDI layout
@@ -3341,35 +3313,28 @@ async fn to_xso(
     header: &Option<Header>,
     xso_type: XsoType,
 ) -> Result<()> {
-    // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
 
-    // partition ISOs
     let (isos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ISO_EXTENSION]);
 
-    // partition CHDs
     let (mut chds, others) =
         partition_games_by_extensions(others, &romfiles_by_id, &[CHD_EXTENSION]);
     // make sure children are converted before parents
     let lineage = ChdLineage::load(connection, &chds, &romfiles_by_id).await?;
     lineage.sort(&mut chds);
 
-    // partition XSOs of the same type
     let (same_xsos, others) =
         partition_games_by_extensions(others, &romfiles_by_id, &[xso_type.extension()]);
 
-    // partition XSOs of the opposite type
     let (opposite_xsos, others) =
         partition_games_by_extensions(others, &romfiles_by_id, &[xso_type.opposite().extension()]);
 
-    // drop others
     drop(others);
 
-    // convert archives
     for roms in archives.values() {
         if roms.len() > 1 || !roms.first().unwrap().name.ends_with(ISO_EXTENSION) {
             continue;
@@ -3406,7 +3371,6 @@ async fn to_xso(
         .await?;
     }
 
-    // convert ISOs
     let format = xso_type.extension().to_uppercase();
     for roms in isos.values() {
         if skip_gdi_game(connection, progress_bar, roms, &format).await {
@@ -3439,7 +3403,6 @@ async fn to_xso(
         .await?;
     }
 
-    // convert CHDs
     for roms in chds.values() {
         if roms.len() > 1 || !roms.first().unwrap().name.ends_with(ISO_EXTENSION) {
             continue;
@@ -3552,23 +3515,18 @@ async fn to_nsz(
     check: bool,
     header: &Option<Header>,
 ) -> Result<()> {
-    // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
 
-    // partition NSPs
     let (nsps, others) = partition_games_by_extensions(others, &romfiles_by_id, &[NSP_EXTENSION]);
 
-    // partition NSZs
     let (nszs, others) = partition_games_by_extensions(others, &romfiles_by_id, &[NSZ_EXTENSION]);
 
-    // drop others
     drop(others);
 
-    // convert archives
     for roms in archives.values() {
         if roms.len() > 1 || !roms.first().unwrap().name.ends_with(NSP_EXTENSION) {
             continue;
@@ -3601,7 +3559,6 @@ async fn to_nsz(
         .await?;
     }
 
-    // convert NSPs
     for roms in nsps.values() {
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
@@ -3626,7 +3583,6 @@ async fn to_nsz(
         .await?;
     }
 
-    // recompress NSZs
     if recompress {
         for roms in nszs.values() {
             let tmp_directory = create_tmp_directory(connection).await?;
@@ -3683,23 +3639,18 @@ async fn to_wux(
     check: bool,
     header: &Option<Header>,
 ) -> Result<()> {
-    // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
 
-    // partition WUDs
     let (wuds, others) = partition_games_by_extensions(others, &romfiles_by_id, WUD_EXTENSIONS);
 
-    // partition WUAs
     let (wuas, others) = partition_games_by_extensions(others, &romfiles_by_id, &[WUA_EXTENSION]);
 
-    // drop others
     drop(others);
 
-    // convert archives
     for roms in archives.values() {
         if !holds_one_wud(roms) {
             continue;
@@ -3733,7 +3684,6 @@ async fn to_wux(
         .await?;
     }
 
-    // convert WUDs and WUAs
     for roms in wuds.values().chain(wuas.values()) {
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
@@ -3831,23 +3781,18 @@ async fn to_rvz(
     compression_level: usize,
     block_size: usize,
 ) -> Result<()> {
-    // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
 
-    // partition ISOs
     let (isos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ISO_EXTENSION]);
 
-    // partition RVZs
     let (rvzs, others) = partition_games_by_extensions(others, &romfiles_by_id, &[RVZ_EXTENSION]);
 
-    // drop others
     drop(others);
 
-    // convert archives
     for roms in archives.values() {
         if roms.len() > 1 || !roms.first().unwrap().name.ends_with(ISO_EXTENSION) {
             continue;
@@ -3886,7 +3831,6 @@ async fn to_rvz(
         .await?;
     }
 
-    // convert ISOs
     for roms in isos.values() {
         if skip_gdi_game(connection, progress_bar, roms, "RVZ").await {
             continue;
@@ -3920,7 +3864,6 @@ async fn to_rvz(
         .await?;
     }
 
-    // recompress RVZs
     if recompress {
         for roms in rvzs.values() {
             let tmp_directory = create_tmp_directory(connection).await?;
@@ -3967,44 +3910,34 @@ async fn to_original(
     check: bool,
     header: &Option<Header>,
 ) -> Result<()> {
-    // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
 
-    // partition CHDs
     let (mut chds, others) =
         partition_games_by_extensions(others, &romfiles_by_id, &[CHD_EXTENSION]);
     // make sure children are converted before parents
     let lineage = ChdLineage::load(connection, &chds, &romfiles_by_id).await?;
     lineage.sort(&mut chds);
 
-    // partition CSOs
     let (csos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[CSO_EXTENSION]);
 
-    // partition NSZs
     let (nszs, others) = partition_games_by_extensions(others, &romfiles_by_id, &[NSZ_EXTENSION]);
 
-    // partition OREs
     let (ores, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ORE_EXTENSION]);
     let ores = by_ore(ores, &romfiles_by_id);
 
-    // partition RVZs
     let (rvzs, others) = partition_games_by_extensions(others, &romfiles_by_id, &[RVZ_EXTENSION]);
 
-    // partition WUXs and WUAs
     let (wuxs, others) =
         partition_games_by_extensions(others, &romfiles_by_id, &[WUX_EXTENSION, WUA_EXTENSION]);
 
-    // partition ZSOs
     let (zsos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ZSO_EXTENSION]);
 
-    // drop originals
     drop(others);
 
-    // convert archives
     let mut shared_archive_ids: HashSet<i64> = HashSet::new();
     for roms in archives.values() {
         let mut romfiles: Vec<&Romfile> = roms
@@ -4189,7 +4122,6 @@ async fn to_original(
         }
     }
 
-    // convert CHDs
     for roms in chds.values() {
         // leave arcade CHDs untouched
         if roms.iter().any(|rom| rom.disk) {
@@ -4414,7 +4346,6 @@ async fn to_original(
         }
     }
 
-    // convert CSOs/ZSOs
     for roms in csos.values().chain(zsos.values()) {
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
@@ -4437,7 +4368,6 @@ async fn to_original(
         .await?;
     }
 
-    // convert NSZs
     for roms in nszs.values() {
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
@@ -4460,7 +4390,6 @@ async fn to_original(
         .await?;
     }
 
-    // convert OREs
     for roms in ores.values() {
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
@@ -4610,7 +4539,6 @@ async fn to_original(
             .await?;
     }
 
-    // convert RVZs
     for roms in rvzs.values() {
         let rom = roms.first().unwrap();
         let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();

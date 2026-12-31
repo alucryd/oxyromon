@@ -55,7 +55,6 @@ pub async fn main(
         .parse::<usize>()
         .unwrap();
 
-    // rom write speed
     progress_bar.set_message("Measuring ROM directory write speed");
     let reader = BufReader::with_capacity(
         chunk_size * 1024,
@@ -80,7 +79,6 @@ pub async fn main(
         ),
     );
 
-    // rom read speed
     progress_bar.set_message("Measuring ROM directory read speed");
     let reader = BufReader::with_capacity(
         chunk_size * 1024,
@@ -105,7 +103,6 @@ pub async fn main(
         ),
     );
 
-    // tmp write speed
     progress_bar.set_message("Measuring TMP directory write speed");
     let reader = BufReader::with_capacity(
         chunk_size * 1024,
@@ -130,7 +127,6 @@ pub async fn main(
         ),
     );
 
-    // tmp read speed
     progress_bar.set_message("Measuring TMP directory read speed");
     let reader = BufReader::with_capacity(
         chunk_size * 1024,

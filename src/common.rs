@@ -1,4 +1,3 @@
-// === IMPORTS ===
 use super::config::*;
 use super::crc32::*;
 use super::database::*;
@@ -225,7 +224,6 @@ pub fn partition_games_by_all_extensions(
     })
 }
 
-// === CORE TYPES ===
 #[derive(Clone)]
 pub struct CommonRomfile {
     pub path: PathBuf,
@@ -248,7 +246,6 @@ pub struct CueBinRomfile {
     pub bin_romfiles: Vec<CommonRomfile>,
 }
 
-// === CORE TRAITS ===
 pub trait FromPath<T> {
     fn from_path<P: AsRef<Path>>(path: &P) -> Result<T>;
 }
@@ -300,7 +297,6 @@ impl GetRomfile for IsoRomfile {
     }
 }
 
-// === CONVERSION TRAITS ===
 pub trait AsCommon {
     async fn as_common(&self, connection: &mut SqliteConnection) -> Result<CommonRomfile>;
 }
@@ -346,7 +342,6 @@ pub fn patch_output_limit(source: &Path) -> Result<u64> {
     Ok(source.metadata()?.len().saturating_mul(4) + (256 << 20))
 }
 
-// === SPECIALIZED TRAITS ===
 pub trait Patch {
     /// Applies the patch to `source`, writing `output`; paths rather than a
     /// directory, so that patches can chain.
@@ -434,7 +429,6 @@ pub trait Persist {
     ) -> Result<()>;
 }
 
-// === IMPLEMENTATIONS FOR CommonRomfile ===
 impl FromPath<CommonRomfile> for CommonRomfile {
     fn from_path<P: AsRef<Path>>(path: &P) -> Result<CommonRomfile> {
         Ok(CommonRomfile {
@@ -1575,7 +1569,6 @@ impl AsCueBin for CommonRomfile {
     }
 }
 
-// === PLAYLIST IMPLEMENTATIONS ===
 impl Playlist for Game {
     async fn get_playlist_path(
         &self,
@@ -1630,6 +1623,5 @@ async fn get_game_subfolders(connection: &mut SqliteConnection, system: &System)
     .unwrap()
 }
 
-// === TESTS ===
 #[cfg(test)]
 mod tests;

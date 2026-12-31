@@ -491,7 +491,6 @@ impl Mutation {
         };
         let system_name = system.name.clone();
 
-        // Spawn background task for deletion
         let task = sse_tx.queue("purge", format!("Deleting system '{system_name}'"));
         tokio::spawn(async move {
             let _write_guard = WRITE_LOCK.lock().await;
@@ -515,7 +514,6 @@ impl Mutation {
             };
             let progress_bar = ProgressBar::hidden();
 
-            // Send start notification
             task.send(
                 "purge_started",
                 json!({
@@ -525,7 +523,6 @@ impl Mutation {
                 }),
             );
 
-            // Perform the actual deletion
             match purge_system(&mut connection, &progress_bar, &system).await {
                 Ok(_) => {
                     task.finish("purge_complete",

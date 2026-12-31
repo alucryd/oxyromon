@@ -81,8 +81,6 @@ pub fn report_error(notifier: Notifier, action: &str, error: &str) {
     );
 }
 
-// === Queries ===
-
 pub async fn get_info() -> Result<Info, String> {
     let query = r#"{
         version
@@ -128,7 +126,6 @@ struct SystemsData {
     systems: Vec<System>,
 }
 
-/// Fetch every system.
 pub async fn fetch_systems(notifier: Notifier) -> Option<Vec<System>> {
     let query = r#"{
         systems { id name description completion merging arcade custom gamesComplete gamesTotal }
@@ -343,8 +340,6 @@ pub async fn fetch_game_sizes(game_id: i64) -> Result<GameSizes, String> {
         .await
         .map(|data| data.sizes)
 }
-
-// === Mutations ===
 
 fn system_id_var(system_id: Option<i64>) -> Value {
     match system_id {

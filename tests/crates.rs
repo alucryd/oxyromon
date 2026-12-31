@@ -118,3 +118,16 @@ fn embedded_crates_never_name_their_root() {
         }
     }
 }
+
+#[test]
+fn embedded_crates_are_never_published() {
+    for (embedded, _) in EMBEDDED {
+        let manifest = std::fs::read_to_string(format!("{embedded}/Cargo.toml")).unwrap();
+        for line in ["publish = false", "version = \"0.0.0\""] {
+            assert!(
+                manifest.lines().any(|l| l == line),
+                "{embedded}/Cargo.toml: missing `{line}`"
+            );
+        }
+    }
+}

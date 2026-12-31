@@ -75,35 +75,28 @@ pub(super) async fn to_ore(
                 })
         });
 
-    // partition archives
     let (archives, others) = partition_games_by_extensions(
         roms_by_game_id,
         &romfiles_by_id,
         &[ZIP_EXTENSION, SEVENZIP_EXTENSION],
     );
 
-    // partition CUE/BINs
     let (cue_bins, others) =
         partition_games_by_all_extensions(others, &romfiles_by_id, &[CUE_EXTENSION, BIN_EXTENSION]);
 
-    // partition ISOs
     let (isos, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ISO_EXTENSION]);
 
-    // partition RVZs
     let (rvzs, others) = partition_games_by_extensions(others, &romfiles_by_id, &[RVZ_EXTENSION]);
 
-    // partition CHDs
     let (mut chds, others) =
         partition_games_by_extensions(others, &romfiles_by_id, &[CHD_EXTENSION]);
     // make sure children are converted before parents
     let lineage = ChdLineage::load(connection, &chds, &romfiles_by_id).await?;
     lineage.sort(&mut chds);
 
-    // partition OREs
     let (ores, others) = partition_games_by_extensions(others, &romfiles_by_id, &[ORE_EXTENSION]);
     let ores = by_ore(ores, &romfiles_by_id);
 
-    // partition Wii U WUXs and WUAs
     let (wuxs, others) =
         partition_games_by_extensions(others, &romfiles_by_id, &[WUX_EXTENSION, WUA_EXTENSION]);
 
@@ -124,7 +117,6 @@ pub(super) async fn to_ore(
         partition_games_by_extensions(others, &romfiles_by_id, &ORE_CARTRIDGE_EXTENSIONS)
     };
 
-    // drop others
     drop(others);
 
     // the games written into the store, until it is committed
@@ -578,7 +570,6 @@ pub(super) async fn to_ore(
             .await?;
     }
 
-    // convert ISOs
     for roms in isos.values() {
         if skip_gdi_game(connection, progress_bar, roms, "ORE").await {
             continue;
@@ -1008,7 +999,6 @@ pub(super) async fn to_ore(
             .await?;
     }
 
-    // recompress OREs
     if recompress {
         for roms in ores.values() {
             let tmp_directory = create_tmp_directory(connection).await?;

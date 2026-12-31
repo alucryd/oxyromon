@@ -263,8 +263,6 @@ pub(crate) struct PurgeIrdsParams {
     pub confirm: bool,
 }
 
-// ── prompts ─────────────────────────────────────────────────────────────────
-
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct OnboardSystemArgs {
     /// The system to onboard, e.g. "Sony - PlayStation".

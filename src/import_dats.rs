@@ -284,7 +284,6 @@ pub async fn parse_dat<P: AsRef<Path>>(
         datfile_xml.system.version = build;
     }
 
-    // print information
     let label_style = Style::new().for_stderr().dim();
     print_info(
         progress_bar,
@@ -380,7 +379,6 @@ pub async fn import_dat(
         .await
         .is_none();
 
-    // persist system
     let (system_id, arcade) = match create_or_update_system(
         &mut transaction,
         progress_bar,
@@ -411,12 +409,10 @@ pub async fn import_dat(
         set_bool(&mut transaction, CUSTOM_SYSTEM, false, Some(system_id)).await;
     }
 
-    // persist header
     if let Some(detector_xml) = detector_xml {
         create_or_update_header(&mut transaction, detector_xml, system_id).await;
     }
 
-    // persist games
     progress_bar.set_style(get_count_progress_style());
     if !datfile_xml.machines.is_empty() {
         progress_bar.set_length(datfile_xml.machines.len() as u64);
@@ -455,7 +451,6 @@ pub async fn import_dat(
     progress_bar.set_style(get_none_progress_style());
     progress_bar.reset();
 
-    // reimport orphan romfiles
     if !orphan_romfile_ids.is_empty() {
         print_subheader(progress_bar, "Processing orphan romfiles");
         reimport_orphan_romfiles(
@@ -468,12 +463,10 @@ pub async fn import_dat(
         .await?;
     }
 
-    // create necessary directories
     let system = find_system_by_id(&mut transaction, system_id).await;
     get_system_directory(&mut transaction, &system).await?;
     get_trash_directory(&mut transaction, Some(&system)).await?;
 
-    // update games and systems completion
     compute_system_completion(&mut transaction, progress_bar, &system).await?;
 
     commit_transaction(transaction).await;
@@ -942,11 +935,9 @@ async fn create_or_update_roms(
     }
     let mut orphan_romfile_ids: Vec<i64> = vec![];
     for rom_xml in roms_xml {
-        // skip nodump roms
         if rom_xml.status.as_deref() == Some("nodump") {
             continue;
         }
-        // find parent rom if needed
         let mut rom_parent_bios = false;
         let mut rom_parent_id = None;
         if rom_xml.merge.is_some()

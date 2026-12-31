@@ -533,7 +533,6 @@ async fn fetch_redump_dat(
         .into_owned();
     let dat_file_path = tmp_directory.path().join(&dat_file_name);
 
-    // Save DAT file to specified directory if requested
     if let Some(save_directory) = save_directory {
         let save_directory = PathBuf::from(save_directory);
         create_directory(progress_bar, &save_directory, false).await?;
