@@ -1,6 +1,8 @@
 // the As*/To* romfile conversion traits intentionally take `self` by value to
 // wrap it, mirroring the documented As*(parse)/To*(convert) naming convention
 #![allow(clippy::wrong_self_convention)]
+// stdout carries JSON-RPC under `oxyromon mcp`
+#![deny(clippy::print_stdout)]
 
 mod alloy;
 mod archive;
