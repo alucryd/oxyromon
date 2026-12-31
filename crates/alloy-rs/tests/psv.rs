@@ -145,6 +145,27 @@ fn rejects_pfs_edits_on_either_side_and_changes_to_cluster_count() {
 }
 
 #[test]
+fn a_title_whose_name_starts_like_a_protected_one_is_editable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let image = |byte| {
+        game_card(&[
+            ("app/T/a".into(), vec![2; 10]),
+            ("app/T/sce_pfs/files.db".into(), vec![1; 40]),
+            ("app/TEST/a".into(), vec![byte; 10]),
+        ])
+        .img
+    };
+    std::fs::write(tmp.path().join("a"), [4; 10]).unwrap();
+    let out = build(
+        &[&image(3)],
+        "[[ops]]\nreplace='app/TEST/a'\nfile='a'",
+        tmp.path(),
+    )
+    .unwrap();
+    compare(&out, &image(4));
+}
+
+#[test]
 fn corrupt_entry_sets_and_cross_linked_clusters_are_rejected() {
     let tmp = tempfile::tempdir().unwrap();
     let mut raw = card().img;

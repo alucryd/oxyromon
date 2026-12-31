@@ -93,6 +93,7 @@ fn read(sources: &mut Sources, input: usize, len: u64) -> Result<(Card, Tree)> {
     }
     // A PFS database governs its parent directory, including siblings
     // of sce_pfs. Never source ciphertext as a plain donor either.
+    // Each keeps its trailing slash, so app/T/ does not match app/TEST/.
     let protected = tree
         .dirs
         .iter()
