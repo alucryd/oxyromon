@@ -2852,8 +2852,27 @@ async fn to_iso(
             else {
                 continue;
             };
+            let context = || {
+                format!(
+                    "Failed to export \"{}\" to \"{}\"",
+                    rom.name,
+                    destination_directory.display()
+                )
+            };
+            // beside the destination: the temporary directory can be too small
+            // for an ISO, and one in the way is replaced only by a whole one
+            let tmp_directory = create_tmp_directory_in(destination_directory)
+                .await
+                .with_context(context)?;
             archive_romfile
-                .to_common(progress_bar, destination_directory)
+                .to_common(progress_bar, &tmp_directory)
+                .await
+                .with_context(context)?
+                .rename(
+                    progress_bar,
+                    &destination_directory.join(&archive_romfile.path),
+                    true,
+                )
                 .await?;
         } else if roms.len() >= 2 && roms.par_iter().any(|rom| rom.name.ends_with(CUE_EXTENSION)) {
             let (mut cue_roms, bin_roms): (Vec<&Rom>, Vec<&Rom>) = roms
