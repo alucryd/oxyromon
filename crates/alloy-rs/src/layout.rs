@@ -3,6 +3,7 @@
 //! it is the image; a store can instead take the inputs' chunks again for
 //! the ranges that line up with them.
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -81,10 +82,67 @@ impl Layout {
         }
     }
 
+    /// `old` bytes at `offset` of input 0 with `writes` over them, by
+    /// position, resized to `new`, zeros past the old end. Writes neither
+    /// overlap nor pass the new end.
+    pub(crate) fn overlay(offset: u64, old: u64, new: u64, writes: BTreeMap<u64, Layout>) -> Self {
+        let mut layout = Self::default();
+        let keep = |layout: &mut Self, from: u64, to: u64| {
+            layout.push(Extent::Input {
+                input: 0,
+                offset: offset + from,
+                len: to.min(old).saturating_sub(from),
+            });
+            layout.push(Extent::Fill {
+                byte: 0,
+                len: to.saturating_sub(from.max(old)),
+            });
+        };
+        let mut at = 0;
+        for (start, write) in writes {
+            keep(&mut layout, at, start);
+            at = start + write.len();
+            layout.append(write);
+        }
+        keep(&mut layout, at, new);
+        layout
+    }
+
     pub fn append(&mut self, other: Layout) {
         for extent in other.extents {
             self.push(extent);
         }
+    }
+}
+
+/// Bytes no input has, in an anonymous file read as one more input.
+pub(crate) struct Scratch {
+    pub(crate) file: File,
+    input: usize,
+    len: u64,
+}
+
+impl Scratch {
+    /// Nothing yet in `file`, to be read as input `input`.
+    pub(crate) fn new(file: File, input: usize) -> Self {
+        Self {
+            file,
+            input,
+            len: 0,
+        }
+    }
+
+    pub(crate) fn push(&mut self, bytes: &[u8]) -> Result<Extent> {
+        // A reader sharing the file may have moved it
+        self.file.seek(SeekFrom::Start(self.len))?;
+        self.file.write_all(bytes)?;
+        let extent = Extent::Input {
+            input: self.input,
+            offset: self.len,
+            len: bytes.len() as u64,
+        };
+        self.len += bytes.len() as u64;
+        Ok(extent)
     }
 }
 
@@ -101,6 +159,18 @@ pub struct Sources<'a> {
 const BUFFER: usize = 1 << 20;
 
 impl Sources<'_> {
+    /// The same sources, borrowed, for a reader that takes them whole.
+    pub(crate) fn reborrow(&mut self) -> Sources<'_> {
+        Sources {
+            inputs: self
+                .inputs
+                .iter_mut()
+                .map(|input| Box::new(input) as Box<dyn ReadSeek>)
+                .collect(),
+            payload: self.payload.clone(),
+        }
+    }
+
     /// `buf.len()` bytes at `offset` of input `input`.
     pub fn read_input(&mut self, input: usize, offset: u64, buf: &mut [u8]) -> Result<()> {
         let source = self

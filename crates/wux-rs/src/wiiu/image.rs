@@ -3,10 +3,30 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
+use std::rc::Rc;
 
 use super::error::{Error, Result, corrupt};
 use super::io::read_exact_at;
 use super::wux::{HEADER_SIZE, Header, MAGIC};
+
+/// A disc's bytes, read by their offset: an [`Image`], or any other reader
+/// an embedding crate has of them.
+pub trait ReadAt {
+    /// Fill `buf` from `offset`, failing past the end.
+    fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> Result<()>;
+}
+
+impl ReadAt for Image {
+    fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> Result<()> {
+        Image::read_exact_at(self, buf, offset)
+    }
+}
+
+impl<T: ReadAt> ReadAt for Rc<T> {
+    fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> Result<()> {
+        (**self).read_exact_at(buf, offset)
+    }
+}
 
 /// A WUD or WUX, opened for reading its uncompressed bytes. It implements
 /// [`Read`] and [`Seek`] over those bytes, and [`Image::read_exact_at`] reads

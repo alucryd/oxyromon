@@ -1,5 +1,9 @@
 # 0.1.2
 
+## Changes
+
+- The shared Wii U disc reader can read any positioned source, for the alloy builder (#506)
+
 ## Fixes
 
 - Fixed `to_nus` deleting the disc it reads when it lies inside a stale `.part` staging folder, which it clears: it now refuses

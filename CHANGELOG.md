@@ -2,6 +2,7 @@
 
 ## Features
 
+- Wii U alloy recipes edit the files of a disc's game partition using the keys stored by `import-keys` (#506)
 - Alloy recipes can edit files on PS2 DVDs and PSP UMDs and stream the resulting ISO into an ORE store (#506)
 - Vita alloy recipes can rebuild game cards and edit plain files within their existing exFAT allocations. PFS titles are preserved unchanged (#506)
 - Wii alloy recipes edit files in the DATA partition of a disc using the common keys stored by `import-keys` (#506)

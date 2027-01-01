@@ -33,11 +33,16 @@ pub mod layout;
 pub mod nds;
 pub mod psv;
 pub mod recipe;
+mod space;
 pub mod tree;
 #[allow(dead_code, unused_imports)]
 #[path = "vita/lib.rs"]
 mod vita;
 pub mod wii;
+#[allow(dead_code, unused_imports)]
+#[path = "wiiu/lib.rs"]
+mod wiiu;
+pub mod wup;
 
 use std::fs::File;
 use std::io::BufReader;
@@ -51,8 +56,19 @@ pub use recipe::{Builder, Op, Recipe};
 #[derive(Default)]
 pub struct Options<'a> {
     pub wii_keys: &'a [[u8; 16]],
-    /// Where to stage changed Wii groups. Defaults to the system temporary directory.
+    /// Disc keys and the Wii U common key, in any order.
+    pub wiiu_keys: &'a [[u8; 16]],
+    /// Where to stage encrypted blocks. Defaults to the system temporary directory.
     pub scratch_dir: Option<&'a Path>,
+}
+
+impl Options<'_> {
+    fn scratch_file(&self) -> Result<File> {
+        Ok(match self.scratch_dir {
+            Some(dir) => tempfile::tempfile_in(dir)?,
+            None => tempfile::tempfile()?,
+        })
+    }
 }
 
 struct Context<'a> {
@@ -73,6 +89,7 @@ const BUILDERS: &[(&str, &str, u32, Build)] = &[
         iso9660::v1::layout(r, s, l, p)
     }),
     ("wii", "wii", wii::v1::VERSION, wii::v1::layout),
+    ("wiiu", "wup", wup::v1::VERSION, wup::v1::layout),
     ("vita", "psv", psv::v1::VERSION, |r, s, l, p, _| {
         psv::v1::layout(r, s, l, p)
     }),
@@ -163,8 +180,9 @@ pub fn layout(
     layout_with_options(recipe, sources, lens, progress, Options::default())
 }
 
-/// Build with local keys and scratch storage. Changed Wii groups are held in
-/// an anonymous file appended to `sources.inputs` for the layout to read.
+/// Build with local keys and scratch storage. Changed Wii and Wii U blocks
+/// are held in an anonymous file appended to `sources.inputs` for the layout
+/// to read.
 pub fn layout_with_options(
     recipe: &Recipe,
     sources: &mut Sources,

@@ -83,6 +83,7 @@ edit to an old one, so a recipe's `[output]` holds.
 | `3ds` | `ctr` 1 | decrypted cards with the game partition's RomFS and ExeFS, their hashes and the NCCH offsets and sizes. The other partitions and signatures keep their original bytes |
 | `gamecube` | `gcm` 1 | raw GameCube discs with a rebuilt file system table (FST). The CLI writes an `.iso` |
 | `wii` | `wii` 1 | hashed Wii ISOs, editing the DATA partition and rebuilding H0 through H3 |
+| `wiiu` | `wup` 1 | Wii U disc images, editing the game partition in place and rebuilding its file table and H0 through H3 |
 | `vita` | `psv` 1 | raw, BlackFin, PSV and VCI dumps with plain-file edits in the original exFAT clusters |
 | `ps2`, `psp` | `iso9660` 1 | PS2 DVDs and PSP UMDs with file edits in the primary ISO 9660 tree |
 | `nds` | `ntr` 1 | cards with their FNT, FAT and header rebuilt, their binaries, overlays, banner and files where the base has them. DSi-enhanced cards only unchanged |
@@ -126,6 +127,20 @@ the same `Sources` for reading the result. The builder stages changed
 groups in an anonymous file and copies the rest from the input. It keeps
 the ticket and TMD as supplied, so a changed H3 table will no longer
 match the signed metadata.
+
+### Wii U discs
+
+`wup` 1 names the files of the game partition as a Wii U does, under `code/`,
+`content/` and `meta/`. It supports `take`, `replace` and `delta` on existing
+paths. Give the CLI the disc key and your Wii U common key with `--keys`, from
+Cemu's `keys.txt` for example, or `wiiu_keys` to `layout_with_options`.
+
+Each file stays in its content (cluster). One that outgrows its place goes in
+the smallest gap that holds it, or at the content's end. A content that then
+meets the next moves whole to the partition's smallest gap. Blocks that did not
+change keep their encrypted data. The builder rewrites the hash areas of the
+4096 blocks around each change, the partition header's H3 hashes and the
+FST, and keeps the ticket and TMD, whose signed hashes no longer match.
 
 ### Vita cards
 

@@ -306,7 +306,7 @@ async fn render(
 ) -> Result<()> {
     let sources = sources(connection, progress_bar, inputs, tmp_directory).await?;
     print_action(progress_bar, &format!("Building \"{}\"", recipe.name));
-    let keys = if recipe.platform == "wii"
+    let keys = if matches!(recipe.platform.as_str(), "wii" | "wiiu")
         && (recipe.ops.is_empty()
             || recipe
                 .ops
@@ -328,6 +328,7 @@ async fn render(
             &mut |_| {},
             alloy::Options {
                 wii_keys: &keys,
+                wiiu_keys: &keys,
                 scratch_dir: Some(&scratch),
             },
         )?;
