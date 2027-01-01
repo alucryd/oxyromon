@@ -481,6 +481,14 @@ pub async fn assemble_gdi<'a>(
         let (track_rom, track_romfile) = companions.remove(index);
         let listed_path = gdi_path.with_file_name(&track.name);
         if !listed_path.is_file() || !paths_refer_to_same_file(&listed_path, &track_romfile.path) {
+            if track.name != track_rom.name && track_romfile.path.is_file() {
+                bail!(
+                    "\"{}\" lists \"{}\" as \"{}\", in another case",
+                    gdi_path.display(),
+                    track_rom.name,
+                    track.name
+                );
+            }
             bail!(
                 "\"{}\" does not have \"{}\" beside it",
                 gdi_path.display(),

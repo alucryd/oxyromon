@@ -2583,6 +2583,55 @@ struct GdiChdOptions<'a> {
     diff: bool,
 }
 
+/// Extracts the files of `game` from the archive its `roms` are in to `directory`, or
+/// returns none, once a warning is shown, when that archive does not hold them all.
+pub(crate) async fn extract_game<'a>(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    game: &Game,
+    roms: &'a [Rom],
+    romfiles_by_id: &HashMap<i64, Romfile>,
+    directory: &Path,
+) -> Result<Option<Vec<(&'a Rom, CommonRomfile)>>> {
+    let romfile = &romfiles_by_id[&roms.first().unwrap().romfile_id.unwrap()];
+    // a ROM of the DAT with no file yet may be in the archive all the same
+    let missing_roms = find_roms_without_romfile_by_game_ids(connection, &[game.id]).await;
+    if !missing_roms.is_empty() || roms.iter().any(|rom| rom.romfile_id != Some(romfile.id)) {
+        print_warning(
+            progress_bar,
+            &format!("\"{}\" is not whole in one archive, skipping", game.name),
+        );
+        return Ok(None);
+    }
+    let archive = romfile.as_common(connection).await?;
+    let archive_romfiles = archive.as_archive(progress_bar, None).await;
+    let Some(archive_romfiles) = or_skip_game(progress_bar, archive_romfiles) else {
+        return Ok(None);
+    };
+    let all_roms: Vec<&Rom> = roms.iter().collect();
+    let Some(archived_roms) = find_archived_roms(
+        connection,
+        progress_bar,
+        &archive.path,
+        &archive_romfiles,
+        &all_roms,
+        game,
+    )
+    .await
+    else {
+        return Ok(None);
+    };
+
+    let mut files = Vec::with_capacity(roms.len());
+    for (archived_rom, rom) in archived_roms.into_iter().zip(roms) {
+        files.push((
+            rom,
+            extract_rom(connection, progress_bar, archived_rom, rom, directory).await?,
+        ));
+    }
+    Ok(Some(files))
+}
+
 /// Converts a GDI set in an archive to a CHD beside it. The set's other files go where
 /// `ORIGINAL` would put them. The archive is kept as long as another game has ROMs in it.
 async fn gdi_archive_to_chd(
@@ -2597,47 +2646,22 @@ async fn gdi_archive_to_chd(
         return Ok(());
     }
     let romfile = &romfiles_by_id[&roms.first().unwrap().romfile_id.unwrap()];
-    // a ROM of the DAT with no file yet may be in the archive all the same
-    let missing_roms = find_roms_without_romfile_by_game_ids(connection, &[game.id]).await;
-    if !missing_roms.is_empty() || roms.iter().any(|rom| rom.romfile_id != Some(romfile.id)) {
-        print_warning(
-            progress_bar,
-            &format!("\"{}\" is not whole in one archive, skipping", game.name),
-        );
-        return Ok(());
-    }
     let archive = romfile.as_common(connection).await?;
-    let archive_romfiles = archive.as_archive(progress_bar, None).await;
-    let Some(archive_romfiles) = or_skip_game(progress_bar, archive_romfiles) else {
-        return Ok(());
-    };
-    let all_roms: Vec<&Rom> = roms.iter().collect();
-    let Some(archived_roms) = find_archived_roms(
+    let tmp_directory = create_tmp_directory(connection).await?;
+    let directory = tmp_directory.path();
+    let files = extract_game(
         connection,
         progress_bar,
-        &archive.path,
-        &archive_romfiles,
-        &all_roms,
         game,
-    )
-    .await
-    else {
-        return Ok(());
-    };
-
-    let tmp_directory = create_tmp_directory(connection).await?;
-    let extracted: Result<AssembledGdi<'_>> = async {
-        let mut files = Vec::with_capacity(roms.len());
-        for (archived_rom, rom) in archived_roms.into_iter().zip(roms) {
-            let directory = tmp_directory.path();
-            files.push((
-                rom,
-                extract_rom(connection, progress_bar, archived_rom, rom, directory).await?,
-            ));
-        }
-        assemble_gdi(connection, progress_bar, options.header, files).await
+        roms,
+        romfiles_by_id,
+        directory,
+    );
+    let extracted = match files.await {
+        Ok(Some(files)) => assemble_gdi(connection, progress_bar, options.header, files).await,
+        Ok(None) => return Ok(()),
+        Err(error) => Err(error),
     }
-    .await
     .with_context(|| format!("Failed to extract the GDI set of \"{}\"", romfile.path));
     let Some(set) = or_skip_game(progress_bar, extracted) else {
         return Ok(());

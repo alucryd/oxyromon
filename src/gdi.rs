@@ -3,10 +3,9 @@
 //! read to put a GDI set's tracks in order.
 
 use super::common::*;
-use super::mimetype::*;
 use super::model::Rom;
 use super::progress::*;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use indicatif::ProgressBar;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -99,49 +98,12 @@ pub struct GdiRomfile {
     pub track_romfiles: Vec<CommonRomfile>,
 }
 
-pub trait AsGdi {
-    fn as_gdi(self, track_romfiles: Vec<CommonRomfile>) -> Result<GdiRomfile>;
-}
-
 pub trait ToGdi {
     async fn to_gdi<P: AsRef<Path>>(
         &self,
         progress_bar: &ProgressBar,
         destination_directory: &P,
     ) -> Result<GdiRomfile>;
-}
-
-impl AsGdi for CommonRomfile {
-    fn as_gdi(self, track_romfiles: Vec<CommonRomfile>) -> Result<GdiRomfile> {
-        if self
-            .path
-            .extension()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_lowercase()
-            != GDI_EXTENSION
-        {
-            bail!("Not a valid gdi");
-        }
-        // Validate track files (can be .bin, .raw, or other valid extensions)
-        for track_romfile in &track_romfiles {
-            let extension = track_romfile
-                .path
-                .extension()
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .to_lowercase();
-            if extension != BIN_EXTENSION && extension != RAW_EXTENSION {
-                bail!("Not a valid track file extension: {}", extension);
-            }
-        }
-        Ok(GdiRomfile {
-            gdi_romfile: self,
-            track_romfiles,
-        })
-    }
 }
 
 impl ToGdi for CueBinRomfile {

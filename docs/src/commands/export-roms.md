@@ -26,7 +26,14 @@ A library archive copied as it is replaces that archive instead, and so can a ga
 An export started later always replaces it.
 `PSV` writes a PS Vita VCI dump as a PSVgameSD one, as described in [PlayStation Vita](../vita.md#exporting-a-vci-dump-to-psv), and `NONPDRM` a PSVgameSD or VCI dump as a NoNpDrm folder, as described [there too](../vita.md#exporting-to-nonpdrm).
 `ISO`, `WBFS`, `WUA` and `NUS` are described in [Formats](../formats.md#notes-per-format) and [Wii U](../wii-u.md), and `CIA` in [Nintendo 3DS](../3ds.md#exporting-to-cia).
-Dreamcast GDI sets are not exported to `CHD`, `CSO`, `ZSO`, `RVZ`, `WBFS` or `ISO`; a loose one with `.iso` tracks gives a warning.
+A Dreamcast GDI set kept loose or in a 7Z or ZIP goes into a folder named after the game, as names such as `disc.gdi` and `track01.bin` repeat across games: `ORIGINAL` writes all its files there, and `GDI` its `.gdi` sheet and tracks, without others such as `IP.BIN`.
+`CHD` puts its tracks in one CHD, named after the game, which is never a delta of another disc's.
+`GDI` and `CHD` skip a set with a warning when its sheet is damaged, cannot be read or lists a track the game lacks, when it has two sheets, when a track starts before the end of the previous one, or when the sheet spells a track's name in another case than the file, where the file system tells them apart; `ORIGINAL` copies such a set as it is.
+All three skip a set with a warning when a file they need is missing or cannot be read: `ORIGINAL` needs every file, `GDI` and `CHD` the sheet and its tracks, and from an archive all three need every file.
+They do so too when a file of your library, a folder in place of a file or a file in place of a folder is in the way; what an earlier export wrote then stays.
+An output directory that cannot be written and a full disk stop the run, except that a patch the disk has no room for counts as one that fails.
+Two systems that each have a GDI set of the same name export it to the same folder or CHD, where the later one replaces the files of the same name.
+Dreamcast GDI sets are not exported to `CSO`, `ZSO`, `RVZ`, `WBFS` or `ISO`, where a loose one with `.iso` tracks gives a warning, and one whose tracks are in a CHD is not exported to `CHD` either.
 A game held in several CHDs is not exported.
 A game with other loose ROMs beside its CHD, such as an `.sbi` file, exports to `CHD` as the CHD alone, and is skipped with a warning to `ORIGINAL`, `GDI`, `ISO`, `7Z` and `ZIP`.
 A CD CHD whose DAT lists no CUE sheet is skipped with a warning to `GDI`, `ISO`, `7Z` and `ZIP`.
