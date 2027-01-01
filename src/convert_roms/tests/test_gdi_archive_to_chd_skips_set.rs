@@ -40,11 +40,6 @@ async fn assert_archive_skipped(entries: &[(&str, &[u8])], warning: &str) {
     }
 }
 
-fn as_entries(files: &GdiFiles) -> Vec<(&str, &[u8])> {
-    let files = files.iter();
-    files.map(|(name, data)| (&**name, &**data)).collect()
-}
-
 #[tokio::test]
 async fn test_missing_file() {
     let files = gdi_files("Game A", BIN_EXTENSION, 1);

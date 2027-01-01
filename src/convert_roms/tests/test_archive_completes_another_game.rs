@@ -93,10 +93,7 @@ async fn test_to_original() {
 #[tokio::test]
 async fn test_gdi_set() {
     let files = gdi_files("", BIN_EXTENSION, 1);
-    let files: Vec<(&str, &[u8])> = files
-        .iter()
-        .map(|(name, data)| (&**name, &**data))
-        .collect();
+    let files = as_entries(&files);
     for format in ["ORIGINAL", "CHD"] {
         assert_zip_completes_both("Sega - Dreamcast", format, &files, &files).await;
     }
@@ -157,12 +154,7 @@ async fn test_file_in_common() {
     let files = gdi_files("", BIN_EXTENSION, 1);
     let mut others = gdi_files("", BIN_EXTENSION, 2);
     others[3] = files[3].clone();
-    let [files, others] = [&files, &others].map(|files| {
-        let files = files.iter();
-        files
-            .map(|(name, data)| (&**name, &**data))
-            .collect::<Vec<(&str, &[u8])>>()
-    });
+    let (files, others) = (as_entries(&files), as_entries(&others));
     for format in ["ORIGINAL", "CHD"] {
         // given
         let (mut env, _, zip_path) = first_game_in_zip("Sega - Dreamcast", &files, &others).await;

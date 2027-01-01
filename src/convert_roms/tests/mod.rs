@@ -397,6 +397,11 @@ fn block_on(future: impl Future<Output = ()> + Send + 'static) {
 /// The files of a GDI set, each with its bytes.
 type GdiFiles = Vec<(String, Vec<u8>)>;
 
+fn as_entries(files: &GdiFiles) -> Vec<(&str, &[u8])> {
+    let files = files.iter();
+    files.map(|(name, data)| (&**name, &**data)).collect()
+}
+
 /// The files of a GDI set, those of `seed`, its data tracks of this `extension`
 /// and a companion included: `disc.gdi`, `track01.bin` and so on, or, with a
 /// `stem`, that and what they are.
@@ -434,13 +439,7 @@ fn gdi_files(stem: &str, extension: &str, seed: u8) -> GdiFiles {
 /// system's directory.
 async fn loose_gdi_sets(subfolders: &str, sets: &[(&str, GdiFiles)]) -> (TestEnv, PathBuf) {
     let mut env = TestEnv::new().await;
-    let roms: Vec<Vec<(&str, &[u8])>> = sets
-        .iter()
-        .map(|(_, files)| {
-            let files = files.iter();
-            files.map(|(name, data)| (&**name, &**data)).collect()
-        })
-        .collect();
+    let roms: Vec<Vec<(&str, &[u8])>> = sets.iter().map(|(_, files)| as_entries(files)).collect();
     let games: Vec<GameRoms<'_>> = sets
         .iter()
         .zip(&roms)
