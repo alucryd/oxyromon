@@ -44,6 +44,7 @@ mod test_ore_with_ore_update_to_wua;
 mod test_original_to_zip_multiple_roms;
 mod test_original_to_zip_with_correct_name;
 mod test_original_to_zip_with_incorrect_name;
+mod test_over_hard_links;
 mod test_patch_alloy_recipe_is_skipped;
 mod test_patch_bps_for_headerless_rom;
 mod test_patch_bps_to_original;

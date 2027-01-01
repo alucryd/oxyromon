@@ -3,6 +3,7 @@
 pub use super::*;
 
 mod test_compute_alpha_subfolder;
+mod test_copy_file;
 #[cfg(unix)]
 mod test_non_utf8_filename;
 #[cfg(unix)]

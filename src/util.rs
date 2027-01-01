@@ -86,31 +86,51 @@ pub async fn create_file<P: AsRef<Path>>(
     Ok(file)
 }
 
+/// Copies a file, replacing what is at the destination, if anything, only once
+/// the copy is whole. Written through, a hard link or a symlink there would
+/// empty the file it leads to, the source itself included.
 pub async fn copy_file<P: AsRef<Path>, Q: AsRef<Path>>(
     progress_bar: &ProgressBar,
     old_path: &P,
     new_path: &Q,
     quiet: bool,
 ) -> Result<()> {
-    if old_path.as_ref() != new_path.as_ref() {
-        let new_directory = new_path.as_ref().parent().unwrap();
-        if !new_directory.is_dir() {
-            create_directory(progress_bar, &new_directory, quiet).await?;
-        }
-        if !quiet {
-            print_action(
-                progress_bar,
-                &format!("Copying to \"{}\"", new_path.as_ref().display()),
-            );
-        }
-        fs::copy(old_path, new_path).await.with_context(|| {
-            format!(
-                "Failed to copy \"{}\" to \"{}\"",
-                old_path.as_ref().display(),
-                new_path.as_ref().display()
-            )
-        })?;
+    let (old_path, new_path) = (old_path.as_ref(), new_path.as_ref());
+    // through a symlinked folder, the source may be there already; a symlink to
+    // it is no copy, and is replaced
+    if old_path == new_path
+        || (!new_path.is_symlink() && paths_refer_to_same_file(old_path, new_path))
+    {
+        return Ok(());
     }
+    let new_directory = new_path.parent().unwrap();
+    if !new_directory.is_dir() {
+        create_directory(progress_bar, &new_directory, quiet).await?;
+    }
+    if !quiet {
+        print_action(
+            progress_bar,
+            &format!("Copying to \"{}\"", new_path.display()),
+        );
+    }
+    let failed = || {
+        format!(
+            "Failed to copy \"{}\" to \"{}\"",
+            old_path.display(),
+            new_path.display()
+        )
+    };
+    // a new file is written in place, which lets macOS clone it
+    if new_path.symlink_metadata().is_err() {
+        fs::copy(old_path, new_path).await.with_context(failed)?;
+        return Ok(());
+    }
+    let staged = create_part_file(new_directory)?.into_temp_path();
+    fs::copy(old_path, &staged).await.with_context(failed)?;
+    staged
+        .persist(new_path)
+        .map_err(|err| err.error)
+        .with_context(failed)?;
     Ok(())
 }
 
