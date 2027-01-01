@@ -369,6 +369,26 @@ pub fn part_path(output: &Path) -> PathBuf {
     PathBuf::from(part)
 }
 
+/// The size and hashes of the image `layout` describes, `each` given its
+/// bytes in turn.
+pub(crate) fn hashes(
+    layout: &Layout,
+    sources: &mut Sources,
+    mut each: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<Hashes> {
+    let (mut crc, mut sha1) = (crc32fast::Hasher::new(), Sha1::new());
+    sources.stream(&layout.extents, |bytes| {
+        crc.update(bytes);
+        sha1.update(bytes);
+        each(bytes)
+    })?;
+    Ok(Hashes {
+        size: layout.len(),
+        crc32: format!("{:08x}", crc.finalize()),
+        sha1: hex(&sha1.finalize()),
+    })
+}
+
 /// Write `layout` to `output`, through `<output>.part`, `progress` called
 /// with the bytes written since its last call, their sum the output's size.
 /// `check` judges the hashes before the output is renamed into place, so
@@ -393,21 +413,12 @@ pub fn write(
         .open(&part)?;
     let result = (|| {
         let mut file = std::io::BufWriter::new(file);
-        let (mut crc, mut sha1, mut size) = (crc32fast::Hasher::new(), Sha1::new(), 0);
-        sources.stream(&layout.extents, |bytes| {
+        let hashes = hashes(layout, sources, |bytes| {
             file.write_all(bytes)?;
-            crc.update(bytes);
-            sha1.update(bytes);
-            size += bytes.len() as u64;
             progress(bytes.len() as u64);
             Ok(())
         })?;
         file.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-        let hashes = Hashes {
-            size,
-            crc32: format!("{:08x}", crc.finalize()),
-            sha1: hex(&sha1.finalize()),
-        };
         check(&hashes)?;
         std::fs::rename(&part, output)?;
         Ok(hashes)

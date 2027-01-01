@@ -286,3 +286,41 @@ fn new_paths_wrong_keys_and_damage_are_refused() {
         let _ = build(&[&disc], KEYS, "", tmp.path());
     }
 }
+
+#[test]
+fn a_diff_builds_the_mod_again() {
+    let (disc, _) = disc(&DISC_KEY, 6);
+    let tmp = tempfile::tempdir().unwrap();
+    let edits = [
+        ("content/data.bin", noise(5000, 9)),
+        ("meta/meta.xml", b"<menu/>".to_vec()),
+    ];
+    for (i, (_, data)) in edits.iter().enumerate() {
+        std::fs::write(tmp.path().join(i.to_string()), data).unwrap();
+    }
+    let image = build(&[&disc], KEYS, &replace(&edits), tmp.path()).unwrap();
+    let (base, modded) = (tmp.path().join("base"), tmp.path().join("modded"));
+    std::fs::write(&base, &disc).unwrap();
+    std::fs::write(&modded, &image).unwrap();
+    let output = tmp.path().join("recipe.toml");
+    let options = Options {
+        wiiu_keys: KEYS,
+        ..Options::default()
+    };
+    let recipe = alloy::diff("wiiu", &[&base], &modded, &output, options, &mut |_| {}).unwrap();
+    assert_eq!(recipe.ops.len(), 2);
+    let mut sources = Sources {
+        inputs: vec![Box::new(Cursor::new(&disc))],
+        payload: recipe.payload.clone(),
+    };
+    let lens = [disc.len() as u64];
+    let layout =
+        alloy::layout_with_options(&recipe, &mut sources, &lens, &mut |_| {}, options).unwrap();
+    let mut out = Vec::new();
+    (sources.stream(&layout.extents, |bytes| {
+        out.extend_from_slice(bytes);
+        Ok(())
+    }))
+    .unwrap();
+    assert!(out == image);
+}

@@ -2,6 +2,7 @@
 
 ## Features
 
+- Added `alloyrs diff`, which writes the recipe of a mod, a patched image or a LayeredFS folder, by matching its files with its inputs' by hash. It takes what an input has, by whole folders when it can, and carries the rest as FLUX deltas or files (#505)
 - Added `hac` 1 for Switch NSPs and XCIs. It edits RomFS and ExeFS files, keeps unchanged ones in place, and rebuilds the hashes, NCA names, CNMT and card header above them. `alloyrs --keys` takes a `prod.keys` (#506)
 - Added `wup` 1 for Wii U disc images. It edits existing files under `code/`, `content/` and `meta/`, moves the contents that outgrow their place, and rebuilds the file table and H0 through H3. `alloyrs --keys` takes the disc and common keys (#506)
 - Added `iso9660` 1 for PS2 DVDs and PSP UMDs. Replacements keep their sector addresses when they fit in unshared sectors (#506)

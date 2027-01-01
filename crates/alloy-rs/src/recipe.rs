@@ -3,14 +3,14 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
 
 /// The recipe format's version this crate reads.
 pub const VERSION: u32 = 1;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Raw {
     version: u32,
@@ -25,7 +25,7 @@ struct Raw {
 }
 
 /// An op as TOML gives it: a table whose first key names what it does.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawOp {
     take: Option<String>,
@@ -39,14 +39,14 @@ struct RawOp {
     file: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Builder {
     pub name: String,
     pub version: u32,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
     pub name: Option<String>,
@@ -54,7 +54,7 @@ pub struct Input {
 }
 
 /// What compiling must give, the decoded image as a DAT lists it.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Output {
     pub sha1: String,
@@ -109,7 +109,7 @@ fn is_hex(text: &str, len: usize) -> bool {
 /// `/`-separated names, none empty, `.` or `..`, nor holding `\\` or `:`,
 /// so that it never leaves the folder it is joined to; a folder's ends in
 /// `/`.
-fn check_path(path: &str) -> Result<()> {
+pub(crate) fn check_path(path: &str) -> Result<()> {
     let names = path.strip_suffix('/').unwrap_or(path);
     if names.is_empty()
         || names.split('/').any(|name| {
@@ -209,9 +209,40 @@ impl Op {
             }
         })
     }
+
+    fn raw(&self) -> RawOp {
+        let mut raw = RawOp::default();
+        match self.clone() {
+            Op::Take { path, from, to } => {
+                raw.to = (to != path).then_some(to);
+                (raw.take, raw.from) = (Some(path), Some(from));
+            }
+            Op::Replace { path, file } => (raw.replace, raw.file) = (Some(path), Some(file)),
+            Op::Add { path, file } => (raw.add, raw.file) = (Some(path), Some(file)),
+            Op::Delete { path } => raw.delete = Some(path),
+            Op::Delta { path, file } => (raw.delta, raw.file) = (Some(path), Some(file)),
+            Op::Image { file } => raw.image = Some(file),
+        }
+        raw
+    }
 }
 
 impl Recipe {
+    /// The TOML [`Recipe::parse`] reads this from.
+    pub fn to_toml(&self) -> Result<String> {
+        toml::to_string(&Raw {
+            version: VERSION,
+            name: self.name.clone(),
+            platform: self.platform.clone(),
+            notes: self.notes.clone(),
+            builder: self.builder.clone(),
+            inputs: self.inputs.clone(),
+            ops: self.ops.iter().map(Op::raw).collect(),
+            output: self.output.clone(),
+        })
+        .map_err(|e| bad(e.to_string()))
+    }
+
     /// The recipe `text`, its payload files, if any, in `payload`.
     pub fn parse(text: &str, payload: Option<PathBuf>) -> Result<Recipe> {
         let raw: Raw = toml::from_str(text).map_err(|e| bad(e.to_string()))?;
@@ -310,6 +341,9 @@ mod tests {
                 },
             ]
         );
+        // and are written back so
+        let again = Recipe::parse(&recipe.to_toml().unwrap(), None).unwrap();
+        assert_eq!(again.ops, recipe.ops);
     }
 
     #[test]

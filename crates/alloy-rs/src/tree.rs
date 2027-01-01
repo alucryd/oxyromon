@@ -98,7 +98,7 @@ impl Tree {
 
     /// The files and folders under the folder `prefix`, ending in `/`, each
     /// path without it.
-    fn under<'a>(&'a self, prefix: &'a str) -> (Vec<(&'a str, &'a Data)>, Vec<&'a str>) {
+    pub(crate) fn under<'a>(&'a self, prefix: &'a str) -> (Vec<(&'a str, &'a Data)>, Vec<&'a str>) {
         let files = self
             .files
             .range(prefix.to_string()..)

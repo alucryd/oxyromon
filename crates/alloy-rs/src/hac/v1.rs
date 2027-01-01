@@ -25,7 +25,7 @@ use crate::switch::nca::{self, HEADER_ENCRYPTED_SIZE, MEDIA_SIZE, NcaHeader};
 use crate::switch::pfs0::{self, Pfs0Entry, Pfs0Reader};
 use crate::switch::{ticket, xci};
 use crate::tree::{Data, Tree};
-use crate::{Context, Error, Extent, Image, Layout, Recipe, Result, Sources};
+use crate::{Context, Error, Extent, Image, Layout, Recipe, Result, Sources, WithTrees};
 
 pub const VERSION: u32 = 1;
 
@@ -1163,14 +1163,12 @@ fn end(container: &Container) -> u64 {
         .unwrap_or(container.data)
 }
 
-pub(crate) fn layout(
-    recipe: &Recipe,
-    sources: &mut Sources,
+/// `sources` decrypted and as they are, and what they hold.
+fn titles<'a>(
+    sources: &'a mut Sources<'_>,
     lens: &[u64],
-    progress: &mut dyn FnMut(u64),
-    context: &mut Context,
-) -> Result<Layout> {
-    let keys = context.options.switch_keys;
+    keys: Option<&Keys>,
+) -> Result<(Sources<'a>, Sources<'a>, Vec<Title>)> {
     let mut views = Sources {
         inputs: Vec::new(),
         payload: sources.payload.clone(),
@@ -1195,6 +1193,68 @@ pub(crate) fn layout(
     let titles = (lens.iter().zip(&ciphers).enumerate())
         .map(|(i, (&len, ciphers))| open(&mut views, i, len, keys, ciphers))
         .collect::<Result<Vec<_>>>()?;
+    Ok((views, raws, titles))
+}
+
+/// `modded`'s files under the names of `base`'s NCAs, as an NCA's own follows
+/// its content: each is the one of its type and title. The CNMT is `base`'s,
+/// as the builder writes what changes in it.
+fn renamed(base: &Title, modded: &Title) -> Tree {
+    let name = |title: &Title, nca: &Nca| title.container.entries[nca.member].name.clone();
+    let kind = |nca: &Nca| (nca.header[0x205], nca.header[0x210..0x218].to_vec());
+    let mut left: Vec<&Nca> = base.ncas.iter().collect();
+    let mut names = BTreeMap::new();
+    for nca in &modded.ncas {
+        if let Some(i) = left.iter().position(|other| kind(other) == kind(nca)) {
+            names.insert(name(modded, nca), name(base, left.remove(i)));
+        }
+    }
+    let rename = |path: &String| {
+        let end = path.find('/').unwrap_or(path.len());
+        match names.get(&path[..end]) {
+            Some(name) => format!("{name}{}", &path[end..]),
+            None => path.clone(),
+        }
+    };
+    let is_cnmt = |path: &str| path.contains(".nca/pfs0/") && path.ends_with(".cnmt");
+    let files = (modded.tree.files.iter())
+        .filter(|(path, _)| !is_cnmt(path))
+        .map(|(path, data)| (rename(path), data.clone()));
+    let cnmts = (base.tree.files.iter())
+        .filter(|(path, _)| is_cnmt(path))
+        .map(|(path, data)| (path.clone(), data.clone()));
+    Tree {
+        files: files.chain(cnmts).collect(),
+        dirs: modded.tree.dirs.iter().map(rename).collect(),
+    }
+}
+
+/// `with` each input's files, and the sources their offsets are in. Input
+/// `modded` is a mod of the first, its NCAs under the first's names.
+pub(crate) fn trees(
+    sources: &mut Sources,
+    lens: &[u64],
+    keys: Option<&Keys>,
+    modded: Option<usize>,
+    with: &mut WithTrees,
+) -> Result<()> {
+    let (mut views, _, titles) = titles(sources, lens, keys)?;
+    let mut trees: Vec<Tree> = titles.iter().map(|title| title.tree.clone()).collect();
+    if let Some(i) = modded {
+        trees[i] = renamed(&titles[0], &titles[i]);
+    }
+    with(&trees, &mut views)
+}
+
+pub(crate) fn layout(
+    recipe: &Recipe,
+    sources: &mut Sources,
+    lens: &[u64],
+    progress: &mut dyn FnMut(u64),
+    context: &mut Context,
+) -> Result<Layout> {
+    let keys = context.options.switch_keys;
+    let (mut views, mut raws, titles) = titles(sources, lens, keys)?;
     let trees: Vec<Tree> = titles.iter().map(|title| title.tree.clone()).collect();
     let base = &titles[0];
     let mut edited = trees[0]

@@ -36,7 +36,11 @@ fn bytes<const N: usize>(reader: &mut impl Read) -> Result<[u8; N]> {
     Ok(buf)
 }
 
-fn hash(sources: &mut Sources, layout: &Layout, progress: &mut dyn FnMut(u64)) -> Result<[u8; 20]> {
+pub(crate) fn hash(
+    sources: &mut Sources,
+    layout: &Layout,
+    progress: &mut dyn FnMut(u64),
+) -> Result<[u8; 20]> {
     let mut hash = Sha1::new();
     sources.stream(&layout.extents, |chunk| {
         hash.update(chunk);

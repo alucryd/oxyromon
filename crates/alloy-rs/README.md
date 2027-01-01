@@ -41,6 +41,35 @@ sha1 = "..."               # what alloyrs printed, for others to check
 The other ops are `replace` and `add`, of a payload `file`, and `delete`, of a
 file or a folder.
 
+## Recipes from a mod
+
+`alloyrs diff` works a recipe out from a mod, a patched image or a LayeredFS
+folder, and the games it is made from.
+
+```sh
+alloyrs diff "Game (Europe).3ds" "Game (Undub).3ds" -i "Game (Japan).3ds" -o recipes
+```
+
+This writes `recipes/Game (Undub).toml`, and what the recipe carries in
+`recipes/Game (Undub)/`. Files are matched by hash. One that an input has is
+a `take`, and a folder whose files all come from one folder is a single
+`take`. The others are carried, as a `delta` of the base's file of the same
+path when that is smaller, or whole, as a `replace` or an `add`. What an image
+lacks is a `delete`. A LayeredFS folder only adds and replaces.
+
+The recipe is built once, without writing the image, before it is saved. One
+its builder refuses is an error, and the hashes of what it builds are pinned in
+its `[output]`. They are seldom the mod's own, as a builder lays files out its
+own way.
+
+- Only files the [builder](#builders) names are compared. A change elsewhere
+  in an image, such as a 3DS ExHeader or a GameCube `main.dol`, is not
+  reported and not in the recipe.
+- A folder's paths are the builder's, such as `romfs/` and `exefs/.code` on
+  3DS. On Switch, `romfs/` and `exefs/` go to the program's NCA. IPS patches in
+  a folder are not applied.
+- `--platform` is needed for an ISO, and `--keys` for an encrypted game.
+
 ## FLUX deltas
 
 Convert a BPS, IPS or xdelta3 patch with the exact source it was made for.

@@ -10,7 +10,7 @@ use crate::fst;
 use crate::gcwii::disc::{PARTITION_H3_SIZE, WII_MAGIC};
 use crate::gcwii::wii::*;
 use crate::layout::ReadSeek;
-use crate::{Context, Error, Extent, Image, Layout, Recipe, Result, Sources};
+use crate::{Context, Error, Extent, Image, Layout, Recipe, Result, Sources, WithTrees};
 
 pub const VERSION: u32 = 1;
 
@@ -192,6 +192,42 @@ fn modified(plan: &Layout, views: &mut Sources) -> Result<BTreeSet<u64>> {
     Ok(groups)
 }
 
+fn partitions(sources: &mut Sources, lens: &[u64], keys: &[[u8; 16]]) -> Result<Vec<Partition>> {
+    (lens.iter().enumerate())
+        .map(|(i, &len)| partition(sources, i, len, keys))
+        .collect()
+}
+
+/// `sources` as their DATA partitions' logical data.
+fn views<'a>(sources: &'a mut Sources<'_>, partitions: &'a [Partition]) -> Sources<'a> {
+    let mut views = Sources {
+        inputs: Vec::new(),
+        payload: sources.payload.clone(),
+    };
+    for (raw, partition) in sources.inputs.iter_mut().zip(partitions) {
+        views.inputs.push(Box::new(View {
+            raw: raw.as_mut(),
+            partition,
+            pos: 0,
+        }));
+    }
+    views
+}
+
+/// `with` each input's files, and the sources their offsets are in.
+pub(crate) fn trees(
+    sources: &mut Sources,
+    lens: &[u64],
+    keys: &[[u8; 16]],
+    with: &mut WithTrees,
+) -> Result<()> {
+    let partitions = partitions(sources, lens, keys)?;
+    let lengths: Vec<_> = partitions.iter().map(|p| p.len).collect();
+    let mut views = views(sources, &partitions);
+    let trees = fst::trees(&mut views, &lengths, fst::Format::Wii)?;
+    with(&trees, &mut views)
+}
+
 pub(crate) fn layout(
     recipe: &Recipe,
     sources: &mut Sources,
@@ -199,24 +235,10 @@ pub(crate) fn layout(
     progress: &mut dyn FnMut(u64),
     context: &mut Context,
 ) -> Result<Layout> {
-    let partitions = lens
-        .iter()
-        .enumerate()
-        .map(|(i, &len)| partition(sources, i, len, context.options.wii_keys))
-        .collect::<Result<Vec<_>>>()?;
+    let partitions = partitions(sources, lens, context.options.wii_keys)?;
     let base = &partitions[0];
     let lengths: Vec<_> = partitions.iter().map(|p| p.len).collect();
-    let mut views = Sources {
-        inputs: Vec::new(),
-        payload: sources.payload.clone(),
-    };
-    for (raw, partition) in sources.inputs.iter_mut().zip(&partitions) {
-        views.inputs.push(Box::new(View {
-            raw: raw.as_mut(),
-            partition,
-            pos: 0,
-        }));
-    }
+    let mut views = views(sources, &partitions);
     let plan = fst::layout(recipe, &mut views, &lengths, progress, fst::Format::Wii)?;
     let groups = modified(&plan, &mut views)?;
     let mut image = Image::new(&plan, views);

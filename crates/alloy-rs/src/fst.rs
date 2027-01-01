@@ -372,6 +372,13 @@ fn build(base: &Disc, original: &Tree, tree: &Tree, len: u64) -> Result<Layout> 
     Ok(layout)
 }
 
+/// Each input's files.
+pub(crate) fn trees(sources: &mut Sources, lens: &[u64], format: Format) -> Result<Vec<Tree>> {
+    (lens.iter().enumerate())
+        .map(|(i, &len)| Ok(read(sources, i, len, format)?.1))
+        .collect()
+}
+
 /// Build the base disc with the recipe's changes to its files.
 pub(crate) fn layout(
     recipe: &Recipe,
