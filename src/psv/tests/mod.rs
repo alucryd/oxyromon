@@ -14,6 +14,8 @@ mod test_blackfin_to_ore;
 mod test_custom_extension;
 mod test_img;
 mod test_listed_whole;
+mod test_listed_whole_import;
+mod test_listed_whole_renamed;
 mod test_listed_whole_to_ore;
 mod test_psv;
 mod test_psv_to_ore;

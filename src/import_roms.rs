@@ -4035,7 +4035,8 @@ async fn import_rvz(
 /// the WUD it holds and named after it, its extension its own.
 #[allow(clippy::too_many_arguments)]
 /// Import a compressed disc image matched by its decoded disc: a WUX, a
-/// lossless WUA or an ORE.
+/// lossless WUA or an ORE. A PS Vita card's dump, loose or in its ORE, is
+/// matched by its image first, as No-Intro lists it, then whole.
 async fn import_disc<T: HashAndSize + GetRomfile>(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -4048,11 +4049,31 @@ async fn import_disc<T: HashAndSize + GetRomfile>(
     unattended_mode: UnattendedMode,
     relocating: bool,
 ) -> Result<Option<[i64; 2]>> {
-    let mut invalid_match_results: Vec<MatchResult> = vec![];
-    for hash_algorithm in HashAlgorithm::iter() {
-        let (hash, size) = wux_romfile
-            .get_hash_and_size(connection, progress_bar, 1, 1, &hash_algorithm)
-            .await?;
+    // what the file is trashed or deleted for, once nothing takes it
+    let mut rejected: Option<MatchResult> = None;
+    for (is_whole, hash_algorithm) in [false, true]
+        .into_iter()
+        .flat_map(|is_whole| HashAlgorithm::iter().map(move |algorithm| (is_whole, algorithm)))
+    {
+        let is_duplicate = rejected
+            .as_ref()
+            .is_some_and(|rejected| rejected.state == MatchState::Duplicate);
+        if is_duplicate && !is_whole {
+            continue;
+        }
+        let (hash, size) = if is_whole {
+            let Some(hash_and_size) = wux_romfile
+                .get_whole_hash_and_size(connection, progress_bar, 1, 1, &hash_algorithm)
+                .await?
+            else {
+                break;
+            };
+            hash_and_size
+        } else {
+            wux_romfile
+                .get_hash_and_size(connection, progress_bar, 1, 1, &hash_algorithm)
+                .await?
+        };
         let match_result = find_rom_by_size_and_hash(
             connection,
             progress_bar,
@@ -4078,8 +4099,18 @@ async fn import_disc<T: HashAndSize + GetRomfile>(
                 let system = match_result.system.unwrap();
                 let game = match_result.game.unwrap();
                 let rom = match_result.rom.unwrap();
-                let system_directory = get_system_directory(connection, &system).await?;
-                let new_wux_path = system_directory.join(&rom.name).with_extension(extension);
+                let new_wux_path = if is_whole && extension != ORE_EXTENSION {
+                    // a loose dump is its ROM, so it is named as `--as-is` names it
+                    wux_romfile
+                        .romfile()
+                        .get_sorted_path(connection, &system, &game, &rom, &None, &None)
+                        .await?
+                } else {
+                    get_system_directory(connection, &system)
+                        .await?
+                        .join(&rom.name)
+                        .with_extension(extension)
+                };
                 if is_place_taken(
                     connection,
                     progress_bar,
@@ -4130,37 +4161,47 @@ async fn import_disc<T: HashAndSize + GetRomfile>(
                 .await?;
                 return Ok(Some([system.id, game.id]));
             }
+            // another DAT can list the whole dump of an image already imported, and lack it
             MatchState::Duplicate => {
-                trash_or_delete_romfile(
-                    connection,
-                    progress_bar,
-                    wux_romfile.romfile(),
-                    trash,
-                    delete,
-                    &match_result,
-                )
-                .await?;
-                return Ok(None);
+                // matched whole, its image's row would no longer be found by the hash
+                if !is_whole
+                    && !relocating
+                    && is_used_file(
+                        connection,
+                        progress_bar,
+                        wux_romfile.romfile(),
+                        match_result.hash.as_deref(),
+                    )
+                    .await?
+                {
+                    return Ok(None);
+                }
+                rejected = Some(match_result);
+                if is_whole {
+                    break;
+                }
             }
             MatchState::Invalid => {
-                invalid_match_results.push(match_result);
+                rejected.get_or_insert(match_result);
             }
             // the user or the unattended mode already chose to leave the file be
             MatchState::Skipped => {
-                invalid_match_results.clear();
+                rejected = None;
                 break;
             }
         }
     }
-    if !invalid_match_results.is_empty() {
-        print_warning(progress_bar, "No match");
+    if let Some(rejected) = rejected {
+        if rejected.state == MatchState::Invalid {
+            print_warning(progress_bar, "No match");
+        }
         trash_or_delete_romfile(
             connection,
             progress_bar,
             wux_romfile.romfile(),
             trash,
             delete,
-            invalid_match_results.first().unwrap(),
+            &rejected,
         )
         .await?;
     }

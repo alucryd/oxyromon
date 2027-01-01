@@ -5,7 +5,7 @@
 //! the card's image alone, an `.img`. A PSVgameSD dump puts a 512-byte
 //! `PSV\0` header before that image, and a VCI dump a `VCI\0` one, which hold
 //! what the card needs to play: such a dump is kept whole, matched by the
-//! image it holds, as a container is.
+//! image it holds, as a container is, or whole when its DAT lists it so.
 
 use super::common::*;
 use super::config::HashAlgorithm;
@@ -62,6 +62,20 @@ impl HashAndSize for PsvRomfile {
         progress_bar.set_message("");
 
         Ok((hash, size))
+    }
+
+    async fn get_whole_hash_and_size(
+        &self,
+        connection: &mut SqliteConnection,
+        progress_bar: &ProgressBar,
+        position: usize,
+        total: usize,
+        hash_algorithm: &HashAlgorithm,
+    ) -> Result<Option<(String, u64)>> {
+        self.romfile
+            .get_hash_and_size(connection, progress_bar, position, total, hash_algorithm)
+            .await
+            .map(Some)
     }
 }
 
