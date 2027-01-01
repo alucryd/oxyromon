@@ -1,6 +1,7 @@
 use super::{
     Leftovers, check_and_persist, find_archived_roms, finish_conversion, first_outside_trash,
-    is_taken, output_for, passes_check, place_output, print_diff, skip_gdi_game, skip_unnamed_bin,
+    is_taken, output_for, passes_check, place_output, print_diff, release_romfiles, skip_gdi_game,
+    skip_unnamed_bin,
 };
 use crate::archive;
 use crate::archive::AsArchive;
@@ -569,15 +570,15 @@ pub(super) async fn to_ore(
                 Some(ore_system_id),
             )
             .await?;
+        let mut romfiles = vec![];
         for rom in roms {
-            let romfile = romfiles_by_id.get(&rom.romfile_id.unwrap()).unwrap();
             update_rom_romfile(&mut transaction, rom.id, Some(ore_romfile_id)).await;
-            delete_romfile_by_id(&mut transaction, romfile.id).await;
-            leftovers
-                .files
-                .push(romfile.as_common(&mut transaction).await?);
+            romfiles.push(&romfiles_by_id[&rom.romfile_id.unwrap()]);
         }
 
+        leftovers.files = release_romfiles(&mut transaction, progress_bar, romfiles)
+            .await?
+            .files;
         leftovers
             .commit_then_delete(transaction, progress_bar)
             .await?;
@@ -1038,10 +1039,9 @@ pub(super) async fn to_ore(
         if let Some(cue_rom) = cue_rom {
             let cue_romfile = romfiles_by_id.get(&cue_rom.romfile_id.unwrap()).unwrap();
             update_rom_romfile(&mut transaction, cue_rom.id, Some(romfile.id)).await;
-            delete_romfile_by_id(&mut transaction, cue_romfile.id).await;
-            leftovers
-                .files
-                .push(cue_romfile.as_common(&mut transaction).await?);
+            let released =
+                release_romfiles(&mut transaction, progress_bar, vec![cue_romfile]).await?;
+            leftovers.files.extend(released.files);
         }
 
         leftovers
@@ -1387,9 +1387,9 @@ async fn title_to_ore(
 
 /// Point the `roms` of a Wii U title, or of a set, at their ORE, already
 /// checked, and drop the rows of the files it was made from, `sources`, by
-/// romfile ID. The ORE's romfile ID and those files left over, with the
-/// title's ticket when the ORE holds it and their `folder` once empty, for
-/// the caller to delete once committed.
+/// romfile ID, that no other game uses. The ORE's romfile ID and those files
+/// left over, with the title's ticket when the ORE holds it and their `folder`
+/// once empty, for the caller to delete once committed.
 #[allow(clippy::too_many_arguments)]
 async fn persist_title(
     transaction: &mut SqliteConnection,
@@ -1421,24 +1421,22 @@ async fn persist_title(
     for rom in roms {
         update_rom_romfile(transaction, rom.id, Some(ore_romfile_id)).await;
     }
-    for (romfile_id, _) in sources {
-        delete_romfile_by_id(transaction, *romfile_id).await;
-    }
-    let mut files: Vec<CommonRomfile> = sources.iter().map(|(_, source)| source.clone()).collect();
+    let romfile_ids: Vec<i64> = sources.iter().map(|(romfile_id, _)| *romfile_id).collect();
+    let romfiles = find_romfiles_by_ids(transaction, &romfile_ids).await;
+    let mut leftovers =
+        release_romfiles(transaction, progress_bar, romfiles.iter().collect()).await?;
     // the title's ticket, when no ROM names it, goes too once the ORE holds
-    // it, as extracting it writes it back; kept when the ORE was written without
-    if let Some(ticket) = folder.and_then(wux_rs::ticket_path)
-        && !files.iter().any(|file| file.path == ticket)
+    // it, as extracting it writes it back; kept when the ORE was written without,
+    // or when another game, which needs it too, uses the title's files
+    if leftovers.files.len() == sources.len()
+        && let Some(ticket) = folder.and_then(wux_rs::ticket_path)
+        && !leftovers.files.iter().any(|file| file.path == ticket)
         && ore_rs::Reader::inspect(&ore_romfile.romfile.path)
             .is_ok_and(|reader| reader.ticket().is_some())
     {
-        files.push(CommonRomfile::from_path(&ticket)?);
+        leftovers.files.push(CommonRomfile::from_path(&ticket)?);
     }
-    let leftovers = Leftovers {
-        files,
-        folder: folder.map(Path::to_path_buf),
-        ..Default::default()
-    };
+    leftovers.folder = folder.map(Path::to_path_buf);
     Ok((ore_romfile_id, leftovers))
 }
 

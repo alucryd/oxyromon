@@ -73,6 +73,18 @@ async fn loose_games(games: &[GameRoms<'_>]) -> (TestEnv, PathBuf) {
     (env, system_directory)
 }
 
+/// Imports the files of `game`, in a folder.
+async fn import_game(env: &mut TestEnv, (game, roms): GameRoms<'_>) {
+    let folder = env.tmp_directory.join(game);
+    std::fs::create_dir(&folder).unwrap();
+    for (name, data) in roms {
+        std::fs::write(folder.join(name), data).unwrap();
+    }
+    env.run(&["import-roms", "-u", "first", folder.to_str().unwrap()])
+        .await
+        .unwrap();
+}
+
 /// Empties `Trash`, then checks that every ROM of the only game left whole is in
 /// the archive at `path`, which passes `check-roms`.
 async fn assert_archive_outlives_purge(env: &mut TestEnv, path: &Path, roms: usize) {
@@ -498,6 +510,30 @@ async fn sets_in_chds() -> (TestEnv, PathBuf) {
     (env, system_directory)
 }
 
+/// A library of "Alpha" and "Beta", CDs in CHDs whose equal CUE sheets are one file, and
+/// its directory.
+async fn chds_of_one_sheet() -> (TestEnv, PathBuf) {
+    const SHEET: &[u8] = b"FILE \"1.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n\
+        FILE \"2.bin\" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n";
+    let tracks = [1, 2].map(|seed| [1, 2].map(|n| synthetic_bytes(20 * 2352, seed, n)));
+    let roms = tracks
+        .each_ref()
+        .map(|[one, two]| [("disc.cue", SHEET), ("1.bin", &**one), ("2.bin", &**two)]);
+    let games: [GameRoms; 2] = [("Alpha", &roms[0]), ("Beta", &roms[1])];
+    let mut env = TestEnv::new().await;
+    env.import_games_dat("Test System", "1", &games).await;
+    for game in games {
+        import_game(&mut env, game).await;
+        convert_all(&mut env, &["CHD"]).await;
+        env.run(&["sort-roms", "-a", "-y"]).await.unwrap();
+    }
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    let expected = ["Alpha.chd", "Beta.chd", "disc.cue"].map(str::to_owned);
+    assert_eq!(dir_entry_names(&directory), expected.into());
+    (env, directory)
+}
+
 /// Converts every game to `format`, incomplete ones too as an import does, and returns
 /// what was printed.
 async fn convert_incomplete(env: &mut TestEnv, format: &str) -> String {
@@ -659,6 +695,7 @@ mod test_sevenzip_to_zip_multiple_files;
 mod test_shared_archive_beside_other_files;
 mod test_shared_archive_kept_passes_check;
 mod test_shared_loose_file_to_archive;
+mod test_shared_loose_file_to_chd_and_ore;
 mod test_single_image_to_ore_in_every_store_mode;
 mod test_switch_nsp_to_ore_to_original;
 mod test_whole_in_trash_to_archive;

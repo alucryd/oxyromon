@@ -60,6 +60,7 @@ The folder of an arcade game, of a Wii U or 3DS title, or of a GDI set converted
 The folder of a GDI set can stay, empty, when some of the set's loose files are not in it: run [`sort-roms`](sort-roms.md) first.
 A conversion is committed before the files it replaced are deleted: when a deletion fails, or the run is interrupted after the commit, the database already points at the converted file, the old file stays on disk as a stray, and `convert-roms` stops there.
 When several games share a loose file, such as a track of two CDs, `7Z` and `ZIP` put a copy in each game's archive, and the file is deleted once no game uses it.
+`CHD` and `ORE` keep such a file too until no game uses it; for `ORE` that includes a CUE sheet. A game's only file is the exception: the new file takes its place for the other games too.
 When several games share an archive, as a parent and its clones do in a [merged arcade set](../arcade.md#merging-strategies), `ORIGINAL` extracts each game's ROMs to a folder named after the game, so a file that two of them list ends up in both folders.
 The archive is deleted once no game has ROMs in it: until then, when a game was not selected, is incomplete, was skipped or failed its check, the whole archive stays as it is, the ROMs already extracted included.
 As with any archive, the files in it that the database links to no game, such as a BIOS or a parent's ROM that `import-roms --in-place` found in a set's ZIP and skipped, are deleted with it.
