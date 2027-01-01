@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT s.name AS system, g.name AS game, r.name AS rom\n        FROM roms r\n        JOIN games g ON g.id = r.game_id\n        JOIN systems s ON s.id = g.system_id\n        WHERE r.size = ?1\n          AND (r.crc = ?2 OR r.md5 = ?3 OR r.sha1 = ?4)\n          AND (r.crc IS NULL OR r.crc = ?2)\n          AND (r.md5 IS NULL OR r.md5 = ?3)\n          AND (r.sha1 IS NULL OR r.sha1 = ?4)\n        ORDER BY s.name, g.name, r.name\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "system",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "systems",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "game",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "rom",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "roms",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "af4822d2f22afb4d58c74d0c7f610e2ec212f4bb2f03d15f822217b003577977"
+}

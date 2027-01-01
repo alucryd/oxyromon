@@ -29,6 +29,8 @@ oxyromon import-roms "$HOME/inbox"
 
 The [quick start](https://alucryd.github.io/oxyromon/quick-start.html#command-line) has the PowerShell commands and what each step should print. Already have a library? Leave out the first two lines to keep its directory.
 
+Inspect a file before importing it with [`oxyromon identify "Game.gb"`](https://alucryd.github.io/oxyromon/commands/identify.html).
+
 Choose [region preferences and one game per title (1G1R)](https://alucryd.github.io/oxyromon/sorting.html), then run `oxyromon sort-roms` to review the moves before accepting them.
 
 ## Browse your library

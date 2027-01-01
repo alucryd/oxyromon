@@ -525,3 +525,8 @@ impl NotificationKind {
         }
     }
 }
+
+#[derive(Deserialize)]
+pub struct Identification {
+    pub identify: Vec<String>,
+}

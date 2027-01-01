@@ -280,6 +280,23 @@ impl OxyromonMcp {
     }
 
     #[tool(
+        description = "Identify the stored file holding a ROM by rom_id from get_game. Reads the whole file for hashes and DAT matches, then reports its format and available contents.",
+        annotations(read_only_hint = true)
+    )]
+    async fn identify(
+        &self,
+        Parameters(params): Parameters<super::params::IdentifyParams>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let mut connection = self.pool.acquire().await.map_err(internal)?;
+        Ok(
+            match crate::identify::stored(&mut connection, params.rom_id, params.files).await {
+                Ok(lines) => super::actions::ok_text(lines.join("\n")),
+                Err(error) => tool_error(error.to_string()),
+            },
+        )
+    }
+
+    #[tool(
         description = "What each ORE file of a game records about itself: the writer, what it holds, its codec, profile and group size, whether it is thin (its store) or standalone, whether it has a file index, how its areas are stored (decrypted kinds such as wiiu, ncch, ps3, vita-pfs), the writer's steps and the hashes it records, as `ores`, each with its path. `outdated` says what rebuilding it with today's keys and settings would change (convert_roms to ORE with recompress), empty when nothing. A game with no ORE file gives an empty list.",
         annotations(read_only_hint = true)
     )]

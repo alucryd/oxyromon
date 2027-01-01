@@ -281,11 +281,39 @@ pub fn RomInfoModal(open: RwSignal<bool>, target: RwSignal<Option<Rom>>) -> impl
                                         })}
                                 </div>
                             </Show>
+                            {(!missing).then(|| view! { <Identify rom_id=rom_id/> })}
                             {is_ore.then(|| view! { <OreSection rom_id=rom_id/> })}
                         </div>
                     }
                 })
             }}
         </Modal>
+    }
+}
+
+/// Hashing a disc can take minutes. Only start when asked.
+#[component]
+fn Identify(rom_id: i64) -> impl IntoView {
+    let busy = RwSignal::new(false);
+    let result = RwSignal::new(String::new());
+    let inspect = move |_| {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        result.set(String::new());
+        spawn_local(async move {
+            let text = crate::api::identify(rom_id)
+                .await
+                .unwrap_or_else(|e| format!("Identification failed — {e}"));
+            _ = result.try_set(text);
+            _ = busy.try_set(false);
+        });
+    };
+    view! {
+        <wa-button on:click=inspect prop:loading=move || busy.get()>"Identify stored file"</wa-button>
+        <Show when=move || result.with(|s| !s.is_empty())>
+            <pre style="white-space:pre-wrap;overflow-wrap:anywhere">{move || result.get()}</pre>
+        </Show>
     }
 }

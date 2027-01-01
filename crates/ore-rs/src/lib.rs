@@ -144,5 +144,6 @@ pub use wiiu_tree::TreeEntry;
 pub use writer::{
     CARTRIDGE_PLATFORMS, Check, CtrKeys, FLOPPY_PLATFORMS, Options, StoreBatch, SwitchKeys,
     VitaKeys, attach, cartridge_header_matches, codec_for, compress, compress_to_store,
-    default_codec, detach, is_ctr_title_folder, is_psn_folder, is_title_folder, replace_cue,
+    default_codec, detach, detect_cartridge, is_ctr_title_folder, is_psn_folder, is_title_folder,
+    replace_cue,
 };

@@ -51,6 +51,7 @@
   - [convert-roms](commands/convert-roms.md)
   - [export-roms](commands/export-roms.md)
   - [rebuild-roms](commands/rebuild-roms.md)
+  - [identify](commands/identify.md)
   - [check-roms](commands/check-roms.md)
   - [purge-roms](commands/purge-roms.md)
   - [compact-roms](commands/compact-roms.md)
