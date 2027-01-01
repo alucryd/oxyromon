@@ -16,8 +16,9 @@ use tempfile::TempDir;
 pub(super) struct Unknown {
     /// Files and NUS titles' folders.
     pub paths: Vec<PathBuf>,
-    /// The archive they were extracted from, and where.
-    pub extracted: Option<(PathBuf, TempDir)>,
+    /// The archive they were extracted from, and the folder they are in, kept
+    /// alive with the temporary one.
+    pub extracted: Option<(PathBuf, PathBuf, TempDir)>,
 }
 
 /// Formats `import-roms` looks into, whose files `create-dats` lists as they
@@ -125,11 +126,11 @@ pub(super) async fn add_games(
         }
     }
 
-    for (archive, directory) in unknown
+    for (archive, folder, _) in unknown
         .iter()
         .filter_map(|unknown| unknown.extracted.as_ref())
     {
-        gather_extracted(archive, directory.path());
+        gather_extracted(archive, folder);
     }
     print_separator(progress_bar);
     (system_ids, game_ids)
@@ -419,6 +420,7 @@ async fn import_into(
         options.as_is && !is_listed_inside,
         None,
         false,
+        None,
     )
     .await
 }

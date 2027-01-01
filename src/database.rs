@@ -2017,6 +2017,37 @@ pub async fn find_roms_with_romfile_by_size_and_md5_and_system_id(
     .expect("Error while finding roms with romfile")
 }
 
+/// The ROMs of `size` and `hash`, a CRC, MD5 or SHA1, those of the system
+/// `system_id` when given, whether they have a file or not.
+pub async fn find_roms_by_size_and_hash(
+    connection: &mut SqliteConnection,
+    size: u64,
+    hash: &str,
+    system_id: Option<i64>,
+) -> Vec<Rom> {
+    let size = i64::try_from(size).unwrap();
+    let hash = hash.to_lowercase();
+    sqlx::query_as!(
+        Rom,
+        "
+        SELECT r.*
+        FROM roms AS r
+        JOIN games AS g ON r.game_id = g.id
+        WHERE r.size = ?1
+        AND (r.crc = ?2 OR r.md5 = ?2 OR r.sha1 = ?2)
+        AND +r.parent_id IS NULL
+        AND (?3 IS NULL OR g.system_id = ?3)
+        ORDER BY r.name
+        ",
+        size,
+        hash,
+        system_id,
+    )
+    .fetch_all(connection)
+    .await
+    .expect("Error while finding roms by size and hash")
+}
+
 /// The ROMs of `size` and `md5` no file is linked to, those of the system
 /// `system_id`, of games named one of `game_names` and named `name`, when given.
 pub async fn find_roms_without_romfile_by_size_and_md5(

@@ -158,25 +158,29 @@ pub fn subcommand() -> Command {
         )
 }
 
-/// Extract the archive at `path` into `directory`. False when it is anything
-/// else.
+/// Extract the archive at `path` into a folder of `directory` named after it, as
+/// a set's folder can tell its game. `None` when it is anything else.
 async fn extract_archive(
     progress_bar: &ProgressBar,
     path: &PathBuf,
     directory: &Path,
-) -> Result<bool> {
+) -> Result<Option<PathBuf>> {
     if path.is_dir() {
-        return Ok(false);
+        return Ok(None);
     }
     let mimetype = get_mimetype(path).await?;
     if !mimetype.is_some_and(|mimetype| ARCHIVE_EXTENSIONS.contains(&mimetype.extension())) {
-        return Ok(false);
+        return Ok(None);
     }
+    // a name of dots alone is that of this directory or the one above
+    let name = path.file_stem().unwrap().to_string_lossy();
+    let folder = directory.join(name.trim_start_matches('.'));
+    create_directory(progress_bar, &folder, true).await?;
     let romfile = CommonRomfile::from_path(path)?;
     for archive_romfile in romfile.as_archive(progress_bar, None).await? {
-        archive_romfile.to_common(progress_bar, &directory).await?;
+        archive_romfile.to_common(progress_bar, &folder).await?;
     }
-    Ok(true)
+    Ok(Some(folder))
 }
 
 fn print_processing(progress_bar: &ProgressBar, path: &Path) {
@@ -298,10 +302,10 @@ async fn import_paths(
         let mut extracted = None;
         if let Some(tmp_directory) = &tmp_directory
             && matches.get_flag("EXTRACT")
-            && extract_archive(progress_bar, &path, tmp_directory.path()).await?
+            && let Some(folder) = extract_archive(progress_bar, &path, tmp_directory.path()).await?
         {
             extracted = Some(path);
-            path = tmp_directory.path().to_path_buf();
+            path = folder;
         }
         // several systems decide of a file together: what the first has no use
         // for may be what the second lacks, and a custom one adds it
@@ -350,7 +354,9 @@ async fn import_paths(
         if !paths.is_empty() {
             unknown.push(new_games::Unknown {
                 paths,
-                extracted: extracted.zip(tmp_directory),
+                extracted: extracted
+                    .zip(tmp_directory)
+                    .map(|(archive, tmp_directory)| (archive, path, tmp_directory)),
             });
         }
         system_ids.extend(new_system_ids);
@@ -476,6 +482,7 @@ async fn import_path(
                     options.as_is,
                     in_place_index.as_deref_mut(),
                     false,
+                    None,
                 )
                 .await;
                 finish_input(connection, path, &ids).await;
@@ -630,6 +637,7 @@ async fn import_folder(
     let in_place = in_place_index.is_some();
     let mut system_ids: HashSet<i64> = HashSet::new();
     let mut game_ids: HashSet<i64> = HashSet::new();
+    let mut sheet_games: HashMap<PathBuf, SheetGames> = HashMap::new();
     let mut walker = WalkDir::new(path).into_iter();
     while let Some(entry) = walker.next() {
         let Ok(entry) = entry else { continue };
@@ -674,6 +682,27 @@ async fn import_folder(
             }
             continue;
         }
+        // before the files in it, which the walk comes to next
+        if !in_place && entry.file_type().is_dir() {
+            match find_sheet_games(
+                connection,
+                progress_bar,
+                system,
+                entry.path(),
+                unattended_mode,
+            )
+            .await
+            {
+                Ok(Some(games)) => {
+                    sheet_games.insert(entry.path().to_path_buf(), games);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    print_error(progress_bar, &format!("{e:#}"));
+                    print_info(progress_bar, "Continuing");
+                }
+            }
+        }
         if entry.path().is_file() {
             let result = import_rom_with_options(
                 connection,
@@ -688,6 +717,10 @@ async fn import_folder(
                 as_is,
                 in_place_index.as_deref_mut(),
                 false,
+                entry
+                    .path()
+                    .parent()
+                    .and_then(|folder| sheet_games.get(folder)),
             )
             .await;
             finish_input(connection, entry.path(), &result).await;
@@ -781,6 +814,7 @@ pub async fn import_rom<P: AsRef<Path>>(
         as_is,
         None,
         false,
+        None,
     )
     .await
 }
@@ -808,6 +842,7 @@ pub async fn import_orphan_rom<P: AsRef<Path>>(
         false,
         None,
         true,
+        None,
     )
     .await
 }
@@ -826,6 +861,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
     as_is: bool,
     in_place: Option<&mut in_place::InPlaceIndex>,
     relocating: bool,
+    sheet_games: Option<&SheetGames>,
 ) -> Result<(HashSet<i64>, HashSet<i64>)> {
     print_subheader(
         progress_bar,
@@ -908,6 +944,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
         delete,
         unattended_mode,
         relocating,
+        sheet_games,
     )
     .await?;
     commit_transaction(transaction).await;
@@ -947,6 +984,7 @@ async fn import_format(
     delete: bool,
     unattended_mode: UnattendedMode,
     relocating: bool,
+    sheet_games: Option<&SheetGames>,
 ) -> Result<(HashSet<i64>, HashSet<i64>)> {
     let game_ids: HashSet<i64> = HashSet::new();
     if format == Some(PUP_EXTENSION)
@@ -1119,7 +1157,7 @@ async fn import_format(
             .await?
         }
         _ => {
-            import_other(
+            import_other_beside_sheet(
                 connection,
                 progress_bar,
                 system,
@@ -1130,6 +1168,7 @@ async fn import_format(
                 delete,
                 unattended_mode,
                 relocating,
+                sheet_games,
             )
             .await?
         }
@@ -1428,6 +1467,251 @@ async fn match_title_files(
         matched.push((file_path, rom));
     }
     Ok(matched)
+}
+
+/// The games that the GDI sheet of a folder can be: one, unless nothing tells
+/// which.
+struct SheetGames {
+    game_ids: Vec<i64>,
+    /// What the sheet was matched by.
+    hash_algorithm: HashAlgorithm,
+    /// The library lacks the sheet: the game is imported for the first time.
+    is_new: bool,
+    /// The system searched, if one is given.
+    system_id: Option<i64>,
+    /// With `-u skip`, the ROMs of these games that the library lacked before.
+    lacked_ids: HashSet<i64>,
+}
+
+/// The games that the only GDI sheet right in `folder` can be, imported or not:
+/// games can list the same sheet, tracks and `IP.BIN`, so the folder's files are
+/// then matched by [`match_sheet_file`] within the game found here. The folder's
+/// other files tell those games apart, then the folder's name or the sheet's, then
+/// which game still lacks a file. `None` when there is no such sheet or no set lists
+/// it: a game of the sheet alone says nothing of the files beside it.
+async fn find_sheet_games(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &Option<&System>,
+    folder: &Path,
+    unattended_mode: UnattendedMode,
+) -> Result<Option<SheetGames>> {
+    let paths: Vec<PathBuf> = WalkDir::new(folder)
+        .min_depth(1)
+        .max_depth(1)
+        .into_iter()
+        .filter_map(|entry| Some(entry.ok()?.into_path()))
+        .collect();
+    let mut sheet_paths = paths
+        .iter()
+        .filter(|path| has_extension(path, GDI_EXTENSION) && path.is_file());
+    let (Some(sheet_path), None) = (sheet_paths.next(), sheet_paths.next()) else {
+        return Ok(None);
+    };
+    let sheet_romfile = CommonRomfile::from_path(sheet_path)?;
+    let system_id = system.map(|system| system.id);
+    let mut found = None;
+    for hash_algorithm in HashAlgorithm::iter() {
+        // importing it, next, tells of a sheet that can't be read
+        let Ok((hash, size)) = sheet_romfile
+            .get_hash_and_size(connection, progress_bar, 1, 1, &hash_algorithm)
+            .await
+        else {
+            return Ok(None);
+        };
+        let mut sheets = find_roms_by_size_and_hash(connection, size, &hash, system_id).await;
+        sheets.retain(|rom| has_extension(Path::new(&rom.name), GDI_EXTENSION));
+        let ids: Vec<i64> = sheets.iter().map(|rom| rom.game_id).collect();
+        let mut games: Vec<(Game, Vec<Rom>)> = vec![];
+        for game in find_games_by_ids(connection, &ids).await {
+            let roms = find_roms_by_game_id_no_parents(connection, game.id).await;
+            if is_gdi_set(&roms) {
+                games.push((game, roms));
+            }
+        }
+        if !games.is_empty() {
+            found = Some((sheets, games, hash_algorithm));
+            break;
+        }
+    }
+    let Some((sheets, mut games, hash_algorithm)) = found else {
+        return Ok(None);
+    };
+    print_subheader(
+        progress_bar,
+        &format!(
+            "Processing \"{}\"",
+            folder.file_name().unwrap_or_default().to_string_lossy()
+        ),
+    );
+
+    // a sheet the library uses is of the game it was imported for
+    if let Some(romfile) = find_romfile_by_file(connection, system_id, sheet_path).await? {
+        retain_any(&mut games, |_, roms| {
+            roms.iter().any(|rom| rom.romfile_id == Some(romfile.id))
+        });
+    }
+    let mut files: Vec<(bool, i64, &PathBuf)> = vec![];
+    for path in paths.iter().filter(|path| *path != sheet_path) {
+        let is_named = |rom: &Rom| {
+            path.file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case(&rom.name))
+        };
+        if let Ok(metadata) = path.metadata()
+            && metadata.is_file()
+        {
+            let is_unnamed = !games.iter().any(|(_, roms)| roms.iter().any(is_named));
+            files.push((is_unnamed, metadata.len() as i64, path));
+        }
+    }
+    // those with a name of the DAT first, as another game's can lie beside them; then by
+    // size, as the last track of a disc is by far its largest file and seldom has to be read
+    files.sort();
+    for (_, size, path) in files {
+        let hashes = |roms: &[Rom]| -> HashSet<_> {
+            let roms = roms.iter().filter(|rom| rom.size == size);
+            roms.map(|rom| (rom.crc.clone(), rom.md5.clone(), rom.sha1.clone()))
+                .collect()
+        };
+        // a file of this size is in all of the games or in none: it can't tell
+        let first = hashes(&games[0].1);
+        if games.iter().all(|(_, roms)| hashes(roms) == first) {
+            continue;
+        }
+        let romfile = CommonRomfile::from_path(path)?;
+        if let Ok((hash, size)) = romfile
+            .get_hash_and_size(connection, progress_bar, 1, 1, &hash_algorithm)
+            .await
+        {
+            retain_any(&mut games, |_, roms| {
+                roms.iter()
+                    .any(|rom| compare_hash_and_size(rom, &hash, size, &hash_algorithm).is_ok())
+            });
+        }
+    }
+    let folder_name = folder.file_name().and_then(OsStr::to_str);
+    for name in [folder_name, sheet_path.file_stem().and_then(OsStr::to_str)] {
+        retain_any(&mut games, |game, _| Some(game.name.as_str()) == name);
+    }
+    let is_incomplete = |roms: &[Rom]| roms.iter().any(|rom| rom.romfile_id.is_none());
+    retain_any(&mut games, |_, roms| is_incomplete(roms));
+    if !games.iter().any(|(_, roms)| is_incomplete(roms)) {
+        // any of them has all the files
+        games.truncate(1);
+    }
+
+    if games.len() > 1 {
+        // a game that has the sheet was imported from another folder: which of
+        // them a file is for can't be told, whatever the unattended mode
+        let mut options = vec![];
+        for (game, _) in &games {
+            let is_missing = |rom: &&Rom| rom.game_id == game.id && rom.romfile_id.is_none();
+            if let Some(sheet) = sheets.iter().find(is_missing) {
+                let system = find_system_by_id(connection, game.system_id).await;
+                options.push((game.id, game.name.clone(), sheet.name.clone(), system.name));
+            }
+        }
+        let choice = match unattended_mode {
+            _ if options.is_empty() => None,
+            UnattendedMode::Skip => None,
+            UnattendedMode::First => {
+                let folder_name = folder_name.unwrap_or_default().to_lowercase();
+                let similarity = |name: &str| jaro_winkler(&folder_name, &name.to_lowercase());
+                options.sort_by(|a, b| similarity(&b.1).total_cmp(&similarity(&a.1)));
+                Some(options.swap_remove(0))
+            }
+            UnattendedMode::None => prompt_for_roms(&mut options, |(_, game, sheet, system)| {
+                format!("{sheet} ({game}) [{system}]")
+            })?,
+        };
+        if let Some((game_id, ..)) = choice {
+            games.retain(|(game, _)| game.id == game_id);
+        }
+    }
+
+    if let [(game, _)] = games.as_slice() {
+        print_success(progress_bar, &format!("Matches \"{}\"", game.name));
+    }
+    let game_ids: Vec<i64> = games.iter().map(|(game, _)| game.id).collect();
+    let roms = games.iter().flat_map(|(_, roms)| roms);
+    let is_skipping = unattended_mode == UnattendedMode::Skip;
+    let lacked = roms.filter(|rom| is_skipping && rom.romfile_id.is_none());
+    Ok(Some(SheetGames {
+        system_id,
+        lacked_ids: lacked.map(|rom| rom.id).collect(),
+        is_new: sheets
+            .iter()
+            .any(|rom| game_ids == [rom.game_id] && rom.romfile_id.is_none()),
+        game_ids,
+        hash_algorithm,
+    }))
+}
+
+/// Keep the `games` that `is_kept` says, or all when it says none.
+fn retain_any(games: &mut Vec<(Game, Vec<Rom>)>, is_kept: impl Fn(&Game, &[Rom]) -> bool) {
+    if games.iter().any(|(game, roms)| is_kept(game, roms)) {
+        games.retain(|(game, roms)| is_kept(game, roms));
+    }
+}
+
+/// What the file of this name, size and hash is in the game of its folder's
+/// sheet. `None` when that game has no use for it: it can still be another's. But
+/// when the library has the sheet already, the files that the game has are left
+/// where they are: matched like any other, those that games share would each go
+/// to one that lacks them. A folder's second copy of a file is left too when another
+/// game lacks it and nobody can be asked: nothing tells that it is that game's.
+async fn match_sheet_file(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    sheet_games: &SheetGames,
+    name: Option<&str>,
+    size: u64,
+    hash: &str,
+) -> Option<MatchResult> {
+    let mut roms = vec![];
+    for game_id in &sheet_games.game_ids {
+        roms.extend(find_roms_by_game_id_no_parents(connection, *game_id).await);
+    }
+    roms.retain(|rom| compare_hash_and_size(rom, hash, size, &sheet_games.hash_algorithm).is_ok());
+    let is_listed = !roms.is_empty();
+    let is_copy = (roms.iter()).any(|rom| sheet_games.lacked_ids.contains(&rom.id));
+    let is_ambiguous = is_copy
+        && find_roms_by_size_and_hash(connection, size, hash, sheet_games.system_id)
+            .await
+            .iter()
+            .any(|rom| rom.romfile_id.is_none());
+    roms.retain(|rom| rom.romfile_id.is_none());
+    let mut match_result = MatchResult {
+        state: MatchState::Skipped,
+        system: None,
+        game: None,
+        rom: None,
+        hash_algorithm: None,
+        hash: None,
+    };
+    match sheet_games.game_ids.as_slice() {
+        _ if !is_listed => return None,
+        [game_id] if !roms.is_empty() => {
+            let index = roms.iter().position(|rom| Some(rom.name.as_str()) == name);
+            let rom = roms.swap_remove(index.unwrap_or(0));
+            print_success(progress_bar, &format!("Matches \"{}\"", rom.name));
+            let game = find_game_by_id(connection, *game_id).await;
+            match_result.state = MatchState::Valid;
+            match_result.system = Some(find_system_by_id(connection, game.system_id).await);
+            match_result.game = Some(game);
+            match_result.rom = Some(rom);
+        }
+        [_] if sheet_games.is_new && !is_ambiguous => return None,
+        [_] if !sheet_games.is_new => {
+            print_skip(progress_bar, "Already imported");
+            note_present();
+        }
+        _ => {
+            print_warning(progress_bar, "Multiple matches, skipping");
+            note_needs_choice();
+        }
+    }
+    Some(match_result)
 }
 
 /// Import a Wii U title's ORE, matched by the NUS folder it holds as that
@@ -4053,7 +4337,44 @@ pub async fn import_other(
     unattended_mode: UnattendedMode,
     relocating: bool,
 ) -> Result<Option<[i64; 2]>> {
-    let hash_algorithms = HashAlgorithm::iter().collect::<Vec<HashAlgorithm>>();
+    import_other_beside_sheet(
+        connection,
+        progress_bar,
+        system,
+        header,
+        game_ids,
+        romfile,
+        trash,
+        delete,
+        unattended_mode,
+        relocating,
+        None,
+    )
+    .await
+}
+
+/// [`import_other`] for a file of a folder whose GDI sheet can be that of
+/// `sheet_games`.
+#[allow(clippy::too_many_arguments)]
+async fn import_other_beside_sheet(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &Option<&System>,
+    header: &Option<Header>,
+    game_ids: &HashSet<i64>,
+    romfile: CommonRomfile,
+    trash: bool,
+    delete: bool,
+    unattended_mode: UnattendedMode,
+    relocating: bool,
+    sheet_games: Option<&SheetGames>,
+) -> Result<Option<[i64; 2]>> {
+    let mut hash_algorithms = HashAlgorithm::iter().collect::<Vec<HashAlgorithm>>();
+    // the one that found the games of the folder's sheet first, or a game
+    // listing another hash would get their files
+    if let Some(games) = sheet_games {
+        hash_algorithms.sort_by_key(|hash_algorithm| *hash_algorithm != games.hash_algorithm);
+    }
     let mut invalid_match_results: Vec<MatchResult> = vec![];
     for hash_algorithm in &hash_algorithms {
         let (hash, size) = match header {
@@ -4083,20 +4404,31 @@ pub async fn import_other(
             None => &[],
         };
         let rom_name = romfile.path.file_name().and_then(|name| name.to_str());
-        let match_result = find_rom_by_size_and_hash(
-            connection,
-            progress_bar,
-            size,
-            &hash,
-            system,
-            game_ids,
-            &[],
-            game_names,
-            rom_name,
-            hash_algorithm,
-            unattended_mode,
-        )
-        .await?;
+        let sheet_match = match sheet_games {
+            Some(games) if games.hash_algorithm == *hash_algorithm => {
+                match_sheet_file(connection, progress_bar, games, rom_name, size, &hash).await
+            }
+            _ => None,
+        };
+        let match_result = match sheet_match {
+            Some(match_result) => match_result,
+            None => {
+                find_rom_by_size_and_hash(
+                    connection,
+                    progress_bar,
+                    size,
+                    &hash,
+                    system,
+                    game_ids,
+                    &[],
+                    game_names,
+                    rom_name,
+                    hash_algorithm,
+                    unattended_mode,
+                )
+                .await?
+            }
+        };
         match match_result.state {
             MatchState::Valid => {
                 let system = match_result.system.unwrap();
