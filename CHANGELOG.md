@@ -112,7 +112,7 @@
 ## Fixes
 
 - `import-patches` no longer holds up the server's other work while it puts the files of a large alloy recipe in place (#667)
-- `convert-roms -f ORIGINAL`, and `-f CHD` on a GDI set, keep an archive that holds every file another game of the system lacks, as when two games list the same files, and tell which game to import it for. They deleted it with the game converted (#662)
+- `convert-roms`, to any format but `7Z` and `ZIP`, keeps an archive that holds every file another game of the system lacks, as when two games list the same files, and tells which game to import it for. It deleted it with the game converted (#662)
 - A crafted request to the server's `/mcp` address no longer stops the server: `serde_json` is updated past three advisories (#726)
 - `convert-roms`, and `import-roms` with a `PREFER_FORMAT`, skip a game with a warning when a file that is not its own is where the new one goes, except to `7Z` and `ZIP`, as when the CUE sheets of two discs have the same name, or a loose track has the name of one restored to `ORIGINAL`. They replaced the other game's CHD, ORE, CSO, ZSO, RVZ, NSZ, WUX or original file, then stopped at `Failed to store`, and `check-roms` moved the file to `Trash`
 - Resizing the web UI's window between its wide and narrow layouts no longer raises errors (#682)

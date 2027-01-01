@@ -1,12 +1,12 @@
 use super::*;
 
-/// A library whose games "Game A" and "Game B" list these files, the first linked to a
-/// ZIP that holds `files`, and its directory.
+/// A library whose games "Game A" and "Game B" list `files` and `others`, the first
+/// linked to a ZIP of its files, with its directory and that ZIP.
 async fn first_game_in_zip(
     system: &str,
     files: &[(&str, &[u8])],
     others: &[(&str, &[u8])],
-) -> (TestEnv, PathBuf) {
+) -> (TestEnv, PathBuf, PathBuf) {
     let mut env = TestEnv::new().await;
     let games: [GameRoms; 2] = [("Game A", files), ("Game B", others)];
     env.import_games_dat(system, "1", &games).await;
@@ -16,8 +16,15 @@ async fn first_game_in_zip(
     assert_complete(&mut env, &["Game A"]).await;
     let system = env.system().await;
     let directory = env.system_directory(&system).await;
-    assert!(directory.join("Game A.zip").is_file());
-    (env, directory)
+    let zip_path = zips(&directory).pop().unwrap();
+    (env, directory, zip_path)
+}
+
+fn zips(directory: &Path) -> Vec<PathBuf> {
+    contents(directory)
+        .into_keys()
+        .filter(|path| has_extension(path, ZIP_EXTENSION))
+        .collect()
 }
 
 async fn import(env: &mut TestEnv, path: &Path) {
@@ -39,10 +46,14 @@ async fn assert_complete(env: &mut TestEnv, names: &[&str]) {
 
 /// The ZIP stays when the first game is converted, completes the second once imported,
 /// and goes when that one is converted too.
-async fn assert_zip_completes_both(system: &str, format: &str, files: &[(&str, &[u8])]) {
+async fn assert_zip_completes_both(
+    system: &str,
+    format: &str,
+    files: &[(&str, &[u8])],
+    others: &[(&str, &[u8])],
+) {
     // given
-    let (mut env, directory) = first_game_in_zip(system, files, files).await;
-    let zip_path = directory.join("Game A.zip");
+    let (mut env, directory, zip_path) = first_game_in_zip(system, files, others).await;
 
     // when
     let output = convert_all(&mut env, &[format]).await;
@@ -69,20 +80,14 @@ async fn assert_zip_completes_both(system: &str, format: &str, files: &[(&str, &
     convert_all(&mut env, &[format]).await;
 
     // then
-    let paths = contents(&directory).into_keys();
-    assert_eq!(
-        paths.filter(|path| has_extension(path, "zip")).count(),
-        0,
-        "{:?}",
-        contents(&directory).keys()
-    );
+    assert_eq!(zips(&directory), Vec::<PathBuf>::new());
     assert_all_complete(&mut env).await;
 }
 
 #[tokio::test]
 async fn test_to_original() {
     let files: [(&str, &[u8]); 2] = [("a.iso", b"rom a"), ("b.iso", b"rom b")];
-    assert_zip_completes_both("Test System", "ORIGINAL", &files).await;
+    assert_zip_completes_both("Test System", "ORIGINAL", &files, &files).await;
 }
 
 #[tokio::test]
@@ -93,8 +98,56 @@ async fn test_gdi_set() {
         .map(|(name, data)| (&**name, &**data))
         .collect();
     for format in ["ORIGINAL", "CHD"] {
-        assert_zip_completes_both("Sega - Dreamcast", format, &files).await;
+        assert_zip_completes_both("Sega - Dreamcast", format, &files, &files).await;
     }
+}
+
+#[tokio::test]
+async fn test_iso() {
+    let data = synthetic_bytes(64 * 2048, 1, 0);
+    let files: [(&str, &[u8]); 1] = [("a.iso", &data)];
+    let others: [(&str, &[u8]); 1] = [("b.iso", &data)];
+    for format in ["CHD", "CSO"] {
+        assert_zip_completes_both("Test System", format, &files, &others).await;
+    }
+}
+
+#[tokio::test]
+async fn test_cue_bin() {
+    let data = synthetic_bytes(64 * 2352, 1, 0);
+    let sheet = b"FILE \"disc.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n";
+    let files: [(&str, &[u8]); 2] = [("disc.cue", sheet), ("disc.bin", &data)];
+    for format in ["CHD", "ORE"] {
+        assert_zip_completes_both("Test System", format, &files, &files).await;
+    }
+}
+
+#[tokio::test]
+async fn test_nus_title() {
+    let folder = TestEnv::new()
+        .await
+        .fixture_source("Test Game (USA) (Update)");
+    let files = contents(&folder);
+    let files: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(path, data)| (path.file_name().unwrap().to_str().unwrap(), &**data))
+        .collect();
+    assert_zip_completes_both("Test System", "ORE", &files, &files).await;
+}
+
+/// A ZIP converted to a 7Z goes: the new archive holds the same files.
+#[tokio::test]
+async fn test_to_another_archive() {
+    // given
+    let files: [(&str, &[u8]); 2] = [("a.iso", b"rom a"), ("b.iso", b"rom b")];
+    let (mut env, _, zip_path) = first_game_in_zip("Test System", &files, &files).await;
+
+    // when
+    convert_all(&mut env, &["7Z"]).await;
+
+    // then
+    assert!(!zip_path.exists());
+    assert_complete(&mut env, &["Game A"]).await;
 }
 
 /// A track in common does not keep the archive: importing it would leave the other
@@ -112,13 +165,13 @@ async fn test_file_in_common() {
     });
     for format in ["ORIGINAL", "CHD"] {
         // given
-        let (mut env, directory) = first_game_in_zip("Sega - Dreamcast", &files, &others).await;
+        let (mut env, _, zip_path) = first_game_in_zip("Sega - Dreamcast", &files, &others).await;
 
         // when
         convert_all(&mut env, &[format]).await;
 
         // then
-        assert!(!directory.join("Game A.zip").exists(), "{format}");
+        assert!(!zip_path.exists(), "{format}");
         assert_complete(&mut env, &["Game A"]).await;
     }
 }
