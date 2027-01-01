@@ -122,6 +122,7 @@
 - `check-roms` checks a 3DS title's CIA by the contents and the TMD that its DAT lists. It compared the whole file with one of them, so every such CIA failed and went to `Trash`, where `purge-roms --trash` deleted it
 - `check-roms` goes on past a missing or unreadable file of any format, where it stopped at the first one that was not a CHD, and records each move to Trash as it makes it: an interrupted check left moved files under their old paths in the database (#678)
 - `import-roms` stops before it reads a file when there is no DAT to match against, where `--delete` deleted every file it was given. With `--system` matching several systems, `--trash` and `--delete` wait for all of them, where the first took what only the second lacked, and importing a single file no longer fails once the first system took it (#669)
+- `export-roms` replaces a hard link or a symlink in the output directory when it copies a file as it is, such as a loose ROM, or a CHD to `CHD`: it wrote through the link, which emptied the library file being exported, or overwrote another. An earlier export is kept when such a copy fails
 - `server` explains why it can't listen, with the address, the system's reason and another port to try when the port is taken, where it panicked (#686)
 - If a game or ROM list fails to load during patch import, the web UI and desktop app let you retry without selecting the patch file again
 - Filtering a long game list after scrolling down can no longer put the visible range past the end of the filtered list and freeze the web UI
