@@ -21,6 +21,7 @@ mod download_dats;
 mod export_roms;
 mod gdi;
 mod generate_playlists;
+mod identify;
 mod import_clone_lists;
 mod import_dats;
 mod import_irds;
@@ -83,6 +84,7 @@ fn cli() -> Command {
     #[cfg_attr(not(feature = "server"), allow(unused_mut))]
     let mut subcommands = vec![
         info::subcommand(),
+        identify::subcommand(),
         config::subcommand(),
         create_dats::subcommand(),
         import_dats::subcommand(),
@@ -140,7 +142,10 @@ const TASKS: &[(&str, &[&str])] = &[
         &["sort-roms", "generate-playlists", "rebuild-roms"],
     ),
     ("Change or copy them", &["convert-roms", "export-roms"]),
-    ("Look after them", &["check-roms", "compact-roms"]),
+    (
+        "Look after them",
+        &["identify", "check-roms", "compact-roms"],
+    ),
     (
         "Remove things",
         &["purge-roms", "purge-games", "purge-irds", "purge-systems"],
@@ -236,6 +241,7 @@ async fn main() -> Result<()> {
         match subcommand {
             "" => info::get_started(connection, &progress_bar).await?,
             "info" => info::main(connection, &progress_bar).await?,
+            "identify" => identify::main(connection, sub_matches, &progress_bar).await?,
             "config" => config::main(connection, sub_matches, &progress_bar).await?,
             "create-dats" => create_dats::main(connection, sub_matches, &progress_bar).await?,
             "import-dats" => import_dats::main(connection, sub_matches, &progress_bar).await?,

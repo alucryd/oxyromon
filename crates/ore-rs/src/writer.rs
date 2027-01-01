@@ -578,7 +578,7 @@ pub fn default_codec(input: &Path, platform: Option<&str>) -> Result<Codec> {
         Some(platform) => Some(platform),
         // A Wii U title's folder, which reading as a ROM fails on
         None if is_cue(input) || input.is_dir() => None,
-        None => cartridge_platform(&mut Iso::open(input)?)?,
+        None => detect_cartridge(input)?,
     };
     Ok(codec_for(platform))
 }
@@ -613,12 +613,17 @@ pub fn cartridge_header_matches(input: &Path, platform: &str) -> Result<Option<b
     ) {
         return Ok(None);
     }
-    Ok(Some(match cartridge_platform(&mut Iso::open(input)?)? {
+    Ok(Some(match detect_cartridge(input)? {
         // A Game Boy Color system holds Game Boy ROMs, and the other way round
         Some("gb" | "gbc") => matches!(platform, "gb" | "gbc"),
         Some(found) => found == platform,
         None => false,
     }))
+}
+
+/// Recognize a cartridge by the same header checks used when writing an ORE.
+pub fn detect_cartridge(input: &Path) -> Result<Option<&'static str>> {
+    cartridge_platform(&mut Iso::open(input)?)
 }
 
 /// The Nintendo logo a Game Boy's boot ROM checks a cartridge for.

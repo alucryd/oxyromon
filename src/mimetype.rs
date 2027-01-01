@@ -167,6 +167,10 @@ pub fn has_extension(path: &Path, extension: &str) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case(extension))
 }
 
+pub fn from_bytes(bytes: &[u8]) -> Option<Type> {
+    MATCHER.get(bytes)
+}
+
 pub async fn get_mimetype<P: AsRef<Path>>(path: &P) -> Result<Option<Type>> {
     let matcher = &*MATCHER;
     matcher

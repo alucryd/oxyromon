@@ -124,6 +124,7 @@ fn handshake_exposes_the_full_surface() {
         "get_system",
         "list_games",
         "get_game",
+        "identify",
         "get_ore_details",
         "search_games",
         "get_settings",
@@ -534,6 +535,13 @@ fn get_ore_details_tells_a_converted_game() {
         json!({"paths": [rom.to_str().unwrap()], "system_id": 1}),
     );
     assert_ne!(result["isError"].as_bool(), Some(true), "{}", text(&result));
+
+    let result = client.call("identify", json!({"rom_id": 1}));
+    assert!(text(&result).contains("CRC32: f5bf02ce"), "{result}");
+    assert_eq!(
+        client.call("identify", json!({"rom_id": 999}))["isError"],
+        true
+    );
 
     // a game not yet an ORE has none to tell
     let result = client.call("get_ore_details", json!({"game_id": 1}));

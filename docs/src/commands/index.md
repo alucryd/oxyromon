@@ -10,7 +10,7 @@ Every command has its page here, with what `oxyromon <command> --help` prints.
 | Add files                   | [import-roms](import-roms.md), [import-patches](import-patches.md)                                               |
 | Organize them               | [sort-roms](sort-roms.md), [generate-playlists](generate-playlists.md), [rebuild-roms](rebuild-roms.md)           |
 | Change or copy them         | [convert-roms](convert-roms.md), [export-roms](export-roms.md)                                                   |
-| Look after them             | [check-roms](check-roms.md), [compact-roms](compact-roms.md)                                                     |
+| Look after them             | [identify](identify.md), [check-roms](check-roms.md), [compact-roms](compact-roms.md)                                                     |
 | Remove things               | [purge-roms](purge-roms.md), [purge-games](purge-games.md), [purge-irds](purge-irds.md), [purge-systems](purge-systems.md) |
 | Use it from somewhere else  | [server](server.md), [mcp](mcp.md)                                                                               |
 

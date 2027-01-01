@@ -2017,6 +2017,38 @@ pub async fn find_roms_with_romfile_by_size_and_md5_and_system_id(
     .expect("Error while finding roms with romfile")
 }
 
+/// Whole-file matches, including wanted ROMs. A CRC alone is enough only
+/// when the catalog supplies no stronger digest.
+pub async fn identify_roms(
+    connection: &mut SqliteConnection,
+    size: i64,
+    crc: &str,
+    md5: &str,
+    sha1: &str,
+) -> Result<Vec<(String, String, String)>, sqlx::Error> {
+    sqlx::query!(
+        "
+        SELECT s.name AS system, g.name AS game, r.name AS rom
+        FROM roms r
+        JOIN games g ON g.id = r.game_id
+        JOIN systems s ON s.id = g.system_id
+        WHERE r.size = ?1
+          AND (r.crc = ?2 OR r.md5 = ?3 OR r.sha1 = ?4)
+          AND (r.crc IS NULL OR r.crc = ?2)
+          AND (r.md5 IS NULL OR r.md5 = ?3)
+          AND (r.sha1 IS NULL OR r.sha1 = ?4)
+        ORDER BY s.name, g.name, r.name
+        ",
+        size,
+        crc,
+        md5,
+        sha1
+    )
+    .map(|row| (row.system, row.game, row.rom))
+    .fetch_all(connection)
+    .await
+}
+
 /// The ROMs of `size` and `hash`, a CRC, MD5 or SHA1, those of the system
 /// `system_id` when given, whether they have a file or not.
 pub async fn find_roms_by_size_and_hash(
@@ -3696,7 +3728,7 @@ pub async fn find_romfile_by_id(connection: &mut SqliteConnection, id: i64) -> R
 /// The same lookup as `find_romfile_by_id`, but `None` instead of a panic when
 /// the row is missing, for validating ids that come from untrusted input.
 /// Query errors are returned rather than read as a missing row.
-#[cfg(feature = "server")]
+#[cfg(feature = "mcp")]
 pub async fn find_romfile_by_id_opt(
     connection: &mut SqliteConnection,
     id: i64,

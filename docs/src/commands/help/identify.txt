@@ -1,0 +1,10 @@
+Inspect a ROM and look it up in your DATs without importing it
+
+Usage: oxyromon identify [OPTIONS] <ROM>
+
+Arguments:
+  <ROM>  Path to the file to inspect
+
+Options:
+  -f, --files  List every file inside instead of the first ten
+  -h, --help   Print help

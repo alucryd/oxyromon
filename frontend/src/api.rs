@@ -845,3 +845,10 @@ pub async fn convert_roms(state: AppState, system_id: i64, format: String) -> Re
     let variables = json!({ "systemId": system_id, "format": format });
     request_action(state, "Converting the ROM files", mutation, variables).await
 }
+
+pub async fn identify(rom_id: i64) -> Result<String, String> {
+    let query = format!("{{ identify(romId: {rom_id}) }}");
+    graphql::<crate::model::Identification>(&query, Value::Null)
+        .await
+        .map(|data| data.identify.join("\n"))
+}

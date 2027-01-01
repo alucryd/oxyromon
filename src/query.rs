@@ -1214,6 +1214,17 @@ impl QueryRoot {
         })
     }
 
+    /// Inspect the file holding a ROM, hashing it only on request.
+    async fn identify(
+        &self,
+        ctx: &Context<'_>,
+        rom_id: i64,
+        #[graphql(default)] files: bool,
+    ) -> Result<Vec<String>> {
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        Ok(crate::identify::stored(pool, rom_id, files).await?)
+    }
+
     /// What the ORE holding a ROM records about itself, and what rebuilding
     /// it with today's keys and settings would change: null when the ROM has
     /// no file or its file is not an ORE. Asked lazily by the ROM info modal.

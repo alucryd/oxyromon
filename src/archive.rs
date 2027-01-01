@@ -1081,7 +1081,14 @@ pub fn rom_entry(
 /// List entries as `(path, size, crc)`, the CRC as eight lowercase hex digits.
 async fn parse<P: AsRef<Path>>(path: P) -> Result<Vec<(String, u64, String)>> {
     let path = path.as_ref().to_path_buf();
-    spawn_blocking(move || match type_of(&path)? {
+    let kind = type_of(&path)?;
+    list_entries(path, kind).await
+}
+
+/// A caller inspecting an unknown file may have detected the archive
+/// type by signature even when its name has the wrong extension.
+pub async fn list_entries(path: PathBuf, kind: ArchiveType) -> Result<Vec<(String, u64, String)>> {
+    spawn_blocking(move || match kind {
         ArchiveType::Sevenzip => Ok(open_sevenzip(&path)?
             .files
             .iter()

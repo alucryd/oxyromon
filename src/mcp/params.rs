@@ -6,6 +6,15 @@ use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct IdentifyParams {
+    /// A ROM id from get_game.
+    pub rom_id: i64,
+    /// List all files inside instead of the first ten.
+    #[serde(default)]
+    pub files: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct SystemIdParams {
     /// The system id, as returned by list_systems.
     pub system_id: i64,
