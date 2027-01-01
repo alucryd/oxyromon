@@ -7,6 +7,12 @@ mod patch_support;
 mod strip_header_support;
 mod test_amiga_disks_ore_to_original;
 mod test_arcade_disks;
+mod test_archive_in_the_library;
+mod test_archive_of_a_game_in_two_archives;
+mod test_archive_of_a_game_of_two_systems;
+mod test_archive_over_a_link;
+mod test_archive_over_another;
+mod test_archive_packing_fails;
 mod test_cd_chd_without_cue_skips_game;
 mod test_cd_chd_without_cue_to_original;
 mod test_cdn_without_ticket_to_cia;
@@ -179,6 +185,88 @@ async fn export_system(
         crate::test_support::dir_entry_names(&destination),
         term.contents(),
     )
+}
+
+/// The formats that `export-roms` packs games in, and their extensions.
+const ARCHIVE_FORMATS: [(&str, &str); 2] = [("ZIP", "zip"), ("7Z", "7z")];
+
+/// Imports a DAT of these `games` for the `system`, and their ROMs as loose files.
+async fn import_loose_games(
+    env: &mut crate::test_support::TestEnv,
+    system: &str,
+    games: &[crate::test_support::GameRoms<'_>],
+) {
+    env.import_games_dat(system, "1", games).await;
+    let staging = env.tmp_directory.join("staging");
+    std::fs::create_dir_all(&staging).unwrap();
+    for (name, data) in games.iter().flat_map(|(_, roms)| *roms) {
+        std::fs::write(staging.join(name), data).unwrap();
+    }
+    env.run(&["import-roms", "-s", system, staging.to_str().unwrap()])
+        .await
+        .unwrap();
+}
+
+/// An arcade game with its ROMs in a ZIP and its disk in a CHD, and another game after it,
+/// and the path of that ZIP, `game.zip`: the archive of the disk has the same name.
+async fn with_rom_archive_and_disk() -> (crate::test_support::TestEnv, PathBuf) {
+    let (mut env, staged) = crate::test_support::TestEnv::with_staged_arcade_games(true).await;
+    env.import_roms(&[&staged]).await;
+    env.run(&["rebuild-roms", "-a", "-m", "MERGED"])
+        .await
+        .unwrap();
+    let romfiles = env.romfiles().await;
+    let zip = romfiles
+        .iter()
+        .find(|romfile| romfile.path.ends_with("game.zip"))
+        .unwrap();
+    let zip_path = env.romfile_path(zip);
+    (env, zip_path)
+}
+
+/// Exports every system of `env` to `format` in `destination`, which may have files,
+/// and checks that the library is as it was.
+async fn export_over(
+    env: &mut crate::test_support::TestEnv,
+    format: &str,
+    destination: &Path,
+) -> Result<()> {
+    std::fs::create_dir_all(destination).unwrap();
+    // a folder's time changes when something is staged in it
+    let library_files = |env: &crate::test_support::TestEnv| {
+        let mut entries = crate::test_support::snapshot(&env.rom_directory);
+        entries.retain(|(path, ..)| !path.is_dir());
+        entries
+    };
+    let files = library_files(env);
+    let rows = env.rows().await;
+    let result = env
+        .run(&[
+            "export-roms",
+            "-s",
+            "%",
+            "-f",
+            format,
+            "-d",
+            destination.to_str().unwrap(),
+        ])
+        .await;
+    assert_eq!(library_files(env), files, "{format}");
+    assert_eq!(env.rows().await, rows, "{format}");
+    result
+}
+
+/// Checks that the archive at `path` holds these `roms`, in this order, and nothing else.
+async fn assert_archive_holds(path: &Path, roms: &[(&str, &[u8])]) {
+    let entries = parse_archive_entries(path).await.unwrap();
+    let expected: Vec<(String, u64, String)> = roms
+        .iter()
+        .map(|(name, data)| {
+            let (size, crc, ..) = crate::test_support::rom_hashes(data);
+            ((*name).to_owned(), size as u64, crc)
+        })
+        .collect();
+    assert_eq!(entries, expected, "{}", path.display());
 }
 
 /// The files the "Game B" of [`TestEnv::with_games_in_chds`] exports to.
