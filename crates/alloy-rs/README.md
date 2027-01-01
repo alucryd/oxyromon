@@ -84,6 +84,7 @@ edit to an old one, so a recipe's `[output]` holds.
 | `gamecube` | `gcm` 1 | raw GameCube discs with a rebuilt file system table (FST). The CLI writes an `.iso` |
 | `wii` | `wii` 1 | hashed Wii ISOs, editing the DATA partition and rebuilding H0 through H3 |
 | `wiiu` | `wup` 1 | Wii U disc images, editing the game partition in place and rebuilding its file table and H0 through H3 |
+| `switch` | `hac` 1 | NSPs and XCIs, editing the RomFS and ExeFS of their NCAs and rebuilding the hashes, the NCAs' names and the CNMT |
 | `vita` | `psv` 1 | raw, BlackFin, PSV and VCI dumps with plain-file edits in the original exFAT clusters |
 | `ps2`, `psp` | `iso9660` 1 | PS2 DVDs and PSP UMDs with file edits in the primary ISO 9660 tree |
 | `nds` | `ntr` 1 | cards with their FNT, FAT and header rebuilt, their binaries, overlays, banner and files where the base has them. DSi-enhanced cards only unchanged |
@@ -141,6 +142,23 @@ meets the next moves whole to the partition's smallest gap. Blocks that did not
 change keep their encrypted data. The builder rewrites the hash areas of the
 4096 blocks around each change, the partition header's H3 hashes and the
 FST, and keeps the ticket and TMD, whose signed hashes no longer match.
+
+### Switch games
+
+`hac` 1 names files `<NCA>.nca/romfs/…`, `/exefs/…` and `/pfs0/…`, as the
+tree of an ORE does, for the NCAs of an NSP or of an XCI's secure partition.
+It supports `take`, `replace`, `add`, `delete` and `delta`. Give the CLI your
+`prod.keys` with `--keys`, or `switch_keys` to `layout_with_options`.
+
+A RomFS file keeps its place when it fits, or goes in the smallest gap, the
+last being the RomFS's end. When paths change, the entry tables are written
+again, existing entries first. An ExeFS is written again whole. The largest
+section of an NCA stays in place, and one it grows over moves to the NCA's end.
+The builder rebuilds the IVFC and PFS0 hashes, the NCA header, the names of
+the changed NCAs, the CNMT and, on a card, the HFS0 hashes and the header's
+valid data size. RSA signatures stay as they were, and no longer match.
+
+Sections that are patches, sparse or compressed are kept as they are.
 
 ### Vita cards
 

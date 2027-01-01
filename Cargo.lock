@@ -2508,6 +2508,7 @@ dependencies = [
  "console",
  "crc32fast",
  "encoding_rs",
+ "hex",
  "indicatif",
  "oxyromon-rom-enclosure",
  "rayon",

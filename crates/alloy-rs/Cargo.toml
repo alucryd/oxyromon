@@ -29,6 +29,7 @@ aes = "0.9"
 rayon.workspace = true
 crc32fast.workspace = true
 encoding_rs.workspace = true
+hex = "0.4"
 sha1.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
@@ -41,7 +42,7 @@ toml = { version = "1.2.3", default-features = false, features = ["parse", "serd
 [dev-dependencies]
 # path only: the test writing an alloy into a store, which publishing drops
 ore-rs = { package = "oxyromon-rom-enclosure", path = "../ore-rs", default-features = false, features = ["write"] }
-test-support = { path = "../test-support", features = ["ctr", "nds", "gcwii", "vita", "wiiu"] }
+test-support = { path = "../test-support", features = ["ctr", "nds", "gcwii", "switch", "vita", "wiiu"] }
 
 [features]
 default = ["cli"]

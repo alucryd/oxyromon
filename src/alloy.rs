@@ -306,16 +306,20 @@ async fn render(
 ) -> Result<()> {
     let sources = sources(connection, progress_bar, inputs, tmp_directory).await?;
     print_action(progress_bar, &format!("Building \"{}\"", recipe.name));
-    let keys = if matches!(recipe.platform.as_str(), "wii" | "wiiu")
-        && (recipe.ops.is_empty()
-            || recipe
-                .ops
-                .iter()
-                .any(|op| !matches!(op, alloy::Op::Image { .. })))
-    {
-        super::ore::load_wii_keys()?
-    } else {
-        Vec::new()
+    // An image recipe alone reads no file, and needs no key
+    let edits = recipe.ops.is_empty()
+        || recipe
+            .ops
+            .iter()
+            .any(|op| !matches!(op, alloy::Op::Image { .. }));
+    let platform = recipe.platform.as_str();
+    let keys = match platform {
+        "wii" | "wiiu" if edits => super::ore::load_wii_keys()?,
+        _ => Vec::new(),
+    };
+    let switch_keys = match platform {
+        "switch" if edits => Some(super::nsz::load_alloy_keys()?),
+        _ => None,
     };
     let scratch = tmp_directory.to_owned();
     let (recipe_, output_) = (recipe.clone(), output.to_owned());
@@ -329,6 +333,7 @@ async fn render(
             alloy::Options {
                 wii_keys: &keys,
                 wiiu_keys: &keys,
+                switch_keys: switch_keys.as_ref(),
                 scratch_dir: Some(&scratch),
             },
         )?;
