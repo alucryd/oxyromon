@@ -1,7 +1,7 @@
 use super::{
-    Leftovers, check_and_persist, find_archived_roms, finish_conversion, first_outside_trash,
-    is_taken, output_for, passes_check, place_output, print_diff, release_romfiles, skip_gdi_game,
-    skip_unnamed_bin,
+    Leftovers, check_and_persist, completes_another_game, find_archived_roms, finish_conversion,
+    first_outside_trash, is_taken, output_for, passes_check, place_output, print_diff,
+    release_romfiles, skip_gdi_game, skip_unnamed_bin,
 };
 use crate::archive;
 use crate::archive::AsArchive;
@@ -334,7 +334,7 @@ pub(super) async fn to_ore(
             // named after the archive
             let folder = tmp_directory.path().join(archive.path.file_stem().unwrap());
             create_directory(progress_bar, &folder, true).await?;
-            for file in files {
+            for file in &files {
                 file.to_common(progress_bar, &folder).await?;
             }
             let mut ore_romfile = title_to_ore(
@@ -357,9 +357,9 @@ pub(super) async fn to_ore(
                 continue;
             }
             let mut transaction = begin_immediate_transaction(connection).await;
-            let files = [&mut ore_romfile.romfile];
+            let outputs = [&mut ore_romfile.romfile];
             let Some(placed) =
-                place_output(&mut transaction, progress_bar, output.path(), files).await?
+                place_output(&mut transaction, progress_bar, output.path(), outputs).await?
             else {
                 continue;
             };
@@ -367,13 +367,19 @@ pub(super) async fn to_ore(
                 &mut transaction,
                 progress_bar,
                 &roms,
-                &[(romfile.id, archive)],
+                &[(romfile.id, archive.clone())],
                 &ore_romfile,
                 None,
                 diff,
             )
             .await?;
             leftovers.placed_files = placed.placed_files;
+            if !leftovers.files.is_empty()
+                && completes_another_game(&mut transaction, progress_bar, &archive, &files, &roms)
+                    .await
+            {
+                leftovers.files.clear();
+            }
             leftovers
                 .commit_then_delete(transaction, progress_bar)
                 .await?;

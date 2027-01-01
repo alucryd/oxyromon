@@ -2182,6 +2182,7 @@ async fn to_chd(
                 .cue_romfile
                 .rename(progress_bar, &output.path().join(cue_name), false)
                 .await?;
+            let archive_romfiles = archive_entries(progress_bar, &decoded.source).await?;
             let mut transaction = begin_immediate_transaction(connection).await;
             let files = [&mut cue_romfile, &mut chd_romfile.romfile];
             let Some(mut leftovers) =
@@ -2208,7 +2209,18 @@ async fn to_chd(
                 parent_chd_romfile.as_ref().map(|romfile| romfile.id),
             )
             .await;
-            leftovers.files.push(decoded.source);
+            let roms: Vec<&Rom> = roms.iter().collect();
+            if !completes_another_game(
+                &mut transaction,
+                progress_bar,
+                &decoded.source,
+                &archive_romfiles,
+                &roms,
+            )
+            .await
+            {
+                leftovers.files.push(decoded.source);
+            }
             leftovers
                 .commit_then_delete(transaction, progress_bar)
                 .await?;
@@ -2876,6 +2888,14 @@ async fn store_gdi_set(
     old_romfiles.sort_by_key(|romfile| romfile.id);
     old_romfiles.dedup_by_key(|romfile| romfile.id);
 
+    // read before taking the write lock
+    let mut archives: Vec<(CommonRomfile, Vec<ArchiveRomfile>)> = vec![];
+    for romfile in &old_romfiles {
+        let file = romfile.as_common(connection).await?;
+        let archive_romfiles = archive_entries(progress_bar, &file).await?;
+        archives.push((file, archive_romfiles));
+    }
+
     let mut transaction = try_begin_immediate_transaction(connection)
         .await
         .context("Failed to begin immediate transaction")?;
@@ -2935,10 +2955,25 @@ async fn store_gdi_set(
             update_rom_romfile(&mut transaction, rom.id, Some(romfile_id)).await;
         }
     }
-    let leftovers = Leftovers {
+    let mut leftovers = Leftovers {
         folder,
         ..release_romfiles(&mut transaction, progress_bar, old_romfiles).await?
     };
+    let roms: Vec<&Rom> = roms.iter().flatten().copied().collect();
+    for (archive, archive_romfiles) in &archives {
+        if leftovers.files.iter().any(|file| file.path == archive.path)
+            && completes_another_game(
+                &mut transaction,
+                progress_bar,
+                archive,
+                archive_romfiles,
+                &roms,
+            )
+            .await
+        {
+            leftovers.files.retain(|file| file.path != archive.path);
+        }
+    }
     commit_placed_files(transaction, placed_files).await?;
     leftovers.delete(progress_bar).await
 }
@@ -2971,6 +3006,79 @@ async fn release_romfiles(
         }
     }
     Ok(leftovers)
+}
+
+/// The entries of `file`, or none when it is not an archive, or is gone, which the checks
+/// before storing a conversion tell.
+async fn archive_entries(
+    progress_bar: &ProgressBar,
+    file: &CommonRomfile,
+) -> Result<Vec<ArchiveRomfile>> {
+    if !has_extension(&file.path, SEVENZIP_EXTENSION) && !has_extension(&file.path, ZIP_EXTENSION) {
+        return Ok(vec![]);
+    }
+    match file.as_archive(progress_bar, None).await {
+        Err(_) if matches!(file.path.try_exists(), Ok(false)) => Ok(vec![]),
+        entries => entries,
+    }
+}
+
+/// Whether the files of `archive`, those of the converted `roms` included, are all
+/// that a game of the system lacks, which is shown. Its row is gone by then: the user
+/// can import it for that game. One that would leave the game incomplete does not
+/// count, as unrelated discs can have a track in common. Without `archive_romfiles`, the
+/// file is not an archive.
+async fn completes_another_game(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    archive: &CommonRomfile,
+    archive_romfiles: &[ArchiveRomfile],
+    roms: &[&Rom],
+) -> bool {
+    let (Some(rom), false) = (roms.first(), archive_romfiles.is_empty()) else {
+        return false;
+    };
+    let system_id = find_game_by_id(connection, rom.game_id).await.system_id;
+    // the entries' CRCs are not those of a DAT that lists none, or files without headers
+    let hashes: HashSet<(u64, &str)> = archive_romfiles
+        .iter()
+        .map(|file| (file.size, file.crc.as_str()))
+        .chain(roms.iter().flat_map(|rom| {
+            [&rom.crc, &rom.md5, &rom.sha1]
+                .into_iter()
+                .flatten()
+                .map(|hash| (rom.size as u64, hash.as_str()))
+        }))
+        .filter(|(_, hash)| !hash.is_empty())
+        .collect();
+    let mut held_rom_ids: HashSet<i64> = HashSet::new();
+    let mut game_ids: HashSet<i64> = HashSet::new();
+    for (size, hash) in hashes {
+        for rom in find_roms_by_size_and_hash(connection, size, hash, Some(system_id)).await {
+            if rom.romfile_id.is_none() {
+                held_rom_ids.insert(rom.id);
+                game_ids.insert(rom.game_id);
+            }
+        }
+    }
+    let candidate_ids: Vec<i64> = game_ids.iter().copied().collect();
+    for rom in find_roms_without_romfile_by_game_ids(connection, &candidate_ids).await {
+        if !held_rom_ids.contains(&rom.id) {
+            game_ids.remove(&rom.game_id);
+        }
+    }
+    let Some(game_id) = game_ids.into_iter().min() else {
+        return false;
+    };
+    let game = find_game_by_id(connection, game_id).await;
+    print_info(
+        progress_bar,
+        &format!(
+            "\"{archive}\" holds the missing files of \"{}\", keeping it: import it to add them",
+            game.name
+        ),
+    );
+    true
 }
 
 /// Finds or prompts for the parent CHD romfile of a game, honoring the
@@ -3342,6 +3450,8 @@ async fn finish_conversion<T: Check + GetRomfile>(
         // replaces the source in one step, perhaps by a long copy
         romfile = romfile.rename(progress_bar, &source.path, false).await?;
     }
+    // read before taking the write lock
+    let archive_romfiles = archive_entries(progress_bar, source).await?;
     let mut transaction = begin_immediate_transaction(connection).await;
     if !rename_to_source {
         let output = target.romfile().path.parent().unwrap();
@@ -3353,7 +3463,19 @@ async fn finish_conversion<T: Check + GetRomfile>(
             };
             leftovers = placed;
         }
-        leftovers.files.push(source.clone());
+        let roms = find_roms_by_romfile_id(&mut transaction, romfile_id).await;
+        let roms: Vec<&Rom> = roms.iter().collect();
+        if !completes_another_game(
+            &mut transaction,
+            progress_bar,
+            source,
+            &archive_romfiles,
+            &roms,
+        )
+        .await
+        {
+            leftovers.files.push(source.clone());
+        }
     }
     romfile
         .update(&mut transaction, progress_bar, romfile_id)
@@ -4199,7 +4321,18 @@ async fn to_original(
             // the ROMs that are not converted, such as another game's, are only in the archive
             let leftovers = if archived.len() == roms.len() {
                 delete_romfile_by_id(&mut transaction, romfile.id).await;
-                Leftovers::of(&[&archive])
+                match completes_another_game(
+                    &mut transaction,
+                    progress_bar,
+                    &archive,
+                    &archive_romfiles,
+                    &roms,
+                )
+                .await
+                {
+                    true => Leftovers::default(),
+                    false => Leftovers::of(&[&archive]),
+                }
             } else {
                 print_info(
                     progress_bar,
