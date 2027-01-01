@@ -1221,8 +1221,8 @@ impl QueryRoot {
         rom_id: i64,
         #[graphql(default)] files: bool,
     ) -> Result<Vec<String>> {
-        let mut connection = ctx.data_unchecked::<SqlitePool>().acquire().await?;
-        Ok(crate::identify::stored(&mut connection, rom_id, files).await?)
+        let pool = ctx.data_unchecked::<SqlitePool>();
+        Ok(crate::identify::stored(pool, rom_id, files).await?)
     }
 
     /// What the ORE holding a ROM records about itself, and what rebuilding

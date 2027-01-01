@@ -42,24 +42,25 @@ pub async fn main(
 
 // Only the CLI takes an arbitrary path. Remote callers choose a catalog ROM.
 #[cfg(feature = "mcp")]
-pub async fn stored(
-    connection: &mut SqliteConnection,
-    rom_id: i64,
-    files: bool,
-) -> Result<Vec<String>> {
+pub async fn stored(pool: &sqlx::SqlitePool, rom_id: i64, files: bool) -> Result<Vec<String>> {
     use crate::common::AsCommon;
     use crate::database::{find_rom_by_id_opt, find_romfile_by_id_opt};
-    let id = find_rom_by_id_opt(connection, rom_id)
-        .await
-        .context("Unknown ROM")?
-        .romfile_id
-        .context("ROM has no stored file")?;
-    let path = find_romfile_by_id_opt(connection, id)
-        .await?
-        .context("Missing ROM file")?
-        .as_common(connection)
-        .await?
-        .path;
+    // A disc can take minutes to hash. Release the pool slot as soon as
+    // we know its path and borrow another only for the catalog lookup.
+    let path = {
+        let mut connection = pool.acquire().await?;
+        let id = find_rom_by_id_opt(&mut connection, rom_id)
+            .await
+            .context("Unknown ROM")?
+            .romfile_id
+            .context("ROM has no stored file")?;
+        find_romfile_by_id_opt(&mut connection, id)
+            .await?
+            .context("Missing ROM file")?
+            .as_common(&mut connection)
+            .await?
+            .path
+    };
     let mut args = vec![std::ffi::OsString::from("identify")];
     if files {
         args.push("--files".into());
@@ -68,15 +69,15 @@ pub async fn stored(
     args.push(path.into_os_string());
     let matches = subcommand().try_get_matches_from(args)?;
     report(
-        connection,
+        pool,
         &matches,
         &get_progress_bar(0, get_none_progress_style()),
     )
     .await
 }
 
-async fn report(
-    connection: &mut SqliteConnection,
+async fn report<'a>(
+    database: impl sqlx::Acquire<'a, Database = sqlx::Sqlite>,
     matches: &ArgMatches,
     bar: &ProgressBar,
 ) -> Result<Vec<String>> {
@@ -95,7 +96,10 @@ async fn report(
         hashes.md5.unwrap(),
         hashes.sha1.unwrap(),
     );
-    let hits = identify_roms(connection, hashes.size.try_into()?, &crc, &md5, &sha1).await?;
+    let hits = {
+        let mut connection = database.acquire().await?;
+        identify_roms(&mut connection, hashes.size.try_into()?, &crc, &md5, &sha1).await?
+    };
     let input = path.clone();
     let (kind, source, header) = run_blocking(bar, 0, move |_| probe(&input)).await?;
     let mut lines = vec![

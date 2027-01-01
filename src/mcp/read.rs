@@ -287,9 +287,8 @@ impl OxyromonMcp {
         &self,
         Parameters(params): Parameters<super::params::IdentifyParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
-        let mut connection = self.pool.acquire().await.map_err(internal)?;
         Ok(
-            match crate::identify::stored(&mut connection, params.rom_id, params.files).await {
+            match crate::identify::stored(&self.pool, params.rom_id, params.files).await {
                 Ok(lines) => super::actions::ok_text(lines.join("\n")),
                 Err(error) => tool_error(error.to_string()),
             },

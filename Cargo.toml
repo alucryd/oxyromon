@@ -164,7 +164,7 @@ zip = { version = "9.9.0", features = [
 
 [dev-dependencies]
 # The synthetic PS3 disc and IRD the PS3 tests run on; publishing drops it
-test-support = { path = "crates/test-support", features = ["ctr", "nup", "ps3", "switch", "vita"] }
+test-support = { path = "crates/test-support", features = ["ctr", "gcwii", "nds", "nup", "ps3", "switch", "vita"] }
 wiremock = "0.6.5"
 
 [[bin]]

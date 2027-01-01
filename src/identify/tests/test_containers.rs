@@ -44,3 +44,34 @@ async fn switch_and_vita() {
         assert!(text.contains(fact), "{text}");
     }
 }
+
+#[tokio::test]
+async fn secure_partition_and_package() {
+    use ::test_support::{ps3, switch};
+    let mut env = TestEnv::new().await;
+    let path = env.tmp_directory.join("unknown");
+    std::fs::write(&path, switch::xci(&[("game.nca", b"sample")], true)).unwrap();
+    let text = identify(&mut env, &path, false).await;
+    assert!(
+        text.contains("Secure partition") && text.contains("game.nca"),
+        "{text}"
+    );
+    std::fs::write(&path, ps3::package(0x8000).bytes).unwrap();
+    let text = identify(&mut env, &path, false).await;
+    assert!(text.contains(ps3::PKG_CONTENT_ID), "{text}");
+}
+
+#[tokio::test]
+async fn compressed_disc_sizes() {
+    let mut env = TestEnv::new().await;
+    let raw = env.tmp_directory.join("disc.iso");
+    let rvz = raw.with_extension("rvz");
+    let wux = raw.with_extension("wux");
+    std::fs::write(&raw, ::test_support::gcwii::gamecube_disc(0x580000)).unwrap();
+    rvz_rs::compress(&raw, &rvz, &Default::default(), &[], &mut |_| {}).unwrap();
+    wux_rs::compress(&raw, &wux, &mut |_| {}).unwrap();
+    for path in [rvz, wux] {
+        let text = identify(&mut env, &path, false).await;
+        assert!(text.contains("5767168 logical bytes"), "{text}");
+    }
+}
