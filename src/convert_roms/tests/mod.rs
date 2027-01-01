@@ -570,6 +570,7 @@ mod test_arcade_in_trash_to_zip;
 mod test_arcade_to_zip_folder;
 mod test_arcade_to_zip_keeps_disk_chd;
 mod test_arcade_to_zip_keeps_other_systems_chd;
+mod test_archive_completes_another_game;
 mod test_archive_of_another_name_to_original;
 mod test_archive_to_original_changed_meanwhile;
 mod test_archive_to_original_existing_target;
