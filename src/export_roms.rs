@@ -180,6 +180,7 @@ pub async fn main(
     let destination_directory =
         get_canonicalized_path(matches.get_one::<String>("DIRECTORY").unwrap()).await?;
     create_directory(progress_bar, &destination_directory, true).await?;
+    ensure_not_library_folder(connection, &destination_directory).await?;
     let written_archives = RefCell::default();
     let managed_paths = OnceCell::new();
 
@@ -585,6 +586,61 @@ async fn collect_managed_romfile_paths(
         managed_paths.insert(resolved);
     }
     Ok(managed_paths)
+}
+
+/// Stops an export to `directory` when it is a folder of the library: one that holds a
+/// library file, or the file that a symlink in the library leads to, or one in a ROM
+/// directory with library files further down, as some exports make folders of their own.
+async fn ensure_not_library_folder(
+    connection: &mut SqliteConnection,
+    directory: &Path,
+) -> Result<()> {
+    let mut roots = HashSet::from([get_rom_directory(connection).await]);
+    for system in find_systems(connection).await {
+        roots.insert(get_system_rom_directory(connection, Some(system.id)).await);
+    }
+    let mut rom_directories = RomDirectories::default();
+    let mut paths = HashSet::new();
+    let mut folders = HashSet::new();
+    for romfile in find_romfiles(connection).await {
+        let path = rom_directories
+            .resolve(connection, romfile.system_id, &romfile.path)
+            .await;
+        if let Some(folder) = path.parent()
+            && folders.insert(folder.to_path_buf())
+        {
+            let in_root = |folder: &&Path| roots.iter().any(|root| folder.starts_with(root));
+            let above = folder.ancestors().skip(1).take_while(in_root);
+            folders.extend(above.map(Path::to_path_buf));
+        }
+        paths.insert(path);
+    }
+    let is_library_folder = folders.iter().any(|folder| {
+        folder
+            .canonicalize()
+            .is_ok_and(|folder| folder == directory)
+            // the listing tells symlinks without a look at each of the files, which can
+            // be many, on a network disk
+            || folder.read_dir().is_ok_and(|entries| {
+                entries.flatten().any(|entry| {
+                    let path = entry.path();
+                    entry
+                        .file_type()
+                        .is_ok_and(|file_type| file_type.is_symlink())
+                        && paths.contains(&path)
+                        && path
+                            .canonicalize()
+                            .is_ok_and(|file| file.parent() == Some(directory))
+                })
+            })
+    });
+    if is_library_folder {
+        bail!(
+            "Refusing to overwrite managed library files in \"{}\", choose another output directory",
+            directory.display()
+        );
+    }
+    Ok(())
 }
 
 async fn ensure_not_managed_library_path(
