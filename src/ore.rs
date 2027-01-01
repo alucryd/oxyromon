@@ -153,11 +153,26 @@ impl GetRomfile for OreRomfile {
 impl HashAndSize for OreRomfile {
     async fn get_hash_and_size(
         &self,
-        connection: &mut SqliteConnection,
+        _connection: &mut SqliteConnection,
         progress_bar: &ProgressBar,
         position: usize,
         total: usize,
         hash_algorithm: &HashAlgorithm,
+    ) -> Result<(String, u64)> {
+        self.hash(progress_bar, position, total, hash_algorithm, None)
+            .await
+    }
+}
+
+impl OreRomfile {
+    /// Hashed as it decodes, with no ISO written out. `listed_size` is its ROM's, when known.
+    async fn hash(
+        &self,
+        progress_bar: &ProgressBar,
+        position: usize,
+        total: usize,
+        hash_algorithm: &HashAlgorithm,
+        listed_size: Option<u64>,
     ) -> Result<(String, u64)> {
         progress_bar.reset();
         progress_bar.set_message(format!(
@@ -165,9 +180,8 @@ impl HashAndSize for OreRomfile {
             hash_algorithm, position, total
         ));
 
-        // Hashed as it decodes, with no ISO written out
-        let _ = connection;
-        let (hash, size) = hash_disc(&self.romfile.path, progress_bar, hash_algorithm).await?;
+        let path = &self.romfile.path;
+        let (hash, size) = hash_disc(path, progress_bar, hash_algorithm, listed_size).await?;
 
         progress_bar.set_message("");
 
@@ -231,8 +245,9 @@ impl Check for OreRomfile {
         if header.is_none() {
             let rom = roms[0];
             let hash_algorithm = get_hash_algorithm(rom)?;
+            let listed_size = Some(rom.size as u64);
             let (hash, size) = self
-                .get_hash_and_size(connection, progress_bar, 1, 1, &hash_algorithm)
+                .hash(progress_bar, 1, 1, &hash_algorithm, listed_size)
                 .await?;
             return compare_hash_and_size(rom, &hash, size, &hash_algorithm);
         }
@@ -1787,6 +1802,7 @@ async fn hash_disc(
     source: &Path,
     progress_bar: &ProgressBar,
     hash_algorithm: &HashAlgorithm,
+    listed_size: Option<u64>,
 ) -> Result<(String, u64)> {
     let source = source.to_path_buf();
     let hash_algorithm = *hash_algorithm;
@@ -1797,10 +1813,10 @@ async fn hash_disc(
         if reader.is_cd() {
             bail!("\"{}\" holds a CD, not yet supported", source.display());
         }
-        // a game card's image behind a header, as its DAT lists it
+        // a game card's image behind a header, unless its DAT lists the dump whole
         let (offset, end) = match card_image(&mut reader) {
-            Some(image) => image,
-            None => (0, reader.size()),
+            Some(image) if listed_size != Some(reader.size()) => image,
+            _ => (0, reader.size()),
         };
         progress_bar.set_style(get_bytes_progress_style());
         progress_bar.set_length(end - offset);
@@ -1825,7 +1841,7 @@ fn holds_card_image(reader: &Reader) -> bool {
 }
 
 /// Where a PS Vita game card's image lies in an ORE of its dump, when the dump
-/// holds it behind a PSV or VCI header, which its DAT leaves out: its
+/// holds it behind a PSV or VCI header, which its DAT can leave out: its
 /// `image` identity says so, and the card's first sector, after the header,
 /// how long the image is.
 fn card_image(reader: &mut Reader) -> Option<(u64, u64)> {

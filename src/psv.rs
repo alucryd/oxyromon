@@ -70,11 +70,19 @@ impl Check for PsvRomfile {
         &self,
         connection: &mut SqliteConnection,
         progress_bar: &ProgressBar,
-        _header: &Option<Header>,
+        header: &Option<Header>,
         roms: &[&Rom],
     ) -> Result<()> {
-        print_action(progress_bar, &format!("Checking \"{}\"", self.romfile));
         let rom = roms[0];
+        // a DAT can also list the dump whole, its header included
+        if self.romfile.get_size(connection, progress_bar).await? == rom.size as u64 {
+            return self
+                .romfile
+                .check(connection, progress_bar, header, roms)
+                .await;
+        }
+
+        print_action(progress_bar, &format!("Checking \"{}\"", self.romfile));
         let hash_algorithm = get_hash_algorithm(rom)?;
         let (hash, size) = self
             .get_hash_and_size(connection, progress_bar, 1, 1, &hash_algorithm)
