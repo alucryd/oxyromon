@@ -3,7 +3,7 @@ use crate::test_support::dir_entry_names;
 
 #[tokio::test]
 async fn test() {
-    for format in ["ORIGINAL", "ZIP", "7Z"] {
+    for format in ["ORIGINAL", "ZIP", "7Z", "CHD"] {
         // given
         let (mut env, set) = gdi_sets(format).await;
         let destination = new_destination(&env, "export");

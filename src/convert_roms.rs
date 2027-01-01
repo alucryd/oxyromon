@@ -1552,6 +1552,35 @@ async fn to_archive(
     Ok(())
 }
 
+/// Puts a GDI set whose tracks are in a CHD in `directory`, under its ROMs' names:
+/// copies of its `loose_files`, and its tracks, checked.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn extract_gdi_chd<'a>(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    header: &Option<Header>,
+    chd_romfile: &ChdRomfile,
+    track_roms: &[&'a Rom],
+    gdi_rom: &Rom,
+    loose_files: &[(&'a Rom, CommonRomfile)],
+    directory: &Path,
+) -> Result<Vec<(&'a Rom, CommonRomfile)>> {
+    let mut files = Vec::with_capacity(loose_files.len() + track_roms.len());
+    for (rom, file) in loose_files {
+        let path = directory.join(&rom.name);
+        copy_file(progress_bar, &file.path, &path, true).await?;
+        files.push((*rom, CommonRomfile::from_path(&path)?));
+    }
+    let (_tmp_directory, tracks) = chd_romfile
+        .extract_gdi_tracks(connection, progress_bar, header, track_roms, gdi_rom)
+        .await?;
+    for (rom, track) in tracks {
+        let path = directory.join(&rom.name);
+        files.push((rom, track.rename(progress_bar, &path, true).await?));
+    }
+    Ok(files)
+}
+
 /// Packs a GDI set, its tracks in a CHD and its other files loose, in an archive
 /// beside the CHD. As in [`gdi_chd_to_original`], the tracks are always checked.
 #[allow(clippy::too_many_arguments)]
@@ -1652,25 +1681,17 @@ async fn gdi_chd_to_archive(
     let archive_directory = create_tmp_directory(connection).await?;
     let loose_files = romfiles_as_common(connection, romfiles_by_id, &game_roms.extra_roms).await?;
     let packed: Result<Vec<(&Rom, ArchiveRomfile)>> = async {
-        let mut files = vec![];
-        for (rom, file) in &loose_files {
-            let path = set_directory.path().join(&rom.name);
-            copy_file(progress_bar, &file.path, &path, true).await?;
-            files.push((*rom, CommonRomfile::from_path(&path)?));
-        }
-        let (_tmp_directory, tracks) = chd_romfile
-            .extract_gdi_tracks(
-                connection,
-                progress_bar,
-                header,
-                &game_roms.chd_roms,
-                gdi_rom,
-            )
-            .await?;
-        for (rom, track) in tracks {
-            let path = set_directory.path().join(&rom.name);
-            files.push((rom, track.rename(progress_bar, &path, true).await?));
-        }
+        let files = extract_gdi_chd(
+            connection,
+            progress_bar,
+            header,
+            &chd_romfile,
+            &game_roms.chd_roms,
+            gdi_rom,
+            &loose_files,
+            set_directory.path(),
+        )
+        .await?;
         let set = assemble_gdi(connection, progress_bar, header, files).await?;
         let mut files = vec![(set.gdi_rom, set.gdi.gdi_romfile)];
         files.extend(set.track_roms.into_iter().zip(set.gdi.track_romfiles));
