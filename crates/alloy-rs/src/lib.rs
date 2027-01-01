@@ -22,6 +22,7 @@
 pub mod convert;
 pub mod ctr;
 pub mod delta;
+mod diff;
 mod error;
 mod fst;
 pub mod gamecube;
@@ -50,14 +51,15 @@ pub mod wup;
 
 use std::fs::File;
 use std::io::BufReader;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+pub use diff::diff;
 pub use error::{Error, Result};
 pub use layout::{Extent, Hashes, Image, Layout, Sources};
 pub use recipe::{Builder, Op, Recipe};
 
 /// Inputs supplied by the caller, never by a recipe.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub struct Options<'a> {
     pub wii_keys: &'a [[u8; 16]],
     /// Disc keys and the Wii U common key, in any order.
@@ -81,6 +83,9 @@ struct Context<'a> {
     options: Options<'a>,
     scratch: Option<File>,
 }
+
+/// Called with each input's files and the sources their offsets are in.
+type WithTrees<'a> = dyn FnMut(&[tree::Tree], &mut Sources) -> Result<()> + 'a;
 
 /// What a builder is: the layout of a recipe's image from its sources.
 type Build = fn(&Recipe, &mut Sources, &[u64], &mut dyn FnMut(u64), &mut Context) -> Result<Layout>;
@@ -243,6 +248,21 @@ pub fn check_output(recipe: &Recipe, hashes: &Hashes) -> Result<()> {
     Ok(())
 }
 
+/// The images at `inputs`, and their lengths.
+fn open(inputs: &[&Path], payload: Option<PathBuf>) -> Result<(Sources<'static>, Vec<u64>)> {
+    let mut lens = Vec::new();
+    let mut sources = Sources {
+        inputs: Vec::new(),
+        payload,
+    };
+    for input in inputs {
+        let file = File::open(input)?;
+        lens.push(file.metadata()?.len());
+        sources.inputs.push(Box::new(BufReader::new(file)));
+    }
+    Ok((sources, lens))
+}
+
 /// Compile `recipe` from `inputs`, its inputs' images in its order, to
 /// `output`, through `<output>.part`, renamed into place only once its hashes
 /// are what the recipe says. `progress` is called with the inputs' bytes
@@ -257,16 +277,7 @@ pub fn compile(
     output: &Path,
     progress: &mut dyn FnMut(u64),
 ) -> Result<Hashes> {
-    let mut lens = Vec::new();
-    let mut sources = Sources {
-        inputs: Vec::new(),
-        payload: recipe.payload.clone(),
-    };
-    for input in inputs {
-        let file = File::open(input)?;
-        lens.push(file.metadata()?.len());
-        sources.inputs.push(Box::new(BufReader::new(file)));
-    }
+    let (mut sources, lens) = open(inputs, recipe.payload.clone())?;
     let layout = layout(recipe, &mut sources, &lens, &mut |_| {})?;
     let (total, len) = (lens.iter().sum::<u64>() as u128, layout.len() as u128);
     let (mut written, mut reported) = (0u128, 0u64);

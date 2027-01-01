@@ -2,6 +2,7 @@
 
 ## Features
 
+- `alloyrs diff` writes an alloy recipe from a mod, a patched image or a LayeredFS folder, by comparing it with the games it is made from (#505)
 - Switch alloy recipes edit RomFS and ExeFS files in NSPs and XCIs using the keys stored by `import-keys` (#506)
 - Wii U alloy recipes edit the files of a disc's game partition using the keys stored by `import-keys` (#506)
 - Alloy recipes can edit files on PS2 DVDs and PSP UMDs and stream the resulting ISO into an ORE store (#506)

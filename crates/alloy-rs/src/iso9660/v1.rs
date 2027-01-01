@@ -575,6 +575,13 @@ fn build(mut base: Disc, tree: Tree, len: u64, ps2: bool) -> Result<Layout> {
     out.finish()
 }
 
+/// Each input's files.
+pub(crate) fn trees(sources: &mut Sources, lens: &[u64], platform: &str) -> Result<Vec<Tree>> {
+    (lens.iter().enumerate())
+        .map(|(i, &len)| Ok(read(sources, i, len, platform)?.1))
+        .collect()
+}
+
 pub fn layout(
     recipe: &Recipe,
     sources: &mut Sources,

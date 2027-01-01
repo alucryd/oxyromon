@@ -297,3 +297,24 @@ file='edit.flux'
     assert_eq!(&out[32 * B..32 * B + 8], b"modified");
     assert!(build("psp", &[&out], "", path).unwrap() == out);
 }
+
+#[test]
+fn a_diff_builds_the_mod_again() {
+    for platform in ["ps2", "psp"] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("new"), [0x45; 300]).unwrap();
+        let iso = disc(platform);
+        let (base, modded) = (dir.path().join("base"), dir.path().join("modded"));
+        let image = build(platform, &[&iso], REPLACE, dir.path()).unwrap();
+        std::fs::write(&base, &iso).unwrap();
+        std::fs::write(&modded, &image).unwrap();
+        let output = dir.path().join("recipe.toml");
+        let options = alloy::Options::default();
+        let recipe =
+            alloy::diff(platform, &[&base], &modded, &output, options, &mut |_| {}).unwrap();
+        assert_eq!(recipe.ops.len(), 1);
+        let out = dir.path().join("out");
+        alloy::compile(&recipe, &[&base], &out, &mut |_| {}).unwrap();
+        assert!(std::fs::read(out).unwrap() == image);
+    }
+}

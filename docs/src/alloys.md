@@ -92,6 +92,23 @@ Each delta checks the size and SHA-1 of both its source and its result.
 
 Build the recipe with `alloyrs -s Game.3ds Translation.toml`.
 
+## Making a recipe from a mod
+
+`alloyrs diff` compares a mod, either a patched image or a LayeredFS folder, with the game it changes and writes the recipe.
+Name any other game it takes files from with `-i`.
+
+```sh
+alloyrs diff "Game (Europe).3ds" "Game (Undub).3ds" -i "Game (Japan).3ds" -o recipes
+alloyrs -s "Game (Europe).3ds" -s "Game (Japan).3ds" "recipes/Game (Undub).toml"
+```
+
+Files found in an input are taken from it. The others go in the folder beside the recipe, as deltas when those are smaller.
+The recipe's `[output]` has the hashes of what it builds, so it is ready for `import-patches`. The second command builds it with the standalone CLI.
+
+Only the files a recipe can name are compared, so check that the result plays as the mod does.
+A change to an image's headers, or to a GameCube disc's `main.dol`, is left out without a warning.
+Give `--platform` for an ISO and `--keys` for an encrypted game.
+
 ## GameCube files
 
 Set `platform = "gamecube"` and `builder = { name = "gcm", version = 1 }` before the first `[[inputs]]` block.

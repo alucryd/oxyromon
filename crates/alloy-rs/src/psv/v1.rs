@@ -183,6 +183,13 @@ fn place(
     Ok(())
 }
 
+/// Each input's files.
+pub(crate) fn trees(sources: &mut Sources, lens: &[u64]) -> Result<Vec<Tree>> {
+    (lens.iter().enumerate())
+        .map(|(i, &len)| Ok(read(sources, i, len)?.1))
+        .collect()
+}
+
 pub fn layout(
     recipe: &Recipe,
     sources: &mut Sources,

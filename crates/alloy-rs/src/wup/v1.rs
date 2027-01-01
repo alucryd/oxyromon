@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
+use std::path::PathBuf;
 
 use sha1::{Digest, Sha1};
 
@@ -22,7 +23,7 @@ use crate::wiiu::disc::{self, Fst, Mode, SECTOR, Source};
 use crate::wiiu::image::ReadAt;
 use crate::wiiu::plan::{self, BLOCK, HASHES};
 use crate::wiiu::{error, nus};
-use crate::{Context, Error, Extent, Image, Layout, Op, Recipe, Result, Sources};
+use crate::{Context, Error, Extent, Image, Layout, Op, Recipe, Result, Sources, WithTrees};
 
 pub const VERSION: u32 = 1;
 
@@ -555,6 +556,44 @@ fn limit(cluster: &Cluster) -> u64 {
     }
 }
 
+fn raws<'a>(sources: &'a mut Sources<'_>) -> Vec<Raw<'a>> {
+    (sources.inputs.iter_mut())
+        .map(|input| Raw(RefCell::new(input.as_mut())))
+        .collect()
+}
+
+fn discs(raws: &[Raw], lens: &[u64], keys: &[Key]) -> Result<Vec<Disc>> {
+    (raws.iter().zip(lens).enumerate())
+        .map(|(i, (raw, &len))| open(raw, i, len, keys))
+        .collect()
+}
+
+/// The discs as their game partitions' decrypted data.
+fn views<'a>(raws: &'a [Raw], discs: &'a [Disc], payload: Option<PathBuf>) -> Sources<'a> {
+    let mut views = Sources {
+        inputs: Vec::new(),
+        payload,
+    };
+    for (raw, disc) in raws.iter().zip(discs) {
+        views.inputs.push(Box::new(View { raw, disc, pos: 0 }));
+    }
+    views
+}
+
+/// `with` each input's files, and the sources their offsets are in.
+pub(crate) fn trees(
+    sources: &mut Sources,
+    lens: &[u64],
+    keys: &[Key],
+    with: &mut WithTrees,
+) -> Result<()> {
+    let payload = sources.payload.clone();
+    let raws = raws(sources);
+    let discs = discs(&raws, lens, keys)?;
+    let trees: Vec<Tree> = discs.iter().map(|disc| disc.tree.clone()).collect();
+    with(&trees, &mut views(&raws, &discs, payload))
+}
+
 pub(crate) fn layout(
     recipe: &Recipe,
     sources: &mut Sources,
@@ -562,24 +601,10 @@ pub(crate) fn layout(
     progress: &mut dyn FnMut(u64),
     context: &mut Context,
 ) -> Result<Layout> {
-    let raws: Vec<Raw> = sources
-        .inputs
-        .iter_mut()
-        .map(|input| Raw(RefCell::new(input.as_mut())))
-        .collect();
-    let discs = raws
-        .iter()
-        .zip(lens)
-        .enumerate()
-        .map(|(i, (raw, &len))| open(raw, i, len, context.options.wiiu_keys))
-        .collect::<Result<Vec<_>>>()?;
-    let mut views = Sources {
-        inputs: Vec::new(),
-        payload: sources.payload.clone(),
-    };
-    for (raw, disc) in raws.iter().zip(&discs) {
-        views.inputs.push(Box::new(View { raw, disc, pos: 0 }));
-    }
+    let payload = sources.payload.clone();
+    let raws = raws(sources);
+    let discs = discs(&raws, lens, context.options.wiiu_keys)?;
+    let mut views = views(&raws, &discs, payload);
     if recipe
         .ops
         .iter()
