@@ -385,8 +385,15 @@ async fn do_import_patch<P: AsRef<Path>>(
             .store(&mut transaction, romfile_id, system.id)
             .await?;
         // last before the commit: undone, as the rows are, if either fails
-        let mut swap = Swap::default();
-        payload.swap(&mut swap)?;
+        // a payload can have thousands of files, on a network share maybe. Dropped in
+        // there when it fails, the swap puts them back
+        let (payload, mut swap) = tokio::task::spawn_blocking(move || {
+            let mut swap = Swap::default();
+            payload.swap(&mut swap)?;
+            anyhow::Ok((payload, swap))
+        })
+        .await
+        .context("Payload swap failed")??;
         if let Some(recipe) = recipe.as_mut() {
             payload::use_stored(recipe, &romfile_path)?;
         }
@@ -401,7 +408,10 @@ async fn do_import_patch<P: AsRef<Path>>(
             swap.place(staged, &romfile_path)?;
         }
         commit_transaction(transaction).await;
-        swap.keep(progress_bar);
+        let bar = progress_bar.clone();
+        tokio::task::spawn_blocking(move || swap.keep(&bar))
+            .await
+            .context("Payload cleanup failed")?;
         // from here on the patch is imported, its deltas still to be rebuilt:
         // what cannot be deleted is left with a warning
         if let Err(error) = payload.clean(connection, progress_bar).await {
