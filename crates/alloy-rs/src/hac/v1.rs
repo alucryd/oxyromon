@@ -768,24 +768,28 @@ fn tables(dirs: &[&str], files: &[(&str, u64, u64)]) -> Result<Tables> {
     })
 }
 
+/// The files and folders of `tree` in `root`, at any depth.
+fn under<'a>(tree: &'a Tree, root: &str) -> (Vec<(&'a String, &'a Data)>, Vec<&'a String>) {
+    let prefix = format!("{root}/");
+    let files = (tree.files.range(prefix.clone()..))
+        .take_while(|(path, _)| path.starts_with(&prefix))
+        .collect();
+    let dirs = (tree.dirs.range(prefix.clone()..))
+        .take_while(|path| path.starts_with(&prefix))
+        .collect();
+    (files, dirs)
+}
+
 /// The RomFS at `at` of the image with `edited`'s files for `base`'s, its
 /// folder `root`.
 fn romfs(rom: &Rom, at: u64, root: &str, base: &Tree, edited: &Tree) -> Result<Layout> {
     let old = rom.levels[LEVELS].end - rom.levels[LEVELS].start;
     let bodies = wide(&rom.header, 0x48);
-    let prefix = format!("{root}/");
-    let under = |path: &&String| path.starts_with(&prefix);
-    let files = || {
-        edited
-            .files
-            .range(prefix.clone()..)
-            .take_while(|(path, _)| under(path))
-    };
-    let dirs = || edited.dirs.range(prefix.clone()..).take_while(under);
-    let same = files().count() == rom.files.len()
-        && dirs().count() == rom.dirs.len() - 1
-        && files().all(|(path, _)| base.files.contains_key(path))
-        && dirs().all(|path| base.dirs.contains(path));
+    let (files, dirs) = under(edited, root);
+    let same = files.len() == rom.files.len()
+        && dirs.len() == rom.dirs.len() - 1
+        && files.iter().all(|(path, _)| base.files.contains_key(*path))
+        && dirs.iter().all(|path| base.dirs.contains(*path));
 
     let table = |field: usize| {
         let start = wide(&rom.header, field);
@@ -801,7 +805,7 @@ fn romfs(rom: &Rom, at: u64, root: &str, base: &Tree, edited: &Tree) -> Result<L
     };
     let mut places = BTreeMap::<&str, (u64, u64)>::new();
     let mut changed = Vec::new();
-    for (path, data) in files() {
+    for (path, data) in files {
         let was = base.files.get(path);
         if was == Some(data) {
             let offset = offset_of(data);
@@ -847,7 +851,7 @@ fn romfs(rom: &Rom, at: u64, root: &str, base: &Tree, edited: &Tree) -> Result<L
         }
         writes.insert(table(0x38).0, bytes(meta));
     } else {
-        let mut dir_paths: BTreeSet<&str> = dirs().map(|path| &path[root.len()..]).collect();
+        let mut dir_paths: BTreeSet<&str> = dirs.iter().map(|path| &path[root.len()..]).collect();
         let mut dir_order = vec![""];
         for (path, _) in &rom.dirs[1..] {
             dir_order.extend(dir_paths.take(path.as_str()));
@@ -1007,29 +1011,16 @@ fn build_nca(
         let fs = header[nca::fs_header_offset(i)..][..0x200].to_vec();
         let mut built = None;
         if let Some((root, kind)) = &section.fs {
-            let prefix = format!("{root}/");
-            let under = |tree: &'_ Tree| -> (Vec<(String, Data)>, Vec<String>) {
-                let files = tree.files.range(prefix.clone()..);
-                let dirs = tree.dirs.range(prefix.clone()..);
-                (
-                    files
-                        .take_while(|(path, _)| path.starts_with(&prefix))
-                        .map(|(path, data)| (path.clone(), data.clone()))
-                        .collect(),
-                    dirs.take_while(|path| path.starts_with(&prefix))
-                        .cloned()
-                        .collect(),
-                )
-            };
-            let (files, dirs) = under(edited);
-            if (&files, &dirs) != (&under(base).0, &under(base).1) {
+            let changed = under(edited, root);
+            if changed != under(base, root) {
+                let (files, dirs) = changed;
                 built = Some(match kind {
                     Fs::Pfs(pfs) => {
                         if !dirs.is_empty() {
                             return Err(Error::Unsupported(format!("folder in {root}")));
                         }
                         let files = (files.iter())
-                            .map(|(path, data)| (&path[prefix.len()..], data))
+                            .map(|(path, data)| (&path[root.len() + 1..], *data))
                             .collect();
                         build_pfs(pfs, at, len, fs.clone(), files, views, progress)?
                     }
@@ -1235,20 +1226,8 @@ pub(crate) fn layout(
         len: end - start,
     };
     let differs = |edited: &Tree, nca: &Nca| {
-        let prefix = format!("{}/", base.container.entries[nca.member].name);
-        let files = |tree: &Tree| -> Vec<(String, Data)> {
-            (tree.files.range(prefix.clone()..))
-                .take_while(|(path, _)| path.starts_with(&prefix))
-                .map(|(path, data)| (path.clone(), data.clone()))
-                .collect()
-        };
-        let dirs = |tree: &Tree| -> Vec<String> {
-            (tree.dirs.range(prefix.clone()..))
-                .take_while(|path| path.starts_with(&prefix))
-                .cloned()
-                .collect()
-        };
-        files(edited) != files(&base.tree) || dirs(edited) != dirs(&base.tree)
+        let name = &base.container.entries[nca.member].name;
+        under(edited, name) != under(&base.tree, name)
     };
     if !base.ncas.iter().any(|nca| differs(&edited, nca)) {
         let mut layout = Layout::default();
@@ -1269,11 +1248,10 @@ pub(crate) fn layout(
         if metas {
             let mut unlisted: BTreeSet<Vec<u8>> = listed.keys().cloned().collect();
             for nca in base.ncas.iter().filter(|nca| is_meta(nca)) {
-                let prefix = format!("{}/", base.container.entries[nca.member].name);
-                let cnmts: Vec<String> = (edited.files.range(prefix.clone()..))
+                let name = &base.container.entries[nca.member].name;
+                let cnmts: Vec<String> = (under(&edited, name).0.into_iter())
+                    .filter(|(path, _)| path.ends_with(".cnmt"))
                     .map(|(path, _)| path.clone())
-                    .take_while(|path| path.starts_with(&prefix))
-                    .filter(|path| path.ends_with(".cnmt"))
                     .collect();
                 for path in cnmts {
                     let data = edited.files[&path].layout();

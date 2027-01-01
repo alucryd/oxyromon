@@ -60,11 +60,9 @@ fn files() -> (Files<'static>, Files<'static>) {
 
 fn sample(card: bool) -> Vec<u8> {
     let (exefs, romfs) = files();
-    let slices = |files: &Files| -> Vec<(&'static str, &'static [u8])> {
-        (files.iter())
-            .map(|(name, data)| (&*String::leak(name.to_string()), &*data.clone().leak()))
-            .collect()
-    };
+    fn slices<'a>(files: &'a Files) -> Vec<(&'a str, &'a [u8])> {
+        files.iter().map(|(name, data)| (*name, &**data)).collect()
+    }
     game(&slices(&exefs), &slices(&romfs), card)
 }
 
@@ -256,4 +254,44 @@ fn what_it_cannot_build_is_refused() {
     };
     let result = alloy::layout(&recipe, &mut sources, &[base.len() as u64], &mut |_| {});
     assert!(matches!(result, Err(Error::WrongSource(_))));
+}
+
+/// Patching the whole image reads none of its files.
+#[test]
+fn an_image_recipe_needs_no_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = sample(false);
+    let (source, patch) = (tmp.path().join("base"), tmp.path().join("patch.ips"));
+    std::fs::write(&source, &base).unwrap();
+    std::fs::write(&patch, b"PATCH\0\0\x03\0\x01!EOF").unwrap();
+    let delta = tmp.path().join("patch.flux");
+    alloy::convert::convert(&source, &patch, &delta, tmp.path(), &mut |_| {}).unwrap();
+    let mut wanted = base.clone();
+    wanted[3] = b'!';
+
+    for builder in ["", "builder={name='hac', version=1}\n"] {
+        let recipe = Recipe::parse(
+            &format!(
+                "version=1\nname='a'\nplatform='switch'\n{builder}[[inputs]]\nsha1='{}'\n\
+                 [[ops]]\nimage='patch.flux'",
+                "0".repeat(40)
+            ),
+            Some(tmp.path().into()),
+        )
+        .unwrap();
+        let mut sources = Sources {
+            inputs: vec![Box::new(Cursor::new(&base))],
+            payload: recipe.payload.clone(),
+        };
+        let layout =
+            alloy::layout(&recipe, &mut sources, &[base.len() as u64], &mut |_| {}).unwrap();
+        let mut bytes = vec![];
+        sources
+            .stream(&layout.extents, |b| {
+                bytes.extend_from_slice(b);
+                Ok(())
+            })
+            .unwrap();
+        assert!(bytes == wanted, "{builder}");
+    }
 }
