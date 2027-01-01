@@ -12,6 +12,7 @@
 use super::common::*;
 use super::mimetype::*;
 use super::progress::*;
+use super::util::create_part_file;
 use anyhow::{Context, Result, bail};
 use indicatif::ProgressBar;
 use std::fs::File;
@@ -96,7 +97,8 @@ fn sectors(time: &str) -> Result<u64> {
     Ok((parts[0] * 60 + parts[1]) * SECTORS_PER_SECOND + parts[2])
 }
 
-/// Write the user data of `track`'s sectors from `bin` to `iso`.
+/// Write the user data of `track`'s sectors from `bin` to `iso`, replacing what
+/// is there, a link included, only once it is whole.
 fn extract(bin: &Path, iso: &Path, track: &DataTrack, progress_bar: &ProgressBar) -> Result<()> {
     let mut input =
         File::open(bin).with_context(|| format!("Failed to open \"{}\"", bin.display()))?;
@@ -116,10 +118,8 @@ fn extract(bin: &Path, iso: &Path, track: &DataTrack, progress_bar: &ProgressBar
 
     input.seek(SeekFrom::Start(track.start * SECTOR_SIZE))?;
     let mut reader = BufReader::with_capacity(1 << 20, input);
-    let mut writer = BufWriter::with_capacity(
-        1 << 20,
-        File::create(iso).with_context(|| format!("Failed to create \"{}\"", iso.display()))?,
-    );
+    let part_file = create_part_file(iso.parent().unwrap())?;
+    let mut writer = BufWriter::with_capacity(1 << 20, part_file.as_file());
     let mut sector = [0u8; SECTOR_SIZE as usize];
     for _ in track.start..end {
         reader.read_exact(&mut sector)?;
@@ -127,6 +127,11 @@ fn extract(bin: &Path, iso: &Path, track: &DataTrack, progress_bar: &ProgressBar
         progress_bar.inc(SECTOR_SIZE);
     }
     writer.flush()?;
+    drop(writer);
+    part_file
+        .persist(iso)
+        .map_err(|err| err.error)
+        .with_context(|| format!("Failed to create \"{}\"", iso.display()))?;
     Ok(())
 }
 
