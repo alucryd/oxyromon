@@ -22,13 +22,26 @@ mod test_chd_without_cue_to_iso;
 mod test_cia_ore_to_cia;
 mod test_game_exact;
 mod test_gdi_chd_to_chd_skips_game;
-mod test_gdi_loose_to_chd_skips_game;
+mod test_gdi_disc_with_parent_to_chd;
 mod test_gdi_loose_to_iso_skips_game;
 mod test_gdi_loose_to_rvz_skips_game;
 mod test_gdi_loose_to_wbfs_skips_game;
 mod test_gdi_loose_to_xso_skips_game;
 mod test_gdi_partly_in_chd_to_chd_skips_game;
+mod test_gdi_partly_in_xso_skips_game;
 mod test_gdi_partly_in_xso_to_iso_skips_game;
+mod test_gdi_set_exported_again;
+mod test_gdi_set_place_taken;
+mod test_gdi_set_skips_game;
+mod test_gdi_set_strip_header;
+mod test_gdi_set_to_chd;
+mod test_gdi_set_to_gdi;
+mod test_gdi_set_to_original;
+mod test_gdi_set_unwritable_destination;
+mod test_gdi_set_with_bad_sheet;
+mod test_gdi_set_with_cue_sheet;
+mod test_gdi_set_with_patches;
+mod test_gdi_sheet_alone_to_gdi;
 mod test_ld_chd_to_original;
 mod test_merged_collision_to_original_and_zip;
 mod test_merged_collision_zip_to_7z;
@@ -168,23 +181,126 @@ async fn export_system(
 ) -> (HashSet<String>, String) {
     let destination = env.tmp_directory.join(format!("export-{format}"));
     std::fs::create_dir(&destination).unwrap();
+    let output = export_system_to(env, &[format], &destination).await;
+    (crate::test_support::dir_entry_names(&destination), output)
+}
+
+/// Exports the system of `env` to `destination`, with the format and the flags in
+/// `args`. Returns what was printed.
+async fn export_system_to(
+    env: &mut crate::test_support::TestEnv,
+    args: &[&str],
+    destination: &Path,
+) -> String {
     let (progress_bar, term) = crate::test_support::RecordingTerm::progress_bar();
     env.progress_bar = progress_bar;
-    env.run(&[
-        "export-roms",
-        "-s",
-        "%",
-        "-f",
-        format,
-        "-d",
-        destination.to_str().unwrap(),
-    ])
-    .await
-    .unwrap();
-    (
-        crate::test_support::dir_entry_names(&destination),
-        term.contents(),
-    )
+    let destination = destination.to_str().unwrap();
+    env.run(&[&["export-roms", "-s", "%", "-d", destination, "-f"], args].concat())
+        .await
+        .unwrap();
+    term.contents()
+}
+
+/// A library of two GDI sets kept as `format`, and what they were imported from: "Game
+/// A" of BIN tracks, and "Game B" of ISO tracks with an `IP.BIN`. Both have a
+/// `disc.gdi` and a `track02.raw`.
+async fn gdi_sets(
+    format: &str,
+) -> (
+    crate::test_support::TestEnv,
+    crate::test_support::SyntheticGdiSet,
+) {
+    gdi_sets_with(format, Default::default()).await
+}
+
+/// [`gdi_sets`], "Game A" having the sheet, the track names and the other files of
+/// `spec`.
+async fn gdi_sets_with(
+    format: &str,
+    spec: crate::test_support::SyntheticGdiSpec<'_>,
+) -> (
+    crate::test_support::TestEnv,
+    crate::test_support::SyntheticGdiSet,
+) {
+    use crate::test_support::SyntheticGdiSpec;
+
+    let mut env = crate::test_support::TestEnv::new().await;
+    let set = env.create_synthetic_gdi_set(
+        "Sega - Dreamcast",
+        &[
+            SyntheticGdiSpec {
+                game_name: "Game A",
+                seed: 1,
+                ..spec
+            },
+            SyntheticGdiSpec {
+                game_name: "Game B",
+                data_ext: "iso",
+                data_sector_size: 2048,
+                other_files: &[("IP.BIN", b"IP")],
+                seed: 2,
+                ..Default::default()
+            },
+        ],
+    );
+    env.run(&["import-dats", set.dat_path.to_str().unwrap()])
+        .await
+        .unwrap();
+    env.import_roms(&[&set.games[0].zip_path, &set.games[1].zip_path])
+        .await;
+    if format != "ZIP" {
+        env.run(&["convert-roms", "-a", "-f", format])
+            .await
+            .unwrap();
+    }
+    (env, set)
+}
+
+/// Exports the library of `env` with `args`, as [`export_system_to`] does, and checks
+/// that the library is as it was.
+async fn export_gdi_games(
+    env: &mut crate::test_support::TestEnv,
+    args: &[&str],
+    destination: &Path,
+) -> String {
+    let files = |directory: &Path| {
+        // a folder's times change when a file comes and goes in it
+        crate::test_support::snapshot(directory)
+            .into_iter()
+            .map(|(path, size, time)| (path.is_file().then_some((size, time)), path))
+            .collect::<Vec<_>>()
+    };
+    let before = (files(&env.rom_directory), env.rows().await);
+    let output = export_system_to(env, args, destination).await;
+    let after = (files(&env.rom_directory), env.rows().await);
+    assert_eq!(after, before);
+    output
+}
+
+/// A new folder to export to.
+fn new_destination(env: &crate::test_support::TestEnv, name: &str) -> PathBuf {
+    let destination = env.tmp_directory.join(name);
+    std::fs::create_dir(&destination).unwrap();
+    destination
+}
+
+/// Checks that the files in `folder` are those of `game`, but for these `names`.
+fn assert_gdi_folder_without(
+    folder: &Path,
+    game: &crate::test_support::SyntheticGdiGame,
+    names: &[&str],
+) {
+    let mut files = game.file_hashes.clone();
+    files.retain(|name, _| !names.contains(&name.as_str()));
+    let exported: HashMap<String, (u64, String)> = crate::test_support::dir_entry_names(folder)
+        .into_iter()
+        .map(|name| {
+            let data = std::fs::read(folder.join(&name)).unwrap();
+            let (size, _, _, sha1) = crate::test_support::rom_hashes(&data);
+            (name, (size as u64, sha1))
+        })
+        .collect();
+    assert_eq!(exported, files, "{}", folder.display());
 }
 
 /// The formats that `export-roms` packs games in, and their extensions.

@@ -24,7 +24,6 @@ pub const PKG_EXTENSION: &str = "pkg";
 pub const PSV_EXTENSION: &str = "psv";
 pub const PUP_EXTENSION: &str = "pup";
 pub const RAP_EXTENSION: &str = "rap";
-pub const RAW_EXTENSION: &str = "raw";
 pub const RDSK_EXTENSION: &str = "rdsk";
 pub const RIFF_EXTENSION: &str = "riff";
 pub const RVZ_EXTENSION: &str = "rvz";

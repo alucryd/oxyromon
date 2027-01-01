@@ -239,6 +239,10 @@ pub struct SyntheticGdiSpec<'a> {
     /// The tracks' names, in the sheet's order, when not `track01` and so on.
     pub track_names: Option<[&'a str; 3]>,
     pub data_sector_size: u16,
+    /// The bytes of its sheet, when not those that its tracks give.
+    pub sheet: Option<&'a [u8]>,
+    /// Files of these names and bytes, beside its sheet and tracks.
+    pub other_files: &'a [(&'a str, &'a [u8])],
     pub seed: u8,
 }
 
@@ -249,6 +253,8 @@ impl Default for SyntheticGdiSpec<'_> {
             data_ext: "bin",
             track_names: None,
             data_sector_size: 2352,
+            sheet: None,
+            other_files: &[],
             seed: 0,
         }
     }
@@ -1000,17 +1006,20 @@ impl TestEnv {
                 spec.data_sector_size, spec.data_sector_size
             )
             .into_bytes();
+            let gdi_content = spec.sheet.map_or(gdi_content, <[u8]>::to_vec);
 
             let track1_data = synthetic_bytes(data_size, spec.seed, 1);
             let track2_data = synthetic_bytes(audio_size, spec.seed, 2);
             let track3_data = synthetic_bytes(data_size, spec.seed, 3);
 
-            let files = vec![
+            let mut files = vec![
                 ("disc.gdi".to_owned(), gdi_content.clone()),
                 (track1_name, track1_data),
                 (track2_name, track2_data),
                 (track3_name, track3_data),
             ];
+            let other_files = spec.other_files.iter();
+            files.extend(other_files.map(|(name, data)| ((*name).to_owned(), data.to_vec())));
 
             let folder = staging.join(spec.game_name);
             std::fs::create_dir_all(&folder).unwrap();
