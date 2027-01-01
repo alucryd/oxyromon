@@ -3728,7 +3728,7 @@ pub async fn find_romfile_by_id(connection: &mut SqliteConnection, id: i64) -> R
 /// The same lookup as `find_romfile_by_id`, but `None` instead of a panic when
 /// the row is missing, for validating ids that come from untrusted input.
 /// Query errors are returned rather than read as a missing row.
-#[cfg(feature = "server")]
+#[cfg(feature = "mcp")]
 pub async fn find_romfile_by_id_opt(
     connection: &mut SqliteConnection,
     id: i64,
