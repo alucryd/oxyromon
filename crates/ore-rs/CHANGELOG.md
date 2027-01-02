@@ -3,6 +3,7 @@
 ## Changes
 
 - The shared Wii U disc reader can read any positioned source, for the alloy builder (#506)
+- The Switch stream writer stores tables covering more than 32 MiB with blocks of at least 16 KiB as ordinary CTR data. This avoids reading the whole section to verify or regenerate those tables. Archive output is unchanged (#763)
 - The shared Vita exFAT reader can report allocated clusters and directory entries for the alloy builder. ORE file indexing still uses valid data lengths (#506)
 - Opening an ORE checks its areas, decodes their records and builds its group index in separate helpers, with new tests for areas listed out of disc order, gaps, overlaps and extra index data. What is accepted or refused is unchanged (#556)
 - Measured store writes for small alloys. Committing two 3DS undubs together halved store writes by saving one rewrite of both index copies (#534)

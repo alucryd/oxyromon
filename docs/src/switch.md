@@ -121,10 +121,17 @@ as supplied.
 dump. You don't need a separate key file to read it. Readers that predate
 the `xts` area kind cannot open an ORE containing decrypted headers.
 
-The writer checks PFS0 and RomFS hash tables against the decrypted data.
-When every digest matches, ORE can omit that table and rebuild it on read.
-This requires a reader that supports `sha256-ctr`. Upper RomFS hash levels
-and tables with any mismatches stay in the ORE.
+The writer can omit a PFS0 or RomFS hash table after checking every
+digest against the decrypted data. Rebuilding the table on read requires
+a reader that supports `sha256-ctr`. Upper RomFS hash levels and tables
+with any mismatches stay in the ORE.
+
+The `stream` profile keeps the table when it covers more than 32 MiB
+and each digest covers a block of at least 16 KiB. The table comes
+before its data, so keeping it lets an emulator read the section in
+order without decoding the data twice. This costs about 0.2% of the
+uncompressed data at 16 KiB per block. The `archive` profile still
+checks these tables and omits them when they match.
 
 Each decrypted section keeps one continuous encryption counter. The writer cuts [chunks](ore.md#stores) at the exact byte where each ExeFS or RomFS file starts and ends. An update's RomFS, a patch over its game's, is kept whole.
 In numbers, see [How small](ore.md#how-small): a test library's 100 Switch OREs, 71 games and 29 updates, take 373.5 GB of 589.0 GB in one store, 9.2% less than standalone; standalone, a game's ORE is 31.9% smaller than its XCI or NSP, a card's unused space included, and an update's 13.4% smaller than its NSP.
