@@ -73,8 +73,8 @@ async fn two_archives() {
 }
 
 /// An archive split between two games, one of its ROMs taking the place of a loose
-/// one. Moved first, it waits in the trash, and stays there with a row once the
-/// rest is extracted. Moved last, it is extracted at once, and stays where it was.
+/// one. Moved first, it waits in the trash; moved last, it is extracted at once.
+/// Either way it ends there with a row.
 #[tokio::test]
 async fn with_a_loose_game() {
     for is_reversed in [false, true] {
@@ -100,13 +100,16 @@ async fn with_a_loose_game() {
         for game in find_games(&mut env.connection).await {
             assert_eq!(game.completion, Completion::Full as i64, "{}", game.name);
         }
-        let mut tracked: Vec<NamedFile<'_>> = vec![("a1.rom", R), ("b.rom", P), ("c.rom", Q)];
-        let mut untracked: Vec<NamedFile<'_>> = vec![];
-        if is_reversed {
-            tracked.push(("Trash/A.zip", &archive));
-        } else {
-            untracked.push(("A.zip", &archive));
-        }
-        assert_files(&mut env, &tracked, &untracked).await;
+        assert_files(
+            &mut env,
+            &[
+                ("Trash/A.zip", &archive),
+                ("a1.rom", R),
+                ("b.rom", P),
+                ("c.rom", Q),
+            ],
+            &[],
+        )
+        .await;
     }
 }

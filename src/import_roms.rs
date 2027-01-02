@@ -481,7 +481,7 @@ async fn import_path(
                     options.unattended_mode,
                     options.as_is,
                     in_place_index.as_deref_mut(),
-                    false,
+                    None,
                     None,
                 )
                 .await;
@@ -720,7 +720,7 @@ async fn import_folder(
                 unattended_mode,
                 as_is,
                 in_place_index.as_deref_mut(),
-                false,
+                None,
                 entry
                     .path()
                     .parent()
@@ -817,7 +817,7 @@ pub async fn import_rom<P: AsRef<Path>>(
         unattended_mode,
         as_is,
         None,
-        false,
+        None,
         None,
     )
     .await
@@ -835,14 +835,22 @@ pub enum Relocation {
 
 /// [`import_rom`] for a file whose row a DAT update has just deleted, or a copy
 /// made of it: it follows its game even when another ROM's row leads to it
-/// through a symlink.
+/// through a symlink. Of several games that wait for it, it goes to that of
+/// `game_ids`.
 pub async fn import_orphan_rom<P: AsRef<Path>>(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     system: &System,
     header: &Option<Header>,
     path: &P,
+    game_ids: &HashSet<i64>,
 ) -> Result<Relocation> {
+    // what an archive holds for another game still goes to one, rather than to the trash
+    let unattended_mode = if game_ids.is_empty() {
+        UnattendedMode::Skip
+    } else {
+        UnattendedMode::First
+    };
     let (ids, is_place_taken) = PLACE_TAKEN
         .scope(Cell::new(false), async {
             let ids = import_rom_with_options(
@@ -854,10 +862,10 @@ pub async fn import_orphan_rom<P: AsRef<Path>>(
                 false,
                 false,
                 false,
-                UnattendedMode::Skip,
+                unattended_mode,
                 false,
                 None,
-                true,
+                Some(game_ids),
                 None,
             )
             .await;
@@ -887,7 +895,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
     unattended_mode: UnattendedMode,
     as_is: bool,
     in_place: Option<&mut in_place::InPlaceIndex>,
-    relocating: bool,
+    relocating: Option<&HashSet<i64>>,
     sheet_games: Option<&SheetGames>,
 ) -> Result<(HashSet<i64>, HashSet<i64>)> {
     print_subheader(
@@ -906,7 +914,7 @@ async fn import_rom_with_options<P: AsRef<Path>>(
     if size == 0 {
         if in_place.is_some() {
             print_skip(progress_bar, "Empty file, skipping");
-        } else if !relocating
+        } else if relocating.is_none()
             && is_used_file(&mut transaction, progress_bar, &romfile, None).await?
         {
             print_skip(progress_bar, "Empty file, in use by the library");
@@ -998,7 +1006,8 @@ async fn romfile_format(path: &Path) -> Result<(Option<infer::Type>, String)> {
 }
 
 /// Import a file of the given `format`, an extension, or as it is without
-/// one, and give the systems and games it belongs to.
+/// one, and give the systems and games it belongs to. A file a DAT update is
+/// `relocating` goes to these games first.
 #[allow(clippy::too_many_arguments)]
 async fn import_format(
     connection: &mut SqliteConnection,
@@ -1010,10 +1019,11 @@ async fn import_format(
     trash: bool,
     delete: bool,
     unattended_mode: UnattendedMode,
-    relocating: bool,
+    relocating: Option<&HashSet<i64>>,
     sheet_games: Option<&SheetGames>,
 ) -> Result<(HashSet<i64>, HashSet<i64>)> {
-    let game_ids: HashSet<i64> = HashSet::new();
+    let game_ids: HashSet<i64> = relocating.cloned().unwrap_or_default();
+    let relocating = relocating.is_some();
     if format == Some(PUP_EXTENSION)
         && let Some(ids) =
             ps3::import_pup(connection, progress_bar, system, &romfile, relocating).await?
@@ -2469,9 +2479,9 @@ async fn import_archive(
         }
     }
 
-    // an archive being relocated has no row anymore, and still holds the only
-    // copy of what was not extracted: no game's file, it goes to the trash
-    if relocating && extracted_count < matched_count {
+    // an archive being relocated has no row anymore, and may hold the only copy
+    // of what was not extracted: no game's file, it goes to the trash
+    if relocating {
         return Ok((HashSet::new(), HashSet::new()));
     }
 
@@ -4703,9 +4713,10 @@ async fn match_rom_by_size_and_hash(
     };
 
     // first try matching with game and rom names, then with game names only, finally
-    // without any
+    // without any. After an update the names can be another game's, and the file's is known
+    let is_game_known = !game_ids.is_empty() && PLACE_TAKEN.try_with(|_| ()).is_ok();
     let mut attempts: Vec<(&[&str], Option<&str>)> = vec![];
-    if !game_names.is_empty() {
+    if !game_names.is_empty() && !is_game_known {
         if rom_name.is_some() {
             attempts.push((game_names, rom_name));
         }

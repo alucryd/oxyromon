@@ -1,3 +1,4 @@
+use super::chd::AsChd;
 use super::common::*;
 use super::config::{CUSTOM_SYSTEM, get_bool, set_bool};
 use super::create_dats::DAT_COMMENT;
@@ -12,6 +13,7 @@ use clap::value_parser;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use console::Style;
 use indicatif::ProgressBar;
+use itertools::Itertools;
 use quick_xml::de;
 use rayon::prelude::*;
 use rust_embed::RustEmbed;
@@ -21,12 +23,14 @@ use shiratsu_naming::naming::nointro::{NoIntroName, NoIntroToken};
 use shiratsu_naming::naming::tosec::{TOSECName, TOSECToken};
 use shiratsu_naming::region::Region;
 use sqlx::sqlite::SqliteConnection;
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::ops::Range;
 use std::path::Path;
 use std::path::PathBuf;
 use std::str;
+use strsim::jaro_winkler;
 use tokio::fs;
 use vec_drain_where::VecDrainWhereExt;
 use walkdir::WalkDir;
@@ -427,7 +431,7 @@ pub async fn import_dat(
     };
     print_subheader(progress_bar, "Deleting old games");
     // a cue sheet names the ROMs it goes with, which a rename deletes
-    let (mut deleted_roms, replacements) =
+    let (mut deleted_roms, replacements, old_names) =
         delete_old_games(&mut transaction, games_xml, system_id, false).await;
     let mut orphan_romfile_ids: Vec<i64> = deleted_roms
         .iter()
@@ -459,6 +463,7 @@ pub async fn import_dat(
             system_id,
             orphan_romfile_ids,
             &deleted_roms,
+            &old_names,
         )
         .await?;
     }
@@ -507,7 +512,7 @@ pub async fn import_dat_into(
 
     // a custom game this one renames, its ROM set the same
     print_subheader(progress_bar, "Deleting renamed games");
-    let (mut deleted_roms, replacements) =
+    let (mut deleted_roms, replacements, old_names) =
         delete_old_games(&mut transaction, games_xml, system.id, true).await;
     let mut orphan_romfile_ids: Vec<i64> = deleted_roms
         .iter()
@@ -539,6 +544,7 @@ pub async fn import_dat_into(
             system.id,
             orphan_romfile_ids,
             &deleted_roms,
+            &old_names,
         )
         .await?;
     }
@@ -1027,13 +1033,14 @@ async fn create_or_update_roms(
 /// re-matched as the orphans of an update always are. A supplement deletes only those renamed
 /// custom games, never an official one: it lists what to add, and a game it renames is the same
 /// ROMs under its new name. Each custom game deleted so comes back as a `Replacement`, for
-/// `finish_replacements` once the DAT's games are in.
+/// `finish_replacements` once the DAT's games are in. Returns too the names of all the system's
+/// games as they were, by ID.
 async fn delete_old_games<'a>(
     connection: &mut SqliteConnection,
     games_xml: &'a [GameXml],
     system_id: i64,
     supplement: bool,
-) -> (Vec<Rom>, Vec<Replacement<'a>>) {
+) -> (Vec<Rom>, Vec<Replacement<'a>>, HashMap<i64, String>) {
     let mut deleted_roms: Vec<Rom> = vec![];
     let mut replacements: Vec<Replacement> = vec![];
     let games: Vec<Game> = find_games_by_system_id(connection, system_id).await;
@@ -1114,7 +1121,8 @@ async fn delete_old_games<'a>(
         detach_custom_children(connection, game.id).await;
         delete_game_by_name_and_system_id(connection, &game.name, system_id).await;
     }
-    (deleted_roms, replacements)
+    let old_names = games.into_iter().map(|game| (game.id, game.name)).collect();
+    (deleted_roms, replacements, old_names)
 }
 
 /// A custom game deleted for a game the DAT introduces with the same ROM set, and the patches
@@ -1230,13 +1238,15 @@ async fn delete_old_roms(
 }
 
 /// Reimports the ROM files an update left without a ROM. `deleted_roms` are the ROMs it deleted or
-/// gave another file's hashes, as they were: a cue sheet among those files may name them.
+/// gave another file's hashes, as they were: a cue sheet among those files may name them, and they
+/// tell which game each old one became, as do `old_names`, the names the system's games had.
 pub async fn reimport_orphan_romfiles(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
     system_id: i64,
     orphan_romfile_ids: Vec<i64>,
     deleted_roms: &[Rom],
+    old_names: &HashMap<i64, String>,
 ) -> Result<()> {
     let system = find_system_by_id(connection, system_id).await;
     let header = find_header_by_system_id(connection, system_id).await;
@@ -1247,25 +1257,50 @@ pub async fn reimport_orphan_romfiles(
             .or_default()
             .push(rom);
     }
+    let old_game_ids: Vec<i64> = deleted_roms
+        .iter()
+        .map(|rom| rom.game_id)
+        .unique()
+        .collect();
+    let mut old_roms = find_roms_with_romfile_by_game_ids(connection, &old_game_ids).await;
+    old_roms.extend_from_slice(deleted_roms);
+    let mut old_games = OldGames::new(system_id, old_names, &old_roms);
+    // an ORE, a CHD or an archive is listed once for each of its ROMs, other files in between
+    let mut romfiles: Vec<(i64, CommonRomfile)> = vec![];
+    for romfile_id in orphan_romfile_ids.into_iter().unique() {
+        let romfile = find_romfile_by_id(connection, romfile_id).await;
+        romfiles.push((romfile_id, romfile.as_common(connection).await?));
+        delete_romfile_by_id(connection, romfile_id).await;
+    }
+    // those one game lists the most of go first: a dropped game's copy of a file must not take its
+    // place from an ORE, a CHD or an archive that holds it, as these cannot be split
+    let mut orphan_romfiles: Vec<((bool, usize), i64, CommonRomfile)> = vec![];
+    for (romfile_id, romfile) in romfiles {
+        let count = match old_games.roms_by_romfile.get(&romfile_id) {
+            Some(roms) if roms.len() > 1 => old_games.find_lacking(connection, romfile_id).await.1,
+            _ => 0,
+        };
+        // a delta can only be read beside its parent, which has not moved yet
+        let is_delta = has_extension(&romfile.path, CHD_EXTENSION)
+            && (romfile.parse_chd().await).is_ok_and(|(.., parent_sha1, _)| parent_sha1.is_some());
+        orphan_romfiles.push(((is_delta, count), romfile_id, romfile));
+    }
+    orphan_romfiles.sort_by_key(|(rank, ..)| Reverse(*rank));
     // every reimported file leaves its directory, for its game's new place or the trash
     let mut left_directories: HashSet<PathBuf> = HashSet::new();
-    // an ORE, a CHD or an archive is listed once for each of its ROMs, other files in between
-    let mut reimported_ids: HashSet<i64> = HashSet::new();
     // the files whose new place another one had, in the trash by now
-    let mut blocked_romfiles: Vec<CommonRomfile> = vec![];
-    for romfile_id in orphan_romfile_ids {
-        if !reimported_ids.insert(romfile_id) {
-            continue;
-        }
-        let romfile = find_romfile_by_id(connection, romfile_id)
-            .await
-            .as_common(connection)
-            .await?;
-        delete_romfile_by_id(connection, romfile_id).await;
-        if romfile.path.is_file() {
+    let mut blocked_romfiles: Vec<(i64, CommonRomfile)> = vec![];
+    for (_, romfile_id, romfile) in orphan_romfiles {
+        // a copy of it that moved to its place replaced it
+        let is_replaced = find_romfile_by_file(connection, Some(system_id), &romfile.path)
+            .await?
+            .is_some();
+        if !is_replaced && romfile.path.is_file() {
             if let Some(directory) = romfile.path.parent() {
                 left_directories.insert(directory.to_path_buf());
             }
+            let game_id = old_games.find_successor(connection, romfile_id).await;
+            let game_ids: HashSet<i64> = game_id.into_iter().collect();
             let relocation = relocate_romfile(
                 connection,
                 progress_bar,
@@ -1273,6 +1308,7 @@ pub async fn reimport_orphan_romfiles(
                 &header,
                 &romfile,
                 &deleted_roms_by_name,
+                &game_ids,
             )
             .await?;
             if relocation == Relocation::Placed {
@@ -1281,7 +1317,7 @@ pub async fn reimport_orphan_romfiles(
             let new_path = get_trash_path(connection, Some(&system), &romfile.path).await?;
             let trashed_romfile = romfile.rename(progress_bar, &new_path, false).await?;
             if relocation == Relocation::PlaceTaken {
-                blocked_romfiles.push(trashed_romfile);
+                blocked_romfiles.push((romfile_id, trashed_romfile));
             } else {
                 trashed_romfile
                     .create(
@@ -1297,7 +1333,9 @@ pub async fn reimport_orphan_romfiles(
     // one more try is enough: every file has left its old place by now, but for an extracted
     // archive and the file of an ignored game, whose place is in the trash, and those stay. A
     // file's row comes after its try, as an import skips a file that has one
-    for romfile in blocked_romfiles {
+    for (romfile_id, romfile) in blocked_romfiles {
+        let game_id = old_games.find_successor(connection, romfile_id).await;
+        let game_ids: HashSet<i64> = game_id.into_iter().collect();
         if let Some(directory) = romfile.path.parent() {
             left_directories.insert(directory.to_path_buf());
         }
@@ -1309,6 +1347,7 @@ pub async fn reimport_orphan_romfiles(
             &header,
             &romfile,
             &deleted_roms_by_name,
+            &game_ids,
         )
         .await
         {
@@ -1347,9 +1386,11 @@ async fn relocate_romfile(
     header: &Option<Header>,
     romfile: &CommonRomfile,
     deleted_roms_by_name: &HashMap<&str, Vec<&Rom>>,
+    game_ids: &HashSet<i64>,
 ) -> Result<Relocation> {
+    let path = &romfile.path;
     let relocation =
-        import_orphan_rom(connection, progress_bar, system, header, &romfile.path).await?;
+        import_orphan_rom(connection, progress_bar, system, header, path, game_ids).await?;
     // a cue sheet whose place is taken is listed as it is
     if relocation != Relocation::Unmatched || !has_extension(&romfile.path, CUE_EXTENSION) {
         return Ok(relocation);
@@ -1361,6 +1402,7 @@ async fn relocate_romfile(
         header,
         &romfile.path,
         deleted_roms_by_name,
+        game_ids,
     )
     .await?;
     if relocation == Relocation::Placed {
@@ -1383,6 +1425,7 @@ async fn import_renamed_cue(
     header: &Option<Header>,
     path: &Path,
     deleted_roms_by_name: &HashMap<&str, Vec<&Rom>>,
+    game_ids: &HashSet<i64>,
 ) -> Result<Relocation> {
     let cue = fs::read(path)
         .await
@@ -1409,12 +1452,15 @@ async fn import_renamed_cue(
     }
 
     // the tracks must all belong to one game, so a track several games share, such as a common
-    // audio track, counts for that one
-    let shared_game_ids = renamed_roms
+    // audio track, counts for that one. Discs of the same tracks are told apart as their files are
+    let mut shared_game_ids = renamed_roms
         .iter()
         .map(|(_, roms)| roms.iter().map(|rom| rom.game_id).collect::<HashSet<i64>>())
         .reduce(|game_ids, other_game_ids| &game_ids & &other_game_ids)
         .unwrap_or_default();
+    if shared_game_ids.len() > 1 {
+        shared_game_ids = &shared_game_ids & game_ids;
+    }
     let game_id = match shared_game_ids.iter().next() {
         Some(game_id) if shared_game_ids.len() == 1 => *game_id,
         _ => return Ok(Relocation::Unmatched),
@@ -1446,7 +1492,102 @@ async fn import_renamed_cue(
     fs::write(&renamed_path, rename_cue_files(&cue, &new_names))
         .await
         .with_context(|| format!("Failed to write \"{}\"", renamed_path.display()))?;
-    import_orphan_rom(connection, progress_bar, system, header, &renamed_path).await
+    let path = &renamed_path;
+    import_orphan_rom(connection, progress_bar, system, header, path, game_ids).await
+}
+
+/// The games an update changed, as they were: they tell which game each one became, for a file
+/// that several list.
+struct OldGames<'a> {
+    system_id: i64,
+    names: &'a HashMap<i64, String>,
+    roms_by_game: HashMap<i64, Vec<&'a Rom>>,
+    roms_by_romfile: HashMap<i64, Vec<&'a Rom>>,
+    /// The games that list a ROM now, once asked for: a common one is in many games.
+    listings: HashMap<Option<RomSignature>, Vec<i64>>,
+}
+
+impl<'a> OldGames<'a> {
+    fn new(system_id: i64, names: &'a HashMap<i64, String>, roms: &'a [Rom]) -> Self {
+        let held_roms = roms.iter().filter_map(|rom| Some((rom.romfile_id?, rom)));
+        Self {
+            system_id,
+            names,
+            roms_by_game: roms.iter().into_group_map_by(|rom| rom.game_id),
+            roms_by_romfile: held_roms.into_group_map(),
+            listings: HashMap::new(),
+        }
+    }
+
+    /// The games that lack the most of the ROMs a file held, and how many.
+    async fn find_lacking(
+        &self,
+        connection: &mut SqliteConnection,
+        romfile_id: i64,
+    ) -> (Vec<i64>, usize) {
+        let mut counts: HashMap<i64, usize> = HashMap::new();
+        for rom in self.roms_by_romfile.get(&romfile_id).into_iter().flatten() {
+            let roms = find_roms_by_size_and_hash(connection, rom, self.system_id).await;
+            let roms = roms.iter().filter(|rom| rom.romfile_id.is_none());
+            for game_id in roms.map(|rom| rom.game_id).unique() {
+                *counts.entry(game_id).or_default() += 1;
+            }
+        }
+        let most = counts.values().copied().max().unwrap_or_default();
+        counts.retain(|_, count| *count == most);
+        (counts.into_keys().collect(), most)
+    }
+
+    /// The game a file goes to: of those that lack the most of the ROMs it held, the one that lists
+    /// the most of its old game's, so that a game's files stay together. Among equals: that game
+    /// itself, one the update added or changed, the one with the fewest ROMs, the one with the
+    /// closest name.
+    async fn find_successor(
+        &mut self,
+        connection: &mut SqliteConnection,
+        romfile_id: i64,
+    ) -> Option<i64> {
+        let (mut game_ids, _) = self.find_lacking(connection, romfile_id).await;
+        if game_ids.len() == 1 {
+            return game_ids.pop();
+        }
+        let old_game_id = self.roms_by_romfile.get(&romfile_id)?[0].game_id;
+        let mut counts: HashMap<i64, usize> = HashMap::new();
+        for rom in &self.roms_by_game[&old_game_id] {
+            let (sha1, md5, crc) = (rom.sha1.as_ref(), rom.md5.as_ref(), rom.crc.as_ref());
+            let signature = rom_signature(sha1, md5, crc, rom.size);
+            if !self.listings.contains_key(&signature) {
+                let roms = find_roms_by_size_and_hash(connection, rom, self.system_id).await;
+                let listing = roms.iter().map(|rom| rom.game_id).unique().collect();
+                self.listings.insert(signature.clone(), listing);
+            }
+            for game_id in &self.listings[&signature] {
+                *counts.entry(*game_id).or_default() += 1;
+            }
+        }
+        // a cue sheet to rewrite, which no game lists as it is, follows its tracks
+        if game_ids.is_empty() {
+            game_ids = counts.keys().copied().collect();
+        }
+        let most = game_ids.iter().filter_map(|id| counts.get(id)).max();
+        game_ids.retain(|id| counts.get(id) == most);
+        let mut ranks = vec![];
+        for id in game_ids {
+            let name = find_game_by_id(connection, id).await.name;
+            // a new game can have the ID of a deleted one
+            let is_kept = self.names.get(&id) == Some(&name);
+            let roms = find_roms_by_game_id_no_parents(connection, id).await;
+            ranks.push((
+                is_kept && id == old_game_id,
+                !is_kept || self.roms_by_game.contains_key(&id),
+                Reverse(roms.len()),
+                jaro_winkler(&self.names[&old_game_id], &name),
+                Reverse(id),
+            ));
+        }
+        let first = ranks.into_iter().max_by(|a, b| a.partial_cmp(b).unwrap());
+        first.map(|(.., Reverse(id))| id)
+    }
 }
 
 /// The ROMs of a system with a ROM's size and strongest hash

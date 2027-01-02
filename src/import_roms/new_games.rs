@@ -419,7 +419,7 @@ async fn import_into(
         options.unattended_mode,
         options.as_is && !is_listed_inside,
         None,
-        false,
+        None,
         None,
     )
     .await
