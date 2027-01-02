@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ore_rs::{DecryptPolicy, Options, Reader, SwitchKeys};
+use ore_rs::{DecryptPolicy, Options, Profile, Reader, SwitchKeys};
 use sha1::{Digest, Sha1};
 use tempfile::TempDir;
 use test_support::switch::{self, APPLICATION, KEYS, XCI_PADDING, nsp, xci_of};
@@ -96,6 +96,57 @@ fn an_nsp_comes_back_as_one_file() {
         assert_eq!(reader.file_name(), Some("game.nsp"));
         assert!(!reader.is_folder());
         assert!(reader.ticket().is_none());
+    }
+}
+
+#[test]
+#[ignore = "encodes a Switch section larger than the default reader cache in both profiles"]
+fn large_romfs_table_stays_in_stream_with_the_same_files_and_image() {
+    let dir = TempDir::new().unwrap();
+    let mut data = vec![0; (32 << 20) + 71];
+    blake3::Hasher::new().finalize_xof().fill(&mut data);
+    let program = switch::hashed_program_nsp(&[("main", b"exe")], &[("sound", &data)]);
+    let input = write(dir.path(), "large.nsp", &program.img);
+    for (profile, tables) in [(Profile::Stream, 1), (Profile::Archive, 2)] {
+        let ore = dir.path().join(format!("{profile:?}.ore"));
+        let options = Options {
+            profile,
+            ..options(true)
+        };
+        let mut progress = 0;
+        ore_rs::compress(&input, &ore, &options, &[], &mut |n| progress += n).unwrap();
+        assert_eq!(progress, program.img.len() as u64);
+        let repeat = dir.path().join("repeat.ore");
+        ore_rs::compress(&input, &repeat, &options, &[], &mut |_| {}).unwrap();
+        assert!(std::fs::read(&ore).unwrap() == std::fs::read(&repeat).unwrap());
+
+        let mut reader = Reader::open(&ore).unwrap();
+        // Both profiles regenerate the small ExeFS table. Only archive
+        // regenerates the RomFS table ahead of its data.
+        let hashes = reader
+            .details()
+            .areas
+            .into_iter()
+            .find(|a| a.kind == "sha256-ctr")
+            .unwrap();
+        assert_eq!(hashes.count, tables);
+        let index = reader.indexed_tree().unwrap().unwrap();
+        assert_eq!(index, reader.switch_tree().unwrap());
+        let sound = index
+            .iter()
+            .find(|e| e.path.ends_with("/romfs/sound"))
+            .unwrap();
+        let mut file = vec![0; data.len()];
+        reader.read_tree(sound, 0, &mut file).unwrap();
+        assert!(file == data);
+
+        let mut buf = vec![0; 65536];
+        for (i, chunk) in program.img.chunks(buf.len()).enumerate() {
+            reader
+                .read_at((i * buf.len()) as u64, &mut buf[..chunk.len()])
+                .unwrap();
+            assert!(&buf[..chunk.len()] == chunk, "chunk {i} in {profile:?}");
+        }
     }
 }
 

@@ -151,6 +151,14 @@ struct Plain<'a> {
     crypt: Crypt,
 }
 
+// A sequential reader reaches the table before the data it hashes. When
+// the data exceeds the default cache, regenerating the table can force a
+// second decode of the entire section. At 16 KiB per digest the table
+// costs about 0.2% of the data. Keep it as ordinary CTR in stream mode.
+fn store_hash_table(profile: Profile, len: u64, block: u64) -> bool {
+    profile == Profile::Stream && len > crate::pack::DEFAULT_CACHE_BYTES as u64 && block >= 16 << 10
+}
+
 impl Plain<'_> {
     /// `len` bytes at `at`, none when they lie past the section's end.
     fn read(&self, at: u64, len: u64) -> Option<Vec<u8>> {
@@ -171,7 +179,12 @@ impl Plain<'_> {
 
     /// The section's file system, which its FS header `fs` describes: its
     /// hash levels, then the PFS0 or RomFS the last one holds.
-    fn walk(&self, fs: &[u8], layout: &mut FileCuts) -> Option<(u64, u64, HashSource)> {
+    fn walk(
+        &self,
+        fs: &[u8],
+        layout: &mut FileCuts,
+        profile: Profile,
+    ) -> Option<(u64, u64, HashSource)> {
         let regions: Vec<(u64, u64)> = match fs[3] {
             // HierarchicalSha256: a hash table, then the data
             2 => {
@@ -232,6 +245,9 @@ impl Plain<'_> {
         }
         let bytes = len.div_ceil(block) * 32;
         if bytes > *table_len || table.checked_add(*table_len)? > data {
+            return None;
+        }
+        if store_hash_table(profile, len, block) {
             return None;
         }
         let mut at = 0;
@@ -382,6 +398,7 @@ fn nca_pieces(
     keys: &Keys,
     tickets: &HashMap<[u8; 16], [u8; 16]>,
     layout: &mut FileCuts,
+    profile: Profile,
 ) -> Vec<Section> {
     if !entry.name.ends_with(".nca") || entry.size < HEADER_ENCRYPTED_SIZE as u64 {
         return Vec::new();
@@ -470,7 +487,7 @@ fn nca_pieces(
                 len,
                 crypt: Crypt::new(&section.crypto_key, &iv),
             }
-            .walk(&header[fs..fs + 0x200], layout);
+            .walk(&header[fs..fs + 0x200], layout, profile);
         }
         let start = entry.offset + offset;
         let counter = |at: u64| (u128::from_be_bytes(iv) + u128::from(at / 16)).to_be_bytes();
@@ -574,7 +591,14 @@ pub(super) fn encode(
             if entry.offset < end {
                 continue;
             }
-            pieces.extend(nca_pieces(&file, entry, &keys.0, &tickets, &mut layout));
+            pieces.extend(nca_pieces(
+                &file,
+                entry,
+                &keys.0,
+                &tickets,
+                &mut layout,
+                options.profile,
+            ));
             end = entry.offset + entry.size;
         }
     }
@@ -727,6 +751,16 @@ pub(super) fn encode(
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_stream_keeps_small_tables_over_large_sources() {
+        let cache = crate::pack::DEFAULT_CACHE_BYTES as u64;
+        assert!(!store_hash_table(Profile::Stream, cache, 16384));
+        assert!(!store_hash_table(Profile::Stream, cache + 1, 8192));
+        assert!(store_hash_table(Profile::Stream, cache + 1, 16384));
+        assert!(store_hash_table(Profile::Stream, cache * 2, 65536));
+        assert!(!store_hash_table(Profile::Archive, cache * 2, 16384));
+    }
+
     fn walked(path: &Path) -> (u64, Vec<Section>, FileCuts) {
         let file = File::open(path).unwrap();
         let entries = Pfs0Reader::new(std::io::BufReader::new(&file))
@@ -736,7 +770,16 @@ mod tests {
         let mut layout = FileCuts::default();
         let pieces: Vec<Section> = entries
             .iter()
-            .flat_map(|entry| nca_pieces(&file, entry, &keys, &HashMap::new(), &mut layout))
+            .flat_map(|entry| {
+                nca_pieces(
+                    &file,
+                    entry,
+                    &keys,
+                    &HashMap::new(),
+                    &mut layout,
+                    Profile::Stream,
+                )
+            })
             .collect();
         (file.metadata().unwrap().len(), pieces, layout)
     }

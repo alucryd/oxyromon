@@ -211,9 +211,13 @@ refuse objects that use it. `Reader::set_decrypted(true)` exposes these
 headers and sections in plaintext. The default view restores the dump
 byte for byte. Opaque areas are unchanged in both views.
 
-Verified PFS0 and RomFS data hashes are recomputed from plaintext blocks
-on read. These objects require a reader supporting `sha256-ctr` (§8.13).
-Upper IVFC levels and tables that fail verification stay stored.
+The writer can omit verified PFS0 and RomFS tables and recompute their
+hashes from plaintext blocks on read. These objects require a reader
+supporting `sha256-ctr` (§8.13). Upper IVFC levels and tables that fail
+verification stay stored. To avoid a second pass over data larger than
+the default decoded cache, `stream` also stores tables covering more
+than 32 MiB with blocks of at least 16 KiB. See the
+[Switch benchmark](https://github.com/alucryd/oxyromon/tree/develop/crates/ore-rs/bench/switch-tables) for the trade-offs.
 
 ## Scope
 
