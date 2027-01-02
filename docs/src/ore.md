@@ -164,7 +164,9 @@ Exporting or checking the image still uses the original bytes.
 
 The writer skips the index if names are unsafe or the listing exceeds its
 limits. Indexed entries sort by UTF-8 path, with each directory before its
-children. Readers can ignore the index, but they must support the image's
+children. When listing many files in one directory, the reader checks
+their shared parent once and reuses that check for consecutive siblings.
+Readers can ignore the index, but they must support the image's
 area kinds, including `xts` for decrypted Switch headers and `sha256-ctr`
 for regenerated hash tables. Without an index,
 the reader can walk Wii U and Vita filesystems and [Switch](switch.md#formats)

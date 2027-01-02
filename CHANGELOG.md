@@ -62,6 +62,7 @@
 
 ## Improvements
 
+- Listing files in a large ORE directory is faster, including on existing images (#761)
 - In the web UI, each file of **Files on disk** has one control on its row, the arrow that opens it: **Download stored file** is inside (#723). Hints that said what the controls already say are gone, such as those on downloads and uploads (#724)
 - In the web UI and desktop app, choose **Incomplete** to see just those games in one click. The Games panel counts each completion state, and a check keeps only the games a 1G1R sort picked. The games your sorting preferences ignore are no longer in the list: a button beside the search opens them in a dialog (#681, #721)
 - The **Systems** card of the web UI has the filters of the **Games** card, by completion and by name, in a library of eight systems or more (#722)
