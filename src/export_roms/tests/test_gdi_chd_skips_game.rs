@@ -170,7 +170,7 @@ async fn test_other_file_in_archive() {
         .execute(&mut *env.connection)
         .await
         .unwrap();
-    let warning = "One of its files is not in its original format, skipping";
+    let warning = "Game B/IP.zip\" is not in its original format, skipping";
     assert_skipped(&mut env, "Game B", &["7Z", "ORIGINAL", "ZIP"], warning).await;
 }
 

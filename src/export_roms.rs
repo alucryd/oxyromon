@@ -1959,12 +1959,12 @@ async fn find_gdi_chd<'a>(
         .iter()
         .filter(|rom| !is_in_chd(rom) && (needs_all_files || is_sheet(rom)))
         .collect();
-    if has_romfile(
-        loose_roms.iter().copied(),
-        romfiles_by_id,
-        NON_ORIGINAL_EXTENSIONS,
-    ) {
-        bail!("One of its files is not in its original format");
+    if let Some(rom) = loose_roms
+        .iter()
+        .find(|rom| has_romfile([**rom], romfiles_by_id, NON_ORIGINAL_EXTENSIONS))
+    {
+        let romfile = &romfiles_by_id[&rom.romfile_id.unwrap()];
+        bail!("\"{}\" is not in its original format", romfile.path);
     }
     let loose_files = romfiles_as_common(connection, romfiles_by_id, &loose_roms).await?;
     let (gdi_rom, gdi_romfile) = loose_files
