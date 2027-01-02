@@ -26,7 +26,7 @@ use nsz_rs::keys::Keys;
 use num_traits::FromPrimitive;
 use rayon::prelude::*;
 use sqlx::sqlite::SqliteConnection;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
@@ -506,6 +506,10 @@ tokio::task_local! {
     /// While several systems are searched for a path, what each has no use
     /// for, by file: [`trash_or_delete_romfile`] adds to it rather than act.
     static DISCARDS: RefCell<BTreeMap<PathBuf, Vec<Discard>>>;
+
+    /// While a DAT update moves a file, whether another one had its place:
+    /// [`note_taken`] tells.
+    static PLACE_TAKEN: Cell<bool>;
 }
 
 /// Trash or delete the files all `system_count` systems have no use for. One
@@ -819,6 +823,16 @@ pub async fn import_rom<P: AsRef<Path>>(
     .await
 }
 
+/// What became of a file a DAT update moves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Relocation {
+    Placed,
+    /// Another file has its place, or that of a file it holds.
+    PlaceTaken,
+    /// No ROM is waiting for it, or several are.
+    Unmatched,
+}
+
 /// [`import_rom`] for a file whose row a DAT update has just deleted, or a copy
 /// made of it: it follows its game even when another ROM's row leads to it
 /// through a symlink.
@@ -828,23 +842,36 @@ pub async fn import_orphan_rom<P: AsRef<Path>>(
     system: &System,
     header: &Option<Header>,
     path: &P,
-) -> Result<(HashSet<i64>, HashSet<i64>)> {
-    import_rom_with_options(
-        connection,
-        progress_bar,
-        &Some(system),
-        header,
-        path,
-        false,
-        false,
-        false,
-        UnattendedMode::Skip,
-        false,
-        None,
-        true,
-        None,
-    )
-    .await
+) -> Result<Relocation> {
+    let (ids, is_place_taken) = PLACE_TAKEN
+        .scope(Cell::new(false), async {
+            let ids = import_rom_with_options(
+                connection,
+                progress_bar,
+                &Some(system),
+                header,
+                path,
+                false,
+                false,
+                false,
+                UnattendedMode::Skip,
+                false,
+                None,
+                true,
+                None,
+            )
+            .await;
+            (ids, PLACE_TAKEN.with(Cell::get))
+        })
+        .await;
+    let (_, game_ids) = ids?;
+    Ok(if !game_ids.is_empty() {
+        Relocation::Placed
+    } else if is_place_taken {
+        Relocation::PlaceTaken
+    } else {
+        Relocation::Unmatched
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4896,6 +4923,7 @@ async fn find_sfb_rom_by_md5(
 
 /// Another file has the place of the one being imported, at `path`.
 fn note_taken(path: &Path) {
+    let _ = PLACE_TAKEN.try_with(|is_taken| is_taken.set(true));
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     note_failure(format!("another file is already at \"{name}\""));
 }
