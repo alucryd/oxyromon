@@ -99,6 +99,7 @@ Reading is cheap: a GameCube disc decodes faster from a `stream` ORE than from i
 ## Playing OREs
 
 Emulators read OREs through smelt, ORE's reader library under MIT OR Apache-2.0, in [`crates/smelt-rs`](https://github.com/alucryd/oxyromon/tree/develop/crates/smelt-rs).
+For indexed OREs, smelt loads the file listing on the first tree request. Clones share a single copy of each path, and reading only the image skips the listing.
 These libretro cores read them, from their `feat/ore` branches:
 
 | System                                   | Cores                                  |

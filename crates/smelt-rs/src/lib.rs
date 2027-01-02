@@ -275,7 +275,7 @@ impl Drop for Callbacks {
 /// A sector's frame from 00:00:00, and the 10 bytes of Q its SBI gives it.
 type Replacement = (u64, [u8; 10]);
 
-type Tree = std::result::Result<Vec<(CString, TreeEntry)>, (SmeltErr, String)>;
+type Tree = std::result::Result<Vec<TreeEntry>, (SmeltErr, String)>;
 
 /// An open ORE.
 pub struct Ingot {
@@ -295,13 +295,10 @@ pub struct Ingot {
 fn paths(entries: Result<Vec<TreeEntry>, Error>) -> Tree {
     entries
         .and_then(|tree| {
-            tree.into_iter()
-                .map(|entry| {
-                    CString::new(entry.path.clone())
-                        .map(|path| (path, entry))
-                        .map_err(|_| Error::Corrupt("a path holding a NUL".into()))
-                })
-                .collect()
+            if tree.iter().any(|entry| entry.path.as_bytes().contains(&0)) {
+                return Err(Error::Corrupt("a path holding a NUL".into()));
+            }
+            Ok(tree)
         })
         .map_err(|error| (code(&error), error.to_string()))
 }
@@ -391,15 +388,29 @@ fn guard(f: impl FnOnce() -> SmeltErr) -> SmeltErr {
 ///
 /// `len` is valid, and `buf`, when not NULL, holds `*len` bytes.
 unsafe fn give(bytes: &[u8], buf: *mut u8, len: *mut usize) -> SmeltErr {
+    unsafe { give_bytes(bytes, false, buf, len) }
+}
+
+/// As `give`, optionally adding the C terminator in the caller's buffer
+/// so the shared tree needs only one copy of each path.
+///
+/// # Safety
+///
+/// The same requirements as `give`.
+unsafe fn give_bytes(bytes: &[u8], nul: bool, buf: *mut u8, len: *mut usize) -> SmeltErr {
+    let needed = bytes.len() + usize::from(nul);
     let capacity = unsafe { *len };
-    unsafe { *len = bytes.len() };
-    if buf.is_null() || capacity < bytes.len() {
+    unsafe { *len = needed };
+    if buf.is_null() || capacity < needed {
         return fail(
             SmeltErrBufferTooSmall,
-            format!("{} bytes needed, {capacity} given", bytes.len()),
+            format!("{needed} bytes needed, {capacity} given"),
         );
     }
     unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, bytes.len()) };
+    if nul {
+        unsafe { *buf.add(bytes.len()) = 0 };
+    }
     SmeltOk
 }
 
@@ -1096,13 +1107,13 @@ pub unsafe extern "C" fn smelt_tree_at(
             Ok(tree) => tree,
             Err((code, error)) => return fail(*code, error.clone()),
         };
-        let Some((path, entry)) = tree.get(i) else {
+        let Some(entry) = tree.get(i) else {
             return fail(SmeltErrRange, format!("entry {i} of {}", tree.len()));
         };
         unsafe {
             *size = entry.size;
             *is_dir = u8::from(entry.dir);
-            give(path.as_bytes_with_nul(), name.cast(), name_len)
+            give_bytes(entry.path.as_bytes(), true, name.cast(), name_len)
         }
     })
 }
@@ -1131,7 +1142,7 @@ pub unsafe extern "C" fn smelt_tree_read(
         let Ingot { tree, reader, .. } = ingot;
         let entry = match tree_for(tree, reader) {
             Ok(tree) => match tree.get(i) {
-                Some((_, entry)) => entry,
+                Some(entry) => entry,
                 None => return fail(SmeltErrRange, format!("entry {i} of {}", tree.len())),
             },
             Err((code, error)) => return fail(*code, error.clone()),
