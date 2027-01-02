@@ -209,6 +209,34 @@ fn unsafe_names_drop_only_the_index() {
 }
 
 #[test]
+fn repeated_nca_names_use_their_partition_only_on_cards() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = Options {
+        switch_keys: Some(SwitchKeys::parse(switch::KEYS, false).unwrap().into()),
+        ..Default::default()
+    };
+    for key_area in [false, true] {
+        let card = switch::repeated_nca_xci(key_area);
+        let mut reader = encode(dir.path(), "repeated.xci", &card, &options);
+        let index = reader.indexed_tree().unwrap().unwrap();
+        assert_eq!(reader.switch_tree().unwrap(), index);
+        let tree = files(&mut reader);
+        assert_eq!(tree.len(), 6);
+        assert_eq!(tree["game.nca@1/exefs/main"], b"normal");
+        assert_eq!(tree["game.nca@2/exefs/main"], b"secure");
+        assert_eq!(tree["other.nca/exefs/main"], b"unique");
+    }
+
+    let program = switch::program_nsp(&[("main", b"exe")], &[("sound", b"music")]);
+    let strings = u32::from_le_bytes(program.img[8..12].try_into().unwrap()) as usize;
+    let nca = &program.img[16 + 24 + strings..];
+    let ambiguous = switch::xci(&[("a.nca", nca), ("a.nca", nca)], false);
+    let mut reader = encode(dir.path(), "ambiguous.xci", &ambiguous, &options);
+    assert!(!reader.has_file_index());
+    assert!(reader.switch_tree().is_err());
+}
+
+#[test]
 fn two_ncas_keep_separate_paths_for_the_same_name() {
     let dir = tempfile::tempdir().unwrap();
     let options = Options {

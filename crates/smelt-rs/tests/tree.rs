@@ -322,6 +322,24 @@ fn clones_share_an_index_loaded_once_and_not_on_open() {
 }
 
 #[test]
+fn switch_card_paths_distinguish_partitions() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../ore-rs/spec/vectors/switch-partitions.ore");
+    let ingot = open(&path);
+    let (files, _) = through_smelt(ingot);
+    unsafe { smelt_close(ingot) };
+    assert_eq!(files.len(), 6);
+    for (root, expected) in [
+        ("game.nca@1", "normal"),
+        ("game.nca@2", "secure"),
+        ("other.nca", "unique"),
+    ] {
+        assert!(files.contains(&(format!("{root}/exefs/main"), expected.as_bytes().to_vec())));
+        assert!(files.contains(&(format!("{root}/romfs/sound"), b"music".to_vec())));
+    }
+}
+
+#[test]
 fn switch_files_without_the_optional_index() {
     for vector in ["switch.ore", "switch-hashes.ore"] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
