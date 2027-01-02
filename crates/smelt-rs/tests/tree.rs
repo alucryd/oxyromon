@@ -39,7 +39,24 @@ fn through_smelt(ingot: *mut Ingot) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
             unsafe { smelt_tree_at(ingot, i, ptr::null_mut(), &mut len, &mut size, &mut is_dir) },
             SmeltErr::SmeltErrBufferTooSmall
         );
-        let mut name = vec![0u8; len];
+        // The last byte is needed for the NUL. A short buffer stays untouched.
+        let mut name = vec![0xa5; len];
+        len -= 1;
+        assert_eq!(
+            unsafe {
+                smelt_tree_at(
+                    ingot,
+                    i,
+                    name.as_mut_ptr().cast(),
+                    &mut len,
+                    &mut size,
+                    &mut is_dir,
+                )
+            },
+            SmeltErr::SmeltErrBufferTooSmall
+        );
+        assert_eq!(len, name.len());
+        assert!(name.iter().all(|&byte| byte == 0xa5));
         assert_eq!(
             unsafe {
                 smelt_tree_at(

@@ -77,6 +77,7 @@
 - `server` prints the address to open in a browser and how to stop it, in logs as well, and warns when it listens beyond loopback, as it has no sign-in (#686)
 - The web UI and desktop app guide the first DAT import, show filtered game counts and missing ROMs, and let you collapse the library totals.
 - A refreshed controller logo, illustrated README and quick start follow one game from import to export. The comparison distinguishes the formats Igir reads from the ZIPs it creates.
+- Smelt uses less memory when listing files in large OREs by keeping one copy of each path across clones (#762)
 - Matching a file by MD5 no longer reads every ROM of the database when SQLite's statistics are out of date
 - `./archify.py` refreshes the local architecture diagram and its interactive diagnosis from the current commit
 - ORE read-ahead bounds the records it scans for the next compression group. Reading thousands of small files in order no longer scans the rest of a dense group for each file (#525)

@@ -18,3 +18,7 @@
 - A track's `control`, its Q subchannel's control bits: its cue sheet's FLAGS, and whether it holds data
 - `smelt.h` is C89, cbindgen's output without the trailing enum commas and `//` comments C89 refuses
 - An SBI smelt cannot take, partial or damaged, is refused with its own error where its Q is asked for, the disc reading all the same
+
+## Improvements
+
+- The shared tree keeps one copy of each path. `smelt_tree_at` adds the terminating NUL when copying into the caller's buffer (#762)
