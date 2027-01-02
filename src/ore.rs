@@ -162,6 +162,29 @@ impl HashAndSize for OreRomfile {
         self.hash(progress_bar, position, total, hash_algorithm, None)
             .await
     }
+
+    async fn get_whole_hash_and_size(
+        &self,
+        _connection: &mut SqliteConnection,
+        progress_bar: &ProgressBar,
+        position: usize,
+        total: usize,
+        hash_algorithm: &HashAlgorithm,
+    ) -> Result<Option<(String, u64)>> {
+        let reader = Reader::inspect(&self.romfile.path)?;
+        if !holds_card_image(&reader) {
+            return Ok(None);
+        }
+        self.hash(
+            progress_bar,
+            position,
+            total,
+            hash_algorithm,
+            Some(reader.size()),
+        )
+        .await
+        .map(Some)
+    }
 }
 
 impl OreRomfile {

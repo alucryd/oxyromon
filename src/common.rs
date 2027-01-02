@@ -374,6 +374,19 @@ pub trait HashAndSize {
         total: usize,
         hash_algorithm: &HashAlgorithm,
     ) -> Result<(String, u64)>;
+
+    /// The hash and size of the whole dump, for a format whose [`Self::get_hash_and_size`] leaves
+    /// out a header that a DAT may include. None for any other.
+    async fn get_whole_hash_and_size(
+        &self,
+        _connection: &mut SqliteConnection,
+        _progress_bar: &ProgressBar,
+        _position: usize,
+        _total: usize,
+        _hash_algorithm: &HashAlgorithm,
+    ) -> Result<Option<(String, u64)>> {
+        Ok(None)
+    }
 }
 
 pub trait HeaderedHashAndSize {
