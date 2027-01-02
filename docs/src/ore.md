@@ -169,7 +169,10 @@ area kinds, including `xts` for decrypted Switch headers and `sha256-ctr`
 for regenerated hash tables. Without an index,
 the reader can walk Wii U and Vita filesystems and [Switch](switch.md#formats)
 NCAs whose headers and sections were stored decrypted. Each NCA has its own
-directory containing `exefs/`, `logo/`, `pfs0/` or `romfs/`. Older Switch
+directory containing `exefs/`, `logo/`, `pfs0/` or `romfs/`. When an XCI
+repeats an NCA filename in different partitions, only those names get
+the partition number, starting at zero. For example, `game.nca@2`
+is the copy in the third partition. Older Switch
 OREs with encrypted headers need an index to list files. If an index is
 damaged, tree access fails independently of image reads. Re-encoding from
 the original dump rebuilds the listing.

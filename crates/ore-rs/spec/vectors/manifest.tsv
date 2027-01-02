@@ -106,3 +106,5 @@ vector	hostile/hash-huge.ore	refuse	-	-	a 2^63 byte block
 vector	hostile/hash-cross.ore	refuse	-	-	source crossing the end of the ctr area
 vector	hostile/hash-key.ore	refuse	-	-	source encrypted under another key
 vector	hostile/hash-chain.ore	refuse	-	-	a table hashing a computed IVFC level
+vector	switch-partitions.ore	ok	347136	7aeed3ebdcf054c154d0f53996b1fe3330afa836e0888ba3deb321ae4a3961b9	Switch card with repeated NCA names across partitions
+file	switch-partitions.ore	Vector.xci	347136	f5e2af24bbb72da4520ff72b82aaf9b2a0dc8068

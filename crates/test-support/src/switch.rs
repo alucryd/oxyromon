@@ -100,10 +100,14 @@ pub fn xci_of(titles: &[Title], key_area: bool) -> Vec<u8> {
 /// data, which its header gives the end of, is followed by [`XCI_PADDING`]
 /// bytes of 0xFF.
 pub fn xci(files: &[(&str, &[u8])], key_area: bool) -> Vec<u8> {
+    xci_partitions(&[], files, key_area)
+}
+
+fn xci_partitions(normal: &[(&str, &[u8])], files: &[(&str, &[u8])], key_area: bool) -> Vec<u8> {
     let secure = hfs0(files);
     let root = hfs0(&[
         ("update", &hfs0(&[])),
-        ("normal", &hfs0(&[])),
+        ("normal", &hfs0(normal)),
         ("secure", &secure),
     ]);
     let mut out = vec![0u8; XCI_ROOT_OFFSET];
@@ -121,6 +125,25 @@ pub fn xci(files: &[(&str, &[u8])], key_area: bool) -> Vec<u8> {
         out.splice(0..0, vec![0xAB; 0x1000]);
     }
     out
+}
+
+/// Two identically named and sized NCAs with different contents, plus
+/// a unique NCA and a non-NCA member named like a qualified directory.
+pub fn repeated_nca_xci(key_area: bool) -> Vec<u8> {
+    fn nca(main: &[u8]) -> Vec<u8> {
+        let program = program_nsp(&[("main", main)], &[("sound", b"music")]);
+        let start = 16 + 24 + word(&program.img, 8);
+        program.img[start..].to_vec()
+    }
+    xci_partitions(
+        &[("game.nca", &nca(b"normal"))],
+        &[
+            ("game.nca", &nca(b"secure")),
+            ("other.nca", &nca(b"unique")),
+            ("game.nca@1", &nca(b"decoy!")),
+        ],
+        key_area,
+    )
 }
 
 /// An HFS0 of (name, bytes) pairs, each hashing its first 0x200 bytes.

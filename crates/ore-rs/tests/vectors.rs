@@ -1620,6 +1620,25 @@ mod write {
 
         switch_vectors(&mut v, tmp);
         switch_hash_vectors(&mut v, tmp);
+        let card = test_support::switch::repeated_nca_xci(false);
+        let input = tmp.join("Vector.xci");
+        std::fs::write(&input, &card).unwrap();
+        let options = Options {
+            switch_keys: Some(
+                ore_rs::SwitchKeys::parse(test_support::switch::KEYS, false)
+                    .unwrap()
+                    .into(),
+            ),
+            ..Default::default()
+        };
+        let path = "switch-partitions.ore";
+        v.compress(&input, path, &options, &[]);
+        v.ok(
+            path,
+            "Switch card with repeated NCA names across partitions",
+            &card,
+            &image("Vector.xci", &card),
+        );
         let mut manifest = v.lines.join("\n");
         manifest.push('\n');
         std::fs::write(dir.join("manifest.tsv"), manifest).unwrap();

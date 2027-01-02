@@ -111,6 +111,7 @@
 
 ## Fixes
 
+- ORE can list files on Switch cards that repeat an NCA filename across partitions. Each copy gets its own directory, and unique filenames keep their paths (#759)
 - `import-patches` no longer holds up the server's other work while it puts the files of a large alloy recipe in place (#667)
 - `convert-roms`, to any format but `7Z` and `ZIP`, keeps an archive that holds every file another game of the system lacks, as when two games list the same files, and tells which game to import it for. It deleted it with the game converted (#662)
 - A crafted request to the server's `/mcp` address no longer stops the server: `serde_json` is updated past three advisories (#726)

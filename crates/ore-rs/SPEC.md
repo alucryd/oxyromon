@@ -352,6 +352,16 @@ Only the following mappings are defined in version 1.
 | `vita` | `raw`, `vita-pfs` | The game partition's paths. Omit the game's `sce_pfs` only for a game stored decrypted in full. |
 | `switch` | `ctr` | Under the NCA filename, `exefs/`, `logo/`, `pfs0/` or `romfs/`. Opaque and patched BKTR views are omitted. |
 
+On XCI, count exact `.nca` filenames across all partitions before
+filtering out unreadable NCAs. A unique filename keeps its path. When
+a filename occurs in multiple partitions, append `@` and the partition's
+zero-based position in the root HFS0 table in decimal without leading
+zeros. For example, `game.nca@2/exefs/main` names a file in the third
+partition. These directory names cannot coincide with a literal NCA
+filename, which ends in `.nca`. A duplicate within one partition makes
+the listing ambiguous and ore-rs omits the index. The usual path and
+listing limits apply after qualification.
+
 Thus `raw` reads unchanged and `ncch`, `ctr` and `vita-pfs` read plaintext before
 the transforms in §8. An index can describe only a supported subset of
 the image. An absent index allows native filesystem discovery. A reader
@@ -1060,7 +1070,12 @@ the ASCII bytes `program` and `romfs/sound` with `music`.
 `hostile/xts-key.ore` shortens the header key to 31 bytes, and
 `hostile/xts-iv.ore` gives the header area an `iv`.
 
-`switch-hashes.ore` holds the same files with computed PFS0 and IVFC
+`switch-partitions.ore` holds an XCI with `game.nca@1/exefs/main` and
+`game.nca@2/exefs/main` containing the ASCII bytes `normal` and `secure`
+respectively. The unique `other.nca/exefs/main` contains `unique`.
+Each of these three roots also holds `romfs/sound` containing `music`.
+
+`switch-hashes.ore` holds the same files as `switch.ore` with computed PFS0 and IVFC
 tables. The `hostile/hash-*.ore` vectors cover zero and oversized blocks,
 a source crossing an area boundary, a different key and chained tables.
 

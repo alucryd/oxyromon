@@ -25,6 +25,7 @@ use crate::switch::keys::Keys;
 use crate::switch::nca::{self, HEADER_ENCRYPTED_SIZE, NcaHeader};
 use crate::switch::pfs0::{Pfs0Entry, Pfs0Reader};
 use crate::switch::{ticket, xci};
+use crate::switch_tree::CardNames;
 
 /// The user's Switch keys: `prod.keys`, and the title keys of `title.keys`
 /// for an NSP whose tickets are missing.
@@ -379,6 +380,7 @@ impl Plain<'_> {
 fn nca_pieces(
     file: &File,
     entry: &Pfs0Entry,
+    root: &str,
     keys: &Keys,
     tickets: &HashMap<[u8; 16], [u8; 16]>,
     layout: &mut FileCuts,
@@ -458,13 +460,11 @@ fn nca_pieces(
                 (1, nca::CONTENT_PROGRAM, 2) => "logo",
                 _ => "pfs0",
             };
-            if entry.name.len() > crate::file_index::MAX_PATH
-                || !crate::file_index::component(&entry.name)
-            {
+            if root.len() > crate::file_index::MAX_PATH || !crate::file_index::component(root) {
                 layout.listing.discard();
             }
             hashes = Plain {
-                root: format!("{}/{folder}", entry.name),
+                root: format!("{root}/{folder}"),
                 file,
                 start: entry.offset + offset,
                 len,
@@ -520,9 +520,13 @@ pub(super) fn encode(
             let root = xci::root_offset(&mut reader, base)?;
             layout.bound(base);
             layout.bound(root);
-            for partition in xci::read_hfs0(&mut reader, root)? {
+            for (id, partition) in xci::read_hfs0(&mut reader, root)?.into_iter().enumerate() {
                 layout.bound(partition.offset);
-                entries.extend(xci::read_hfs0(&mut reader, partition.offset)?);
+                entries.extend(
+                    xci::read_hfs0(&mut reader, partition.offset)?
+                        .into_iter()
+                        .map(|e| (id, e)),
+                );
             }
             let end = valid_data_end(&file, base)?;
             if end < size {
@@ -531,17 +535,29 @@ pub(super) fn encode(
             }
         }
         Dump::Title => {
-            entries = Pfs0Reader::new(&mut reader)?.entries;
-            if let Some(entry) = entries.iter().find(|entry| entry.name.ends_with(".ncz")) {
+            let members = Pfs0Reader::new(&mut reader)?.entries;
+            if let Some(entry) = members.iter().find(|entry| entry.name.ends_with(".ncz")) {
                 return Err(Error::Unsupported(format!(
                     "an NSZ, holding {}: decompress it to its NSP first",
                     entry.name
                 )));
             }
+            entries.extend(members.into_iter().map(|e| (0, e)));
         }
     }
-    entries.sort_by_key(|entry| entry.offset);
-    if let Some(entry) = entries.iter().find(|entry| {
+    let names = if dump == Dump::Card && options.switch_keys.is_some() {
+        CardNames::collect(entries.iter().map(|(id, e)| (*id, e.name.as_str()))).unwrap_or_else(
+            |_| {
+                layout.listing.discard();
+                CardNames::default()
+            },
+        )
+    } else {
+        CardNames::default()
+    };
+    let mut entries: Vec<_> = entries.iter().collect();
+    entries.sort_by_key(|(_, entry)| entry.offset);
+    if let Some((_, entry)) = entries.iter().find(|(_, entry)| {
         entry
             .offset
             .checked_add(entry.size)
@@ -554,14 +570,17 @@ pub(super) fn encode(
     }
 
     // A member chunks alike in any container.
-    for entry in &entries {
+    for (_, entry) in &entries {
         layout.extent(entry.offset, entry.size);
     }
     let mut pieces = Vec::new();
     let name = file_name(input);
     if let Some(keys) = &options.switch_keys {
         let mut tickets = HashMap::new();
-        for entry in entries.iter().filter(|entry| entry.name.ends_with(".tik")) {
+        for (_, entry) in entries
+            .iter()
+            .filter(|(_, entry)| entry.name.ends_with(".tik"))
+        {
             let mut bytes = vec![0; entry.size.min(0x1000) as usize];
             io::read_exact_at(&file, &mut bytes, entry.offset)?;
             if let Some((rights_id, key)) = ticket::parse_ticket(&bytes) {
@@ -569,12 +588,20 @@ pub(super) fn encode(
             }
         }
         let mut end = 0;
-        for entry in &entries {
+        for (partition, entry) in entries {
             // two entries naming one NCA keep it raw past the first
             if entry.offset < end {
                 continue;
             }
-            pieces.extend(nca_pieces(&file, entry, &keys.0, &tickets, &mut layout));
+            let root = names.root(*partition, &entry.name);
+            pieces.extend(nca_pieces(
+                &file,
+                entry,
+                &root,
+                &keys.0,
+                &tickets,
+                &mut layout,
+            ));
             end = entry.offset + entry.size;
         }
     }
@@ -736,7 +763,16 @@ mod tests {
         let mut layout = FileCuts::default();
         let pieces: Vec<Section> = entries
             .iter()
-            .flat_map(|entry| nca_pieces(&file, entry, &keys, &HashMap::new(), &mut layout))
+            .flat_map(|entry| {
+                nca_pieces(
+                    &file,
+                    entry,
+                    &entry.name,
+                    &keys,
+                    &HashMap::new(),
+                    &mut layout,
+                )
+            })
             .collect();
         (file.metadata().unwrap().len(), pieces, layout)
     }

@@ -8,10 +8,54 @@ use crate::file_index::{MAX_BYTES, MAX_ENTRIES, MAX_PATH, component};
 use crate::format::{AreaKind, MEDIA_GAMECARD};
 use crate::wiiu_tree::{At, TreeEntry};
 use crate::{Reader, xts};
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, btree_map::Entry};
 
 fn bad() -> Error {
     Error::Corrupt("invalid Switch file system".into())
+}
+
+/// Count names before checking keys so the writer and native walk agree
+/// even if only one of a card's copies has a readable header.
+#[derive(Default)]
+pub(crate) struct CardNames<'a> {
+    // Last partition seen in root HFS0 order, and whether the name repeats.
+    names: BTreeMap<&'a str, (usize, bool)>,
+}
+
+impl<'a> CardNames<'a> {
+    pub(crate) fn collect(entries: impl Iterator<Item = (usize, &'a str)>) -> Result<Self> {
+        let mut card = Self::default();
+        for (i, (partition, name)) in entries.enumerate() {
+            if i >= MAX_ENTRIES || name.len() > MAX_PATH {
+                return Err(bad());
+            }
+            if !name.ends_with(".nca") {
+                continue;
+            }
+            match card.names.entry(name) {
+                Entry::Vacant(slot) => {
+                    slot.insert((partition, false));
+                }
+                Entry::Occupied(mut slot) => {
+                    if slot.get().0 >= partition {
+                        return Err(bad());
+                    }
+                    slot.insert((partition, true));
+                }
+            }
+        }
+        Ok(card)
+    }
+
+    pub(crate) fn root<'b>(&self, partition: usize, name: &'b str) -> Cow<'b, str> {
+        // A qualified root ends in a digit. Literal NCA roots end in .nca.
+        if matches!(self.names.get(name), Some((_, true))) {
+            format!("{name}@{partition}").into()
+        } else {
+            name.into()
+        }
+    }
 }
 
 // Fixed offsets within a header or complete table entry.
@@ -157,29 +201,35 @@ impl<'a> Walk<'a> {
                 continue;
             }
             let root = card.tail(wide(&head, 0x30))?;
-            for (_, partition) in self.members(root, true)? {
-                self.archives(partition, true)?;
+            let mut entries = Vec::new();
+            for (id, (_, partition)) in self.members(root, true)?.into_iter().enumerate() {
+                entries.extend(
+                    self.members(partition, true)?
+                        .into_iter()
+                        .map(|(name, span)| (id, name, span)),
+                );
+            }
+            let names =
+                CardNames::collect(entries.iter().map(|(id, name, _)| (*id, name.as_str())))?;
+            for (id, name, span) in &entries {
+                if name.ends_with(".nca") {
+                    self.archive(&names.root(*id, name), *span)?;
+                }
             }
             return Ok(());
         }
         Err(bad())
     }
 
-    fn archives(&mut self, span: Span, hashed: bool) -> Result<()> {
-        for (nca, member) in self.members(span, hashed)? {
-            if !nca.ends_with(".nca") {
-                continue;
-            }
-            let Some(&index) = self.headers.get(&member.start) else {
-                continue;
-            };
-            member.part(0, xts::HEADER as u64)?;
-            self.charge(xts::HEADER)?;
-            let mut h = [0; xts::HEADER];
-            self.reader.read_area(index, 0, &mut h)?;
-            self.nca(&nca, member, &h)?;
-        }
-        Ok(())
+    fn archive(&mut self, nca: &str, member: Span) -> Result<()> {
+        let Some(&index) = self.headers.get(&member.start) else {
+            return Ok(());
+        };
+        member.part(0, xts::HEADER as u64)?;
+        self.charge(xts::HEADER)?;
+        let mut h = [0; xts::HEADER];
+        self.reader.read_area(index, 0, &mut h)?;
+        self.nca(nca, member, &h)
     }
 
     fn nca(&mut self, nca: &str, member: Span, h: &[u8; xts::HEADER]) -> Result<()> {
@@ -335,7 +385,11 @@ impl Reader {
         if card {
             walk.card(image)?
         } else {
-            walk.archives(image, false)?
+            for (name, member) in walk.members(image, false)? {
+                if name.ends_with(".nca") {
+                    walk.archive(&name, member)?;
+                }
+            }
         }
         Ok(walk
             .tree
@@ -361,6 +415,20 @@ mod tests {
     fn vector() -> Reader {
         Reader::open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("spec/vectors/switch.ore"))
             .unwrap()
+    }
+
+    #[test]
+    fn card_names_count_all_partitions_before_opening_any_nca() {
+        let names = CardNames::collect(
+            [(0, "a.nca"), (1, "a.nca"), (2, "a.nca"), (2, "a.nca@0.nca")].into_iter(),
+        )
+        .unwrap();
+        assert_eq!(names.root(0, "a.nca"), "a.nca@0");
+        assert_eq!(names.root(2, "a.nca"), "a.nca@2");
+        assert_eq!(names.root(2, "a.nca@0.nca"), "a.nca@0.nca");
+        assert!(
+            CardNames::collect([(0, "a.nca"), (1, "a.nca"), (1, "a.nca")].into_iter()).is_err()
+        );
     }
 
     #[test]
