@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::{TestEnv, dir_entry_names};
+use crate::test_support::{TestEnv, dir_entry_names, snapshot};
 
 /// Exports to `destination`, and checks that "Game A" is skipped with `warning`, and not
 /// "Game B".
@@ -45,17 +45,20 @@ async fn test_folder_for_a_file() {
 }
 
 #[tokio::test]
-async fn test_library_file() {
+async fn test_library_folders() {
     let (mut env, _) = gdi_sets("ORIGINAL").await;
     let system = env.system().await;
     let directory = env.system_directory(&system).await;
+    let files = snapshot(&env.rom_directory);
     for format in ["GDI", "ORIGINAL"] {
-        let output = export_gdi_games(&mut env, &[format], &directory).await;
-        for game in ["Game A", "Game B"] {
-            let warning =
-                format!("Failed to export \"{game}\": Refusing to overwrite managed library file");
-            assert!(output.contains(&warning), "{output}");
-        }
+        let directory = directory.to_str().unwrap();
+        let error = env
+            .run(&["export-roms", "-s", "%", "-f", format, "-d", directory])
+            .await
+            .unwrap_err();
+        let refusal = "Refusing to overwrite managed library files in";
+        assert!(error.to_string().contains(refusal), "{error}");
+        assert_eq!(snapshot(&env.rom_directory), files);
     }
 }
 

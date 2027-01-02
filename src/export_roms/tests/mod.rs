@@ -2,6 +2,7 @@
 //! file's `use super::*;` pointing at the subcommand's namespace.
 pub use super::*;
 
+mod library_folder_support;
 mod matrix;
 mod patch_support;
 mod strip_header_support;
@@ -43,6 +44,11 @@ mod test_gdi_set_with_cue_sheet;
 mod test_gdi_set_with_patches;
 mod test_gdi_sheet_alone_to_gdi;
 mod test_ld_chd_to_original;
+mod test_library_folder;
+mod test_library_folder_above;
+mod test_library_folder_elsewhere;
+#[cfg(unix)]
+mod test_library_folder_symlinks;
 mod test_merged_collision_to_original_and_zip;
 mod test_merged_collision_zip_to_7z;
 mod test_merged_to_original;
@@ -97,6 +103,8 @@ mod test_strip_header_ore_to_original;
 mod test_strip_header_ore_to_zip;
 mod test_strip_header_reexport_sevenzip_replaces_cleanly;
 mod test_strip_header_reexport_zip_replaces_cleanly;
+#[cfg(unix)]
+mod test_strip_header_refuses_link_to_library_file;
 mod test_strip_header_refuses_overwrite_library_original;
 mod test_strip_header_refuses_overwrite_library_zip;
 mod test_strip_header_refuses_overwrite_unselected_library_file;
