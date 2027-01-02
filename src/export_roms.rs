@@ -615,25 +615,29 @@ async fn ensure_not_library_folder(
         }
         paths.insert(path);
     }
-    let is_library_folder = folders.iter().any(|folder| {
-        folder
-            .canonicalize()
-            .is_ok_and(|folder| folder == directory)
-            // the listing tells symlinks without a look at each of the files, which can
-            // be many, on a network disk
-            || folder.read_dir().is_ok_and(|entries| {
-                entries.flatten().any(|entry| {
-                    let path = entry.path();
-                    entry
-                        .file_type()
-                        .is_ok_and(|file_type| file_type.is_symlink())
-                        && paths.contains(&path)
-                        && path
-                            .canonicalize()
-                            .is_ok_and(|file| file.parent() == Some(directory))
+    let target = directory.to_path_buf();
+    let is_library_folder = tokio::task::spawn_blocking(move || {
+        folders.iter().any(|folder| {
+            folder
+                .canonicalize()
+                .is_ok_and(|folder| folder == target)
+                // the listing tells symlinks without a look at each of the files, which can
+                // be many, on a network disk
+                || folder.read_dir().is_ok_and(|entries| {
+                    entries.flatten().any(|entry| {
+                        let path = entry.path();
+                        entry
+                            .file_type()
+                            .is_ok_and(|file_type| file_type.is_symlink())
+                            && paths.contains(&path)
+                            && path
+                                .canonicalize()
+                                .is_ok_and(|file| file.parent() == Some(target.as_path()))
+                    })
                 })
-            })
-    });
+        })
+    })
+    .await?;
     if is_library_folder {
         bail!(
             "Refusing to overwrite managed library files in \"{}\", choose another output directory",
