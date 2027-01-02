@@ -3,7 +3,8 @@
 pub use super::*;
 use crate::import_roms::import_rom;
 use crate::ore::AsOre;
-use crate::test_support::{TestEnv, snapshot};
+use crate::test_support::{GameRoms, TestEnv, snapshot};
+use std::collections::BTreeMap;
 
 mod test_dat;
 mod test_dat_arcade;
@@ -64,6 +65,14 @@ mod test_dat_updated_renamed_linked_redump_chd;
 mod test_dat_updated_renamed_linked_rom;
 mod test_dat_updated_renamed_onto_another_file;
 mod test_dat_updated_renamed_subfolder;
+mod test_dat_updated_rewritten_cue_same_name;
+mod test_dat_updated_traded_names;
+mod test_dat_updated_traded_names_archive;
+mod test_dat_updated_traded_names_chd;
+mod test_dat_updated_traded_names_chd_delta;
+mod test_dat_updated_traded_names_cue_bin;
+mod test_dat_updated_traded_names_gdi;
+mod test_dat_updated_traded_names_ore;
 mod test_dat_updated_trashed_subfolder;
 mod test_dat_updated_undeletable_subfolder;
 mod test_regions_france_germany;
@@ -72,6 +81,92 @@ mod test_rename_cue_files;
 mod test_zip_nested;
 mod test_zip_update_known_system;
 mod test_zip_update_unknown_system;
+
+/// A file of the library or a ROM: its name, or its path under the system's
+/// directory, and its bytes.
+type NamedFile<'a> = (&'a str, &'a [u8]);
+
+/// A cue sheet of a disc of its own, its `remark`, naming this `track`.
+fn one_track_sheet(remark: &str, track: &str) -> Vec<u8> {
+    format!("REM {remark}\nFILE \"{track}\" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n")
+        .into_bytes()
+}
+
+/// A library of these `games`, their ROMs loose.
+async fn library_of(games: &[GameRoms<'_>]) -> TestEnv {
+    let mut env = TestEnv::new().await;
+    env.import_games_dat("Test System", "20260101", games).await;
+    for (game, roms) in games {
+        let directory = env.sibling_directory(game);
+        for (name, data) in *roms {
+            std::fs::write(directory.join(name), data).unwrap();
+        }
+        env.import_roms(&[&directory]).await;
+    }
+    env
+}
+
+/// Updates the DAT to one of these `games`, listed in reverse if `is_reversed`:
+/// it is the order their files are moved in.
+async fn update_games(env: &mut TestEnv, games: &[GameRoms<'_>], is_reversed: bool) {
+    let mut games = games.to_vec();
+    if is_reversed {
+        games.reverse();
+    }
+    env.import_games_dat("Test System", "20260102", &games)
+        .await;
+}
+
+/// The system's directory holds the `tracked` files, each with a row, the
+/// `untracked` ones, which have none, and nothing else.
+async fn assert_files(env: &mut TestEnv, tracked: &[NamedFile<'_>], untracked: &[NamedFile<'_>]) {
+    let system = env.system().await;
+    let directory = env.system_directory(&system).await;
+    let relative = |path: &Path| {
+        let path = path.strip_prefix(&directory).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+
+    let files: BTreeMap<String, Vec<u8>> = WalkDir::new(&directory)
+        .into_iter()
+        .map(|entry| entry.unwrap().into_path())
+        .filter(|path| path.is_file())
+        .map(|path| (relative(&path), std::fs::read(&path).unwrap()))
+        .collect();
+    let expected: BTreeMap<&str, &[u8]> = tracked.iter().chain(untracked).copied().collect();
+    assert!(
+        files.keys().eq(expected.keys()),
+        "{:?} instead of {:?}",
+        files.keys(),
+        expected.keys()
+    );
+    for (name, data) in &files {
+        assert!(data == expected[name.as_str()], "{name} has other bytes");
+    }
+
+    let mut rows = vec![];
+    for romfile in env.romfiles().await {
+        rows.push(relative(&env.romfile_path(&romfile)));
+    }
+    rows.sort();
+    let mut tracked: Vec<&str> = tracked.iter().map(|(name, _)| *name).collect();
+    tracked.sort();
+    assert_eq!(rows, tracked);
+}
+
+/// Every game is complete, its ROMs' files hold what the DAT lists, and the
+/// system's directory holds these `files` and nothing else, `Trash` included.
+async fn assert_complete(env: &mut TestEnv, files: &[NamedFile<'_>]) {
+    for game in find_games(&mut env.connection).await {
+        assert_eq!(game.completion, Completion::Full as i64, "{}", game.name);
+    }
+    let system = env.system().await;
+    let trash = env.system_directory(&system).await.join("Trash");
+    assert!(!trash.exists() || std::fs::read_dir(trash).unwrap().count() == 0);
+    // it moves a file that is not its ROM's to the trash
+    env.run(&["check-roms", "-a"]).await.unwrap();
+    assert_files(env, files, &[]).await;
+}
 
 /// A CD's ROMs, by name: two tracks, then two cue sheets.
 type CdRoms<'a> = [(&'a str, Vec<u8>)];

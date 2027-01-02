@@ -2,7 +2,7 @@ use super::common::*;
 use super::config::{CUSTOM_SYSTEM, get_bool, set_bool};
 use super::create_dats::DAT_COMMENT;
 use super::database::*;
-use super::import_roms::import_orphan_rom;
+use super::import_roms::{Relocation, import_orphan_rom};
 use super::mimetype::*;
 use super::model::*;
 use super::progress::*;
@@ -660,7 +660,8 @@ async fn create_or_update_header(
     }
 }
 
-/// Returns the ROM files left without a ROM, and adds the ROMs it deletes to `deleted_roms`.
+/// Returns the ROM files left without a ROM, and adds the ROMs it deletes, or gives another
+/// file's hashes, to `deleted_roms`.
 /// In `custom` mode the games are created as custom: a name that is already an official game of
 /// the system is refused, a name that parses as no region gets none rather than being dropped,
 /// and a clone may name a parent the supplement doesn't list as long as the system has it.
@@ -869,6 +870,7 @@ async fn create_or_update_game(
                 game_xml.isbios,
                 false,
                 game_id,
+                deleted_roms,
             )
             .await?,
         );
@@ -882,6 +884,7 @@ async fn create_or_update_game(
                 game_xml.isbios,
                 true,
                 game_id,
+                deleted_roms,
             )
             .await?,
         );
@@ -913,6 +916,8 @@ fn is_original(name: &str, disk: bool) -> bool {
             .is_none_or(|extension| !NON_ORIGINAL_EXTENSIONS.contains(&extension))
 }
 
+/// Returns the ROM files left without a ROM, and adds to `deleted_roms` the ROMs whose name now
+/// is another file's, as they were.
 async fn create_or_update_roms(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -920,6 +925,7 @@ async fn create_or_update_roms(
     bios: bool,
     disk: bool,
     game_id: i64,
+    deleted_roms: &mut Vec<Rom>,
 ) -> Result<Vec<i64>> {
     // a ROM's name becomes a path under the game's directory, or under the
     // system one: a leading `/` would replace the base in the join done by
@@ -984,15 +990,18 @@ async fn create_or_update_roms(
                     is_original(&rom_xml.name, disk),
                 )
                 .await;
-                if (rom_xml.size != rom.size
+                let rom_id = rom.id;
+                if rom_xml.size != rom.size
                     || rom_xml.crc.is_some()
-                        && rom_xml.crc.as_ref().unwrap() != rom.crc.as_ref().unwrap())
-                    && let Some(romfile_id) = rom.romfile_id
+                        && rom_xml.crc.as_ref().unwrap() != rom.crc.as_ref().unwrap()
                 {
-                    orphan_romfile_ids.push(romfile_id);
-                    update_rom_romfile(connection, rom.id, None).await;
+                    if let Some(romfile_id) = rom.romfile_id {
+                        orphan_romfile_ids.push(romfile_id);
+                        update_rom_romfile(connection, rom.id, None).await;
+                    }
+                    deleted_roms.push(rom);
                 }
-                rom.id
+                rom_id
             }
             None => {
                 create_rom_from_xml(
@@ -1220,8 +1229,8 @@ async fn delete_old_roms(
     deleted_roms
 }
 
-/// Reimports the ROM files an update left without a ROM. `deleted_roms` are the ROMs it deleted,
-/// whose names a cue sheet among those files may give.
+/// Reimports the ROM files an update left without a ROM. `deleted_roms` are the ROMs it deleted or
+/// gave another file's hashes, as they were: a cue sheet among those files may name them.
 pub async fn reimport_orphan_romfiles(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -1242,6 +1251,8 @@ pub async fn reimport_orphan_romfiles(
     let mut left_directories: HashSet<PathBuf> = HashSet::new();
     // an ORE, a CHD or an archive is listed once for each of its ROMs, other files in between
     let mut reimported_ids: HashSet<i64> = HashSet::new();
+    // the files whose new place another one had, in the trash by now
+    let mut blocked_romfiles: Vec<CommonRomfile> = vec![];
     for romfile_id in orphan_romfile_ids {
         if !reimported_ids.insert(romfile_id) {
             continue;
@@ -1255,39 +1266,64 @@ pub async fn reimport_orphan_romfiles(
             if let Some(directory) = romfile.path.parent() {
                 left_directories.insert(directory.to_path_buf());
             }
-            let (_, game_ids) =
-                import_orphan_rom(connection, progress_bar, &system, &header, &romfile.path)
-                    .await?;
-            if game_ids.is_empty() {
-                if has_extension(&romfile.path, CUE_EXTENSION)
-                    && import_renamed_cue(
+            let relocation = relocate_romfile(
+                connection,
+                progress_bar,
+                &system,
+                &header,
+                &romfile,
+                &deleted_roms_by_name,
+            )
+            .await?;
+            if relocation == Relocation::Placed {
+                continue;
+            }
+            let new_path = get_trash_path(connection, Some(&system), &romfile.path).await?;
+            let trashed_romfile = romfile.rename(progress_bar, &new_path, false).await?;
+            if relocation == Relocation::PlaceTaken {
+                blocked_romfiles.push(trashed_romfile);
+            } else {
+                trashed_romfile
+                    .create(
                         connection,
                         progress_bar,
-                        &system,
-                        &header,
-                        &romfile.path,
-                        &deleted_roms_by_name,
+                        RomfileType::Romfile,
+                        Some(system.id),
                     )
-                    .await?
-                {
-                    // the renamed copy took its place, so a file left behind is only a stale copy
-                    if let Err(err) = romfile.delete(progress_bar, false).await {
-                        print_warning(progress_bar, &format!("{:#}", err));
-                    }
-                } else {
-                    let new_path = get_trash_path(connection, Some(&system), &romfile.path).await?;
-                    romfile
-                        .rename(progress_bar, &new_path, false)
-                        .await?
-                        .create(
-                            connection,
-                            progress_bar,
-                            RomfileType::Romfile,
-                            Some(system.id),
-                        )
-                        .await?;
-                }
+                    .await?;
             }
+        }
+    }
+    // one more try is enough: every file has left its old place by now, but for an extracted
+    // archive and the file of an ignored game, whose place is in the trash, and those stay. A
+    // file's row comes after its try, as an import skips a file that has one
+    for romfile in blocked_romfiles {
+        if let Some(directory) = romfile.path.parent() {
+            left_directories.insert(directory.to_path_buf());
+        }
+        // a delta CHD cannot be read away from its parent, and the other files have moved
+        if let Err(err) = relocate_romfile(
+            connection,
+            progress_bar,
+            &system,
+            &header,
+            &romfile,
+            &deleted_roms_by_name,
+        )
+        .await
+        {
+            print_warning(progress_bar, &format!("{:#}", err));
+        }
+        // refused again, or an archive, which stays once extracted
+        if romfile.path.is_file() {
+            romfile
+                .create(
+                    connection,
+                    progress_bar,
+                    RomfileType::Romfile,
+                    Some(system.id),
+                )
+                .await?;
         }
     }
     if !left_directories.is_empty() {
@@ -1302,10 +1338,44 @@ pub async fn reimport_orphan_romfiles(
     Ok(())
 }
 
+/// Imports a file an update left without a ROM, or a cue sheet under the names its tracks have
+/// now.
+async fn relocate_romfile(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    system: &System,
+    header: &Option<Header>,
+    romfile: &CommonRomfile,
+    deleted_roms_by_name: &HashMap<&str, Vec<&Rom>>,
+) -> Result<Relocation> {
+    let relocation =
+        import_orphan_rom(connection, progress_bar, system, header, &romfile.path).await?;
+    // a cue sheet whose place is taken is listed as it is
+    if relocation != Relocation::Unmatched || !has_extension(&romfile.path, CUE_EXTENSION) {
+        return Ok(relocation);
+    }
+    let relocation = import_renamed_cue(
+        connection,
+        progress_bar,
+        system,
+        header,
+        &romfile.path,
+        deleted_roms_by_name,
+    )
+    .await?;
+    if relocation == Relocation::Placed {
+        // the renamed copy took its place, so a file left behind is only a stale copy
+        if let Err(err) = romfile.delete(progress_bar, false).await {
+            print_warning(progress_bar, &format!("{:#}", err));
+        }
+    }
+    Ok(relocation)
+}
+
 /// Imports a cue sheet that an update renamed along with the files it names, as Redump renames a
 /// game and its tracks together: each name it gives of a ROM the update deleted becomes the name
 /// of the ROM with the same size and hashes, all of them in one game, and the renamed copy is
-/// imported like any file, so it is kept only when the update lists it. Returns whether it was.
+/// imported like any file, so it is kept only when the update lists it.
 async fn import_renamed_cue(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -1313,7 +1383,7 @@ async fn import_renamed_cue(
     header: &Option<Header>,
     path: &Path,
     deleted_roms_by_name: &HashMap<&str, Vec<&Rom>>,
-) -> Result<bool> {
+) -> Result<Relocation> {
     let cue = fs::read(path)
         .await
         .with_context(|| format!("Failed to read \"{}\"", path.display()))?;
@@ -1347,7 +1417,7 @@ async fn import_renamed_cue(
         .unwrap_or_default();
     let game_id = match shared_game_ids.iter().next() {
         Some(game_id) if shared_game_ids.len() == 1 => *game_id,
-        _ => return Ok(false),
+        _ => return Ok(Relocation::Unmatched),
     };
 
     // identical files in that game are paired in name order
@@ -1365,7 +1435,7 @@ async fn import_renamed_cue(
         }
     }
     if new_names.is_empty() {
-        return Ok(false);
+        return Ok(Relocation::Unmatched);
     }
 
     print_info(progress_bar, "Renaming the files it names");
@@ -1376,9 +1446,7 @@ async fn import_renamed_cue(
     fs::write(&renamed_path, rename_cue_files(&cue, &new_names))
         .await
         .with_context(|| format!("Failed to write \"{}\"", renamed_path.display()))?;
-    let (_, game_ids) =
-        import_orphan_rom(connection, progress_bar, system, header, &renamed_path).await?;
-    Ok(!game_ids.is_empty())
+    import_orphan_rom(connection, progress_bar, system, header, &renamed_path).await
 }
 
 /// The ROMs of a system with a ROM's size and strongest hash

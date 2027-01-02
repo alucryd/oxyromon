@@ -63,23 +63,55 @@ async fn names_swapped() {
     // when
     import_dat(&mut env, "20260102", "b.rom", "a.rom").await;
 
-    // then the file moved first finds its place taken, and is kept in the
-    // Trash, from where it can be imported now that the other one has moved
-    let trash = system_directory.join("Trash");
-    assert_eq!(std::fs::read_dir(&trash).unwrap().count(), 1);
-    env.run(&["import-roms", "-f", trash.to_str().unwrap()])
-        .await
-        .unwrap();
-    assert_eq!(
-        std::fs::read(system_directory.join("b.rom")).unwrap(),
-        ROM_OF_A
-    );
-    assert_eq!(
-        std::fs::read(system_directory.join("a.rom")).unwrap(),
-        ROM_OF_B
-    );
-    let system = env.system().await;
-    assert_eq!(env.roms_with_romfiles(&system).await.len(), 2);
+    // then each file takes the place the other one leaves
+    assert!(!system_directory.join("Trash").join("a.rom").exists());
+    assert_complete(&mut env, &[("a.rom", ROM_OF_B), ("b.rom", ROM_OF_A)]).await;
+}
+
+#[tokio::test]
+async fn unknown_file_at_the_end_of_a_chain() {
+    for is_reversed in [false, true] {
+        // given three games, and a file the database does not know at the
+        // place the last one's ROM is renamed to
+        let rom_of_c: &[u8] = b"Game C's ROM";
+        let mut env = library_of(&[
+            ("Game A", &[("a.rom", ROM_OF_A)]),
+            ("Game B", &[("b.rom", ROM_OF_B)]),
+            ("Game C", &[("c.rom", rom_of_c)]),
+        ])
+        .await;
+        let system = env.system().await;
+        let system_directory = env.system_directory(&system).await;
+        std::fs::write(system_directory.join("d.rom"), b"another file").unwrap();
+
+        // when
+        let games: [GameRoms<'_>; 3] = [
+            ("Game A", &[("b.rom", ROM_OF_A)]),
+            ("Game B", &[("c.rom", ROM_OF_B)]),
+            ("Game C", &[("d.rom", rom_of_c)]),
+        ];
+        update_games(&mut env, &games, is_reversed).await;
+
+        // then only that ROM's file is kept in the Trash, with a row
+        assert_files(
+            &mut env,
+            &[
+                ("b.rom", ROM_OF_A),
+                ("c.rom", ROM_OF_B),
+                ("Trash/c.rom", rom_of_c),
+            ],
+            &[("d.rom", b"another file")],
+        )
+        .await;
+        let completions: BTreeMap<String, i64> = find_games(&mut env.connection)
+            .await
+            .into_iter()
+            .map(|game| (game.name, game.completion))
+            .collect();
+        assert_eq!(completions["Game A"], Completion::Full as i64);
+        assert_eq!(completions["Game B"], Completion::Full as i64);
+        assert_eq!(completions["Game C"], Completion::None as i64);
+    }
 }
 
 #[tokio::test]

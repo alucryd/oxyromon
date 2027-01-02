@@ -19,8 +19,9 @@ With `-u`, only systems already in the database are updated, which keeps a colle
 An update keeps a system's custom name and extension unless new ones are given.
 `-f` sets each to what is given, so one left out reverts to the DAT's.
 When an update moves ROM files, to a renamed game or to `Trash`, the directories they leave empty are deleted, except the ROM, system and `Trash` directories.
-A file whose new place another one holds, a MAME `<disk>` [CHD](../arcade.md#importing-roms) included, replaces nothing: it goes to `Trash`, and both files are kept. Once its place is free, `import-roms -f` on `Trash` imports it again.
-When it renames a game's tracks along with their cue sheet, as Redump renames a game, the cue sheet is rewritten to name them as they are now, and kept when the DAT lists the result; otherwise it goes to `Trash`.
+When games or ROMs trade names, or take a name another one leaves, a file whose new place is not free yet waits in `Trash` until the others have moved, and then goes there. An archive whose files are extracted from there stays in `Trash`.
+A file whose new place is still held by another one, a MAME `<disk>` [CHD](../arcade.md#importing-roms) included, replaces nothing: it stays in `Trash`, and both files are kept. Once its place is free, `import-roms -f` on `Trash` imports it again.
+When it renames a game's tracks along with their cue sheet, as Redump renames a game, the cue sheet, renamed or not, is rewritten to name them as they are now, and kept when the DAT lists the result; otherwise it goes to `Trash`.
 
 Some systems need a header definition next to their DAT file.
 oxyROMon falls back to its own when it is missing.
