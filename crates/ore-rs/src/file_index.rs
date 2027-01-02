@@ -146,6 +146,7 @@ fn unpack(bytes: &[u8]) -> Result<Vec<u8>> {
 fn parse(bytes: &[u8], ranges: &Ranges, logical_size: u64) -> Result<Vec<TreeEntry>> {
     let mut input = Cursor::new(bytes);
     let mut entries: Vec<TreeEntry> = Vec::new();
+    let mut last_parent = None;
     while !input.is_empty() {
         let n = u16::from_be_bytes(input.be()?) as usize;
         let flags = input.u8()?;
@@ -159,13 +160,18 @@ fn parse(bytes: &[u8], ranges: &Ranges, logical_size: u64) -> Result<Vec<TreeEnt
         {
             return Err(bad());
         }
-        if let Some((parent, _)) = path.rsplit_once('/') {
+        // Strict ordering keeps a validated directory unique. Siblings
+        // can share its check without searching the growing tree again.
+        if let Some((parent, _)) = path.rsplit_once('/')
+            && last_parent != Some(parent)
+        {
             let i = entries
                 .binary_search_by(|e| e.path.as_str().cmp(parent))
                 .map_err(|_| bad())?;
             if !entries[i].dir {
                 return Err(bad());
             }
+            last_parent = Some(parent);
         }
         let (size, at) = if flags == 1 {
             (0, At::Dir)
@@ -177,7 +183,9 @@ fn parse(bytes: &[u8], ranges: &Ranges, logical_size: u64) -> Result<Vec<TreeEnt
                 return Err(bad());
             }
             let mut left = valid;
-            let mut extents = Vec::new();
+            // Most files have just one extent. Cap the initial allocation
+            // even for counts that fit in the remaining input.
+            let mut extents = Vec::with_capacity(count.min(4));
             for _ in 0..count {
                 let start = u64::from_be_bytes(input.be()?);
                 let len = u64::from_be_bytes(input.be()?);
@@ -310,6 +318,36 @@ mod tests {
         let mut short = file("a", &[(0, 2)], 3);
         short[19] = 3;
         invalid(&short);
+    }
+
+    #[test]
+    fn siblings_reuse_only_their_own_directory() {
+        let dir = |path: &str| {
+            let mut data = (path.len() as u16).to_be_bytes().to_vec();
+            data.push(1);
+            data.extend_from_slice(path.as_bytes());
+            data
+        };
+        let ranges = Ranges(vec![(0, 10)]);
+        let mut data = dir("a");
+        data.extend(file("a/empty", &[], 0));
+        data.extend(file("a/parts", &[(2, 1), (0, 2)], 3));
+        data.extend(dir("a/sub"));
+        data.extend(file("a/sub/item", &[(0, 1)], 1));
+        data.extend(file("a/z", &[], 0));
+        let entries = parse(&data, &ranges, 10).unwrap();
+        assert_eq!(entries.len(), 6);
+        assert_eq!(entries[2].size, 3);
+        assert_eq!(entries[4].path, "a/sub/item");
+
+        for path in ["a/z/child", "aa/missing"] {
+            let mut invalid = data.clone();
+            invalid.extend(file(path, &[], 0));
+            assert!(parse(&invalid, &ranges, 10).is_err());
+        }
+        data.extend(dir("aa"));
+        data.extend(file("aa/child", &[], 0));
+        assert_eq!(parse(&data, &ranges, 10).unwrap().len(), 8);
     }
 
     #[test]
