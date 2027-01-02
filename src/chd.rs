@@ -387,7 +387,7 @@ async fn check_tracks<'a>(
 }
 
 impl ChdRomfile {
-    fn check_track_count(&self, roms: &[&Rom]) -> Result<()> {
+    pub fn check_track_count(&self, roms: &[&Rom]) -> Result<()> {
         if self.track_count != roms.len() {
             bail!(
                 "CHD track count mismatch: expected {}, got {}",

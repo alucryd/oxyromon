@@ -4,11 +4,11 @@ use super::archive::{
     ArchiveCompression, ArchiveHashCache, ArchiveRomfile, AsArchive, ToArchive,
     parse_archive_entries, resolve_rom_entry_cached, rom_entry, type_of as archive_type_of,
 };
-use super::chd::{ChdType, ToChd, ToRdsk, ToRiff};
+use super::chd::{ChdRomfile, ChdType, ToChd, ToRdsk, ToRiff};
 use super::common::Patch;
 use super::common::*;
 use super::config::*;
-use super::convert_roms::extract_game;
+use super::convert_roms::{extract_game, extract_gdi_chd};
 use super::crc32::Crc32;
 use super::database::*;
 use super::gdi::*;
@@ -1446,6 +1446,7 @@ async fn to_archive(
 
     let (chds, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[CHD_EXTENSION]);
+    let (gdis, chds) = partition_gdi_sets(chds, &romfiles_by_id);
 
     let (csos, roms_by_game_id) =
         partition_games_by_extensions(roms_by_game_id, &romfiles_by_id, &[CSO_EXTENSION]);
@@ -1484,6 +1485,20 @@ async fn to_archive(
         managed_paths,
         written_archives,
     };
+
+    export_gdi_sets(
+        connection,
+        progress_bar,
+        destination_directory,
+        gdis,
+        &romfiles_by_id,
+        GdiOutput::Archive {
+            header_spec,
+            packing: &packing,
+        },
+        Some(managed_paths),
+    )
+    .await?;
 
     for roms in chds.values() {
         chd_to_archive(
@@ -1637,21 +1652,27 @@ async fn skip_gdi_set(
     is_gdi_set
 }
 
-/// Splits off the GDI sets whose files are loose or in an archive: one with a file in
-/// a CHD or an ORE stays with the other games.
+/// Splits off the GDI sets that are loose, in an archive or in a CHD: one with a file in
+/// an ORE and none in a CHD stays with the other games.
 #[allow(clippy::type_complexity)]
 fn partition_gdi_sets(
     roms_by_game_id: IndexMap<i64, Vec<Rom>>,
     romfiles_by_id: &HashMap<i64, Romfile>,
 ) -> (IndexMap<i64, Vec<Rom>>, IndexMap<i64, Vec<Rom>>) {
     roms_by_game_id.into_iter().partition(|(_, roms)| {
-        is_gdi_set(roms) && !has_romfile(roms, romfiles_by_id, &[CHD_EXTENSION, ORE_EXTENSION])
+        is_gdi_set(roms)
+            && (has_romfile(roms, romfiles_by_id, &[CHD_EXTENSION])
+                || !has_romfile(roms, romfiles_by_id, &[ORE_EXTENSION]))
     })
 }
 
 /// Whether one of the files of `roms` has one of these `extensions`.
-fn has_romfile(roms: &[Rom], romfiles_by_id: &HashMap<i64, Romfile>, extensions: &[&str]) -> bool {
-    roms.iter().any(|rom| {
+fn has_romfile<'a>(
+    roms: impl IntoIterator<Item = &'a Rom>,
+    romfiles_by_id: &HashMap<i64, Romfile>,
+    extensions: &[&str],
+) -> bool {
+    roms.into_iter().any(|rom| {
         let path = Path::new(&romfiles_by_id[&rom.romfile_id.unwrap()].path);
         extensions.iter().any(|ext| has_extension(path, ext))
     })
@@ -1659,6 +1680,11 @@ fn has_romfile(roms: &[Rom], romfiles_by_id: &HashMap<i64, Romfile>, extensions:
 
 /// What [`export_gdi_sets`] makes of a set.
 enum GdiOutput<'a> {
+    /// An archive of all its files, stripped and patched.
+    Archive {
+        header_spec: Option<(&'a Header, &'a [Rule])>,
+        packing: &'a Packing<'a>,
+    },
     /// A CHD of its tracks.
     Chd(&'a ChdOutput<'a>),
     /// A folder of its sheet and tracks.
@@ -1670,10 +1696,10 @@ enum GdiOutput<'a> {
     },
 }
 
-/// Export GDI sets, `gdis`, loose or in an archive. One that cannot be exported is
-/// skipped with a warning, but an output directory that cannot be written or a full
-/// disk stops the run, which would pass for a success otherwise. `managed_paths` are the
-/// library's files, when the caller has them already.
+/// Export GDI sets, `gdis`, loose, in an archive or in a CHD. One that cannot be
+/// exported is skipped with a warning, but an output directory that cannot be written or
+/// a full disk stops the run, which would pass for a success otherwise. `managed_paths`
+/// are the library's files, when the caller has them already.
 async fn export_gdi_sets(
     connection: &mut SqliteConnection,
     progress_bar: &ProgressBar,
@@ -1751,9 +1777,59 @@ async fn export_gdi_set(
     output: &GdiOutput<'_>,
 ) -> Result<()> {
     let is_archived = has_romfile(roms, romfiles_by_id, &[SEVENZIP_EXTENSION, ZIP_EXTENSION]);
+    // the sheet and its tracks do for the others
+    let needs_all_files = matches!(
+        output,
+        GdiOutput::Archive { .. } | GdiOutput::Original { .. }
+    );
+    // where a set goes that is exported to one file, told before a disc is extracted
+    let extension = match output {
+        GdiOutput::Archive { packing, .. } => Some(archive_extension(packing.archive_type)),
+        GdiOutput::Chd(_) => Some(CHD_EXTENSION),
+        GdiOutput::Gdi | GdiOutput::Original { .. } => None,
+    };
+    let place = match extension {
+        Some(extension) => {
+            let place = destination_directory.join(format!("{}.{extension}", game.name));
+            ensure_free_place(&place, managed_paths).await?;
+            place
+        }
+        None => destination_directory.join(&game.name),
+    };
+    let exporting = format!("Exporting to \"{}\"", place.display());
+    let header = find_header_by_system_id(connection, game.system_id).await;
     let tmp_directory = create_tmp_directory(connection).await?;
-    let mut files = if is_archived {
-        let directory = tmp_directory.path();
+    let directory = tmp_directory.path();
+    let is_in_chd = has_romfile(roms, romfiles_by_id, &[CHD_EXTENSION]);
+    let mut files = if is_in_chd {
+        let set = find_gdi_chd(
+            connection,
+            progress_bar,
+            &header,
+            roms,
+            romfiles_by_id,
+            needs_all_files,
+        )
+        .await?;
+        // copied as another game's is, but for a delta
+        if matches!(output, GdiOutput::Chd(_)) && set.chd_romfile.parent_sha1.is_none() {
+            print_action(progress_bar, &exporting);
+            let path = staging_directory.join("chd");
+            copy_file(progress_bar, &set.chd_romfile.romfile.path, &path, true).await?;
+            return replace_files(progress_bar, vec![(path, place)], staging_directory);
+        }
+        extract_gdi_chd(
+            connection,
+            progress_bar,
+            &header,
+            &set.chd_romfile,
+            &set.track_roms,
+            set.gdi_rom,
+            &set.loose_files,
+            directory,
+        )
+        .await?
+    } else if is_archived {
         let files = extract_game(
             connection,
             progress_bar,
@@ -1774,18 +1850,12 @@ async fn export_gdi_set(
     };
 
     // only a copy of every file does without the sheet
-    if !matches!(output, GdiOutput::Original { .. }) {
-        let header = find_header_by_system_id(connection, game.system_id).await;
+    if !needs_all_files {
         let set = assemble_gdi(connection, progress_bar, &header, files).await?;
         if let GdiOutput::Chd(chd_output) = output {
-            let place = destination_directory.join(format!("{}.{CHD_EXTENSION}", game.name));
-            ensure_free_place(&place, managed_paths).await?;
-            print_action(
-                progress_bar,
-                &format!("Exporting to \"{}\"", place.display()),
-            );
-            // whole: the CHD of the game's first disc, which a delta would need, is that
-            // of a GDI set, not exported
+            print_action(progress_bar, &exporting);
+            // whole: a delta needs the CHD of the game's first disc, which may not be
+            // exported with it
             let chd = set
                 .gdi
                 .to_chd(
@@ -1803,14 +1873,34 @@ async fn export_gdi_set(
         files.extend(set.track_roms.into_iter().zip(set.gdi.track_romfiles));
     }
 
-    let folder = destination_directory.join(&game.name);
-    for (rom, _) in &files {
-        ensure_free_place(&folder.join(&rom.name), managed_paths).await?;
+    if let GdiOutput::Archive {
+        header_spec,
+        packing,
+    } = *output
+    {
+        print_action(progress_bar, &exporting);
+        let is_rewritten = header_spec.is_some() || packing.patching.is_some();
+        let archive = match is_rewritten {
+            true => StagedArchive::new(connection, &game.name, header_spec, packing).await?,
+            false => packing.stage(connection, progress_bar, &game.name).await?,
+        };
+        for (rom, file) in &files {
+            if is_rewritten {
+                let name = Path::new(&rom.name);
+                if !archive.add(progress_bar, &file.path, name, rom).await? {
+                    return Ok(());
+                }
+            } else {
+                archive.pack(progress_bar, file, directory).await?;
+            }
+        }
+        return archive.finish(progress_bar).await;
     }
-    print_action(
-        progress_bar,
-        &format!("Exporting to \"{}\"", folder.display()),
-    );
+
+    for (rom, _) in &files {
+        ensure_free_place(&place.join(&rom.name), managed_paths).await?;
+    }
+    print_action(progress_bar, &exporting);
     let mut staged_files = Vec::with_capacity(files.len());
     for (index, (rom, file)) in files.into_iter().enumerate() {
         let path = staging_directory.join(index.to_string());
@@ -1819,17 +1909,98 @@ async fn export_gdi_set(
                 header_spec,
                 patching,
             } if header_spec.is_some() || patching.is_some() => {
-                // left out when its patch fails, as another game's loose file is
+                // a failed patch leaves the track out, as it does another game's loose file,
+                // but the whole set when it is in a CHD, as it does another game's CHD
                 if !write_rom(progress_bar, &file.path, &path, rom, header_spec, patching).await? {
+                    if is_in_chd {
+                        return Ok(());
+                    }
                     continue;
                 }
             }
-            _ if is_archived => rename_file(progress_bar, &file.path, &path, true).await?,
+            _ if is_archived || is_in_chd => {
+                rename_file(progress_bar, &file.path, &path, true).await?
+            }
             _ => copy_file(progress_bar, &file.path, &path, true).await?,
         }
-        staged_files.push((path, folder.join(&rom.name)));
+        staged_files.push((path, place.join(&rom.name)));
     }
     replace_files(progress_bar, staged_files, staging_directory)
+}
+
+/// A GDI set whose tracks are in a CHD.
+struct GdiChd<'a> {
+    chd_romfile: ChdRomfile,
+    track_roms: Vec<&'a Rom>,
+    gdi_rom: &'a Rom,
+    /// Its sheet, and its other files when they are needed.
+    loose_files: Vec<(&'a Rom, CommonRomfile)>,
+}
+
+/// Finds the files of the GDI set `roms`, whose tracks are in a CHD. Fails unless that
+/// CHD has them all, as far as its header and the sheet tell. The sheet must be good
+/// unless the export `needs_all_files`, as it is then copied like any other.
+async fn find_gdi_chd<'a>(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    header: &Option<Header>,
+    roms: &'a [Rom],
+    romfiles_by_id: &'a HashMap<i64, Romfile>,
+    needs_all_files: bool,
+) -> Result<GdiChd<'a>> {
+    let ChdGameRoms {
+        chd_romfile: romfile,
+        chd_roms: track_roms,
+        ..
+    } = partition_chd_game_roms(roms, romfiles_by_id)?;
+    let is_in_chd = |rom: &Rom| rom.romfile_id == Some(romfile.id);
+    let is_sheet = |rom: &Rom| has_extension(Path::new(&rom.name), GDI_EXTENSION);
+    let loose_roms: Vec<&Rom> = roms
+        .iter()
+        .filter(|rom| !is_in_chd(rom) && (needs_all_files || is_sheet(rom)))
+        .collect();
+    if let Some(rom) = loose_roms
+        .iter()
+        .find(|rom| has_romfile([**rom], romfiles_by_id, NON_ORIGINAL_EXTENSIONS))
+    {
+        let romfile = &romfiles_by_id[&rom.romfile_id.unwrap()];
+        bail!("\"{}\" is not in its original format", romfile.path);
+    }
+    let loose_files = romfiles_as_common(connection, romfiles_by_id, &loose_roms).await?;
+    let (gdi_rom, gdi_romfile) = loose_files
+        .iter()
+        .find(|(rom, _)| is_sheet(rom))
+        .context("No GDI sheet found")?;
+    // a sheet that cannot be read tells nothing here, and the tracks are then told by
+    // their hashes
+    let all_roms: Vec<&Rom> = roms.iter().collect();
+    if let Ok(sheet) = tokio::fs::read_to_string(&gdi_romfile.path).await
+        && let Some((tracks, _)) = find_gdi_track_roms(&all_roms, &sheet)
+        && let Some((_, rom)) = tracks.iter().find(|(_, rom)| !is_in_chd(rom))
+    {
+        bail!("\"{}\" is not in \"{}\"", rom.name, romfile.path);
+    }
+    let chd_romfile = romfile_as_chd(connection, romfile)
+        .await
+        .with_context(|| format!("Failed to read \"{}\"", romfile.path))?;
+    chd_romfile.check_track_count(&track_roms)?;
+    if !needs_all_files {
+        let sheets = loose_files.clone();
+        let (_, _, sheet) = read_gdi_sheet(connection, progress_bar, header, sheets).await?;
+        if order_gdi_track_roms(&track_roms, &sheet).is_none() {
+            bail!(
+                "\"{}\" does not list the tracks of \"{}\"",
+                gdi_romfile.path.display(),
+                romfile.path
+            );
+        }
+    }
+    Ok(GdiChd {
+        chd_romfile,
+        track_roms,
+        gdi_rom,
+        loose_files,
+    })
 }
 
 /// Fails unless a file can be written at `place`, over one that is not the library's
@@ -2144,9 +2315,6 @@ async fn to_chd(
     }
 
     for roms in chds.values() {
-        if skip_gdi_set(connection, progress_bar, roms, "CHD").await {
-            continue;
-        }
         let Some(ChdGameRoms {
             chd_romfile: romfile,
             ..

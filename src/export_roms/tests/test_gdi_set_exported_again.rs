@@ -4,7 +4,7 @@ use crate::test_support::snapshot;
 /// The files of an earlier export are replaced, and no other.
 #[tokio::test]
 async fn test() {
-    for format in ["ORIGINAL", "ZIP"] {
+    for format in ["ORIGINAL", "ZIP", "CHD"] {
         // given
         let (mut env, set) = gdi_sets(format).await;
         let destination = new_destination(&env, "export");

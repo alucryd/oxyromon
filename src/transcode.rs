@@ -433,6 +433,32 @@ pub struct AssembledGdi<'a> {
     pub companions: Vec<(&'a Rom, CommonRomfile)>,
 }
 
+/// The one GDI sheet of `sheets`, those of a game, and what it reads. Fails unless it is
+/// good.
+pub async fn read_gdi_sheet<'a>(
+    connection: &mut SqliteConnection,
+    progress_bar: &ProgressBar,
+    header: &Option<Header>,
+    mut sheets: Vec<(&'a Rom, CommonRomfile)>,
+) -> Result<(&'a Rom, CommonRomfile, String)> {
+    if let [(_, first), (other, _), ..] = sheets.as_slice() {
+        bail!(
+            "Multiple GDI sheets found, \"{}\" and \"{}\"",
+            first.path.display(),
+            other.name
+        );
+    }
+    let (gdi_rom, gdi_romfile) = sheets.pop().context("No GDI sheet found")?;
+    gdi_romfile
+        .check(connection, progress_bar, header, &[gdi_rom])
+        .await
+        .with_context(|| format!("Failed to check \"{}\"", gdi_romfile.path.display()))?;
+    let sheet = tokio::fs::read_to_string(&gdi_romfile.path)
+        .await
+        .with_context(|| format!("Failed to read \"{}\"", gdi_romfile.path.display()))?;
+    Ok((gdi_rom, gdi_romfile, sheet))
+}
+
 /// Assembles a GDI set from the loose `files` of a game. Fails unless its one
 /// sheet is good and has every track it lists beside it: chd-rs reads them there,
 /// and takes one it does not find for an empty one. Fails too when a track starts
@@ -443,25 +469,12 @@ pub async fn assemble_gdi<'a>(
     header: &Option<Header>,
     files: Vec<(&'a Rom, CommonRomfile)>,
 ) -> Result<AssembledGdi<'a>> {
-    let (mut sheets, mut companions): (Vec<_>, Vec<_>) = files
+    let (sheets, mut companions): (Vec<_>, Vec<_>) = files
         .into_iter()
         .partition(|(rom, _)| has_extension(Path::new(&rom.name), GDI_EXTENSION));
-    if let [(_, first), (other, _), ..] = sheets.as_slice() {
-        bail!(
-            "Multiple GDI sheets found, \"{}\" and \"{}\"",
-            first.path.display(),
-            other.name
-        );
-    }
-    let (gdi_rom, gdi_romfile) = sheets.pop().context("No GDI sheet found")?;
+    let (gdi_rom, gdi_romfile, sheet) =
+        read_gdi_sheet(connection, progress_bar, header, sheets).await?;
     let gdi_path = gdi_romfile.path.clone();
-    gdi_romfile
-        .check(connection, progress_bar, header, &[gdi_rom])
-        .await
-        .with_context(|| format!("Failed to check \"{}\"", gdi_path.display()))?;
-    let sheet = tokio::fs::read_to_string(&gdi_path)
-        .await
-        .with_context(|| format!("Failed to read \"{}\"", gdi_path.display()))?;
     let other_roms: Vec<&Rom> = companions.iter().map(|(rom, _)| *rom).collect();
     let (listed_roms, _) = find_gdi_track_roms(&other_roms, &sheet).with_context(|| {
         format!(
