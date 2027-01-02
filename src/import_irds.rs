@@ -13,6 +13,7 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use indicatif::ProgressBar;
 use ird_rs::Ird;
 use sqlx::sqlite::SqliteConnection;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use strsim::jaro_winkler;
 
@@ -380,6 +381,7 @@ pub async fn import_ird(
             game.system_id,
             orphan_romfile_ids,
             &[],
+            &HashMap::new(),
         )
         .await?;
     }

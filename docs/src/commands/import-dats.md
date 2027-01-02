@@ -19,7 +19,8 @@ With `-u`, only systems already in the database are updated, which keeps a colle
 An update keeps a system's custom name and extension unless new ones are given.
 `-f` sets each to what is given, so one left out reverts to the DAT's.
 When an update moves ROM files, to a renamed game or to `Trash`, the directories they leave empty are deleted, except the ROM, system and `Trash` directories.
-When games or ROMs trade names, or take a name another one leaves, a file whose new place is not free yet waits in `Trash` until the others have moved, and then goes there. An archive whose files are extracted from there stays in `Trash`.
+When games or ROMs trade names, or take a name another one leaves, a file whose new place is not free yet waits in `Trash` until the others have moved, and then goes there.
+When several games of the new DAT list a file, such as the same GDI sheet, it goes to the game its own one became: the one that lists the most of the ROMs that game had, or, when nothing else tells them apart, the one with the closest name. A copy that no game is left for goes to `Trash`, as does an archive whose files are extracted.
 A file whose new place is still held by another one, a MAME `<disk>` [CHD](../arcade.md#importing-roms) included, replaces nothing: it stays in `Trash`, and both files are kept. Once its place is free, `import-roms -f` on `Trash` imports it again.
 When it renames a game's tracks along with their cue sheet, as Redump renames a game, the cue sheet, renamed or not, is rewritten to name them as they are now, and kept when the DAT lists the result; otherwise it goes to `Trash`.
 

@@ -66,6 +66,12 @@ mod test_dat_updated_renamed_linked_rom;
 mod test_dat_updated_renamed_onto_another_file;
 mod test_dat_updated_renamed_subfolder;
 mod test_dat_updated_rewritten_cue_same_name;
+mod test_dat_updated_shared_archive;
+mod test_dat_updated_shared_chd;
+mod test_dat_updated_shared_cue_sheet;
+mod test_dat_updated_shared_gdi_sheet;
+mod test_dat_updated_shared_ore;
+mod test_dat_updated_shared_rom;
 mod test_dat_updated_traded_names;
 mod test_dat_updated_traded_names_archive;
 mod test_dat_updated_traded_names_chd;
@@ -104,6 +110,34 @@ async fn library_of(games: &[GameRoms<'_>]) -> TestEnv {
         env.import_roms(&[&directory]).await;
     }
     env
+}
+
+/// A library of the `owned` games, which may share ROMs, their files loose, and of
+/// `others`, listed since before the update and without a file.
+async fn library_beside(owned: &[GameRoms<'_>], others: &[GameRoms<'_>]) -> TestEnv {
+    let mut env = TestEnv::new().await;
+    for (index, (game, roms)) in owned.iter().enumerate() {
+        // one more game at a time: each ROM is then waited for by one game only
+        env.import_games_dat("Test System", &format!("2025010{index}"), &owned[..=index])
+            .await;
+        let directory = env.sibling_directory(game);
+        for (name, data) in *roms {
+            std::fs::write(directory.join(name), data).unwrap();
+        }
+        env.import_roms(&[&directory]).await;
+    }
+    env.import_games_dat("Test System", "20250201", &[owned, others].concat())
+        .await;
+    env
+}
+
+/// The games of the DAT that are complete, by name.
+async fn complete_games(env: &mut TestEnv) -> Vec<String> {
+    let games = find_games(&mut env.connection).await.into_iter();
+    games
+        .filter(|game| game.completion == Completion::Full as i64)
+        .map(|game| game.name)
+        .collect()
 }
 
 /// Updates the DAT to one of these `games`, listed in reverse if `is_reversed`:
